@@ -13,12 +13,15 @@ import 'package:dayspark/core/utils/date_formatters.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/models/calendar_event_adapter.dart';
 import 'package:dayspark/domain/providers/action_projection_provider.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/providers/events_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
 import 'package:dayspark/ui/design/a2.dart';
+import 'package:dayspark/ui/design/ds.dart';
+import 'package:dayspark/ui/design/r9.dart';
 import 'package:dayspark/ui/pages/home/day_agenda.dart';
 import 'package:dayspark/ui/shell/workspace_scaffold.dart';
 import 'package:dayspark/ui/widgets/todo/todo_completion.dart';
@@ -36,11 +39,13 @@ class A2TodayPage extends ConsumerStatefulWidget {
     required this.onToggleTodo,
     required this.onOpenUnplanned,
     required this.onScheduleTodo,
+    this.onCompose,
   });
 
   final DateTime now;
-  final ValueChanged<Todo> onOpenTodo;
+  final void Function(Todo todo, String? occurrenceId) onOpenTodo;
   final ValueChanged<CalendaEventAdapter> onOpenEvent;
+
   /// Returns whether the write actually happened: dismissing the occurrence
   /// picker is not a completion, and the row must not claim one.
   final Future<bool> Function(Todo todo, String? occurrenceId, bool completed)
@@ -48,25 +53,22 @@ class A2TodayPage extends ConsumerStatefulWidget {
   final VoidCallback onOpenUnplanned;
   final ValueChanged<Todo> onScheduleTodo;
 
+  /// Opens the unified composer (R9.1 §6.1). Today's only creation entry.
+  final VoidCallback? onCompose;
+
   @override
   ConsumerState<A2TodayPage> createState() => _A2TodayPageState();
 }
 
 class _A2TodayPageState extends ConsumerState<A2TodayPage> {
   final ScrollController _scroll = ScrollController();
-  int? _recentId;
   Timer? _recentTimer;
-  bool _unplannedExpanded = false;
   bool _upcomingExpanded = false;
+  bool _dueExpanded = false;
   bool _overdueExpanded = false;
   bool _completedExpanded = false;
   bool _missedExpanded = false;
   bool _earlierMissedExpanded = false;
-  bool _toastVisible = false;
-  Timer? _toastTimer;
-  bool _capturing = false;
-  bool _captureFocused = false;
-  double? _lastViewport;
 
   /// The one row that was just completed and can still be undone. It is kept
   /// rendered in its own section for five seconds even after the projection
@@ -80,96 +82,25 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
 
   String get _locale => Localizations.localeOf(context).toString();
 
-  /// The keyboard arrives one or more frames after focus, and the Scaffold
-  /// reserves its space by shrinking the body rather than by leaving an inset
-  /// for this page to read. The shelf therefore follows the list's own
-  /// viewport: when it shrinks under a focused capture row, the group the row
-  /// feeds is scrolled back above it.
-  void _onViewportChanged(ScrollMetrics metrics) {
-    final previous = _lastViewport;
-    _lastViewport = metrics.viewportDimension;
-    if (!_captureFocused) return;
-    // A list that first appears while the capture row is focused already sits
-    // under the keyboard, so there is no shrink to notice: take its first
-    // metrics as the moment to bring the shelf up.
-    final shrank = previous != null && metrics.viewportDimension < previous;
-    if (!shrank && previous != null) return;
-    if (metrics.extentAfter <= 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToShelf());
-  }
-
-  void _scrollToShelf() {
-    if (!mounted || !_scroll.hasClients) return;
-    _scroll.animateTo(
-      _scroll.position.maxScrollExtent,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
+  /// The prototype prints the Chinese date with air around 月 and 日
+  /// ("12 月 2 日"); intl's zh pattern glues them together.
+  String get _pageDate {
+    if (!_locale.startsWith('zh')) {
+      return DateFormat.MMMMd(_locale).format(widget.now);
+    }
+    return AppLocalizations.of(context)!.pageDateSpaced(
+      '${widget.now.month}',
+      '${widget.now.day}',
     );
   }
 
   @override
   void dispose() {
     _recentTimer?.cancel();
-    _toastTimer?.cancel();
     _undoTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
-
-  Future<void> _capture(String text) async {
-    if (_capturing) return;
-    final l = AppLocalizations.of(context)!;
-    _capturing = true;
-    try {
-      final calendars = await ref.read(calendarsProvider.future);
-      if (calendars.isEmpty) {
-        _showToast(l.noCalendar);
-        return;
-      }
-      final id = await ref.read(createTodoProvider)(
-        calendarId: calendars.first.id,
-        summary: text,
-        priority: 0,
-        status: 'NEEDS-ACTION',
-      );
-      if (!mounted) return;
-      setState(() {
-        _recentId = id;
-        _unplannedExpanded = false;
-      });
-      _recentTimer?.cancel();
-      _recentTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) setState(() => _recentId = null);
-      });
-      _showToast(l.captureAddedToast);
-      if (_scroll.hasClients) {
-        await _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-        );
-      }
-    } catch (error) {
-      debugPrint('today: capture failed: $error');
-      if (mounted) _showToast(l.actionFailedRetry);
-    } finally {
-      _capturing = false;
-    }
-  }
-
-  void _showToast(String message) {
-    if (!mounted) return;
-    _toastTimer?.cancel();
-    setState(() {
-      _lastToast = message;
-      _toastVisible = true;
-    });
-    _toastTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _toastVisible = false);
-    });
-  }
-
-  String _lastToast = '';
 
   String _keyOf(int todoId, String? occurrenceId) =>
       '$todoId:${occurrenceId ?? ''}';
@@ -214,19 +145,6 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       todo.status != 'COMPLETED',
       item: item,
       section: section,
-      index: index,
-    );
-  }
-
-  Future<void> _toggleUnplanned(Todo todo, int index) {
-    if (_recentMatches(todo.id, null)) {
-      return _setCompleted(todo, null, false);
-    }
-    return _setCompleted(
-      todo,
-      null,
-      true,
-      section: _RecentSection.unplanned,
       index: index,
     );
   }
@@ -330,9 +248,9 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     setState(() => _recent = null);
   }
 
-  void _openTodo(Todo todo) {
+  void _openTodo(Todo todo, [String? occurrenceId]) {
     _clearUndo();
-    widget.onOpenTodo(todo);
+    widget.onOpenTodo(todo, occurrenceId);
   }
 
   void _openEvent(CalendaEventAdapter event) {
@@ -434,9 +352,24 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     );
     final unplanned = unplannedAsync.valueOrNull ?? const <Todo>[];
     final count = projection?.unplannedCount ?? 0;
-    return desktop
-        ? _desktop(l, data, agenda, unplanned, count)
-        : _mobile(l, data, agenda, unplanned, count);
+    if (!desktop) return _mobile(l, data, agenda, unplanned, count);
+    // R9.1 §6.1: the composer sits at the bottom of the page on both
+    // platforms, not only in the phone chrome. On a window it is the
+    // prototype's centred 680px bar; the page body is the two-column
+    // decision view under the date head.
+    final body = _desktop(l, data, agenda, unplanned, count);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: body),
+        A2ComposerBar(
+          key: const ValueKey('today-composer-bar-desktop'),
+          placeholder: l.composerBarHint,
+          onTap: widget.onCompose ?? () {},
+          desktop: true,
+        ),
+      ],
+    );
   }
 
   /// The list slot: a spinner while the first value is on its way, the typed
@@ -535,68 +468,33 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     List<Todo> unplanned,
     int unplannedCount,
   ) {
-    final ds = context.ds;
     final projection = data.valueOrNull;
-    final preview = <Todo>[
-      for (final todo in unplanned)
-        if (todo.dueDate == null) todo,
-    ];
-    // A row completed from this shelf is held in place for the undo window,
-    // even though the projection has already dropped it.
-    final shelfSource = _injectRecentTodos(preview, _RecentSection.unplanned);
-    final shown = _unplannedExpanded
-        ? shelfSource
-        : shelfSource.take(3).toList();
-    // What "Show less" can hide, and what the preview never carries: the
-    // Unplanned bucket also holds todos that already have a deadline, and the
-    // design keeps those out of the shelf. The head prints the bucket's real
-    // count, so the shelf must offer a way to reach the rest.
-    final expandable = shelfSource.length - shown.length;
-    final beyondShelf = unplannedCount - preview.length;
-    // T1: every section decides its own presence, and the empty box is only
-    // the whole page when nothing at all remains — no timeline, no shelf.
-    final sections = _sections(
-      l,
-      agenda,
-      timeColumn: kA2TimeColumn,
-      projection: projection,
-    );
-    final hasShelf = shelfSource.isNotEmpty || unplannedCount > 0;
-    final empty = sections.isEmpty && !hasShelf;
-
+    // §7.5: Now first, then due today, missed recurring work, overdue and the
+    // completed count. The old phone page put a large Unplanned shelf after
+    // the time sections, which pushed today's real work below the fold.
     final children = <Widget>[
-      ...sections,
-      if (hasShelf) ...[
-        A2GroupHead(
-          label: l.inbox,
-          count: unplannedCount,
-          countLabel: l.groupCountItems(unplannedCount),
-          topBorder: true,
-          trailing: Icon(
-            // With nothing left to expand the tap leaves for the bucket's
-            // own view, so the chevron must not promise a disclosure.
-            _unplannedExpanded || expandable == 0
-                ? CupertinoIcons.chevron_up
-                : CupertinoIcons.chevron_down,
-            size: 14,
-            color: ds.ink3,
-          ),
-          onTap: expandable > 0
-              ? () => setState(() => _unplannedExpanded = !_unplannedExpanded)
-              : widget.onOpenUnplanned,
-        ),
-        for (final (index, todo) in shown.indexed)
-          _unplannedRow(
-            l,
-            todo,
-            highlighted: todo.id == _recentId,
-            index: index,
-          ),
-        if (expandable > 0)
-          _moreRow(l, expandable)
-        else if (beyondShelf > 0)
-          _showAllRow(l, beyondShelf),
+      _nowCard(l, agenda),
+      const SizedBox(height: 8),
+      // §7.5: after Now, the phone answers "today's due / missed / overdue"
+      // before the full day. A long timeline must not push a deadline below
+      // the fold — the same reason the desktop keeps two scroll regions.
+      ..._sections(
+        l,
+        agenda,
+        timeColumn: 0,
+        projection: projection,
+        attentionOnly: true,
+      ),
+      if ((_recent?.item?.isTimed == true &&
+              _recent?.section == _RecentSection.upcoming) ||
+          agenda.timed.isNotEmpty ||
+          agenda.instances.isNotEmpty ||
+          agenda.dueTodos.any((item) => item.start != null)) ...[
+        const SizedBox(height: 8),
+        A2GroupHead(label: l.todaySchedule, topBorder: false),
+        ..._timelineRows(l, agenda, withNow: false, includeAllDay: true),
       ],
+      if (unplannedCount > 0) _unplannedWeakEntry(l, unplannedCount),
       const SizedBox(height: 12),
     ];
 
@@ -605,13 +503,13 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          A2DayHead(
-            title: l.today,
-            subtitle:
-                '${DateFormat.yMMMMd(_locale).format(widget.now)} · '
-                '${DateFormat.E(_locale).format(widget.now)}',
-            clock: DateFormatters.formatTime(widget.now),
+          _MobileDateHead(
+            date: _pageDate,
+            weekday: DateFormat.E(_locale).format(widget.now),
             actions: [
+              // A phone has no top bar, so search and settings stay here. The
+              // clock the head can print would repeat the Now card's clock a
+              // few pixels below it, so it is left off.
               A2IconAction(
                 icon: CupertinoIcons.search,
                 tooltip: l.search,
@@ -625,62 +523,21 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
             ],
           ),
           Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: _listSlot(
-                    l,
-                    data,
-                    // The empty box is centred in the space the list would have
-                    // used. Inside the list it sat against the head with the
-                    // whole lower half of the page blank.
-                    empty
-                        ? A2Empty(
-                            icon: CupertinoIcons.time,
-                            title: l.emptyTodayTitle,
-                            hint: l.emptyTodayHint,
-                          )
-                        : NotificationListener<ScrollMetricsNotification>(
-                            onNotification: (notification) {
-                              _onViewportChanged(notification.metrics);
-                              return false;
-                            },
-                            child: Listener(
-                              onPointerDown: _onListPointerDown,
-                              child: ListView(
-                                key: const ValueKey('a2-today-list'),
-                                controller: _scroll,
-                                padding: EdgeInsets.zero,
-                                children: children,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-                if (_toastVisible && _lastToast.isNotEmpty)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 8,
-                    child: Center(child: _Toast(label: _lastToast)),
-                  ),
-              ],
+            child: _listSlot(
+              l,
+              data,
+              ListView(
+                key: const ValueKey('a2-today-list'),
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                children: children,
+              ),
             ),
           ),
-          A2CaptureBar(
-            fieldKey: const ValueKey('today-capture-field'),
-            placeholder: l.capturePlaceholder,
-            hint: _captureFocused ? l.captureHintSubmit : l.captureHintEnter,
-            onSubmit: _capture,
-            onFocusChange: (focused) {
-              if (_captureFocused != focused) {
-                setState(() => _captureFocused = focused);
-              }
-              if (focused) {
-                _clearUndo();
-                _scrollToShelf();
-              }
-            },
+          A2ComposerBar(
+            key: const ValueKey('today-composer-bar'),
+            placeholder: l.composerBarHint,
+            onTap: widget.onCompose ?? () {},
           ),
         ],
       ),
@@ -689,6 +546,10 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
 
   // -------------------------------------------------------------- desktop
 
+  /// §7.1 as the prototype draws it: one date head across the page, then a
+  /// fixed-width attention column and the day's own timeline, each scrolling
+  /// on its own. The head is the page's, not the column's: "需要处理" is a zone
+  /// label inside the left column, not a replacement for the date.
   Widget _desktop(
     AppLocalizations l,
     AsyncValue<ActionProjectionData> data,
@@ -698,125 +559,641 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
   ) {
     final ds = context.ds;
     final projection = data.valueOrNull;
-    final noDue = <Todo>[
-      for (final todo in unplanned)
-        if (todo.dueDate == null) todo,
+    final dueCount = agenda.dueTodos.length;
+    final lateCount = agenda.overdueTodos.length;
+
+    final attention = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(2, 0, 2, 2),
+        child: Text(
+          l.todayNeedsAttention,
+          style: R9Type.micro.copyWith(color: ds.ink3, letterSpacing: 1.2),
+        ),
+      ),
+      ..._sections(
+        l,
+        agenda,
+        timeColumn: 0,
+        projection: projection,
+        attentionOnly: true,
+      ),
+      if (unplannedCount > 0) _unplannedWeakEntry(l, unplannedCount),
+      const SizedBox(height: 12),
     ];
-    // Rule 20 caps the shelf at three rows on every platform. The panel keeps
-    // its scroll position honest by counting every hidden row, including the
-    // deadline-bearing ones the shelf never previews.
-    final shelfSource = _injectRecentTodos(noDue, _RecentSection.unplanned);
-    final preview = shelfSource.take(3).toList();
-    final hidden = unplannedCount - preview.length;
-    final sections = _sections(
-      l,
-      agenda,
-      timeColumn: 46,
-      projection: projection,
-    );
-    final hasShelf = shelfSource.isNotEmpty || unplannedCount > 0;
-    final empty = sections.isEmpty && !hasShelf;
-    final left = sections.isNotEmpty
-        ? sections
-        : empty
-        ? <Widget>[
-            SizedBox(
-              height: 320,
-              child: A2Empty(title: l.emptyTodayTitle, hint: l.emptyTodayHint),
-            ),
-          ]
-        : <Widget>[
-            // The timeline has nothing, but the shelf carries the day: say so
-            // instead of drawing an empty box that contradicts the panel.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(2, 24, 2, 0),
-              child: Text(
-                l.todayStillOpen(unplannedCount),
-                style: TextStyle(
-                  fontSize: 13,
-                  color: ds.ink3,
-                  fontFamilyFallback: AppTypography.fallback,
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The same date head the top bar draws over other pages: number and
+        // weekday in one baseline, then clock, due and overdue separated by
+        // small dots that line up with the text's centre, not its top.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(26, 14, 30, 8),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 2,
+            children: [
+              Text(
+                _pageDate,
+                style: R9Type.pageDate.copyWith(color: ds.ink),
+              ),
+              const _HeadSep(),
+              Text(
+                DateFormat.E(_locale).format(widget.now),
+                style: R9Type.pageContext.copyWith(color: ds.ink3),
+              ),
+              const _HeadSep(),
+              Text(
+                DateFormatters.formatTime(widget.now),
+                style: R9Type.pageContext.copyWith(
+                  color: ds.ink2,
+                  fontFeatures: AppTypography.tabular,
                 ),
               ),
-            ),
-          ];
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1240),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
+              if (dueCount > 0) ...[
+                const _HeadSep(),
+                Text(
+                  l.todayDueCount(dueCount),
+                  style: R9Type.pageContext.copyWith(color: ds.ink2),
+                ),
+              ],
+              if (lateCount > 0) ...[
+                const _HeadSep(),
+                Text(
+                  l.todayOverdueCount(lateCount),
+                  style: R9Type.pageContext.copyWith(
+                    color: ds.danger,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SizedBox(
+                width: 388,
+                child: ListView(
+                  key: const ValueKey('today-attention-list'),
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(22, 4, 20, 14),
+                  children: attention,
+                ),
+              ),
+              Container(width: 1, color: ds.line),
               Expanded(
                 child: _listSlot(
                   l,
                   data,
-                  Listener(
-                    onPointerDown: _onListPointerDown,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: left,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 320,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: ds.surface,
-                    border: Border.all(color: ds.line),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Listener(
-                    onPointerDown: _onListPointerDown,
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
-                      children: [
-                        A2GroupHead(
-                          label: l.inbox,
-                          count: unplannedCount,
-                          countLabel: l.groupCountItems(unplannedCount),
-                          topBorder: false,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          trailing: Icon(
-                            CupertinoIcons.chevron_up,
-                            size: 14,
-                            color: ds.ink3,
-                          ),
-                          onTap: widget.onOpenUnplanned,
-                        ),
-                        if (preview.isEmpty &&
-                            unplannedCount == 0 &&
-                            shelfSource.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                            child: Text(
-                              l.unplannedGroupEmpty,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: ds.ink3,
-                                fontFamilyFallback: AppTypography.fallback,
-                              ),
-                            ),
-                          ),
-                        for (final (index, todo) in preview.indexed)
-                          _unplannedRow(l, todo, compact: true, index: index),
-                        if (hidden > 0) _showAllRow(l, hidden),
-                      ],
-                    ),
-                  ),
+                  _timelineColumn(l, agenda, projection),
                 ),
               ),
             ],
           ),
         ),
+      ],
+    );
+    return content;
+  }
+
+  /// §7.5: the phone's first block. The prototype's Now card is a paper card
+  /// with a 3px accent edge, a small caps 「现在」 line with the clock, the
+  /// title at 16/600, and the range plus calendar at 11.5 muted. When nothing
+  /// is running it says so in the same card instead of collapsing, because an
+  /// empty day is still a day and the card is the page's anchor.
+  Widget _nowCard(AppLocalizations l, DayAgenda agenda) {
+    final ds = context.ds;
+    final now = widget.now;
+    DayItem? running;
+    for (final item in agenda.timed) {
+      if (item.allDay) continue;
+      final start = item.start;
+      final end = item.end;
+      if (start == null || end == null) continue;
+      if (!start.isAfter(now) && end.isAfter(now)) {
+        running = item;
+        break;
+      }
+    }
+    DayItem? next;
+    for (final item in agenda.timed) {
+      if (item.allDay) continue;
+      final start = item.start;
+      if (start == null) continue;
+      if (start.isAfter(now)) {
+        next = item;
+        break;
+      }
+    }
+    final shown = running ?? next;
+    final accent = shown?.calendarColor ?? ds.primary;
+    final String kicker;
+    final String title;
+    final String range;
+    if (shown != null) {
+      final end = shown.end;
+      final start = shown.start;
+      kicker = running != null
+          ? '${l.sectionNow} ${DateFormatters.formatTime(now)}'
+          : '${l.startingNext} ${DateFormatters.formatTime(start!)}';
+      title = shown.title;
+      final endText = end == null ? '' : DateFormatters.formatTime(end);
+      range = start == null || end == null
+          ? (shown.calendarName ?? '')
+          : '${DateFormatters.formatTime(start)}–$endText'
+                '${shown.calendarName == null ? '' : ' · ${shown.calendarName}'}';
+    } else {
+      kicker = '${l.sectionNow} ${DateFormatters.formatTime(now)}';
+      title = l.nowNothingRunning;
+      range = l.emptyTodayHint;
+    }
+    // The accent is a 3px strip inside the card, not a border: Flutter refuses
+    // a rounded border whose sides have different colours. Clipping the whole
+    // card keeps the strip's outer edge on the same radius as the paper.
+    final card = ClipRRect(
+      borderRadius: const BorderRadius.horizontal(right: Radius.circular(9)),
+      child: Container(
+        decoration: BoxDecoration(
+          color: ds.surface,
+          border: Border.all(color: ds.line),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(width: 3, color: accent),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(15, 13, 15, 13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        CupertinoIcons.clock,
+                        size: 11,
+                        color: shown == null ? ds.ink3 : ds.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          kicker,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.micro.copyWith(
+                            color: shown == null ? ds.ink3 : ds.primary,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.2,
+                            fontFeatures: AppTypography.tabular,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: R9Type.blockTitle.copyWith(
+                      fontSize: 16,
+                      color: ds.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    range,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: R9Type.meta.copyWith(color: ds.ink3),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (shown == null) return card;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => shown.kind == DayItemKind.event
+            ? _openEvent(shown.event!)
+            : _openTodo(shown.todo!, shown.occurrenceId),
+        child: card,
+      ),
+    );
+  }
+
+  /// §7.3: Unplanned is a doorway, not a shelf. The count is visible; the
+  /// rows belong to the Unplanned view.
+  Widget _unplannedWeakEntry(AppLocalizations l, int count) {
+    final ds = context.ds;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const ValueKey('today-unplanned-entry'),
+          onTap: widget.onOpenUnplanned,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+            child: Row(
+              children: [
+                Icon(CupertinoIcons.tray, size: 14, color: ds.ink3),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${l.unplannedCount(count)} · ${l.unplannedRailHint}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: ds.ink3,
+                      fontFamilyFallback: AppTypography.fallback,
+                    ),
+                  ),
+                ),
+                Icon(CupertinoIcons.chevron_right, size: 12, color: ds.ink3),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _groupMoreLabel(String label, {required VoidCallback onTap}) {
+    final ds = context.ds;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: ds.primary,
+            fontFamilyFallback: AppTypography.fallback,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// §7.4: Event, Allocation, timed Due marker, a pending recurring
+  /// occurrence and Now in clock order. The desktop column scrolls on its
+  /// own and is never capped; on the phone the same rows follow the Now card
+  /// so an upcoming item does not disappear from Today.
+  Widget _timelineColumn(
+    AppLocalizations l,
+    DayAgenda agenda,
+    ActionProjectionData? projection,
+  ) {
+    return ListView(
+      key: const ValueKey('today-timeline'),
+      padding: const EdgeInsets.fromLTRB(26, 12, 30, 24),
+      children: [
+        // The prototype pins "what is running / next" above the scroll, then
+        // draws the same object again at its clock position. The slim card is
+        // the page's answer to "what now", not a duplicate row.
+        if (_nowPinned(agenda) != null) ...[
+          _pinnedNowCard(l, agenda),
+          const SizedBox(height: 6),
+        ],
+        if (_allDayRows(agenda).isNotEmpty) ...[
+          _allDayBand(l, agenda),
+          const SizedBox(height: 6),
+        ],
+        ..._timelineRows(l, agenda),
+      ],
+    );
+  }
+
+  DayItem? _nowPinned(DayAgenda agenda) {
+    final now = widget.now;
+    for (final item in agenda.timed) {
+      if (item.allDay) continue;
+      final start = item.start;
+      final end = item.end;
+      if (start == null || end == null) continue;
+      if (!start.isAfter(now) && end.isAfter(now)) return item;
+    }
+    for (final item in agenda.timed) {
+      if (item.allDay) continue;
+      final start = item.start;
+      if (start != null && start.isAfter(now)) return item;
+    }
+    return null;
+  }
+
+  /// The prototype's `.now-card.slim`: 3px calendar edge, a caps kicker that
+  /// names the segment, the title at 15/600, and one muted line carrying the
+  /// calendar plus the clock. 11/13 padding, 8 radius on the right only.
+  Widget _pinnedNowCard(AppLocalizations l, DayAgenda agenda) {
+    final ds = context.ds;
+    final now = widget.now;
+    final item = _nowPinned(agenda);
+    if (item == null) return const SizedBox.shrink();
+    final running = !item.start!.isAfter(now) && item.end!.isAfter(now);
+    final accent = item.calendarColor ?? ds.ink3;
+    final start = DateFormatters.formatTime(item.start!);
+    final end = DateFormatters.formatTime(item.end!);
+    final kicker = running
+        ? '${l.activeNow} · $start–$end'
+        : '${l.startingNext} · $start–$end';
+    final meta = [
+      if (item.calendarName != null) item.calendarName!,
+      l.nowClock(DateFormatters.formatTime(now)),
+    ].join(' · ');
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => item.kind == DayItemKind.event
+            ? _openEvent(item.event!)
+            : _openTodo(item.todo!, item.occurrenceId),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.horizontal(
+            right: Radius.circular(R9Size.blockRadius),
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              color: ds.surface,
+              border: Border.all(color: ds.line),
+            ),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(width: 3, color: accent),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        kicker,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: R9Type.micro.copyWith(
+                          color: ds.primary,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.2,
+                          fontFeatures: AppTypography.tabular,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: R9Type.blockTitle.copyWith(
+                          fontSize: 15,
+                          color: ds.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: R9Type.meta.copyWith(color: ds.ink3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// All-day events are a band above the clock, not 00:00 blocks: the
+  /// prototype prints them as chips on one line (§5.7).
+  List<DayItem> _allDayRows(DayAgenda agenda) => [
+    for (final item in agenda.events)
+      if (item.allDay) item,
+  ];
+
+  Widget _allDayBand(AppLocalizations l, DayAgenda agenda) {
+    final ds = context.ds;
+    final items = _allDayRows(agenda);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: kA2TimeColumn,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                l.allDayLabel,
+                textAlign: TextAlign.right,
+                style: R9Type.micro.copyWith(
+                  color: ds.ink3,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 25),
+          Expanded(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [for (final item in items) _allDayChip(item)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _allDayChip(DayItem item) {
+    final ds = context.ds;
+    final tint = item.calendarColor ?? ds.ink3;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _openEvent(item.event!),
+        // Same rule as the timeline blocks: a 3px edge strip inside a clipped
+        // pill, because a mixed-colour rounded border is refused.
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(R9Size.r2),
+          child: Container(
+            height: 27,
+            decoration: BoxDecoration(
+              color: Color.alphaBlend(tint.withValues(alpha: 0.11), ds.surface),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(width: 3, color: tint),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  child: Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: R9Type.meta.copyWith(
+                      color: ds.ink2,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _timelineRows(
+    AppLocalizations l,
+    DayAgenda agenda, {
+    bool withNow = true,
+    // The phone prints all-day rows inside its one timeline; the desktop lifts
+    // them into the band above the clock, so it must not draw them again.
+    bool includeAllDay = false,
+  }) {
+    final entries = <({DateTime at, DayItem item})>[
+      // All-day items belong to the band above the clock; the prototype
+      // prints them once as chips and never repeats them as 00:00 blocks.
+      for (final event in agenda.events)
+        if ((includeAllDay || !event.allDay) && event.start != null)
+          (at: event.start!, item: event),
+      for (final allocation in agenda.allocations)
+        if (allocation.start != null) (at: allocation.start!, item: allocation),
+      for (final deadline in agenda.dueTodos)
+        if (deadline.start != null) (at: deadline.start!, item: deadline),
+      for (final instance in agenda.instances)
+        (at: instance.start ?? _today, item: instance),
+    ]..sort((a, b) => a.at.compareTo(b.at));
+
+    final now = widget.now;
+    final rows = <Widget>[];
+    final recent = _recent;
+    final heldItem = recent?.item;
+    // The row may still be in the projection for a frame after the write; the
+    // held copy exists to keep it visible once it is gone, not to draw it
+    // twice (two undo actions would also share one GlobalKey).
+    // Only a completion made on the timeline itself is held here. An
+    // attention-column completion is already held by _sections; drawing both
+    // copies would duplicate the undo key.
+    if (recent != null &&
+        heldItem != null &&
+        recent.section == _RecentSection.upcoming &&
+        heldItem.isTimed &&
+        !entries.any((entry) => identical(entry.item, heldItem))) {
+      rows.add(
+        KeyedSubtree(
+          key: _timelineKey(heldItem),
+          child: _timelineItem(
+            heldItem,
+            kA2TimeColumn,
+            section: recent.section,
+            index: recent.index,
+          ),
+        ),
+      );
+    }
+    // While the attention column holds a just-completed row, the schedule
+    // must not print the same object again with the same label: two identical
+    // semantic nodes and two undo keys are not a richer screen.
+    final heldTodoId =
+        recent != null && recent.section != _RecentSection.upcoming
+        ? recent.todo.id
+        : null;
+    var nowShown = false;
+    for (var i = 0; i < entries.length; i++) {
+      final item = entries[i].item;
+      if (heldTodoId != null && item.todo?.id == heldTodoId) continue;
+      if (withNow && !nowShown && entries[i].at.isAfter(now)) {
+        rows.add(_nowLine(l, now));
+        nowShown = true;
+      }
+      rows.add(
+        KeyedSubtree(
+          key: _timelineKey(item),
+          child: _timelineItem(
+            item,
+            kA2TimeColumn,
+            section: _RecentSection.upcoming,
+            index: i,
+          ),
+        ),
+      );
+    }
+    if (withNow && !nowShown) rows.add(_nowLine(l, now));
+    if (entries.isEmpty) {
+      rows.insert(
+        0,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(0, 16, 0, 12),
+          child: A2Empty(
+            icon: CupertinoIcons.time,
+            title: l.actionEmptyDay,
+            hint: l.emptyTodayHint,
+          ),
+        ),
+      );
+    }
+    return rows;
+  }
+
+  /// A stable identity for a timeline row, so the five-second undo copy
+  /// replaces the row it stood in rather than inserting a second element in
+  /// the same frame (which also keeps keyed semantics consistent).
+  Key _timelineKey(DayItem item) =>
+      ValueKey('today-timeline-${item.kind.name}-${item.title}-${item.start}');
+
+  Widget _nowLine(AppLocalizations l, DateTime now) {
+    final ds = context.ds;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: kA2TimeColumn,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(
+                '${l.sectionNow} ${DateFormatters.formatTime(now)}',
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: ds.primary,
+                  fontFeatures: AppTypography.tabular,
+                  fontFamilyFallback: AppTypography.fallback,
+                ),
+              ),
+            ),
+          ),
+          Expanded(child: Container(height: 1.5, color: ds.primary)),
+        ],
       ),
     );
   }
@@ -835,6 +1212,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     DayAgenda agenda, {
     required double timeColumn,
     ActionProjectionData? projection,
+    bool attentionOnly = false,
   }) {
     final ds = context.ds;
     final allCompletedTodos = projection?.completedTodayTodos ?? const <Todo>[];
@@ -887,7 +1265,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
 
     // "Now" is the page's only anchor: it is never folded.
     final runningItems = _injectRecentDayItems(running, _RecentSection.now);
-    if (runningItems.isNotEmpty) {
+    if (!attentionOnly && runningItems.isNotEmpty) {
       widgets.add(
         A2GroupHead(
           label: l.sectionNow,
@@ -923,7 +1301,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       for (final instance in agenda.instances) (item: instance, instance: true),
     ];
     final upcomingItems = _injectRecentUpcoming(upcoming);
-    if (upcomingItems.isNotEmpty) {
+    if (!attentionOnly && upcomingItems.isNotEmpty) {
       final expanded = _upcomingExpanded;
       final collapsible = upcomingItems.length > _sectionLimit;
       final shown = expanded
@@ -936,15 +1314,13 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           label: l.sectionUpcoming,
           topBorder: false,
           trailing: collapsible
-              ? Icon(
-                  expanded
-                      ? CupertinoIcons.chevron_up
-                      : CupertinoIcons.chevron_down,
-                  size: 14,
-                  color: ds.ink3,
+              ? _groupMoreLabel(
+                  expanded ? l.collapseLabel : l.expandRemaining(hidden),
+                  onTap: toggle,
                 )
               : null,
           onTap: collapsible ? toggle : null,
+          expanded: expanded,
         ),
       );
       for (var i = 0; i < shown.length; i++) {
@@ -978,14 +1354,8 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           );
         }
       }
-      if (collapsible) {
-        widgets.add(
-          _entryRow(
-            expanded ? l.collapseLabel : l.expandRemaining(hidden),
-            onTap: toggle,
-          ),
-        );
-      }
+      // The group head's trailing text is the expand control; a second
+      // "还有 N 项" row under it would be the same action twice.
     }
 
     final dueItems = _injectRecentDayItems(
@@ -993,54 +1363,23 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       _RecentSection.dueToday,
     );
     if (dueItems.isNotEmpty) {
+      // §7.2: the first screen carries at most three deadlines per group;
+      // forty overdue rows must not push today's real work out of view.
+      final expanded = _dueExpanded;
+      final collapsible = dueItems.length > _sectionLimit;
+      final shown = expanded ? dueItems : dueItems.take(_sectionLimit).toList();
+      final hidden = dueItems.length - shown.length;
+      void toggle() => setState(() => _dueExpanded = !_dueExpanded);
       widgets.add(
         A2GroupHead(
           label: l.sectionDueToday,
           count: dueItems.length,
           tone: ds.warn,
           topBorder: false,
-        ),
-      );
-      for (var i = 0; i < dueItems.length; i++) {
-        widgets.add(
-          _timelineItem(
-            dueItems[i],
-            timeColumn,
-            section: _RecentSection.dueToday,
-            index: i,
-          ),
-        );
-      }
-    }
-
-    // Overdue is capped exactly like Upcoming (T2); it is the other section
-    // that can grow without bound.
-    final overdueItems = _injectRecentDayItems(
-      agenda.overdueTodos,
-      _RecentSection.overdue,
-    );
-    if (overdueItems.isNotEmpty) {
-      final expanded = _overdueExpanded;
-      final collapsible = overdueItems.length > _sectionLimit;
-      final shown = expanded
-          ? overdueItems
-          : overdueItems.take(_sectionLimit).toList();
-      final hidden = overdueItems.length - shown.length;
-      void toggle() => setState(() => _overdueExpanded = !_overdueExpanded);
-      widgets.add(
-        A2GroupHead(
-          label: l.sectionOverdueLabel,
-          count: overdueItems.length,
-          danger: true,
-          tone: ds.danger,
-          topBorder: false,
           trailing: collapsible
-              ? Icon(
-                  expanded
-                      ? CupertinoIcons.chevron_up
-                      : CupertinoIcons.chevron_down,
-                  size: 14,
-                  color: ds.ink3,
+              ? _groupMoreLabel(
+                  expanded ? l.collapseLabel : l.expandRemaining(hidden),
+                  onTap: toggle,
                 )
               : null,
           onTap: collapsible ? toggle : null,
@@ -1051,16 +1390,8 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           _timelineItem(
             shown[i],
             timeColumn,
-            section: _RecentSection.overdue,
+            section: _RecentSection.dueToday,
             index: i,
-          ),
-        );
-      }
-      if (collapsible) {
-        widgets.add(
-          _entryRow(
-            expanded ? l.collapseLabel : l.expandRemaining(hidden),
-            onTap: toggle,
           ),
         );
       }
@@ -1118,7 +1449,51 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       }
     }
 
-    if (endedItems.isNotEmpty) {
+    // Overdue is capped exactly like Upcoming (T2); it is the other section
+    // that can grow without bound.
+    final overdueItems = _injectRecentDayItems(
+      agenda.overdueTodos,
+      _RecentSection.overdue,
+    );
+    if (overdueItems.isNotEmpty) {
+      final expanded = _overdueExpanded;
+      final collapsible = overdueItems.length > _sectionLimit;
+      final shown = expanded
+          ? overdueItems
+          : overdueItems.take(_sectionLimit).toList();
+      final hidden = overdueItems.length - shown.length;
+      void toggle() => setState(() => _overdueExpanded = !_overdueExpanded);
+      widgets.add(
+        A2GroupHead(
+          label: l.sectionOverdueLabel,
+          count: overdueItems.length,
+          danger: true,
+          tone: ds.danger,
+          topBorder: false,
+          trailing: collapsible
+              ? _groupMoreLabel(
+                  expanded ? l.collapseLabel : l.expandRemaining(hidden),
+                  onTap: toggle,
+                )
+              : null,
+          onTap: collapsible ? toggle : null,
+          expanded: expanded,
+        ),
+      );
+      for (var i = 0; i < shown.length; i++) {
+        widgets.add(
+          _timelineItem(
+            shown[i],
+            timeColumn,
+            section: _RecentSection.overdue,
+            index: i,
+          ),
+        );
+      }
+      // Expand lives on the head, not on a second row below it.
+    }
+
+    if (!attentionOnly && endedItems.isNotEmpty) {
       widgets.add(
         A2GroupHead(
           label: l.actionEarlierToday,
@@ -1147,14 +1522,9 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           count: completedCount,
           countLabel: l.groupCountItems(completedCount),
           topBorder: false,
-          trailing: Icon(
-            _completedExpanded
-                ? CupertinoIcons.chevron_up
-                : CupertinoIcons.chevron_down,
-            size: 14,
-            color: ds.ink3,
-          ),
+          trailing: null,
           onTap: () => setState(() => _completedExpanded = !_completedExpanded),
+          expanded: _completedExpanded,
         ),
       );
       if (_completedExpanded) {
@@ -1242,15 +1612,6 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     return [...items.take(index), snapshot, ...items.skip(index)];
   }
 
-  List<Todo> _injectRecentTodos(List<Todo> items, _RecentSection section) {
-    final recent = _recent;
-    if (recent == null || recent.section != section) return items;
-    final key = _keyOf(recent.todo.id, recent.occurrenceId);
-    if (items.any((todo) => _keyOf(todo.id, null) == key)) return items;
-    final index = recent.index.clamp(0, items.length);
-    return [...items.take(index), recent.todo, ...items.skip(index)];
-  }
-
   DayItem _completedCopy(DayItem item) {
     if (item.completed) return item;
     return DayItem(
@@ -1274,6 +1635,29 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     final end = item.end;
     if (end == null || item.allDay) return false;
     return !end.isAfter(widget.now);
+  }
+
+  /// §5.7: an all-day event has a date range, never a 00:00–00:00 clock. The
+  /// stored end is exclusive, so a one-day event reads "All day" and a
+  /// multi-day one names the last day it actually covers.
+  String? _eventTimeMeta(AppLocalizations l, DayItem item) {
+    final start = item.start;
+    final end = item.end;
+    if (start == null) return null;
+    if (!item.allDay) {
+      if (end == null) return null;
+      return '${DateFormatters.formatTime(start)}–'
+          '${DateFormatters.formatTime(end)}';
+    }
+    if (end == null) return l.allDayLabel;
+    final last = end.subtract(const Duration(days: 1));
+    final sameDay =
+        last.year == start.year &&
+        last.month == start.month &&
+        last.day == start.day;
+    if (sameDay) return l.allDayLabel;
+    return '${DateFormat.MMMd(_locale).format(start)}–'
+        '${DateFormat.MMMd(_locale).format(last)}';
   }
 
   Widget _timelineItem(
@@ -1325,6 +1709,67 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
             ds.surface,
           )
         : null;
+    // The "needs attention" column is a list, not a timeline: its rows carry
+    // the deadline in their meta and must not reserve a time gutter (§7.1).
+    if (timeColumn <= 0) {
+      return KeyedSubtree(
+        key: _timelineKey(item),
+        child: _block(
+          l,
+          item,
+          kind: kind,
+          accent: accent,
+          fill: fill,
+          section: section,
+          index: index,
+          // Without this the default restores the 62px timeline gutter and
+          // the attention column draws blocks instead of list rows.
+          timeColumn: timeColumn,
+        ),
+      );
+    }
+    // A deadline is a marker, not a span: the prototype draws a hairline
+    // through the rail and never gives it a block (§3.1 rule 3). It is still
+    // tickable, so its marker opens the task and the tick sits on the right.
+    if (item.kind == DayItemKind.deadline ||
+        item.kind == DayItemKind.instance) {
+      final done =
+          item.completed ||
+          (item.todo != null &&
+              _recentMatches(item.todo!.id, item.occurrenceId));
+      final undo =
+          (_recent != null &&
+              _recent!.section == section &&
+              item.todo != null &&
+              _recentMatches(item.todo!.id, item.occurrenceId))
+          ? _undoAction(_recent!)
+          : null;
+      return A2DueRow(
+        key: _timelineKey(item),
+        timeLabel: timeLabel,
+        title: item.title,
+        scopeLabel: l.dueMarkerMeta,
+        accent: isOverdue ? ds.danger : ds.warn,
+        timeColumn: timeColumn,
+        onTap: () => _openTodo(item.todo!, item.occurrenceId),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (undo != null) undo,
+            DsCheck(
+              checked: done,
+              label: item.title,
+              size: 17,
+              compact: true,
+              fillColor: ds.ink,
+              onChanged: item.todo == null
+                  ? null
+                  : (_) => _toggleItem(item, section, index),
+            ),
+          ],
+        ),
+      );
+    }
     return A2TimelineItem(
       timeLabel: timeLabel,
       durationLabel: duration,
@@ -1334,6 +1779,9 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           ? ds.warn
           : null,
       timeColumn: timeColumn,
+      railColor:
+          item.calendarColor ??
+          (item.kind == DayItemKind.allocation ? ds.work : ds.faint),
       child: _block(
         l,
         item,
@@ -1342,6 +1790,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
         fill: fill,
         section: section,
         index: index,
+        timeColumn: timeColumn,
       ),
     );
   }
@@ -1354,6 +1803,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     Color? fill,
     _RecentSection section = _RecentSection.upcoming,
     int index = 0,
+    double timeColumn = kA2TimeColumn,
   }) {
     final ds = context.ds;
     final isOverdue = item.kind == DayItemKind.deadline && _isOverdue(item);
@@ -1367,14 +1817,8 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           meta.add(A2MetaText(item.calendarName!));
           meta.add(const A2Sep());
         }
-        if (item.start != null && item.end != null) {
-          meta.add(
-            A2MetaText(
-              '${DateFormatters.formatTime(item.start!)}–'
-              '${DateFormatters.formatTime(item.end!)}',
-            ),
-          );
-        }
+        final eventTime = _eventTimeMeta(l, item);
+        if (eventTime != null) meta.add(A2MetaText(eventTime));
       case DayItemKind.allocation:
         if (item.start != null && item.end != null) {
           meta.add(
@@ -1402,7 +1846,16 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
             );
           }
           meta.add(const A2Sep());
-          meta.add(A2MetaText(_dueText(l, due), color: ds.ink3));
+          meta.add(
+            A2MetaText(
+              _dueText(
+                l,
+                due,
+                hasClock: dueHasClock(due, explicit: item.todo?.dueHasTime),
+              ),
+              color: ds.ink3,
+            ),
+          );
         } else if (done) {
           final completedAt = recent
               ? _recent?.completedAt
@@ -1413,7 +1866,15 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       case DayItemKind.deadline:
         meta.add(
           A2MetaText(
-            _dueText(l, item.todo!.dueDate!.toLocal(), prefixToday: true),
+            _dueText(
+              l,
+              item.todo!.dueDate!.toLocal(),
+              prefixToday: true,
+              hasClock: dueHasClock(
+                item.todo!.dueDate,
+                explicit: item.todo!.dueHasTime,
+              ),
+            ),
             color: isOverdue ? ds.danger : ds.warn,
             weight: FontWeight.w500,
           ),
@@ -1438,7 +1899,10 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           )
           .inDays;
       final due = item.todo!.dueDate!.toLocal();
-      final hasTime = due.hour != 0 || due.minute != 0;
+      final hasTime = dueHasClock(
+        item.todo!.dueDate,
+        explicit: item.todo!.dueHasTime,
+      );
       // The time column already prints the date of an overdue row, so the meta
       // carries only what the column lacks. Repeating the date there pushed
       // the lateness past the ellipsis ("Due 11/11 10...").
@@ -1485,6 +1949,9 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
         ? _undoAction(recentState)
         : null;
     final checkable = item.kind != DayItemKind.event;
+    // §7.1: the attention column is a list, not a timeline. Its rows keep the
+    // deadline in the right-hand column and never reserve a time gutter.
+    if (timeColumn <= 0) return _attentionRow(l, item, done, isOverdue, undo);
     return A2Block(
       kind: kind,
       title: item.title,
@@ -1494,11 +1961,94 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       checked: done,
       meta: meta,
       trailing: undo,
+      planLabel: item.kind == DayItemKind.allocation ? l.planLabel : null,
       onToggle: checkable ? (_) => _toggleItem(item, section, index) : null,
       onTap: item.kind == DayItemKind.event
           ? () => _openEvent(item.event!)
-          : () => _openTodo(item.todo!),
+          : () => _openTodo(item.todo!, item.occurrenceId),
     );
+  }
+
+  /// One row of "需要处理": the prototype's list row — an ink ring, a
+  /// two-line title, a single meta line, and the due state right-aligned in
+  /// warn or danger. It carries no block fill: in the accepted design a
+  /// deadline in this column is a row, and the timeline is where spans live.
+  Widget _attentionRow(
+    AppLocalizations l,
+    DayItem item,
+    bool done,
+    bool isOverdue,
+    Widget? undo,
+  ) {
+    final ds = context.ds;
+    final due = item.todo?.dueDate?.toLocal();
+    final hasClock =
+        due != null && dueHasClock(due, explicit: item.todo?.dueHasTime);
+    final dueLabel = due == null
+        ? null
+        : (hasClock
+              ? DateFormatters.formatTime(due)
+              : DateFormat.Md(_locale).format(due));
+    final late =
+        item.kind == DayItemKind.deadline &&
+            isOverdue &&
+            item.todo?.dueDate != null
+        ? _today
+              .difference(
+                DateTime(
+                  item.todo!.dueDate!.year,
+                  item.todo!.dueDate!.month,
+                  item.todo!.dueDate!.day,
+                ),
+              )
+              .inDays
+        : null;
+    final meta = <Widget>[];
+    final calendarName = item.calendarName ?? _calendarName(item.todo!);
+    if (calendarName != null) {
+      meta.add(A2MetaText(calendarName));
+    }
+    if (item.kind == DayItemKind.allocation &&
+        item.start != null &&
+        item.end != null) {
+      meta.add(
+        A2MetaText(
+          l.plannedRangeLabel(
+            '${DateFormatters.formatTime(item.start!)}–'
+            '${DateFormatters.formatTime(item.end!)}',
+          ),
+          color: ds.ink3,
+        ),
+      );
+    }
+    if (done) {
+      if (meta.isNotEmpty) meta.add(const A2Sep());
+      meta.add(
+        A2MetaText(_completedText(l, _recent?.completedAt), color: ds.ink3),
+      );
+    }
+    final dueState = late != null
+        ? A2MetaText(
+            l.overdueDays(late),
+            color: ds.danger,
+            weight: FontWeight.w600,
+          )
+        : dueLabel != null
+        ? A2MetaText(dueLabel, color: ds.warn, weight: FontWeight.w600)
+        : null;
+    final row = A2Row(
+      title: item.title,
+      checked: done,
+      meta: meta,
+      trailing: undo ?? dueState,
+      onToggle: item.kind == DayItemKind.event
+          ? null
+          : (_) => _toggleItem(item, _RecentSection.dueToday, 0),
+      onTap: item.kind == DayItemKind.event
+          ? () => _openEvent(item.event!)
+          : () => _openTodo(item.todo!, item.occurrenceId),
+    );
+    return row;
   }
 
   /// T3's other half: when the row knows when it was completed, the meta says
@@ -1513,12 +2063,13 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     AppLocalizations l,
     DateTime due, {
     bool prefixToday = false,
+    required bool hasClock,
   }) {
     final isToday =
         due.year == _today.year &&
         due.month == _today.month &&
         due.day == _today.day;
-    final hasTime = due.hour != 0 || due.minute != 0;
+    final hasTime = hasClock;
     if (isToday && hasTime) {
       return prefixToday
           ? l.dueTodayTimeLabel(DateFormatters.formatTime(due))
@@ -1543,49 +2094,6 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
     if (h == 0) return l.durationMinutes(m);
     if (m == 0) return l.durationHours(h);
     return l.durationHoursMinutes(h, m);
-  }
-
-  Widget _unplannedRow(
-    AppLocalizations l,
-    Todo todo, {
-    bool highlighted = false,
-    bool compact = false,
-    int index = 0,
-  }) {
-    final ds = context.ds;
-    final recent = todo.id == _recentId;
-    final undo =
-        _recent != null &&
-            _recent!.section == _RecentSection.unplanned &&
-            _recentMatches(todo.id, null)
-        ? _recent
-        : null;
-    return _maybeHover(
-      builder: (background) => A2Row(
-        title: todo.summary,
-        checked: undo != null,
-        background: highlighted ? ds.surface2 : background,
-        padding: compact
-            ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
-            : const EdgeInsets.fromLTRB(12, 8, 16, 8),
-        meta: [
-          A2MetaText(recent ? l.justAddedLabel : l.inbox),
-          const A2Sep(),
-          A2MetaText(_calendarName(todo) ?? ''),
-        ],
-        onToggle: (_) => _toggleUnplanned(todo, index),
-        // The row is the object; scheduling is a distinct, explicit action so
-        // tapping a title can no longer hijack the detail view.
-        onTap: () => _openTodo(todo),
-        trailing: undo != null
-            ? _undoAction(undo)
-            : A2IconAction(
-                icon: CupertinoIcons.calendar,
-                tooltip: l.scheduleAction,
-                onPressed: () => _scheduleTodo(todo),
-              ),
-      ),
-    );
   }
 
   String? _calendarName(Todo todo) {
@@ -1618,7 +2126,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
           if (calendar != null) ...[const A2Sep(), A2MetaText(calendar)],
         ],
         onToggle: (_) => _toggleMissed(instance, index),
-        onTap: () => _openTodo(instance.todo),
+        onTap: () => _openTodo(instance.todo, instance.occurrenceId),
         trailing: undo != null ? _undoAction(undo) : null,
       ),
     );
@@ -1653,7 +2161,7 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
         ],
         onToggle: (_) =>
             _setCompleted(instance.todo, instance.occurrenceId, false),
-        onTap: () => _openTodo(instance.todo),
+        onTap: () => _openTodo(instance.todo, instance.occurrenceId),
       ),
     );
   }
@@ -1718,74 +2226,6 @@ class _A2TodayPageState extends ConsumerState<A2TodayPage> {
       builder: (hovered) => builder(hovered ? context.ds.surface2 : null),
     );
   }
-
-  /// The bucket holds items the shelf never previews (they have a deadline);
-  /// this row is the only honest way to say so and to reach them.
-  Widget _showAllRow(AppLocalizations l, int count, {double paddingLeft = 12}) {
-    final ds = context.ds;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onOpenUnplanned,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: EdgeInsets.fromLTRB(paddingLeft, 8, 16, 8),
-          child: Row(
-            children: [
-              // The design puts this label in the row's own title column, not
-              // at the page gutter: the ring slot and its gap are kept empty.
-              const SizedBox(width: kA2CheckSlot),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  l.expandRemaining(count),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: ds.ink3,
-                    fontFamilyFallback: AppTypography.fallback,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _moreRow(AppLocalizations l, int more, {double paddingLeft = 12}) {
-    final ds = context.ds;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _unplannedExpanded = !_unplannedExpanded),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 52),
-          padding: EdgeInsets.fromLTRB(paddingLeft, 8, 16, 8),
-          child: Row(
-            children: [
-              const SizedBox(width: kA2CheckSlot),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _unplannedExpanded
-                      ? l.collapseLabel
-                      : l.expandRemaining(more),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: ds.ink3,
-                    fontFamilyFallback: AppTypography.fallback,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Which section a just-completed row belongs to, so it can be re-inserted
@@ -1844,38 +2284,73 @@ class _HoverWrapState extends State<_HoverWrap> {
   }
 }
 
-class _Toast extends StatelessWidget {
-  const _Toast({required this.label});
+/// The date head's separator. It is its own widget so the dot sits on the
+/// text's optical centre rather than inheriting the 31px line box.
+class _HeadSep extends StatelessWidget {
+  const _HeadSep();
 
-  final String label;
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      '·',
+      style: R9Type.pageContext.copyWith(color: context.ds.faint),
+    );
+  }
+}
+
+/// The phone's `.m-top`: a 21/600 date on the left, the weekday at the far
+/// right of the text column, then the 44px actions. It is one line and 56
+/// high; the desktop's 31/600 head is a page head, not this bar.
+class _MobileDateHead extends StatelessWidget {
+  const _MobileDateHead({
+    required this.date,
+    required this.weekday,
+    required this.actions,
+  });
+
+  final String date;
+  final String weekday;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
     final ds = context.ds;
     return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: 56,
+      padding: const EdgeInsets.only(left: 18, right: 4),
       decoration: BoxDecoration(
-        color: ds.ink,
-        borderRadius: BorderRadius.circular(8),
+        color: ds.bg,
+        border: Border(bottom: BorderSide(color: ds.line)),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          Icon(CupertinoIcons.checkmark, size: 13, color: ds.success),
-          const SizedBox(width: 6),
           Flexible(
             child: Text(
-              label,
+              date,
               maxLines: 1,
+              softWrap: false,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: ds.bg,
-                fontFamilyFallback: AppTypography.fallback,
+              style: R9Type.pageContext.copyWith(
+                fontSize: 26,
+                fontWeight: FontWeight.w600,
+                color: ds.ink,
+                height: 1.2,
               ),
             ),
           ),
+          const Spacer(),
+          Text(
+            weekday,
+            style: R9Type.pageContext.copyWith(
+              fontSize: 13,
+              color: ds.ink3,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(width: 6),
+          ...actions,
         ],
       ),
     );
