@@ -40,6 +40,16 @@
 | 「新捕获行底色用 surface-2」 | 收回 `primary-soft` 的瞬时高亮用法 | `today_page.dart` `_unplannedRow` |
 | 「6 个缺失 l10n key 现在补齐」 | 中英双语补 key 并接入调用点 | `lib/l10n/app_{en,zh}.arb` |
 
+### 后续修复：本地数据库迁移根因修复（2026-12-20）
+
+**用户反馈原文 / User feedback:** 「彻底调查并修复 DaySpark R9.1 数据库迁移失败问题……结合真实旧数据库、完整 Git 历史及历史修复提交 `25f5e261`，追查为什么数据库实际结构与 `user_version` 不一致，以及此前修复为什么没有解决本次问题……从根因出发系统修复，确保历史数据库无损升级，补充真实场景回归测试，防止同类问题再次发生……使用我的原有数据完成实机验收。」
+
+- [x] **根因定位**：真实 Windows 库物理 schema 为 v16 而 `user_version=9`。旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 把 16→9 当 upgrade 执行，旧 `from < N` 步骤全跳过且不报错，随后 Drift 把 `user_version` 无条件写回 9，物理结构仍是 v16。R9.1 从 9 重放 v10 步骤时对已存在的 `task_allocations_todo_id` 再执行 `CREATE INDEX` 而失败。
+- [x] **此前修复为何不足**：`25f5e261` 只让 v16–v19 的 `addColumn` 幂等；v1–v15 的建表/建索引/删列、v10→v11 重建、v12 recurrence 标记仍非幂等。只修索引会让 v11 按 7 列重建 `task_allocations` 并静默丢掉 `occurrence_id`/同步身份，v12 还会把 `knownZoned` 覆盖为 `unknownLegacy`；Drift 也不把迁移包在事务里，中断或失败会留下混合状态。
+- [x] **系统修复**：打开路径先核对物理 schema；目标已完整时只修 `user_version`；否则在单个事务内运行 v1–v20 幂等迁移链（存在性守卫、`IF NOT EXISTS`、v11 仅在缺新列时重建并复制旧表所有现存列、拒绝未知列与遗留 `task_allocations_v10`、v12 只标记 `legacy_state IS NULL` 行、v20 只补 NULL），迁移后复验并在失败时回滚；降级抛 `DatabaseDowngradeException`，混合/不匹配 schema 抛 `DatabaseSchemaMismatchException`。
+- [x] **回归测试**：新增真实 v16 物理结构 + `user_version=9` 的无损升级、重复打开幂等、物理 v20 + 陈旧标记只改标记、降级拒绝、v9/v10/v10+标记9 升级、部分升级 allocation 保列、未知列 fail closed、遗留 `task_allocations_v10`、迁移后多余对象/混合 schema/失败回滚等用例；真实库副本前后数据逐项保留。
+- [x] **文档**：`docs/DATA_CONTRACTS.md`、`docs/CONSTRAINTS.md`、`DECISIONS.md` 记录迁移契约、保护边界与决策；`dart analyze .` 0 issue，迁移测试与全量 `flutter test` 通过。
+
 ## v0.33.0+33 — A″ Final Implementation / A″ 最终实现
 
 **用户反馈原文 / User feedback:** 「DaySpark｜A″ 最终实现与收口」——按 `docs/CORE_UX_SPEC.md` §16 与 OpenDesign A″ 定稿把 A″ 完整落到 Flutter，直到测试、独立评审、CI、合并 main 和可安装 APK 全部完成；「Cloud Sync #98 禁止触碰」；「旧测试与新 SPEC 冲突时迁移测试，不保留错误旧行为」；「整页对照，不允许只检查 token 或组件存在」。

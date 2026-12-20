@@ -18,6 +18,62 @@ import 'daos/todos_dao.dart';
 
 part 'app_database.g.dart';
 
+/// Thrown when the database on disk is newer than this build understands.
+///
+/// Drift treats any version difference as an "upgrade", including 16 → 9, so a
+/// released older build used to run its `from < N` steps (all skipped) and then
+/// rewrite `user_version` backwards. Refusing here keeps the file usable by the
+/// newer build.
+class DatabaseDowngradeException implements Exception {
+  const DatabaseDowngradeException({
+    required this.fromVersion,
+    required this.toVersion,
+  });
+
+  final int fromVersion;
+  final int toVersion;
+
+  @override
+  String toString() =>
+      'DatabaseDowngradeException: the database is at schema v$fromVersion, '
+      'but this build only supports up to v$toVersion. Nothing was changed; '
+      'open the database with a build that understands v$fromVersion, or '
+      'restore a backup.';
+}
+
+/// Thrown when the physical schema cannot be proven safe to migrate.
+///
+/// The migration transaction is rolled back, so `user_version` and every row
+/// stay exactly as they were before the open attempt.
+class DatabaseSchemaMismatchException implements Exception {
+  const DatabaseSchemaMismatchException(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'DatabaseSchemaMismatchException: $reason';
+}
+
+class _SchemaInspection {
+  const _SchemaInspection({
+    required this.missing,
+    required this.unexpected,
+    required this.mismatched,
+  });
+
+  final List<String> missing;
+  final List<String> unexpected;
+  final List<String> mismatched;
+
+  bool get isComplete =>
+      missing.isEmpty && unexpected.isEmpty && mismatched.isEmpty;
+}
+
+String _normalizeSql(String sql) =>
+    sql.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+String _quoteIdentifier(String name) => '"${name.replaceAll('"', '""')}"';
+
 @DriftDatabase(
   tables: [
     Calendars,
@@ -65,228 +121,401 @@ class AppDatabase extends _$AppDatabase {
       );
     },
     onUpgrade: (Migrator m, int from, int to) async {
-      // The former `from < 2` step (create accounts table + add
-      // calendars.account_id) is intentionally gone: schema v8 removed both,
-      // so recreating them mid-migration would only be dropped again below.
-      if (from < 3) {
-        await m.addColumn(todos, todos.deletedAt);
+      // Drift calls onUpgrade for any version difference, including a
+      // downgrade, and then writes `user_version = to` unconditionally. Refuse
+      // first so an older build can never stamp a newer physical schema with a
+      // lower marker.
+      if (to < from) {
+        throw DatabaseDowngradeException(fromVersion: from, toVersion: to);
       }
-      if (from < 4) {
-        await m.addColumn(todos, todos.sortOrder);
+      if (from == to) {
+        return;
       }
-      if (from < 5) {
-        await m.deleteTable('sync_queue');
+
+      // `user_version` is only a hint: a released older build could rewrite it
+      // backwards without touching the schema, and an interrupted upgrade
+      // could leave DDL committed before the marker advanced. Decide from the
+      // physical schema before trusting the marker.
+      final before = await _inspectSchema();
+      if (before.isComplete) {
+        // Every table, column shape and expected index already matches this
+        // build; only the marker lagged. Rewriting the marker is safe
+        // precisely because that comparison passed.
+        await transaction(() async {
+          await customStatement('PRAGMA user_version = $to');
+        });
+        return;
       }
-      if (from < 6) {
-        await m.addColumn(events, events.deletedAt);
-      }
-      if (from < 7) {
-        await m.addColumn(todos, todos.parentId);
-      }
-      if (from < 8) {
-        // v8: drop the CalDAV sync columns and the accounts table.
-        // dropColumn takes raw SQL names (no camelCase→snake_case conversion).
-        // account_id only exists on installs that reached v2+, so guard its
-        // drop: a v1 database would otherwise fail with "no such column".
-        if (from >= 2) {
-          await m.dropColumn(calendars, 'account_id');
-        }
-        await m.dropColumn(calendars, 'caldav_href');
-        await m.dropColumn(calendars, 'sync_token');
-        await m.dropColumn(calendars, 'etag');
-        await m.dropColumn(events, 'uid');
-        await m.dropColumn(events, 'etag');
-        await m.dropColumn(events, 'is_dirty');
-        await m.dropColumn(todos, 'uid');
-        await m.dropColumn(todos, 'etag');
-        await m.dropColumn(todos, 'is_dirty');
-        await m.deleteTable('accounts');
-      }
-      if (from < 9) {
-        // v9: sync outbox + per-record sync identity/rev. Additive only —
-        // existing rows keep their data; sync_id stays NULL until the row
-        // is first enqueued (NULL means "never pushed").
-        await m.addColumn(events, events.syncId);
-        await m.addColumn(events, events.serverRev);
-        await m.addColumn(todos, todos.syncId);
-        await m.addColumn(todos, todos.serverRev);
-        await m.createTable(syncOutbox);
-      }
-      if (from < 10) {
-        await m.createTable(taskAllocations);
-        await m.createIndex(taskAllocationsTodoId);
-        await m.createIndex(taskAllocationsTimeRange);
-      }
-      if (from < 11) {
-        await customStatement('DROP INDEX IF EXISTS task_allocations_todo_id');
-        await customStatement(
-          'DROP INDEX IF EXISTS task_allocations_time_range',
+      if (before.missing.isEmpty) {
+        throw DatabaseSchemaMismatchException(
+          'schema v$from has every object this build expects, but also '
+          'unexpected or mismatched objects '
+          '(${[...before.unexpected, ...before.mismatched].join('; ')}). '
+          'Refusing to guess; no changes were made.',
         );
-        await customStatement(
-          'ALTER TABLE task_allocations RENAME TO task_allocations_v10',
-        );
-        await customStatement('''
-          CREATE TABLE IF NOT EXISTS "task_allocations" (
-            "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-            "todo_id" INTEGER NULL REFERENCES todos (id) ON DELETE CASCADE,
-            "todo_sync_id" TEXT NULL,
-            "occurrence_id" TEXT NULL,
-            "start_at" INTEGER NOT NULL,
-            "end_at" INTEGER NOT NULL,
-            "state" TEXT NOT NULL DEFAULT 'active',
-            "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
-            "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
-            "sync_id" TEXT NULL,
-            "server_rev" INTEGER NOT NULL DEFAULT 0
+      }
+
+      await transaction(() async {
+        await _runUpgradeSteps(m, from);
+        final after = await _inspectSchema();
+        if (!after.isComplete) {
+          throw DatabaseSchemaMismatchException(
+            'migration from v$from did not produce the expected schema'
+            '${after.missing.isNotEmpty ? '; missing: ${after.missing.join(', ')}' : ''}'
+            '${after.unexpected.isNotEmpty ? '; unexpected: ${after.unexpected.join(', ')}' : ''}'
+            '${after.mismatched.isNotEmpty ? '; mismatched: ${after.mismatched.join(', ')}' : ''}. '
+            'Rolled back; the database is unchanged.',
           );
-        ''');
-        await customStatement('''
-          INSERT INTO task_allocations (
-            id, todo_id, start_at, end_at, state, created_at, updated_at
-          )
-          SELECT id, todo_id, start_at, end_at, state, created_at, updated_at
-          FROM task_allocations_v10
-        ''');
-        await customStatement('DROP TABLE task_allocations_v10');
-        await customStatement(
-          'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
-        );
-        await customStatement(
-          'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
-        );
-        await customStatement(
-          'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
-        );
-        await customStatement(
-          'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
-        );
-      }
-      if (from < 12) {
-        await m.addColumn(todos, todos.recurrenceAnchorSource);
-        await m.addColumn(todos, todos.recurrenceValueType);
-        await m.addColumn(todos, todos.recurrenceAnchorValue);
-        await m.addColumn(todos, todos.recurrenceTimeZone);
-        await m.addColumn(todos, todos.recurrenceRule);
-        await m.addColumn(todos, todos.recurrenceLegacyState);
-        await m.addColumn(todos, todos.recurrenceRevision);
-        await customStatement('''
-          UPDATE todos
-          SET recurrence_legacy_state = 'unknownLegacy', recurrence_revision = 0
-          WHERE rrule IS NOT NULL
-        ''');
-      }
-      if (from < 13) {
-        await m.addColumn(todos, todos.recurrenceEvidence);
-      }
-      if (from < 14) {
-        await m.createTable(taskInstanceStates);
-      }
-      if (from < 15) {
-        await m.addColumn(calendars, calendars.syncId);
-        await m.addColumn(events, events.icsUid);
-        await m.addColumn(todos, todos.icsUid);
-        await m.addColumn(reminders, reminders.syncId);
-        await m.addColumn(reminders, reminders.parentSyncId);
-        await m.addColumn(reminders, reminders.serverRev);
-        await m.addColumn(tags, tags.syncId);
-        await m.addColumn(tags, tags.serverRev);
-        await m.addColumn(eventTags, eventTags.syncId);
-        await m.addColumn(eventTags, eventTags.serverRev);
-        await m.addColumn(todoTags, todoTags.syncId);
-        await m.addColumn(todoTags, todoTags.serverRev);
-        await m.addColumn(attachments, attachments.syncId);
-        await m.addColumn(attachments, attachments.parentSyncId);
-        await m.addColumn(attachments, attachments.serverFileRef);
-        await m.addColumn(attachments, attachments.serverRev);
-      }
-      if (from < 16) {
-        // EXDATE on the event row: "delete this occurrence" needs to leave the
-        // series intact, and a nullable column costs no rewrite.
-        await _addColumnIfMissing(m, events, events.exdates);
-      }
-      if (from < 17) {
-        // R9.1 §23 P0: an explicit due-date kind on every todo, and a
-        // persisted Default Calendar. Existing rows keep dueHasTime NULL —
-        // unknown, which the readers treat as the old midnight rule — until a
-        // write stamps the real answer.
-        await _addColumnIfMissing(m, todos, todos.dueHasTime);
-        await _addColumnIfMissing(m, calendars, calendars.isDefault);
-        // The flag is repaired after every column is in place (below): a
-        // select reads the whole row, so touching calendars here would read
-        // columns added by later steps as missing.
-      }
-      if (from < 18) {
-        // R9.1 §8.4: the window in which cancelling a completion also restores
-        // the plan it released. Null on every existing row — nothing was
-        // completed with an undo window in mind.
-        await _addColumnIfMissing(m, todos, todos.completionReversibleUntil);
-      }
-      if (from < 19) {
-        // R9.1 §23 P0: calendars become a sync entity (identity / name /
-        // colour / Default flag). Existing rows keep rev 0 and sync_id NULL;
-        // the first enqueue assigns the identity, exactly like other types.
-        await _addColumnIfMissing(m, calendars, calendars.serverRev);
-      }
-      if (from < 20) {
-        // R9.1 recurring reminders: the reminder stores the rule (offset from
-        // the parent's reference), not only a materialised instant. Backfill
-        // from the current pair so every existing reminder keeps its lead
-        // time; parents without a reference leave the column NULL.
-        await _addColumnIfMissing(m, reminders, reminders.offsetSeconds);
-        await customStatement('''
-          UPDATE reminders
-          SET offset_seconds = (
-            CASE parent_type
-              WHEN 'event' THEN (
-                SELECT start_dt FROM events WHERE events.id = reminders.parent_id
-              )
-              ELSE (
-                SELECT due_date FROM todos WHERE todos.id = reminders.parent_id
-              )
-            END
-          ) - trigger_time
-          WHERE offset_seconds IS NULL
-        ''');
-      }
-      // Ensure default calendar exists for existing installs
-      if (from >= 1) {
-        final existing = await (select(calendars)).get();
-        if (existing.isEmpty) {
-          await into(calendars).insert(
-            CalendarsCompanion.insert(
-              name: 'Personal',
-              color: const Value('#5F7183'),
-              isDefault: const Value(true),
-            ),
-          );
-        } else {
-          await _markFirstCalendarDefault();
         }
-      }
+        await customStatement('PRAGMA user_version = $to');
+      });
     },
   );
 
+  Future<void> _runUpgradeSteps(Migrator m, int from) async {
+    // Check before any DDL: creating the missing table first would let the
+    // v11 step see a complete column set and skip its own leftover guard,
+    // stranding every real allocation row in the renamed table.
+    await _rejectLeftoverAllocationRebuild();
+    // The former `from < 2` step (create accounts table + add
+    // calendars.account_id) is intentionally gone: schema v8 removed both,
+    // so recreating them mid-migration would only be dropped again below.
+    if (from < 3) {
+      await _addColumnIfMissing(m, todos, todos.deletedAt);
+    }
+    if (from < 4) {
+      await _addColumnIfMissing(m, todos, todos.sortOrder);
+    }
+    if (from < 5) {
+      await m.deleteTable('sync_queue');
+    }
+    if (from < 6) {
+      await _addColumnIfMissing(m, events, events.deletedAt);
+    }
+    if (from < 7) {
+      await _addColumnIfMissing(m, todos, todos.parentId);
+    }
+    if (from < 8) {
+      // v8: drop the CalDAV sync columns and the accounts table.
+      // dropColumn takes raw SQL names (no camelCase→snake_case conversion).
+      await _dropColumnIfPresent(m, calendars, 'account_id');
+      await _dropColumnIfPresent(m, calendars, 'caldav_href');
+      await _dropColumnIfPresent(m, calendars, 'sync_token');
+      await _dropColumnIfPresent(m, calendars, 'etag');
+      await _dropColumnIfPresent(m, events, 'uid');
+      await _dropColumnIfPresent(m, events, 'etag');
+      await _dropColumnIfPresent(m, events, 'is_dirty');
+      await _dropColumnIfPresent(m, todos, 'uid');
+      await _dropColumnIfPresent(m, todos, 'etag');
+      await _dropColumnIfPresent(m, todos, 'is_dirty');
+      await m.deleteTable('accounts');
+    }
+    if (from < 9) {
+      // v9: sync outbox + per-record sync identity/rev. Additive only —
+      // existing rows keep their data; sync_id stays NULL until the row
+      // is first enqueued (NULL means "never pushed").
+      await _addColumnIfMissing(m, events, events.syncId);
+      await _addColumnIfMissing(m, events, events.serverRev);
+      await _addColumnIfMissing(m, todos, todos.syncId);
+      await _addColumnIfMissing(m, todos, todos.serverRev);
+      await m.createTable(syncOutbox);
+    }
+    if (from < 10) {
+      // Indexes deliberately wait for the v11 step: a physical v10 table is
+      // missing todo_sync_id/sync_id, so creating those indexes here aborts
+      // with an untyped SqliteException before the rebuild can add them.
+      await m.createTable(taskAllocations);
+    }
+    if (from < 11) {
+      await _upgradeTaskAllocationsToV11(m);
+    }
+    if (from < 12) {
+      await _addColumnIfMissing(m, todos, todos.recurrenceAnchorSource);
+      await _addColumnIfMissing(m, todos, todos.recurrenceValueType);
+      await _addColumnIfMissing(m, todos, todos.recurrenceAnchorValue);
+      await _addColumnIfMissing(m, todos, todos.recurrenceTimeZone);
+      await _addColumnIfMissing(m, todos, todos.recurrenceRule);
+      await _addColumnIfMissing(m, todos, todos.recurrenceLegacyState);
+      await _addColumnIfMissing(m, todos, todos.recurrenceRevision);
+      // A row that already has a recurrence state was migrated before; never
+      // demote knownZoned back to unknownLegacy by replaying this step.
+      await customStatement('''
+        UPDATE todos
+        SET recurrence_legacy_state = 'unknownLegacy', recurrence_revision = 0
+        WHERE rrule IS NOT NULL AND recurrence_legacy_state IS NULL
+      ''');
+    }
+    if (from < 13) {
+      await _addColumnIfMissing(m, todos, todos.recurrenceEvidence);
+    }
+    if (from < 14) {
+      await m.createTable(taskInstanceStates);
+    }
+    if (from < 15) {
+      await _addColumnIfMissing(m, calendars, calendars.syncId);
+      await _addColumnIfMissing(m, events, events.icsUid);
+      await _addColumnIfMissing(m, todos, todos.icsUid);
+      await _addColumnIfMissing(m, reminders, reminders.syncId);
+      await _addColumnIfMissing(m, reminders, reminders.parentSyncId);
+      await _addColumnIfMissing(m, reminders, reminders.serverRev);
+      await _addColumnIfMissing(m, tags, tags.syncId);
+      await _addColumnIfMissing(m, tags, tags.serverRev);
+      await _addColumnIfMissing(m, eventTags, eventTags.syncId);
+      await _addColumnIfMissing(m, eventTags, eventTags.serverRev);
+      await _addColumnIfMissing(m, todoTags, todoTags.syncId);
+      await _addColumnIfMissing(m, todoTags, todoTags.serverRev);
+      await _addColumnIfMissing(m, attachments, attachments.syncId);
+      await _addColumnIfMissing(m, attachments, attachments.parentSyncId);
+      await _addColumnIfMissing(m, attachments, attachments.serverFileRef);
+      await _addColumnIfMissing(m, attachments, attachments.serverRev);
+    }
+    if (from < 16) {
+      // EXDATE on the event row: "delete this occurrence" needs to leave the
+      // series intact, and a nullable column costs no rewrite.
+      await _addColumnIfMissing(m, events, events.exdates);
+    }
+    if (from < 17) {
+      // R9.1 §23 P0: an explicit due-date kind on every todo, and a
+      // persisted Default Calendar. Existing rows keep dueHasTime NULL —
+      // unknown, which the readers treat as the old midnight rule — until a
+      // write stamps the real answer.
+      await _addColumnIfMissing(m, todos, todos.dueHasTime);
+      await _addColumnIfMissing(m, calendars, calendars.isDefault);
+      // The flag is repaired after every column is in place (below): a
+      // select reads the whole row, so touching calendars here would read
+      // columns added by later steps as missing.
+    }
+    if (from < 18) {
+      // R9.1 §8.4: the window in which cancelling a completion also restores
+      // the plan it released. Null on every existing row — nothing was
+      // completed with an undo window in mind.
+      await _addColumnIfMissing(m, todos, todos.completionReversibleUntil);
+    }
+    if (from < 19) {
+      // R9.1 §23 P0: calendars become a sync entity (identity / name /
+      // colour / Default flag). Existing rows keep rev 0 and sync_id NULL;
+      // the first enqueue assigns the identity, exactly like other types.
+      await _addColumnIfMissing(m, calendars, calendars.serverRev);
+    }
+    if (from < 20) {
+      // R9.1 recurring reminders: the reminder stores the rule (offset from
+      // the parent's reference), not only a materialised instant. Backfill
+      // from the current pair so every existing reminder keeps its lead
+      // time; parents without a reference leave the column NULL.
+      await _addColumnIfMissing(m, reminders, reminders.offsetSeconds);
+      await customStatement('''
+        UPDATE reminders
+        SET offset_seconds = (
+          CASE parent_type
+            WHEN 'event' THEN (
+              SELECT start_dt FROM events WHERE events.id = reminders.parent_id
+            )
+            ELSE (
+              SELECT due_date FROM todos WHERE todos.id = reminders.parent_id
+            )
+          END
+        ) - trigger_time
+        WHERE offset_seconds IS NULL
+      ''');
+    }
+    // Ensure default calendar exists for existing installs.
+    if (from >= 1) {
+      await _ensureDefaultCalendar();
+    }
+  }
+
   /// Adds a column only when the table does not already have it.
   ///
-  /// A database whose `user_version` lagged its actual schema — an interrupted
-  /// upgrade, or a second build opening the same file — made every later open
-  /// fail on "duplicate column name", which surfaced as Today's retry state.
-  /// The schema is the truth; the version is a hint that can lag it, so each
-  /// step checks the table before it writes.
+  /// Older builds only guarded the v16–v19 column adds; v1–v15 still called
+  /// `addColumn`/`dropColumn` unconditionally. The schema is the truth, so
+  /// every structural step checks the physical table first.
   Future<void> _addColumnIfMissing(
     Migrator m,
     TableInfo<Table, dynamic> table,
     GeneratedColumn<Object> column,
   ) async {
-    final info = await customSelect(
-      'PRAGMA table_info(${table.actualTableName})',
-    ).get();
-    final present = info.any((row) => row.read<String>('name') == column.name);
-    if (!present) await m.addColumn(table, column);
+    final columns = await _columnNames(table.actualTableName);
+    if (!columns.contains(column.name)) {
+      await m.addColumn(table, column);
+    }
   }
 
-  /// Exactly one calendar is the default. Picks the lowest sort order when
-  /// none is marked, and repairs the state when several were.
+  Future<void> _dropColumnIfPresent(
+    Migrator m,
+    TableInfo<Table, dynamic> table,
+    String column,
+  ) async {
+    final columns = await _columnNames(table.actualTableName);
+    if (columns.contains(column)) {
+      await m.dropColumn(table, column);
+    }
+  }
+
+  Future<Set<String>> _columnNames(String table) async {
+    final rows = await customSelect(
+      'PRAGMA table_info(${_quoteIdentifier(table)})',
+    ).get();
+    return {for (final row in rows) row.data['name'] as String};
+  }
+
+  Future<void> _rejectLeftoverAllocationRebuild() async {
+    final leftover = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'task_allocations_v10'",
+    ).get();
+    if (leftover.isNotEmpty) {
+      throw const DatabaseSchemaMismatchException(
+        'found a leftover task_allocations_v10 table; a previous v11 rebuild '
+        'was interrupted. Refusing to guess which copy is authoritative. '
+        'Rolled back; the database is unchanged.',
+      );
+    }
+  }
+
+  Future<void> _createAllocationIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS task_allocations_todo_id '
+      'ON task_allocations (todo_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS task_allocations_todo_sync_id '
+      'ON task_allocations (todo_sync_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS task_allocations_sync_id '
+      'ON task_allocations (sync_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS task_allocations_time_range '
+      'ON task_allocations (start_at, end_at)',
+    );
+  }
+
+  Future<void> _upgradeTaskAllocationsToV11(Migrator m) async {
+    final columns = await _columnNames('task_allocations');
+    if (columns.isEmpty) {
+      await m.createTable(taskAllocations);
+      await _createAllocationIndexes();
+      return;
+    }
+
+    const targetColumns = {
+      'id',
+      'todo_id',
+      'todo_sync_id',
+      'occurrence_id',
+      'start_at',
+      'end_at',
+      'state',
+      'created_at',
+      'updated_at',
+      'sync_id',
+      'server_rev',
+    };
+    final unexpected = columns.difference(targetColumns).toList()..sort();
+    if (unexpected.isNotEmpty) {
+      throw DatabaseSchemaMismatchException(
+        'task_allocations has unexpected columns (${unexpected.join(', ')}); '
+        'refusing to rebuild it and discard their data. Rolled back; the '
+        'database is unchanged.',
+      );
+    }
+
+    const newColumns = {
+      'todo_sync_id',
+      'occurrence_id',
+      'sync_id',
+      'server_rev',
+    };
+    if (newColumns.every(columns.contains)) {
+      await _createAllocationIndexes();
+      return;
+    }
+
+    const baseColumns = {
+      'id',
+      'todo_id',
+      'start_at',
+      'end_at',
+      'state',
+      'created_at',
+      'updated_at',
+    };
+    if (!baseColumns.every(columns.contains)) {
+      final missing = baseColumns.difference(columns).toList()..sort();
+      throw DatabaseSchemaMismatchException(
+        'task_allocations is missing base columns (${missing.join(', ')}); '
+        'refusing to rebuild it. Rolled back; the database is unchanged.',
+      );
+    }
+
+    // Copy every column the old table actually has, so a partially upgraded
+    // table does not lose whatever it already stored.
+    final copied = <String>[
+      'id',
+      'todo_id',
+      columns.contains('todo_sync_id') ? 'todo_sync_id' : 'NULL',
+      columns.contains('occurrence_id') ? 'occurrence_id' : 'NULL',
+      'start_at',
+      'end_at',
+      "COALESCE(state, 'active')",
+      'created_at',
+      'updated_at',
+      columns.contains('sync_id') ? 'sync_id' : 'NULL',
+      columns.contains('server_rev') ? 'COALESCE(server_rev, 0)' : '0',
+    ].join(', ');
+
+    await customStatement('DROP INDEX IF EXISTS task_allocations_todo_id');
+    await customStatement('DROP INDEX IF EXISTS task_allocations_todo_sync_id');
+    await customStatement('DROP INDEX IF EXISTS task_allocations_sync_id');
+    await customStatement('DROP INDEX IF EXISTS task_allocations_time_range');
+    await customStatement(
+      'ALTER TABLE task_allocations RENAME TO task_allocations_v10',
+    );
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS "task_allocations" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "todo_id" INTEGER NULL REFERENCES todos (id) ON DELETE CASCADE,
+        "todo_sync_id" TEXT NULL,
+        "occurrence_id" TEXT NULL,
+        "start_at" INTEGER NOT NULL,
+        "end_at" INTEGER NOT NULL,
+        "state" TEXT NOT NULL DEFAULT 'active',
+        "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0
+      );
+    ''');
+    await customStatement('''
+      INSERT INTO task_allocations (
+        id, todo_id, todo_sync_id, occurrence_id, start_at, end_at, state,
+        created_at, updated_at, sync_id, server_rev
+      )
+      SELECT $copied
+      FROM task_allocations_v10
+    ''');
+    await customStatement('DROP TABLE task_allocations_v10');
+    await _createAllocationIndexes();
+  }
+
+  Future<void> _ensureDefaultCalendar() async {
+    final existing = await (select(calendars)).get();
+    if (existing.isEmpty) {
+      await into(calendars).insert(
+        CalendarsCompanion.insert(
+          name: 'Personal',
+          color: const Value('#5F7183'),
+          isDefault: const Value(true),
+        ),
+      );
+    } else {
+      await _markFirstCalendarDefault();
+    }
+  }
+
+  /// Exactly one calendar is the default. Picks the lowest id when none is
+  /// marked, and repairs the state when several were.
   Future<void> _markFirstCalendarDefault() async {
     final rows = await (select(
       calendars,
@@ -302,6 +531,111 @@ class AppDatabase extends _$AppDatabase {
     );
     await (update(calendars)..where((t) => t.id.equals(keep.id))).write(
       const CalendarsCompanion(isDefault: Value(true)),
+    );
+  }
+
+  /// Compares the physical schema with this build's declared schema.
+  ///
+  /// Covers table and column names, column nullability, primary keys, declared
+  /// types and the SQL of expected indexes. It deliberately does not compare
+  /// column defaults, foreign keys, UNIQUE/CHECK constraints, triggers or
+  /// extra indexes: SQLite keeps those as unnormalized DDL that older builds
+  /// wrote differently, so rejecting on them would also reject databases that
+  /// are safe to migrate. Treat them as residual risk, not a guarantee.
+  Future<_SchemaInspection> _inspectSchema() async {
+    final missing = <String>[];
+    final unexpected = <String>[];
+    final mismatched = <String>[];
+
+    final expectedTables = <String, TableInfo<Table, Object?>>{};
+    final expectedIndexes = <String, String>{};
+    for (final entity in allSchemaEntities) {
+      if (entity is TableInfo<Table, Object?>) {
+        expectedTables[entity.actualTableName] = entity;
+      } else if (entity is Index) {
+        expectedIndexes[entity.entityName] =
+            entity.createStatementsByDialect[SqlDialect.sqlite] ?? '';
+      }
+    }
+
+    final actualTableRows = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%'",
+    ).get();
+    final actualTables = {
+      for (final row in actualTableRows) row.data['name'] as String,
+    };
+    for (final name in actualTables) {
+      if (!expectedTables.containsKey(name)) {
+        unexpected.add('table $name');
+      }
+    }
+
+    final typeContext = GenerationContext.fromDb(this);
+    for (final entry in expectedTables.entries) {
+      if (!actualTables.contains(entry.key)) {
+        missing.add('table ${entry.key}');
+        continue;
+      }
+      final table = entry.value;
+      final infoRows = await customSelect(
+        'PRAGMA table_info(${_quoteIdentifier(entry.key)})',
+      ).get();
+      final actual = <String, Map<String, Object?>>{
+        for (final row in infoRows) row.data['name'] as String: row.data,
+      };
+      final expected = {
+        for (final column in table.$columns) column.name: column,
+      };
+      for (final column in expected.values) {
+        final row = actual[column.name];
+        if (row == null) {
+          missing.add('${entry.key}.${column.name}');
+          continue;
+        }
+        if ((((row['notnull'] as int?) ?? 0) != 0) != !column.$nullable) {
+          mismatched.add('${entry.key}.${column.name} nullability');
+        }
+        if ((((row['pk'] as int?) ?? 0) != 0) !=
+            table.$primaryKey.contains(column)) {
+          mismatched.add('${entry.key}.${column.name} primary key');
+        }
+        final expectedType = column.type.sqlTypeName(typeContext).toUpperCase();
+        final actualType = '${row['type'] ?? ''}'.toUpperCase();
+        if (expectedType != actualType) {
+          mismatched.add(
+            '${entry.key}.${column.name} type $actualType != $expectedType',
+          );
+        }
+      }
+      for (final name in actual.keys) {
+        if (!expected.containsKey(name)) {
+          unexpected.add('${entry.key}.$name');
+        }
+      }
+    }
+
+    final actualIndexRows = await customSelect(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'index' "
+      "AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL",
+    ).get();
+    final actualIndexes = {
+      for (final row in actualIndexRows)
+        row.data['name'] as String: row.data['sql'] as String,
+    };
+    for (final entry in expectedIndexes.entries) {
+      final actual = actualIndexes[entry.key];
+      if (actual == null) {
+        missing.add('index ${entry.key}');
+      } else if (_normalizeSql(actual) != _normalizeSql(entry.value)) {
+        mismatched.add('index ${entry.key} definition');
+      }
+    }
+
+    return _SchemaInspection(
+      missing: missing,
+      unexpected: unexpected,
+      mismatched: mismatched,
     );
   }
 

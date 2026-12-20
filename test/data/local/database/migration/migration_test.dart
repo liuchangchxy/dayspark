@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:drift/drift.dart' show OrderingTerm, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -23,7 +23,7 @@ File _createV1Database() {
   // Calendars — NO account_id
   raw.execute('''
     CREATE TABLE calendars (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       caldav_href TEXT NOT NULL,
       name TEXT NOT NULL,
       color TEXT NOT NULL DEFAULT '#2563EB',
@@ -39,7 +39,7 @@ File _createV1Database() {
   // Events — NO deleted_at
   raw.execute('''
     CREATE TABLE events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       calendar_id INTEGER NOT NULL REFERENCES calendars(id),
       uid TEXT NOT NULL,
       summary TEXT NOT NULL,
@@ -59,7 +59,7 @@ File _createV1Database() {
   // Todos — NO deleted_at, sort_order, parent_id
   raw.execute('''
     CREATE TABLE todos (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       calendar_id INTEGER NOT NULL REFERENCES calendars(id),
       uid TEXT NOT NULL,
       summary TEXT NOT NULL,
@@ -81,7 +81,7 @@ File _createV1Database() {
   // Tags
   raw.execute('''
     CREATE TABLE tags (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       color TEXT NOT NULL DEFAULT '#6B7280'
     )
@@ -108,7 +108,7 @@ File _createV1Database() {
   // Attachments
   raw.execute('''
     CREATE TABLE attachments (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       parent_type TEXT NOT NULL,
       parent_id INTEGER NOT NULL,
       file_path TEXT NOT NULL,
@@ -122,7 +122,7 @@ File _createV1Database() {
   // Reminders
   raw.execute('''
     CREATE TABLE reminders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       parent_type TEXT NOT NULL,
       parent_id INTEGER NOT NULL,
       trigger_time INTEGER NOT NULL,
@@ -133,7 +133,7 @@ File _createV1Database() {
   // sync_queue (existed at v1, dropped in v5)
   raw.execute('''
     CREATE TABLE sync_queue (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       action TEXT NOT NULL,
       table_name TEXT NOT NULL,
       row_id INTEGER NOT NULL,
@@ -196,7 +196,7 @@ File _createV11Database() {
   final raw = sqlite3.open(file.path);
   raw.execute('''
     CREATE TABLE calendars (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       color TEXT NOT NULL DEFAULT '#2563EB',
       timezone TEXT NOT NULL DEFAULT 'UTC',
@@ -207,7 +207,7 @@ File _createV11Database() {
   ''');
   raw.execute('''
     CREATE TABLE events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       calendar_id INTEGER NOT NULL,
       summary TEXT NOT NULL,
       start_dt INTEGER NOT NULL,
@@ -232,7 +232,7 @@ File _createV11Database() {
   ''');
   raw.execute('''
     CREATE TABLE todos (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
       calendar_id INTEGER NOT NULL,
       summary TEXT NOT NULL,
       due_date INTEGER,
@@ -253,19 +253,43 @@ File _createV11Database() {
     )
   ''');
   raw.execute(
-    'CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)',
+    'CREATE TABLE tags (id INTEGER NOT NULL PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)',
   );
   raw.execute(
     'CREATE TABLE todo_tags (todo_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(todo_id, tag_id))',
   );
   raw.execute(
-    'CREATE TABLE attachments (id INTEGER PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, file_path TEXT NOT NULL, file_name TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0, mime_type TEXT, created_at INTEGER NOT NULL)',
+    'CREATE TABLE attachments (id INTEGER NOT NULL PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, file_path TEXT NOT NULL, file_name TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0, mime_type TEXT, created_at INTEGER NOT NULL)',
   );
   raw.execute(
-    'CREATE TABLE reminders (id INTEGER PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, trigger_time INTEGER NOT NULL, is_triggered INTEGER NOT NULL DEFAULT 0)',
+    'CREATE TABLE reminders (id INTEGER NOT NULL PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, trigger_time INTEGER NOT NULL, is_triggered INTEGER NOT NULL DEFAULT 0)',
+  );
+  raw.execute('''
+    CREATE TABLE sync_outbox (
+      op_id TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      op TEXT NOT NULL,
+      payload_json TEXT NULL,
+      base_rev INTEGER NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (op_id)
+    )
+  ''');
+  raw.execute(
+    'CREATE TABLE task_allocations (id INTEGER NOT NULL PRIMARY KEY, todo_id INTEGER, todo_sync_id TEXT, occurrence_id TEXT, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sync_id TEXT, server_rev INTEGER NOT NULL DEFAULT 0)',
   );
   raw.execute(
-    'CREATE TABLE task_allocations (id INTEGER PRIMARY KEY, todo_id INTEGER, todo_sync_id TEXT, occurrence_id TEXT, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sync_id TEXT, server_rev INTEGER NOT NULL DEFAULT 0)',
+    'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+  );
+  raw.execute(
+    'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+  );
+  raw.execute(
+    'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+  );
+  raw.execute(
+    'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
   );
   raw.execute("INSERT INTO calendars (id,name) VALUES (1,'Personal')");
   final now = _ts(DateTime.utc(2026, 10, 5));
@@ -439,9 +463,568 @@ Future<void> _runAndVerify(File file) async {
   }
 }
 
+/// Builds a physical schema at an older version with raw SQLite. The fixture
+/// deliberately does not go through [AppDatabase]: constructing the environment
+/// with the object under test would make the test self-certifying.
+File _createLegacyDatabase(int version) {
+  assert(version == 9 || version == 10 || version == 11);
+  final file = File(
+    '${Directory.systemTemp.path}/test_migrate_v${version}_${DateTime.now().microsecondsSinceEpoch}.db',
+  );
+  final raw = sqlite3.open(file.path);
+  raw.execute('''
+    CREATE TABLE calendars (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#2563EB',
+      timezone TEXT NOT NULL DEFAULT 'UTC',
+      last_synced_at INTEGER,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+  raw.execute('''
+    CREATE TABLE events (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      calendar_id INTEGER NOT NULL,
+      summary TEXT NOT NULL,
+      start_dt INTEGER NOT NULL,
+      end_dt INTEGER NOT NULL,
+      is_all_day INTEGER NOT NULL DEFAULT 0,
+      description TEXT,
+      location TEXT,
+      rrule TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      sync_id TEXT,
+      server_rev INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+  raw.execute('''
+    CREATE TABLE event_tags (
+      event_id INTEGER NOT NULL REFERENCES events(id),
+      tag_id INTEGER NOT NULL REFERENCES tags(id),
+      PRIMARY KEY (event_id, tag_id)
+    )
+  ''');
+  raw.execute('''
+    CREATE TABLE todos (
+      id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      calendar_id INTEGER NOT NULL,
+      summary TEXT NOT NULL,
+      due_date INTEGER,
+      start_date INTEGER,
+      priority INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'NEEDS-ACTION',
+      description TEXT,
+      rrule TEXT,
+      completed_at INTEGER,
+      percent_complete INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      parent_id INTEGER,
+      sync_id TEXT,
+      server_rev INTEGER NOT NULL DEFAULT 0
+    )
+  ''');
+  raw.execute(
+    'CREATE TABLE tags (id INTEGER NOT NULL PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)',
+  );
+  raw.execute(
+    'CREATE TABLE todo_tags (todo_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(todo_id, tag_id))',
+  );
+  raw.execute(
+    'CREATE TABLE attachments (id INTEGER NOT NULL PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, file_path TEXT NOT NULL, file_name TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0, mime_type TEXT, created_at INTEGER NOT NULL)',
+  );
+  raw.execute(
+    'CREATE TABLE reminders (id INTEGER NOT NULL PRIMARY KEY, parent_type TEXT NOT NULL, parent_id INTEGER NOT NULL, trigger_time INTEGER NOT NULL, is_triggered INTEGER NOT NULL DEFAULT 0)',
+  );
+  raw.execute(
+    'CREATE TABLE sync_outbox (op_id TEXT NOT NULL PRIMARY KEY, record_id TEXT NOT NULL, type TEXT NOT NULL, op TEXT NOT NULL, payload_json TEXT, base_rev INTEGER, created_at INTEGER NOT NULL)',
+  );
+  if (version == 10) {
+    raw.execute(
+      'CREATE TABLE task_allocations (id INTEGER NOT NULL PRIMARY KEY, todo_id INTEGER, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+    );
+  } else if (version == 11) {
+    raw.execute(
+      'CREATE TABLE task_allocations (id INTEGER NOT NULL PRIMARY KEY, todo_id INTEGER, todo_sync_id TEXT, occurrence_id TEXT, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sync_id TEXT, server_rev INTEGER NOT NULL DEFAULT 0)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+    );
+  }
+  raw.execute("INSERT INTO calendars (id,name) VALUES (1,'Personal')");
+  final now = _ts(DateTime.utc(2026, 10, 5));
+  final date = _ts(DateTime.utc(2026, 10, 6, 9));
+  final due = _ts(DateTime.utc(2026, 10, 7, 17));
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,created_at,updated_at) VALUES (1,1,'plain',$now,$now)",
+  );
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,start_date,rrule,created_at,updated_at,sync_id) VALUES (2,1,'start only',$date,'FREQ=DAILY',$now,$now,'todo-sync-2')",
+  );
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,due_date,rrule,created_at,updated_at) VALUES (3,1,'due only',$due,'FREQ=WEEKLY',$now,$now)",
+  );
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,start_date,due_date,rrule,status,completed_at,created_at,updated_at) VALUES (4,1,'both completed',$date,$due,'FREQ=MONTHLY','COMPLETED',$now,$now,$now)",
+  );
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,start_date,rrule,deleted_at,created_at,updated_at) VALUES (5,1,'trashed',$date,'FREQ=YEARLY',$now,$now,$now)",
+  );
+  raw.execute(
+    "INSERT INTO todos (id,calendar_id,summary,due_date,rrule,created_at,updated_at) VALUES (6,1,'allocation linked',$due,'FREQ=DAILY',$now,$now)",
+  );
+  raw.execute("INSERT INTO tags (id,name,color) VALUES (1,'keep','#123456')");
+  raw.execute('INSERT INTO todo_tags (todo_id,tag_id) VALUES (2,1)');
+  raw.execute(
+    "INSERT INTO attachments (id,parent_type,parent_id,file_path,file_name,created_at) VALUES (1,'todo',2,'/tmp/a','a.pdf',$now)",
+  );
+  raw.execute(
+    "INSERT INTO reminders (id,parent_type,parent_id,trigger_time) VALUES (1,'todo',2,$due)",
+  );
+  if (version == 10) {
+    raw.execute(
+      "INSERT INTO task_allocations (id,todo_id,start_at,end_at,state,created_at,updated_at) VALUES (1,6,${date * 1000},${(date + 3600) * 1000},'active',$now,$now)",
+    );
+  } else if (version == 11) {
+    raw.execute(
+      "INSERT INTO task_allocations (id,todo_id,todo_sync_id,start_at,end_at,state,created_at,updated_at) VALUES (1,6,'parent-sync',${date * 1000},${(date + 3600) * 1000},'active',$now,$now)",
+    );
+  }
+  raw.execute('PRAGMA user_version = $version');
+  raw.dispose();
+  return file;
+}
+
+/// Reproduces the file state left behind when a build without an atomic v11
+/// rebuild was interrupted after renaming the old table: the authoritative
+/// rows sit in `task_allocations_v10`. With [keepEmptyTarget] the interrupted
+/// build had also recreated an empty target-shaped `task_allocations`; without
+/// it the live table was never recreated.
+File _createLeftoverAllocationsDatabase({
+  required bool keepEmptyTarget,
+  required int marker,
+}) {
+  final file = _createLegacyDatabase(10);
+  final raw = sqlite3.open(file.path);
+  try {
+    raw.execute('DROP INDEX IF EXISTS task_allocations_todo_id');
+    raw.execute('DROP INDEX IF EXISTS task_allocations_time_range');
+    raw.execute('ALTER TABLE task_allocations RENAME TO task_allocations_v10');
+    if (keepEmptyTarget) {
+      raw.execute('''
+        CREATE TABLE task_allocations (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          todo_id INTEGER NULL REFERENCES todos (id) ON DELETE CASCADE,
+          todo_sync_id TEXT NULL,
+          occurrence_id TEXT NULL,
+          start_at INTEGER NOT NULL,
+          end_at INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'active',
+          created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+          updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+          sync_id TEXT NULL,
+          server_rev INTEGER NOT NULL DEFAULT 0
+        )
+      ''');
+    }
+    raw.execute('PRAGMA user_version = $marker');
+  } finally {
+    raw.dispose();
+  }
+  return file;
+}
+
+/// Creates a physical v16 database with raw SQLite, mirroring the schema and
+/// data shape of a real user database that a released v0.26.0 build later
+/// opened: every v16 table, column and allocation index exists, while
+/// `user_version` can be rewritten to 9 by that older build.
+File _createV16Database() {
+  final file = File(
+    '${Directory.systemTemp.path}/test_migrate_v16_${DateTime.now().microsecondsSinceEpoch}.db',
+  );
+  final raw = sqlite3.open(file.path);
+  try {
+    raw.execute('''
+      CREATE TABLE "calendars" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "name" TEXT NOT NULL,
+        "color" TEXT NOT NULL DEFAULT '#2563EB',
+        "timezone" TEXT NOT NULL DEFAULT 'UTC',
+        "last_synced_at" INTEGER NULL,
+        "is_active" INTEGER NOT NULL DEFAULT 1 CHECK ("is_active" IN (0, 1)),
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "sync_id" TEXT NULL
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "events" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "calendar_id" INTEGER NOT NULL REFERENCES calendars (id),
+        "summary" TEXT NOT NULL,
+        "start_dt" INTEGER NOT NULL,
+        "end_dt" INTEGER NOT NULL,
+        "is_all_day" INTEGER NOT NULL DEFAULT 0 CHECK ("is_all_day" IN (0, 1)),
+        "description" TEXT NULL,
+        "location" TEXT NULL,
+        "rrule" TEXT NULL,
+        "deleted_at" INTEGER NULL,
+        "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0,
+        "ics_uid" TEXT NULL,
+        "exdates" TEXT NULL
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "todos" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "calendar_id" INTEGER NOT NULL REFERENCES calendars (id),
+        "summary" TEXT NOT NULL,
+        "due_date" INTEGER NULL,
+        "start_date" INTEGER NULL,
+        "priority" INTEGER NOT NULL DEFAULT 0,
+        "status" TEXT NOT NULL DEFAULT 'NEEDS-ACTION',
+        "description" TEXT NULL,
+        "rrule" TEXT NULL,
+        "completed_at" INTEGER NULL,
+        "percent_complete" INTEGER NOT NULL DEFAULT 0,
+        "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "deleted_at" INTEGER NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "parent_id" INTEGER NULL,
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0,
+        "recurrence_anchor_source" TEXT NULL,
+        "recurrence_value_type" TEXT NULL,
+        "recurrence_anchor_value" TEXT NULL,
+        "recurrence_time_zone" TEXT NULL,
+        "recurrence_rule" TEXT NULL,
+        "recurrence_legacy_state" TEXT NULL,
+        "recurrence_revision" INTEGER NOT NULL DEFAULT 0,
+        "recurrence_evidence" TEXT NULL,
+        "ics_uid" TEXT NULL
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "tags" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "name" TEXT NOT NULL,
+        "color" TEXT NOT NULL DEFAULT '#6B7280',
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "event_tags" (
+        "event_id" INTEGER NOT NULL REFERENCES events (id),
+        "tag_id" INTEGER NOT NULL REFERENCES tags (id),
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY ("event_id", "tag_id")
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "todo_tags" (
+        "todo_id" INTEGER NOT NULL REFERENCES todos (id),
+        "tag_id" INTEGER NOT NULL REFERENCES tags (id),
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY ("todo_id", "tag_id")
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "attachments" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "parent_type" TEXT NOT NULL,
+        "parent_id" INTEGER NOT NULL,
+        "file_path" TEXT NOT NULL,
+        "file_name" TEXT NOT NULL,
+        "file_size" INTEGER NOT NULL DEFAULT 0,
+        "mime_type" TEXT NULL,
+        "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "sync_id" TEXT NULL,
+        "parent_sync_id" TEXT NULL,
+        "server_file_ref" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "reminders" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "parent_type" TEXT NOT NULL,
+        "parent_id" INTEGER NOT NULL,
+        "trigger_time" INTEGER NOT NULL,
+        "is_triggered" INTEGER NOT NULL DEFAULT 0 CHECK ("is_triggered" IN (0, 1)),
+        "sync_id" TEXT NULL,
+        "parent_sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "sync_outbox" (
+        "op_id" TEXT NOT NULL,
+        "record_id" TEXT NOT NULL,
+        "type" TEXT NOT NULL,
+        "op" TEXT NOT NULL,
+        "payload_json" TEXT NULL,
+        "base_rev" INTEGER NULL,
+        "created_at" INTEGER NOT NULL,
+        PRIMARY KEY ("op_id")
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "task_allocations" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "todo_id" INTEGER NULL REFERENCES todos (id) ON DELETE CASCADE,
+        "todo_sync_id" TEXT NULL,
+        "occurrence_id" TEXT NULL,
+        "start_at" INTEGER NOT NULL,
+        "end_at" INTEGER NOT NULL,
+        "state" TEXT NOT NULL DEFAULT 'active',
+        "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "sync_id" TEXT NULL,
+        "server_rev" INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    raw.execute('''
+      CREATE TABLE "task_instance_states" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "sync_id" TEXT NOT NULL UNIQUE,
+        "todo_sync_id" TEXT NOT NULL,
+        "todo_id" INTEGER NULL,
+        "occurrence_id" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "completed_at" INTEGER NULL,
+        "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
+        "server_rev" INTEGER NOT NULL DEFAULT 0,
+        UNIQUE ("todo_sync_id", "occurrence_id")
+      )
+    ''');
+    raw.execute(
+      'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+    );
+    raw.execute(
+      'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+    );
+
+    final now = _ts(DateTime.utc(2026, 10, 5, 9));
+    final eventStart = _ts(DateTime.utc(2026, 10, 6, 9));
+    final due = _ts(DateTime.utc(2026, 10, 7, 17));
+    raw.execute(
+      'INSERT INTO calendars (id, name, color, timezone, sync_id) '
+      "VALUES (1, 'Personal', '#2563EB', 'UTC', 'cal-sync-1')",
+    );
+    for (var id = 1; id <= 6; id++) {
+      final dueDate = id == 4 ? 'NULL' : '$due';
+      raw.execute(
+        'INSERT INTO todos '
+        '(id, calendar_id, summary, due_date, created_at, updated_at, sync_id) '
+        "VALUES ($id, 1, 'todo $id', $dueDate, $now, $now, 'todo-sync-$id')",
+      );
+    }
+    raw.execute('''
+      UPDATE todos SET
+        rrule = 'FREQ=WEEKLY;INTERVAL=1;BYDAY=TU',
+        recurrence_anchor_source = 'due',
+        recurrence_value_type = 'dateTime',
+        recurrence_anchor_value = '2026-10-07T17:00:00',
+        recurrence_time_zone = 'Asia/Hong_Kong',
+        recurrence_rule = 'FREQ=WEEKLY;INTERVAL=1;BYDAY=TU',
+        recurrence_legacy_state = 'knownZoned',
+        recurrence_revision = 2
+      WHERE id = 6
+    ''');
+    raw.execute(
+      'INSERT INTO events '
+      '(id, calendar_id, summary, start_dt, end_dt, created_at, updated_at, '
+      'sync_id, server_rev, ics_uid, exdates) VALUES '
+      "(1, 1, 'event 1', $eventStart, ${eventStart + 3600}, $now, $now, "
+      "'event-sync-1', 2, 'uid-1', '2026-10-13T09:00:00Z')",
+    );
+    raw.execute(
+      'INSERT INTO events '
+      '(id, calendar_id, summary, start_dt, end_dt, created_at, updated_at, '
+      'sync_id, server_rev) VALUES '
+      "(2, 1, 'event 2', $eventStart, ${eventStart + 1800}, $now, $now, "
+      "'event-sync-2', 0)",
+    );
+    raw.execute("INSERT INTO tags (id, name) VALUES (1, 'keep')");
+    raw.execute('INSERT INTO todo_tags (todo_id, tag_id) VALUES (2, 1)');
+    raw.execute(
+      'INSERT INTO attachments '
+      '(id, parent_type, parent_id, file_path, file_name, created_at) '
+      "VALUES (1, 'todo', 2, '/tmp/a', 'a.pdf', $now)",
+    );
+    raw.execute(
+      'INSERT INTO sync_outbox '
+      '(op_id, record_id, type, op, payload_json, created_at) '
+      "VALUES ('op-1', 'todo-sync-6', 'todo', 'upsert', '{}', $now)",
+    );
+    raw.execute(
+      'INSERT INTO reminders '
+      '(id, parent_type, parent_id, trigger_time, sync_id, parent_sync_id) '
+      "VALUES (1, 'todo', 2, ${due - 3600}, 'rem-sync-1', 'todo-sync-2')",
+    );
+    raw.execute(
+      'INSERT INTO reminders '
+      '(id, parent_type, parent_id, trigger_time, sync_id, parent_sync_id) '
+      "VALUES (2, 'event', 1, ${eventStart - 900}, 'rem-sync-2', 'event-sync-1')",
+    );
+    raw.execute(
+      'INSERT INTO reminders (id, parent_type, parent_id, trigger_time) '
+      "VALUES (3, 'todo', 999, $now)",
+    );
+    raw.execute(
+      'INSERT INTO task_allocations '
+      '(id, todo_id, todo_sync_id, occurrence_id, start_at, end_at, state, '
+      'created_at, updated_at, sync_id, server_rev) VALUES '
+      "(1, 2, 'todo-sync-2', NULL, ${eventStart * 1000}, ${(eventStart + 3600) * 1000}, 'active', $now, $now, 'alloc-sync-1', 2), "
+      "(2, 5, 'todo-sync-5', NULL, ${(eventStart + 3600) * 1000}, ${(eventStart + 7200) * 1000}, 'active', $now, $now, 'alloc-sync-2', 0), "
+      "(3, 6, 'todo-sync-6', 'v1:DT:2026-10-12T09:00:00@Asia/Hong_Kong', ${due * 1000}, ${(due + 3600) * 1000}, 'active', $now, $now, 'alloc-sync-3', 0)",
+    );
+    raw.execute(
+      'INSERT INTO task_instance_states '
+      '(id, sync_id, todo_sync_id, todo_id, occurrence_id, status, '
+      'completed_at, updated_at, server_rev) VALUES '
+      "(1, 'inst-sync-1', 'todo-sync-6', 6, 'v1:DT:2026-10-12T09:00:00@Asia/Hong_Kong', 'completed', $now, $now, 1)",
+    );
+    raw.execute('PRAGMA user_version = 16');
+  } finally {
+    raw.dispose();
+  }
+  return file;
+}
+
+int _userVersion(File file) {
+  final raw = sqlite3.open(file.path);
+  try {
+    return raw.select('PRAGMA user_version').first.columnAt(0) as int;
+  } finally {
+    raw.dispose();
+  }
+}
+
+void _setUserVersion(File file, int version) {
+  final raw = sqlite3.open(file.path);
+  try {
+    raw.execute('PRAGMA user_version = $version');
+  } finally {
+    raw.dispose();
+  }
+}
+
+/// Schema + row snapshot. `PRAGMA user_version` lives in the file header, not
+/// in `sqlite_master`, so equal dumps mean "only the marker changed".
+String _dump(File file) {
+  final raw = sqlite3.open(file.path);
+  try {
+    final buffer = StringBuffer();
+    final tables = raw.select(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    );
+    for (final table in tables) {
+      buffer.writeln('table|${table['name']}|${table['sql']}');
+    }
+    final indexes = raw.select(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'index' "
+      'AND sql IS NOT NULL ORDER BY name',
+    );
+    for (final index in indexes) {
+      buffer.writeln('index|${index['name']}|${index['sql']}');
+    }
+    for (final table in tables) {
+      final name = table['name'] as String;
+      final rows = raw.select('SELECT * FROM "$name" ORDER BY rowid');
+      for (final row in rows) {
+        buffer.writeln('row|$name|${row.values}');
+      }
+    }
+    return buffer.toString();
+  } finally {
+    raw.dispose();
+  }
+}
+
+List<String> _allocationFingerprints(File file) {
+  final raw = sqlite3.open(file.path);
+  try {
+    return [
+      for (final row in raw.select(
+        'SELECT id, todo_id, todo_sync_id, occurrence_id, sync_id, '
+        'server_rev, state FROM task_allocations ORDER BY id',
+      ))
+        '${row['id']}|${row['todo_id']}|${row['todo_sync_id']}|'
+            '${row['occurrence_id']}|${row['sync_id']}|${row['server_rev']}|'
+            '${row['state']}',
+    ];
+  } finally {
+    raw.dispose();
+  }
+}
+
+Future<void> _openAndClose(File file) async {
+  final db = AppDatabase.forExecutor(NativeDatabase(file));
+  try {
+    await db.customSelect('SELECT 1').get();
+  } finally {
+    await db.close();
+  }
+}
+
+Future<bool> _tableExists(AppDatabase db, String table) async {
+  final row = await db
+      .customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        variables: [Variable.withString(table)],
+      )
+      .getSingleOrNull();
+  return row != null;
+}
+
+/// Exercises the downgrade guard with a lower [schemaVersion] through this
+/// build's own migration code. A released older binary does not contain this
+/// guard, so the test proves the guard, not old-binary protection.
+class _V9ProbeDatabase extends AppDatabase {
+  _V9ProbeDatabase(super.executor);
+
+  @override
+  int get schemaVersion => 9;
+}
+
 void main() {
   group('Database migration', () {
-    test('v1 → v14 full migration preserves data integrity', () async {
+    test('v1 → v20 full migration preserves data integrity', () async {
       final file = _createV1Database();
       try {
         await _runAndVerify(file);
@@ -547,5 +1130,513 @@ void main() {
         reason: 'Run `dart run drift_dev make-migrations` to generate',
       );
     });
+
+    test(
+      'physical v16 with user_version 9 upgrades to v20 and preserves data',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 9);
+          final allocationsBefore = _allocationFingerprints(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            final todos = await (db.select(
+              db.todos,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            expect(todos, hasLength(6));
+            final recurring = todos.singleWhere((row) => row.id == 6);
+            expect(recurring.recurrenceLegacyState, 'knownZoned');
+            expect(recurring.recurrenceRevision, 2);
+            expect(recurring.recurrenceTimeZone, 'Asia/Hong_Kong');
+            expect(recurring.recurrenceAnchorValue, '2026-10-07T17:00:00');
+            expect(recurring.recurrenceRule, 'FREQ=WEEKLY;INTERVAL=1;BYDAY=TU');
+            expect(recurring.dueHasTime, isNull);
+            expect(recurring.completionReversibleUntil, isNull);
+
+            final events = await (db.select(
+              db.events,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            expect(events, hasLength(2));
+            expect(events.first.exdates, '2026-10-13T09:00:00Z');
+            expect(events.first.icsUid, 'uid-1');
+            expect(events.first.syncId, 'event-sync-1');
+            expect(events.first.serverRev, 2);
+
+            final calendars = await db.select(db.calendars).get();
+            expect(calendars, hasLength(1));
+            expect(calendars.single.name, 'Personal');
+            expect(calendars.single.syncId, 'cal-sync-1');
+            expect(calendars.single.serverRev, 0);
+            expect(
+              calendars.single.isDefault,
+              isTrue,
+              reason: 'v17 stamps exactly one Default Calendar',
+            );
+
+            final allocations = await (db.select(
+              db.taskAllocations,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            expect(allocations, hasLength(3));
+            expect(
+              allocations.singleWhere((row) => row.id == 3).occurrenceId,
+              'v1:DT:2026-10-12T09:00:00@Asia/Hong_Kong',
+            );
+            expect(allocations.first.todoSyncId, 'todo-sync-2');
+            expect(allocations.first.syncId, 'alloc-sync-1');
+            expect(allocations.first.serverRev, 2);
+
+            final reminders = await (db.select(
+              db.reminders,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            expect(reminders, hasLength(3));
+            expect(reminders[0].offsetSeconds, 3600);
+            expect(reminders[1].offsetSeconds, 900);
+            expect(reminders[2].offsetSeconds, isNull);
+
+            expect(await db.select(db.taskInstanceStates).get(), hasLength(1));
+            expect(await db.select(db.syncOutbox).get(), hasLength(1));
+            expect(await db.select(db.todoTags).get(), hasLength(1));
+            expect(await db.select(db.attachments).get(), hasLength(1));
+
+            final integrity = await db
+                .customSelect('PRAGMA integrity_check')
+                .getSingle();
+            expect(integrity.data.values.first, 'ok');
+            expect(
+              await db.customSelect('PRAGMA foreign_key_check').get(),
+              isEmpty,
+            );
+            expect(await _tableExists(db, 'task_allocations_v10'), isFalse);
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 20);
+          expect(_allocationFingerprints(file), allocationsBefore);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test('reopening a repaired database is idempotent', () async {
+      final file = _createV16Database();
+      try {
+        _setUserVersion(file, 9);
+        await _openAndClose(file);
+        final firstDump = _dump(file);
+        await _openAndClose(file);
+        expect(_dump(file), firstDump);
+        expect(_userVersion(file), 20);
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+    });
+
+    test(
+      'a complete physical v20 schema with a stale marker repairs only the marker',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 9);
+          await _openAndClose(file);
+          final before = _dump(file);
+
+          for (final marker in [9, 12]) {
+            _setUserVersion(file, marker);
+            await _openAndClose(file);
+            expect(_userVersion(file), 20);
+            expect(_dump(file), before);
+          }
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test('downgrade is refused without rewriting the marker', () async {
+      final file = _createV16Database();
+      try {
+        _setUserVersion(file, 9);
+        await _openAndClose(file);
+        final before = _dump(file);
+
+        final db = _V9ProbeDatabase(NativeDatabase(file));
+        try {
+          await expectLater(
+            db.customSelect('SELECT 1 FROM todos').get(),
+            throwsA(isA<DatabaseDowngradeException>()),
+          );
+        } finally {
+          await db.close();
+        }
+
+        expect(_userVersion(file), 20);
+        expect(_dump(file), before);
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+    });
+
+    test('genuine v9 upgrades to v20 and marks legacy recurrence', () async {
+      final file = _createLegacyDatabase(9);
+      try {
+        final db = AppDatabase.forExecutor(NativeDatabase(file));
+        try {
+          expect(db.schemaVersion, 20);
+          final todos = await (db.select(
+            db.todos,
+          )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+          expect(todos, hasLength(6));
+          expect(todos.first.recurrenceLegacyState, isNull);
+          for (final todo in todos.skip(1)) {
+            expect(todo.recurrenceLegacyState, 'unknownLegacy');
+            expect(todo.recurrenceRevision, 0);
+          }
+          expect(await db.select(db.taskAllocations).get(), isEmpty);
+          expect(await db.select(db.taskInstanceStates).get(), isEmpty);
+          expect(await _tableExists(db, 'task_allocations_v10'), isFalse);
+          final calendars = await db.select(db.calendars).get();
+          expect(calendars.single.isDefault, isTrue);
+        } finally {
+          await db.close();
+        }
+        expect(_userVersion(file), 20);
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+    });
+
+    test(
+      'v10 upgrades through the allocation rebuild without losing rows',
+      () async {
+        final file = _createLegacyDatabase(10);
+        try {
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 20);
+            final allocations = await (db.select(
+              db.taskAllocations,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            expect(allocations, hasLength(1));
+            expect(allocations.single.todoId, 6);
+            expect(allocations.single.occurrenceId, isNull);
+            expect(allocations.single.todoSyncId, isNull);
+            expect(allocations.single.syncId, isNull);
+            expect(allocations.single.serverRev, 0);
+            expect(await _tableExists(db, 'task_allocations_v10'), isFalse);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 20);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'physical v10 with a v9 marker upgrades without an untyped index failure',
+      () async {
+        final file = _createLegacyDatabase(10);
+        try {
+          _setUserVersion(file, 9);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 20);
+            final allocations = await db.select(db.taskAllocations).get();
+            expect(allocations, hasLength(1));
+            final allocation = allocations.single;
+            expect(allocation.id, 1);
+            expect(allocation.todoId, 6);
+            expect(allocation.occurrenceId, isNull);
+            expect(allocation.state, 'active');
+            final indexRows = await db
+                .customSelect(
+                  "SELECT name FROM sqlite_master WHERE type = 'index' "
+                  "AND tbl_name = 'task_allocations'",
+                )
+                .get();
+            expect(
+              {for (final row in indexRows) row.data['name'] as String},
+              containsAll([
+                'task_allocations_todo_id',
+                'task_allocations_todo_sync_id',
+                'task_allocations_sync_id',
+                'task_allocations_time_range',
+              ]),
+            );
+            expect(await _tableExists(db, 'task_allocations_v10'), isFalse);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 20);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'a partially upgraded v10 allocation table keeps columns it already has',
+      () async {
+        final file = _createLegacyDatabase(10);
+        try {
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute(
+              'ALTER TABLE task_allocations ADD COLUMN occurrence_id TEXT',
+            );
+            raw.execute(
+              "UPDATE task_allocations SET occurrence_id = 'partial-occ' "
+              'WHERE id = 1',
+            );
+          } finally {
+            raw.dispose();
+          }
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            final allocation =
+                (await db.select(db.taskAllocations).get()).single;
+            expect(allocation.id, 1);
+            expect(allocation.todoId, 6);
+            expect(allocation.occurrenceId, 'partial-occ');
+            expect(allocation.todoSyncId, isNull);
+            expect(allocation.syncId, isNull);
+            expect(allocation.serverRev, 0);
+            expect(allocation.state, 'active');
+            expect(await _tableExists(db, 'task_allocations_v10'), isFalse);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 20);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'allocation rebuild refuses unknown columns instead of dropping their data',
+      () async {
+        final file = _createLegacyDatabase(10);
+        try {
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute(
+              'ALTER TABLE task_allocations ADD COLUMN extra_note TEXT',
+            );
+            raw.execute(
+              "UPDATE task_allocations SET extra_note = 'keep me' WHERE id = 1",
+            );
+          } finally {
+            raw.dispose();
+          }
+          final before = _dump(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            await expectLater(
+              db.customSelect('SELECT 1 FROM todos').get(),
+              throwsA(isA<DatabaseSchemaMismatchException>()),
+            );
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 10);
+          expect(_dump(file), before);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    for (final keepEmptyTarget in [false, true]) {
+      test('a leftover task_allocations_v10 '
+          '(${keepEmptyTarget ? 'next to an empty target table' : 'with no live table'}) '
+          'fails closed without touching either copy', () async {
+        final file = _createLeftoverAllocationsDatabase(
+          keepEmptyTarget: keepEmptyTarget,
+          marker: 9,
+        );
+        try {
+          final before = _dump(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            await expectLater(
+              db.customSelect('SELECT 1 FROM todos').get(),
+              throwsA(isA<DatabaseSchemaMismatchException>()),
+            );
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 9);
+          expect(_dump(file), before);
+
+          final raw = sqlite3.open(file.path);
+          try {
+            final leftover = raw.select(
+              'SELECT COUNT(*) AS count FROM task_allocations_v10',
+            );
+            expect(leftover.first['count'], 1);
+            final live = raw.select(
+              'SELECT COUNT(*) AS count FROM sqlite_master '
+              "WHERE type = 'table' AND name = 'task_allocations'",
+            );
+            expect(live.first['count'], keepEmptyTarget ? 1 : 0);
+            if (keepEmptyTarget) {
+              final liveRows = raw.select(
+                'SELECT COUNT(*) AS count FROM task_allocations',
+              );
+              expect(liveRows.first['count'], 0);
+            }
+          } finally {
+            raw.dispose();
+          }
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      });
+    }
+
+    test(
+      'a v16 schema with marker 11 and a missing v13 column repairs without demoting knownZoned',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 11);
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('ALTER TABLE todos DROP COLUMN recurrence_evidence');
+          } finally {
+            raw.dispose();
+          }
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            final row = await db
+                .customSelect(
+                  'SELECT recurrence_legacy_state, recurrence_revision, '
+                  'recurrence_time_zone, recurrence_evidence '
+                  'FROM todos WHERE id = 6',
+                )
+                .getSingle();
+            expect(row.data['recurrence_legacy_state'], 'knownZoned');
+            expect(row.data['recurrence_revision'], 2);
+            expect(row.data['recurrence_time_zone'], 'Asia/Hong_Kong');
+            expect(row.data['recurrence_evidence'], isNull);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 20);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'a migration that leaves an unexpected object fails closed and rolls back',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 9);
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('ALTER TABLE events DROP COLUMN exdates');
+            raw.execute('ALTER TABLE todos ADD COLUMN future_only INTEGER');
+          } finally {
+            raw.dispose();
+          }
+          final before = _dump(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            await expectLater(
+              db.customSelect('SELECT 1 FROM todos').get(),
+              throwsA(isA<DatabaseSchemaMismatchException>()),
+            );
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 9);
+          expect(_dump(file), before);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'a failed post-migration check rolls back DDL that already ran',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 9);
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('ALTER TABLE events DROP COLUMN exdates');
+            raw.execute('ALTER TABLE todos DROP COLUMN deleted_at');
+          } finally {
+            raw.dispose();
+          }
+          final before = _dump(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            await expectLater(
+              db.customSelect('SELECT 1 FROM todos').get(),
+              throwsA(isA<DatabaseSchemaMismatchException>()),
+            );
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 9);
+          expect(_dump(file), before);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'a hybrid schema with an unexpected table fails closed and preserves data',
+      () async {
+        final file = _createV16Database();
+        try {
+          _setUserVersion(file, 9);
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('CREATE TABLE future_only (id INTEGER PRIMARY KEY)');
+          } finally {
+            raw.dispose();
+          }
+          final before = _dump(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            await expectLater(
+              db.customSelect('SELECT 1 FROM todos').get(),
+              throwsA(isA<DatabaseSchemaMismatchException>()),
+            );
+          } finally {
+            await db.close();
+          }
+
+          expect(_userVersion(file), 9);
+          expect(_dump(file), before);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
   });
 }

@@ -24,6 +24,13 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
 
 ## 历史决策流
 
+### [2026-12-20] 本地库迁移以物理 schema 为准，拒绝降级并防止 v11 重建丢列
+- **触发背景**：R9.1 Windows 实机验收中，真实用户库 `user_version=9` 但物理 schema 已是 v16，启动迁移在 v10 `CREATE INDEX task_allocations_todo_id` 处报「索引已存在」。追查确认：旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 对有差异的版本（含降级）都调用 `onUpgrade` 并在回调后无条件写入 `user_version=to`；旧 `from < N` 步骤全跳过，标记被写回 9 而物理结构未动。此前修复 `25f5e261` 只让 v16–v19 的 `addColumn` 幂等，v1–v15 的建表/建索引/删列仍非幂等；即使只把 v10 索引改成 `IF NOT EXISTS`，后续 v11 会按 7 列重建 `task_allocations`，静默丢掉 `occurrence_id`/`todo_sync_id`/`sync_id`/`server_rev`，v12 的无条件 `UPDATE` 也会把 `knownZoned` 降级为 `unknownLegacy`。此前仓库存在未合并的 `t3/database-migration-safety` 分支仅针对 v16 设计了同类方案，本次按其思路适配到现行 v20 与 v17–v20 迁移。
+- **核心决策**：打开路径先核对物理 schema（表/列/可空性/主键/声明类型/期望索引定义）：① 严格等于当前目标 → 只写 `user_version`，跳过全部 DDL；② 否则在单个事务内执行带存在性守卫的幂等迁移链（v1–v20 全覆盖，`CREATE TABLE/INDEX IF NOT EXISTS`、增删列前查 `PRAGMA table_info`），事务同时写入 `PRAGMA user_version`，提交前按同一套「缺失 + 多余 + 不匹配」校验复验，不通过即回滚；③ 混合/超前/无法识别 → fail closed，抛 `DatabaseSchemaMismatchException`；④ `user_version > schemaVersion` → 抛 `DatabaseDowngradeException`，不改标记、不执行 DDL。任何 DDL 前先拒绝遗留 `task_allocations_v10`；v11 只在缺新列时重建，复制旧表所有现存列，遇未知列或缺少基础列拒绝重建；v10 不建索引，索引统一在 v11 确保表与列后创建；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL`；v20 回填只补 NULL。
+- **保护边界**：降级拒绝只存在于包含本修复的构建。旧二进制仍可能把标记写小；新构建通过「物理完整时只改标记」与幂等迁移自愈。升级后不要再用旧构建打开该库。
+- **对应 SPEC 章节**：`docs/DATA_CONTRACTS.md`「本地数据库升级与版本标记」
+- **影响范围**：`lib/data/local/database/app_database.dart`、`test/data/local/database/migration/migration_test.dart`、`docs/DATA_CONTRACTS.md`、`docs/CONSTRAINTS.md`。
+
 ### [2026-11-15] 视觉评审后的四处保留（不改代码）
 - **触发背景**：独立 Visual Review 逐页对照定稿后，除已修的 P1/P2 外留下四处"定稿本身没给答案"或"改了会丢功能"的差异。
 - **核心决策**：
