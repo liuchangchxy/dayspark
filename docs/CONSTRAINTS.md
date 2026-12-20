@@ -111,6 +111,16 @@
 - **Why**: 外键约束，不先删子表会报错
 - **Date**: 2026-05-02
 
+### 迁移先验证物理 schema，禁止只凭 `user_version` 跑 DDL（2026-12-20）
+- 真实 Windows 库出现 `user_version=9` 而物理结构已是 v16：旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 把 16→9 也当 upgrade，`from < N` 步骤全跳过、随后把 `user_version` 写回 9；R9.1 再从 9 升级时于 v10 的 `CREATE INDEX task_allocations_todo_id` 因索引已存在而失败。此前 `25f5e261` 只给 v16–v19 的 `addColumn` 加了存在性守卫，未覆盖 v1–v15 的表/列/索引步骤，也未处理降级写小标记、v11 重建丢列与 v12 覆盖 recurrence 状态。
+- `AppDatabase.migration.onUpgrade` 顺序固定为：`to < from` 直接抛 `DatabaseDowngradeException`（不改标记）→ 核对物理 schema（表/列名、可空性、主键、声明类型、期望索引定义）→ 严格等于当前目标时只写 `user_version` → 否则在单个事务内跑带守卫的幂等迁移链（DDL + `PRAGMA user_version` 同事务），迁移后用同一套「缺失 + 多余 + 不匹配」校验复验，任何不满足即回滚并抛 `DatabaseSchemaMismatchException`。
+- 迁移链里每一步都必须幂等：`CREATE TABLE/INDEX IF NOT EXISTS`、`addColumn`/`dropColumn` 前查 `PRAGMA table_info`；v11 只有缺 `todo_sync_id`/`occurrence_id`/`sync_id`/`server_rev` 时才重建 `task_allocations`，`INSERT ... SELECT` 必须复制旧表所有现存列，发现未知列立即 fail closed；v12 的 `unknownLegacy` 必须带 `recurrence_legacy_state IS NULL` 条件；v20 的 `offset_seconds` 回填只补 NULL。
+- **遗留 `task_allocations_v10` 必须在任何 DDL 之前检查并拒绝**。若先执行 v10 的 `createTable` 再让 v11 检查，v11 会看到「新列已齐全」而早退，真实 allocation 行永久留在 `_v10` 表。**索引统一在 v11「确保表 + 确保列」之后创建**，v10 步骤只建表，否则「物理 v10（7 列）+ 标记 9」会在建索引处抛未类型化的 `SqliteException`。
+- **完整性保证的范围**：表/列名、列可空性、主键、声明类型、期望索引的存在与定义。**不**比较列默认值、外键、UNIQUE/CHECK、触发器与多余索引——SQLite 里这些是未归一化的 DDL，旧构建写法不同，强比会拒绝本可安全迁移的库；属残余风险，数据不变量用测试里的 `integrity_check`/`foreign_key_check` 兜底，不要升级为打开时的硬门禁。
+- **保护边界**：降级拒绝只对包含本修复的构建生效；v0.26.0 等已发布旧二进制没有该 guard，仍会把标记写小，新构建靠「物理结构核对 + 幂等迁移」自愈。升级后不要再用旧构建打开该库。
+- **Why**: 没有物理 schema 校验就无法区分「该自愈的标记滞后」与「该拒绝的混合/超前状态」；v1–v15 的非幂等步骤与 v11 破坏性重建会在自愈路径上再次损坏真实 allocation 的 `occurrence_id`/同步身份。
+- **Date**: 2026-12-20
+
 ## Notifications / 通知
 
 ### Alarm ID 用偏移量避免冲突

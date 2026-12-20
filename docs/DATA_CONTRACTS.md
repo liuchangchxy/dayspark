@@ -38,6 +38,12 @@
 - 备份包包含 `db.json` 与本机可读取的附件文件；也须兼容旧 JSON 备份。恢复前验证并展示摘要，用户确认后恢复并给出结果；缺少 `db.json` 的 ZIP 必须拒绝。恢复按稳定 `syncId` 匹配并重映射日历、事项、父子关系、标签、提醒、附件、Allocation 和实例状态，不能用其他设备的本地整数 ID 覆盖无关记录。缺失文件不得沿用不可用的旧本地路径；缺失本体的记录须如实呈现，不能宣称已备份本机不存在的文件。没有同步身份的本地记录不得仅凭备份里的整数 ID 与目标库无关记录合并；重复恢复此类记录可能产生副本。界面措辞和完整性要求遵循 R9.1 §19.3。
 - 数据库升级保留用户数据并提供迁移；凭据和签名密钥不得进入普通业务数据或仓库。用户数据、受保护配置和密钥不得未经明确授权物理删除或覆盖。
 
+### 本地数据库升级与版本标记
+
+- `user_version` 只是提示，物理 schema 才是真值：Drift 把任何版本差（包括降级）都当 upgrade 并在回调后重写 `user_version`，旧构建曾把已是 v16 的物理结构标回 v9。打开现有库且 `user_version != schemaVersion` 时先核对物理 schema（目标表、列名、列可空性、主键、声明类型与期望索引定义）：严格等于当前目标时只修版本标记、不跑 DDL；物理结构等于已知旧版本时执行带存在性守卫的幂等迁移链；缺失之外若还有多余对象或不匹配项则 fail closed；`user_version > schemaVersion` 拒绝打开且不改标记、不执行 DDL。
+- 迁移 DDL 与 `PRAGMA user_version` 必须在同一事务提交，任一步失败整体回滚；迁移后按同一套「缺失、多余、不匹配」校验复验，不通过即回滚。迁移链 v1–v20 的每一步必须幂等：`CREATE TABLE/INDEX IF NOT EXISTS`，增删列前查 `PRAGMA table_info`；v11 仅当 `task_allocations` 缺 `todo_sync_id`/`occurrence_id`/`sync_id`/`server_rev` 时才重建，重建复制旧表所有现存列（缺失的新列填 NULL/默认值），存在未知列或遗留 `task_allocations_v10` 时 fail closed，不得丢弃其中的数据；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL` 的行，不覆盖已有 recurrence 状态；v20 的 `offset_seconds` 回填只补 NULL。
+- 数据层对降级抛出 `DatabaseDowngradeException`，对混合、多余或不匹配 schema 抛出 `DatabaseSchemaMismatchException`，不得把失败伪装成空结果。降级拒绝只对包含该修复的构建生效；旧构建仍可能把标记写小，新构建通过物理 schema 核对自愈；升级后不要再用旧构建打开该库。
+
 ## Widget 与派生态
 
 - Android/iOS 原生 Widget 使用版本化快照渲染，不直接读写业务 SQLite；快照字段以正式生产者和平台消费者的兼容契约为准。当前快照版本为 5，需保留对已发布旧版本数据的兼容，不能把旧 v3 示例当作现行结构。Widget 的尺寸与用户交互由 R9.1 §20.2 定义。
