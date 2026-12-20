@@ -136,6 +136,14 @@
 - **测试**：`test/domain/records/reminder_reconciler_id_only_test.dart` 用 `FakeNotificationOs(pendingPayloadsSupported: false)` 锁定 id-only 后端的收敛、同 id 重写不重复、贪睡槽保留/清理、`systemManaged` 不阻塞。
 - **Date**: 2026-12-21
 
+### Android 真机（MuMu，Android 15 / API 35）验证记录（2026-12-21，R10 P0-3）
+- **已通过**：`integration_test/notification_native_test.dart` 在 `127.0.0.1:16384` 实跑 2 项全绿——原生插件接受计划槽位、`pendingNotifications()` 回读同一 id、同 id 替换、取消后消失，以及后台贪睡槽位。
+- **已观察**：真实投递探针（一次性 `integration_test/` 探针，未入库）计划 8 秒后触发，`dumpsys notification --noredact` 出现 `android.title=DaySpark R10 delivery probe`、`android.text=delivered by the OS`，动作 `Mark Complete` / `Snooze 1h`；`dumpsys alarm` 出现 `RTC_WAKEUP ... window=0 exactAllowReason=policy_permission`，`tag=*walarm*:com.dayspark.app/com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver`，证明精确闹钟走系统授权。
+- **未验证（环境限制，不是产品通过）**：设备重启后的提醒恢复在 MuMu 上无法验证。重启前已确认 `shared_prefs/scheduled_notifications.xml` 持久化该槽位、`dumpsys package` 显示 `ScheduledNotificationBootReceiver` 已注册且 `RECEIVE_BOOT_COMPLETED granted=true`；但 `adb reboot` 后 `dumpsys activity broadcasts` 记录 `Skipping delivery to com.dayspark.app blocked by mumu`（同样拦截 `com.android.shell`），即 MuMu 系统策略不为清单接收器派发 `BOOT_COMPLETED`，闹钟与通知均未触发。真实手机或不做该拦截的模拟器上重跑清单中的「重启设备」项。
+- **未验证**：杀进程/最近任务划掉后的投递、低电量/Doze 长时等待、权限撤回、时区变化与跨 DST 的真机行为、通知动作点击（`Mark Complete` / `Snooze 1h`）的端到端写入；这些仍依赖真实设备或后续真机回归。
+- **测试注意**：Android 13+ 首次安装后 `POST_NOTIFICATIONS` 运行时弹窗会阻塞 `NotificationService.init()`；集成测试前用 `adb shell pm grant com.dayspark.app android.permission.POST_NOTIFICATIONS` 授权（须在安装完成后执行，重装会重置）。
+- **Date**: 2026-12-21
+
 ### Alarm ID 用偏移量避免冲突
 - Event alarm: id + 500000
 - Todo alarm: id + 600000

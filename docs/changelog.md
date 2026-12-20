@@ -12,6 +12,15 @@
 
 ---
 
+## R10 未发布 — 核心业务加固 / Core Business Hardening (Unreleased)
+
+**用户反馈原文 / User feedback:** 按 `docs/research/r10/R10_PROMPT.md` 执行 R10：先完成 P0 核心业务正确性（重复任务语义闭环、桌面提醒能力、移动端真机验证），保留现有 Flutter/Dart 架构与 W1–W14，虚拟展开、不物化重复任务；版本号由发布流程单独处理。
+
+- [x] **P0-1 重复任务语义闭环**：编辑支持 `thisOccurrence / thisAndFollowing / entireSeries`，删除支持跳过本次、删除本次及后续、结束系列保留历史、删除整个系列；系列结束提示与延长；每系列展示条数上限；已完成实例身份与历史不被系列编辑改写；跨月/月末/闰年由虚拟展开与既有 recurrence 引擎覆盖。新增 `lib/domain/records/todo_series.dart`、`todo_series_writer.dart` 与 34 项测试（`todo_series_test.dart` 14、`todo_series_writer_test.dart` 12、`r9_series_scope_test.dart` 8），规范先写入 `R9.1_SPEC.md` §13.5 与 `docs/DATA_CONTRACTS.md`。
+- [x] **P0-2 Windows 桌面提醒**：删除纯 Dart stub 与 `dependency_overrides`，`flutter_local_notifications` 升到 22.3.3 并恢复上游 `flutter_local_notifications_windows` 3.1.1 的 WinRT 计划 Toast；`ReminderReconciler` 支持 id-only 后端（`pendingPayloadsSupported=false`、贪睡槽按槽位 id 归属、Windows 预算 128）；权限在 Windows 报 `systemManaged`。本机 `flutter assemble` release AOT 通过（`windows/app.so` 12.7 MB），完整 `flutter build windows --release` 由 CI Windows job 验证。新增 `reminder_reconciler_id_only_test.dart` 4 项测试。
+- [x] **P0-3 移动端真机验证（MuMu Android 15）**：原生通知集成测试 2 项通过；真实投递、精确闹钟与通知动作在系统通知/alarm dump 中确认；重启后恢复因 MuMu 拦截 `BOOT_COMPLETED` 派发未验证，已如实记入 `docs/ROADMAP.md` 与 `docs/CONSTRAINTS.md`。
+- [ ] **P1**：中国本地化重复规则、昨日未完成顺延、统计与复盘、系统日历集成尚未开始。
+
 ## v0.34.0+34 — UX Convergence Close-out / UX 收敛收口
 
 **用户反馈原文 / User feedback:** 「全产品 Flutter UX 收敛」——以现有 OpenDesign 视觉原型为视觉参考、以真实 Flutter 实现为设计介质，先统一产品语义（待办 / 日程 / 计划执行 / 日历 / 提醒 / 截止 / 完成 + 10 个动词），再按完整用户任务单元收敛所有真实状态；大幅使用 subagent 并行，每个 subagent 必须真实调用 OpenDesign；在 Windows / Android（MuMu）/ Web 上增量验证并当场修；视觉方向冻结，不新增功能面。收口时追加三项裁定：「日历 FAB：按 SPEC，直接新建 Event」「新捕获行底色：用 surface-2」「6 个缺失 l10n key：现在补齐」。
