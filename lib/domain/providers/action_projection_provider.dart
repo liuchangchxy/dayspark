@@ -6,6 +6,7 @@ import 'package:dayspark/domain/providers/events_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
+import 'package:dayspark/domain/records/todo_series.dart';
 import 'package:dayspark/domain/services/action_projection_query.dart';
 
 class RecurringExpansionError {
@@ -38,6 +39,10 @@ class ActionProjectionData {
   final List<Todo> unconfirmedRecurringTodos;
   final List<RecurringExpansionError> recurrenceExpansionErrors;
 
+  /// "Last one / N left" hints for series that are about to end, per todo.
+  /// Display-only; the rule itself is unchanged (R9.1 §13.5.3).
+  final Map<int, SeriesEndInfo> seriesEndInfo;
+
   const ActionProjectionData({
     this.events = const [],
     this.allocations = const [],
@@ -55,6 +60,7 @@ class ActionProjectionData {
     this.unconfirmedRecurringCount = 0,
     this.unconfirmedRecurringTodos = const [],
     this.recurrenceExpansionErrors = const [],
+    this.seriesEndInfo = const {},
   });
 
   bool get isEmpty =>

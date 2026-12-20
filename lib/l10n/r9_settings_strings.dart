@@ -142,6 +142,12 @@ class R9SettingsStrings {
     '六件事模式是一个已保存的开关，属于待办页的浏览方式。',
     'Six Things is a saved switch that changes how the Todos page is browsed.',
   );
+  String get seriesCap => _t('每个系列最多显示', 'Rows per series');
+  String get seriesCapDesc => _t(
+    '同一系列的遗漏发生最多显示几条，其余折成“还有 N 条”。只影响显示。',
+    'How many missed occurrences of one series a list shows; the rest fold into “N more”. Display only.',
+  );
+  String get seriesCapAll => _t('全部', 'All');
 
   // ---------------------------------------------------------------- calendar
 

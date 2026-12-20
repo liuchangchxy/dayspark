@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../domain/providers/todos_ui_prefs_provider.dart';
+import '../../primitives.dart';
+import '../../tokens.dart';
 import 'settings_common.dart';
 
 /// Settings · 待办. The browsing preferences with real user value.
@@ -15,6 +17,7 @@ class R9TodoSettings extends ConsumerWidget {
     final sixThings = ref.watch(sixThingsModeProvider);
     final showCalendar = ref.watch(todoShowCalendarProvider);
     final showDue = ref.watch(todoShowDueProvider);
+    final cap = ref.watch(todoSeriesCapProvider);
 
     return R9SettingsScroll(
       children: [
@@ -49,14 +52,78 @@ class R9TodoSettings extends ConsumerWidget {
               label: s.sixThings,
               description: s.sixThingsDesc,
               value: sixThings,
-              divider: false,
               onChanged: (value) =>
                   ref.read(sixThingsModeProvider.notifier).setEnabled(value),
+            ),
+            _SeriesCapRow(
+              label: s.seriesCap,
+              description: s.seriesCapDesc,
+              allLabel: s.seriesCapAll,
+              value: cap,
+              onChanged: (value) =>
+                  ref.read(todoSeriesCapProvider.notifier).set(value),
             ),
           ],
         ),
         R9SettingsNote(s.sixThingsNote),
       ],
+    );
+  }
+}
+
+/// One settings row whose control is a segmented choice rather than a switch:
+/// how many missed occurrences of a series the lists print (R9.1 §13.5.4).
+class _SeriesCapRow extends StatelessWidget {
+  const _SeriesCapRow({
+    required this.label,
+    required this.description,
+    required this.allLabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String description;
+  final String allLabel;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: R9Type.fieldLabel.copyWith(fontSize: 13, color: ds.ink),
+                ),
+                const SizedBox(height: 2),
+                Text(description, style: R9Type.meta.copyWith(color: ds.muted)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          R9Segmented<int>(
+            mini: true,
+            value: value,
+            onChanged: onChanged,
+            options: [
+              const R9SegmentedOption(1, '1'),
+              const R9SegmentedOption(2, '2'),
+              const R9SegmentedOption(3, '3'),
+              R9SegmentedOption(0, allLabel),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

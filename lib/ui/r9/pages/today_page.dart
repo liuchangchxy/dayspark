@@ -90,6 +90,19 @@ class TodayPage extends ConsumerWidget {
     for (final item in data.missedTaskInstances) {
       missedTotals.update(item.todoId, (value) => value + 1, ifAbsent: () => 1);
     }
+    // §13.5.4: one series shows at most N missed rows; the rest fold into
+    // "还有 N 条". The totals above stay whole, so the count still tells the
+    // truth and the setting is display-only.
+    final missedCap = ref.watch(todoSeriesCapProvider);
+    final missedRows = <ProjectedTaskInstance>[];
+    final missedShown = <int, int>{};
+    for (final item in missed) {
+      final shown = missedShown[item.todoId] ?? 0;
+      if (missedCap > 0 && shown >= missedCap) continue;
+      missedShown[item.todoId] = shown + 1;
+      missedRows.add(item);
+    }
+    final missedHidden = missed.length - missedRows.length;
     // A pin is one todo + one occurrence. Keying only by todo id hid a
     // sibling instance from Done whenever another occurrence was pinned.
     final pinnedKeys = {
@@ -138,8 +151,9 @@ class TodayPage extends ConsumerWidget {
             workspace: workspace,
             due: due,
             overdue: overdue,
-            missed: missed,
+            missed: missedRows,
             missedTotals: missedTotals,
+            missedHidden: missedHidden,
             done: done,
             events: events,
             allocations: allocations,
@@ -158,8 +172,9 @@ class TodayPage extends ConsumerWidget {
             workspace: workspace,
             due: due,
             overdue: overdue,
-            missed: missed,
+            missed: missedRows,
             missedTotals: missedTotals,
+            missedHidden: missedHidden,
             done: done,
             events: events,
             allocations: allocations,
@@ -217,6 +232,7 @@ class TodayPage extends ConsumerWidget {
     required List<Todo> overdue,
     required List<ProjectedTaskInstance> missed,
     required Map<int, int> missedTotals,
+    required int missedHidden,
     required List<Object> done,
     required List<CalendaEventAdapter> events,
     required List<TaskAllocationCalendarItem> allocations,
@@ -235,6 +251,7 @@ class TodayPage extends ConsumerWidget {
         context,
         ref,
         missedTotals: missedTotals,
+        missedHidden: missedHidden,
         today: today,
         workspace: workspace,
         due: due,
@@ -277,6 +294,7 @@ class TodayPage extends ConsumerWidget {
     required List<Todo> overdue,
     required List<ProjectedTaskInstance> missed,
     required Map<int, int> missedTotals,
+    required int missedHidden,
     required List<Object> done,
     required List<CalendaEventAdapter> events,
     required List<TaskAllocationCalendarItem> allocations,
@@ -496,21 +514,23 @@ class TodayPage extends ConsumerWidget {
                 section(
                   'missed',
                   r9s.missedRecurring,
-                  missed.length,
-                  missed
-                      .map(
-                        (item) => _instanceRow(
-                          context,
-                          ref,
-                          today,
-                          item,
-                          calendars,
-                          allocationMap: allocationMap,
-                          missedLabel: true,
-                          missedCount: missedTotals[item.todoId] ?? 1,
-                        ),
-                      )
-                      .toList(),
+                  missed.length + missedHidden,
+                  [
+                    ...missed.map(
+                      (item) => _instanceRow(
+                        context,
+                        ref,
+                        today,
+                        item,
+                        calendars,
+                        allocationMap: allocationMap,
+                        missedLabel: true,
+                        missedCount: missedTotals[item.todoId] ?? 1,
+                      ),
+                    ),
+                    // §13.5.4: the folded tail still says how much it hid.
+                    if (missedHidden > 0) _none(context, r9s.moreItems(missedHidden)),
+                  ],
                 ),
               if (overdue.isNotEmpty ||
                   overdueInstances.isNotEmpty ||
@@ -665,6 +685,7 @@ class TodayPage extends ConsumerWidget {
     required List<Todo> overdue,
     required List<ProjectedTaskInstance> missed,
     required Map<int, int> missedTotals,
+    required int missedHidden,
     required List<Object> done,
     required List<TaskAllocationCalendarItem> allocations,
     required Map<int, List<TaskAllocationCalendarItem>> allocationMap,
@@ -765,27 +786,30 @@ class TodayPage extends ConsumerWidget {
             ref,
             key: 'today:missed',
             label: r9s.missedRecurring,
-            count: missed.length,
+            count: missed.length + missedHidden,
             workspace: workspace,
-            children: missed
-                .take(
-                  workspace.groupOpen('today:missed', fallback: false)
-                      ? missed.length
-                      : 3,
-                )
-                .map(
-                  (item) => _instanceRow(
-                    context,
-                    ref,
-                    today,
-                    item,
-                    calendars,
-                    allocationMap: allocationMap,
-                    missedLabel: true,
-                    missedCount: missedTotals[item.todoId] ?? 1,
+            children: [
+              ...missed
+                  .take(
+                    workspace.groupOpen('today:missed', fallback: false)
+                        ? missed.length
+                        : 3,
+                  )
+                  .map(
+                    (item) => _instanceRow(
+                      context,
+                      ref,
+                      today,
+                      item,
+                      calendars,
+                      allocationMap: allocationMap,
+                      missedLabel: true,
+                      missedCount: missedTotals[item.todoId] ?? 1,
+                    ),
                   ),
-                )
-                .toList(),
+              if (missedHidden > 0)
+                _none(context, r9s.moreItems(missedHidden)),
+            ],
           ),
         if (overdue.isNotEmpty || overdueInstances.isNotEmpty)
           ..._group(

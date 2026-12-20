@@ -89,6 +89,14 @@ class R9TodoRow extends ConsumerWidget {
     final showCalendarName =
         showCalendar ?? ref.watch(todoShowCalendarProvider);
     final showDueDate = showDue ?? ref.watch(todoShowDueProvider);
+    // §13.5.3: how close a bounded series is to its end. Display only.
+    final endInfo = r9TodoRecurring(todo)
+        ? ref.watch(
+            actionProjectionProvider.select(
+              (projection) => projection.valueOrNull?.seriesEndInfo[todo.id],
+            ),
+          )
+        : null;
     final meta = <String>[
       if (showCalendarName == true) r9CalendarName(calendars, todo.calendarId),
       if (r9TodoRecurring(todo))
@@ -104,6 +112,12 @@ class R9TodoRow extends ConsumerWidget {
             ? r9s.missedTimesMobile(missedCount!)
             : r9s.missedTimes(missedCount!),
       if (completedAt != null) r9s.completedOn(r9MdShort(completedAt!)),
+      if (endInfo != null)
+        endInfo.hasEnded
+            ? r9s.seriesEnded
+            : endInfo.isLast
+            ? r9s.seriesLastOne
+            : r9s.seriesRemaining(endInfo.remaining),
       if (extraMeta != null && extraMeta!.isNotEmpty) extraMeta!,
     ];
     final dueValue = occurrenceDue ?? todo.dueDate;
