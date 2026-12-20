@@ -24,6 +24,9 @@ final class TestNotificationGateway implements NotificationService {
   bool get supportsScheduling => true;
 
   @override
+  bool get pendingPayloadsSupported => true;
+
+  @override
   int get notificationBudget => 56;
 
   @override

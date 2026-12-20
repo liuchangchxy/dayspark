@@ -123,6 +123,19 @@
 
 ## Notifications / 通知
 
+### Windows 桌面提醒：恢复上游 WinRT 计划 Toast（2026-12-21，R10 P0-2）
+- **结论**：`flutter_local_notifications_windows` 的纯 Dart stub 已删除，恢复上游插件（经 `flutter_local_notifications` 22.3.3 → `flutter_local_notifications_windows` 3.1.1）。`NotificationService.supportsScheduling` 在 Windows 上为 true，`ReminderReconciler` 与设置页走真实后端。
+- **为什么不是 23.x**：`flutter_local_notifications` 23.x 要求 AGP 9.1.1 + compileSdk 37；仓库固定 AGP 8.11.1 / compileSdk 36（Flutter 3.47.3 默认），升 23.x 会破坏 Android 构建。22.3.3 是兼容线内的最新版。
+- **AOT 验证**：历史 MSB8066/gen_snapshot 崩溃只在 Flutter 3.41.7/Dart 3.11 复现；Flutter 3.47.3（Dart 3.13.3）下用 `flutter assemble -dTargetPlatform=windows-x64 -dBuildMode=release --output=build/r10_windows_aot release_bundle_windows-x64_assets` 实跑通过，产出 `windows/app.so`（12.7 MB）且 kernel 含 Windows 插件。本机缺 MSVC 无法跑完整 `flutter build windows --release`，以 CI 的 Windows release job 为最终构建证据。
+- **初始化参数**：`appUserModelId: 'com.dayspark.app'`（未打包应用写入 `HKCU\Software\Classes\AppUserModelId\com.dayspark.app`）；`guid: 'A1B2C3D4-E5F6-7890-ABCD-EF1234567890'` **不能带花括号**（上游校验正则不含 `{}`，非法值会在原生层崩溃）。3.1.1 无 `groupName` 参数（4.1.0 才有）；升级到 4.x 需同时升主插件到 23.x，受上面 Android 约束阻塞。
+- **Windows 平台限制（如实记录，不粉饰）**：
+  - `pendingNotificationRequests()` 只返回已计划 Toast 的 **id**，没有 payload/title/body。`ReminderReconciler` 因此把该后端标记为 `pendingPayloadsSupported = false`：每次 reconcile 按同一 id 重写所有期望槽位（WinRT 以 Tag 为主键，`AddToSchedule` 同 Tag 替换，不产生重复）；贪睡槽按槽位 id 归属（`id % 17 == 16`）保留，只要对应 reminder 行仍存在，否则取消；预算 Windows = 128（平台上限 4096）。
+  - 计划 Toast 的投递窗口为 5 分钟：关机错过计划时刻超过 5 分钟会被系统丢弃，下次 reconcile 重算未来计划，不补发过期提醒。重复系列仍按既有窗口预排 16 个槽位，需应用再次打开/写入/回到前台时才推进更远的实例。
+  - 权限无应用级开关可查：`notificationPermission()` 在 Windows 返回 `systemManaged`，设置页如实显示「由系统管理」，不显示 Apple 权限按钮 / 系统闹钟开关 / 精确闹钟入口。
+  - 未打包应用（当前发布形态）无法从操作中心按 tag 撤回已弹出的 Toast；已计划未触发的 Toast 可正常按 id 取消。
+- **测试**：`test/domain/records/reminder_reconciler_id_only_test.dart` 用 `FakeNotificationOs(pendingPayloadsSupported: false)` 锁定 id-only 后端的收敛、同 id 重写不重复、贪睡槽保留/清理、`systemManaged` 不阻塞。
+- **Date**: 2026-12-21
+
 ### Alarm ID 用偏移量避免冲突
 - Event alarm: id + 500000
 - Todo alarm: id + 600000
@@ -420,9 +433,9 @@
   - ❌ 不是 `final class` vs `base class` 问题（两者都崩溃）
   - ❌ 不是 struct 内的 getter 问题（移除 getter 后仍然崩溃）
 - **根因**: Dart VM `gen_snapshot` 对 `NativeLaunchDetails` FFI struct 的 AOT 序列化 bug。该 struct 在回调中按值传递（`ffi.Void Function(NativeLaunchDetails details)`），包含嵌套 struct 和 `Pointer<Utf8>` 字段，触发 VM 内部 class ID 错误
-- **最终方案**: 将 `patches/flutter_local_notifications_windows/` 替换为纯 Dart stub 实现，不依赖 FFI、不编译原生 DLL。Windows 通知功能暂时禁用，但 Windows release 构建可以成功
-- **Flutter 版本**: release.yml 统一使用 3.41.7（与 CI debug 和 macOS release 一致）
-- **CI lint**: `analysis_options.yaml` 排除 `patches/**` 目录，避免第三方补丁包的 pre-existing lint 警告导致 CI 失败
+- **最终方案（2026-05-16，已被 2026-12-21 取代）**: 将 `patches/flutter_local_notifications_windows/` 替换为纯 Dart stub 实现，不依赖 FFI、不编译原生 DLL。Windows 通知功能暂时禁用，但 Windows release 构建可以成功
+- **2026-12-21 更新**: 仓库与 CI 已升到 Flutter 3.47.3（Dart 3.13.3），用上游 `flutter_local_notifications_windows` 3.1.1 实跑 release AOT assemble 不再崩溃；stub 与 `dependency_overrides` 已移除，Windows 桌面提醒恢复（详见「Notifications / 通知 → Windows 桌面提醒」）。若将来回退到 3.41.x 工具链，需要重新验证该 AOT 崩溃是否复现。
+- **Flutter 版本**: release.yml 统一使用 3.41.7（与 CI debug 和 macOS release 一致；2026-12-21 已随 CI 升级，以 `.github/workflows/` 为准）
 - **Date**: 2026-05-16
 
 ## Web 构建 / Web Build

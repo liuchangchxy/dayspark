@@ -30,12 +30,19 @@ final class FakeOsEntry {
 /// platform would, and it can fail the next platform call so retry behaviour
 /// is observable. Nothing here looks at the app's in-memory bookkeeping.
 final class FakeNotificationOs implements NotificationGateway {
-  FakeNotificationOs({this.supportsScheduling = true});
+  FakeNotificationOs({
+    this.supportsScheduling = true,
+    this.pendingPayloadsSupported = true,
+  });
 
   /// When false the OS still records attempts (so "did the app even try?" is
   /// observable) but a real device would silently drop the schedule.
   @override
   final bool supportsScheduling;
+
+  /// Windows reports only the ids of scheduled toasts; set false to model it.
+  @override
+  final bool pendingPayloadsSupported;
 
   @override
   int get notificationBudget => supportsScheduling ? 56 : 0;
@@ -85,9 +92,9 @@ final class FakeNotificationOs implements NotificationGateway {
       for (final entry in pendingEntries)
         PendingNotification(
           id: entry.id,
-          title: entry.title,
-          body: entry.body,
-          payload: entry.payload,
+          title: pendingPayloadsSupported ? entry.title : '',
+          body: pendingPayloadsSupported ? entry.body : '',
+          payload: pendingPayloadsSupported ? entry.payload : null,
         ),
     ];
   }

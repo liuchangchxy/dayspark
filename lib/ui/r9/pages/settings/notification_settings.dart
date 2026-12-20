@@ -70,8 +70,8 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
     final s = context.r9s;
     final platform = defaultTargetPlatform;
     // The platform's real ability to deliver, not a generic "not web" test.
-    // Windows (this build's stub) and Linux cannot schedule at all, and the
-    // page must not promise otherwise.
+    // Linux and Web cannot schedule at all, and the page must not promise
+    // otherwise; Windows schedules through the WinRT toast backend.
     final available = NotificationService().supportsScheduling;
     final showsAlarm =
         available &&

@@ -136,10 +136,13 @@ class NotificationService implements NotificationGateway {
       defaultActionName: 'Open',
     );
 
+    // Unpackaged Windows apps register this AUMID under HKCU; the GUID is the
+    // activation CLSID the plugin registers (no braces — the plugin validates
+    // the dashed form and crashes natively on a malformed value).
     const windowsSettings = WindowsInitializationSettings(
       appName: 'DaySpark',
-      appUserModelId: '',
-      guid: '{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}',
+      appUserModelId: 'com.dayspark.app',
+      guid: 'A1B2C3D4-E5F6-7890-ABCD-EF1234567890',
     );
 
     final settings = InitializationSettings(
@@ -466,9 +469,15 @@ class NotificationService implements NotificationGateway {
           ? R9NotificationPermission.granted
           : R9NotificationPermission.notGranted;
     }
-    // Windows (this build's stub), Linux and Web cannot deliver a scheduled
-    // local notification at all. Reporting `systemManaged` here would claim
-    // delivery that does not exist.
+    if (isWindows) {
+      // Windows has no app-facing permission prompt for unpackaged apps;
+      // delivery is managed in the system notification settings. The plugin
+      // exposes no per-app enabled check, so report the honest category
+      // instead of claiming granted or denied.
+      return R9NotificationPermission.systemManaged;
+    }
+    // Linux and Web cannot deliver a scheduled local notification at all.
+    // Reporting `systemManaged` here would claim delivery that does not exist.
     return R9NotificationPermission.unsupported;
   }
 
@@ -521,10 +530,16 @@ class NotificationService implements NotificationGateway {
     await _plugin.cancel(id: id);
   }
 
-  /// Windows in this build is a pure-Dart stub and Linux has no scheduler.
-  /// Neither can deliver a local notification, so they must not claim to.
+  /// Linux has no scheduler and Web has no plugin implementation. Windows
+  /// uses the upstream WinRT scheduled-toast backend restored in R10.
   @override
-  bool get supportsScheduling => !kIsWeb && (isAndroid || isIOS || isMacOS);
+  bool get supportsScheduling =>
+      !kIsWeb && (isAndroid || isIOS || isMacOS || isWindows);
+
+  /// The Windows backend reports only the ids of scheduled toasts; payloads
+  /// and titles are not read back from WinRT.
+  @override
+  bool get pendingPayloadsSupported => supportsScheduling && !isWindows;
 
   @override
   int get notificationBudget =>
