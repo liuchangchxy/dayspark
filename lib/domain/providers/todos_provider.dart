@@ -7,6 +7,7 @@ import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/services/todo_rollover.dart';
 import 'package:dayspark/domain/records/todo_series_writer.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
@@ -107,6 +108,7 @@ final createTodoProvider =
         String? rrule,
         RecurrenceSpec? recurrenceSpec,
         int? parentId,
+        int? effortMinutes,
       })
     >((ref) {
       final db = ref.read(databaseProvider);
@@ -122,6 +124,7 @@ final createTodoProvider =
         rrule,
         recurrenceSpec,
         parentId,
+        effortMinutes,
       }) {
         return RecordScope.run(
           db,
@@ -150,6 +153,9 @@ final createTodoProvider =
               rrule: rrule != null ? Value(rrule) : const Value.absent(),
               parentId: parentId != null
                   ? Value(parentId)
+                  : const Value.absent(),
+              effortMinutes: effortMinutes != null
+                  ? Value(normalizeEffortMinutes(effortMinutes))
                   : const Value.absent(),
             ),
             recurrenceSpec: recurrenceSpec,

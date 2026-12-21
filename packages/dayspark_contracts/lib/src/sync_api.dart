@@ -17,6 +17,11 @@ class SyncCapability {
   /// Same rule as [reminderTagAttachmentV1]: a client that does not declare
   /// it never receives calendar records, so pre-0.29 builds are unaffected.
   static const calendarV1 = 'calendar_v1';
+
+  /// R9.1 §13.8: the optional `effortMinutes` estimate on to-dos. Pushes that
+  /// carry the field must declare it; older clients never send it and keep
+  /// syncing every other field unchanged.
+  static const todoEffortV1 = 'todo_effort_v1';
 }
 
 class SyncCapabilitiesResponse {

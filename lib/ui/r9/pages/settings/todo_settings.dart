@@ -18,6 +18,7 @@ class R9TodoSettings extends ConsumerWidget {
     final showCalendar = ref.watch(todoShowCalendarProvider);
     final showDue = ref.watch(todoShowDueProvider);
     final cap = ref.watch(todoSeriesCapProvider);
+    final sortMode = ref.watch(todoSortModeProvider);
 
     return R9SettingsScroll(
       children: [
@@ -62,6 +63,16 @@ class R9TodoSettings extends ConsumerWidget {
               value: cap,
               onChanged: (value) =>
                   ref.read(todoSeriesCapProvider.notifier).set(value),
+            ),
+            _TodoSortRow(
+              label: s.todoSort,
+              description: s.todoSortDesc,
+              defaultLabel: s.todoSortDefault,
+              ascLabel: s.todoSortAsc,
+              descLabel: s.todoSortDescLabel,
+              value: sortMode,
+              onChanged: (value) =>
+                  ref.read(todoSortModeProvider.notifier).set(value),
             ),
           ],
         ),
@@ -120,6 +131,78 @@ class _SeriesCapRow extends StatelessWidget {
               const R9SegmentedOption(2, '2'),
               const R9SegmentedOption(3, '3'),
               R9SegmentedOption(0, allLabel),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// List ordering preference: default order or estimated-effort ascending /
+/// descending (R9.1 §13.8). Unestimated items always stay last.
+class _TodoSortRow extends StatelessWidget {
+  const _TodoSortRow({
+    required this.label,
+    required this.description,
+    required this.defaultLabel,
+    required this.ascLabel,
+    required this.descLabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String description;
+  final String defaultLabel;
+  final String ascLabel;
+  final String descLabel;
+  final TodoSortMode value;
+  final ValueChanged<TodoSortMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: R9Type.fieldLabel.copyWith(
+                        fontSize: 13,
+                        color: ds.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      description,
+                      style: R9Type.meta.copyWith(color: ds.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          R9Segmented<TodoSortMode>(
+            mini: true,
+            value: value,
+            onChanged: onChanged,
+            options: [
+              R9SegmentedOption(TodoSortMode.defaultOrder, defaultLabel),
+              R9SegmentedOption(TodoSortMode.effortAsc, ascLabel),
+              R9SegmentedOption(TodoSortMode.effortDesc, descLabel),
             ],
           ),
         ],

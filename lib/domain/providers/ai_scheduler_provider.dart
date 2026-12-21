@@ -18,6 +18,7 @@ final suggestTimeSlotsProvider =
         required DateTime rangeStart,
         required DateTime rangeEnd,
         Duration slotDuration,
+        int? effortMinutes,
       })
     >((ref) {
       return ({
@@ -25,6 +26,7 @@ final suggestTimeSlotsProvider =
         required rangeStart,
         required rangeEnd,
         slotDuration = const Duration(hours: 1),
+        int? effortMinutes,
       }) async {
         final configAsync = ref.read(aiConfigProvider);
         final config = configAsync.value;
@@ -62,6 +64,7 @@ final suggestTimeSlotsProvider =
           rangeStart: rangeStart,
           rangeEnd: rangeEnd,
           slotDuration: slotDuration,
+          effortMinutes: effortMinutes,
           externalBusyIntervals: externalBusy,
         );
       };

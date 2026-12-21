@@ -148,6 +148,14 @@ class R9SettingsStrings {
     'How many missed occurrences of one series a list shows; the rest fold into “N more”. Display only.',
   );
   String get seriesCapAll => _t('全部', 'All');
+  String get todoSort => _t('待办排序', 'To-do order');
+  String get todoSortDesc => _t(
+    '按预计工作量从少到多或从多到少排序；未估算的条目排在最后。',
+    'Sort by estimated effort, low to high or high to low; unestimated items stay last.',
+  );
+  String get todoSortDefault => _t('默认', 'Default');
+  String get todoSortAsc => _t('少 → 多', 'Low → High');
+  String get todoSortDescLabel => _t('多 → 少', 'High → Low');
 
   // ---------------------------------------------------------------- calendar
 

@@ -2,11 +2,84 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/local/database/app_database.dart';
+import '../utils/effort.dart';
+
 const _sixThingsKey = 'six_things_mode';
 const _hideCompletedKey = 'hide_completed';
 const _showCalendarNameKey = 'todo_show_calendar';
 const _showDueKey = 'todo_show_due';
 const _seriesCapKey = 'todo_series_cap';
+const _sortModeKey = 'todo_sort_mode';
+
+/// How the to-do lists order items (R9.1 §13.8). The default keeps every
+/// surface's existing order (deadline, then priority); the other two order
+/// by estimated effort and always keep unestimated items last.
+enum TodoSortMode { defaultOrder, effortAsc, effortDesc }
+
+class TodoSortModeNotifier extends Notifier<TodoSortMode> {
+  @override
+  TodoSortMode build() {
+    Future.microtask(_load);
+    return TodoSortMode.defaultOrder;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getString(_sortModeKey);
+      if (stored == null) return;
+      for (final mode in TodoSortMode.values) {
+        if (mode.name == stored) {
+          state = mode;
+          return;
+        }
+      }
+    } catch (error) {
+      debugPrint('todo sort mode preference: $error');
+    }
+  }
+
+  Future<void> set(TodoSortMode value) async {
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sortModeKey, value.name);
+    } catch (error) {
+      debugPrint('todo sort mode preference: $error');
+    }
+  }
+}
+
+final todoSortModeProvider = NotifierProvider<TodoSortModeNotifier, TodoSortMode>(
+  TodoSortModeNotifier.new,
+);
+
+/// Returns [items] ordered by [mode]. Unestimated to-dos (null or 0) always
+/// sort last in both effort modes; ties keep their incoming order so the
+/// existing deadline/priority order resolves equal effort deterministically.
+List<T> applyTodoSortMode<T>(
+  List<T> items,
+  TodoSortMode mode,
+  Todo Function(T) todoOf,
+) {
+  if (mode == TodoSortMode.defaultOrder || items.length < 2) return items;
+  final indexed = [
+    for (var i = 0; i < items.length; i++) (item: items[i], index: i),
+  ];
+  indexed.sort((a, b) {
+    final ae = normalizeEffortMinutes(todoOf(a.item).effortMinutes);
+    final be = normalizeEffortMinutes(todoOf(b.item).effortMinutes);
+    if (ae == null && be == null) return a.index.compareTo(b.index);
+    if (ae == null) return 1;
+    if (be == null) return -1;
+    final byEffort = mode == TodoSortMode.effortAsc
+        ? ae.compareTo(be)
+        : be.compareTo(ae);
+    return byEffort != 0 ? byEffort : a.index.compareTo(b.index);
+  });
+  return [for (final entry in indexed) entry.item];
+}
 
 /// How many missed occurrences of one series a list shows before folding the
 /// rest into "还有 N 条" (R9.1 §13.5.4). 0 means no cap.

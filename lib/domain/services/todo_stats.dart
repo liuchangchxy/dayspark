@@ -1,4 +1,5 @@
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 
 enum TodoStatsPeriod { day, week, month }
 
@@ -40,6 +41,8 @@ class TodoStatsReport {
     required this.dueCompleted,
     required this.completionTrend,
     required this.overdueTrend,
+    this.completedEffortMinutes = 0,
+    this.estimatedCompletions = 0,
   });
 
   final TodoStatsPeriod period;
@@ -59,6 +62,14 @@ class TodoStatsReport {
 
   /// Last 14 civil days, oldest first.
   final List<TodoStatsTrendPoint> overdueTrend;
+
+  /// Sum of estimated effort (minutes) for items completed in the period.
+  /// Ordinary to-dos use their own estimate; recurring instances use their
+  /// series' estimate. Unestimated items contribute nothing.
+  final int completedEffortMinutes;
+
+  /// How many of the period's completions carried an effort estimate.
+  final int estimatedCompletions;
 
   double? get completionRate => dueTotal == 0 ? null : dueCompleted / dueTotal;
 }
@@ -111,6 +122,38 @@ class TodoStatsService {
       ...occurrenceCompletions.where(inPeriod),
     ].length;
 
+    // R9.1 §13.8: completed effort for the period. Only positive estimates
+    // count; missing estimates stay excluded rather than guessed.
+    var completedEffortMinutes = 0;
+    var estimatedCompletions = 0;
+    final todoById = {for (final todo in liveTodos) todo.id: todo};
+    final todoBySyncId = {
+      for (final todo in liveTodos)
+        if (todo.syncId != null && todo.syncId!.isNotEmpty) todo.syncId!: todo,
+    };
+    for (final todo in liveTodos) {
+      final completedAt = todo.completedAt;
+      if (completedAt == null || !inPeriod(_local(completedAt))) continue;
+      final effort = normalizeEffortMinutes(todo.effortMinutes);
+      if (effort != null) {
+        completedEffortMinutes += effort;
+        estimatedCompletions++;
+      }
+    }
+    for (final state in instanceStates) {
+      if (state.status != 'completed' || state.completedAt == null) continue;
+      if (!inPeriod(_local(state.completedAt!))) continue;
+      if (!_liveInstance(state, liveIds, liveSyncIds)) continue;
+      final owner =
+          todoBySyncId[state.todoSyncId] ??
+          (state.todoId == null ? null : todoById[state.todoId]);
+      final effort = normalizeEffortMinutes(owner?.effortMinutes);
+      if (effort != null) {
+        completedEffortMinutes += effort;
+        estimatedCompletions++;
+      }
+    }
+
     var dueTotal = 0;
     var dueCompleted = 0;
     for (final todo in liveTodos) {
@@ -151,6 +194,8 @@ class TodoStatsService {
       dueCompleted: dueCompleted,
       completionTrend: completionTrend,
       overdueTrend: overdueTrend,
+      completedEffortMinutes: completedEffortMinutes,
+      estimatedCompletions: estimatedCompletions,
     );
   }
 

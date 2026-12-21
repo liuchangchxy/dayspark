@@ -517,13 +517,27 @@ final class _TodoPayloadMerge {
 }
 
 Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
-  if (!_recurrenceKeys.any(payload.containsKey) &&
-      payload['rrule'] is! String) {
-    return Map<String, dynamic>.from(payload);
+  final normalized = Map<String, dynamic>.from(payload);
+  if (normalized.containsKey('effortMinutes')) {
+    final effort = normalized['effortMinutes'];
+    if (effort == null) {
+      // Not estimated.
+    } else if (effort is int) {
+      if (effort < 0) {
+        throw const FormatException('invalid effortMinutes');
+      }
+      // Canonical unestimated value is null; 0 from a client means the same.
+      normalized['effortMinutes'] = effort == 0 ? null : effort;
+    } else {
+      throw const FormatException('invalid effortMinutes');
+    }
   }
-  final recurrence = TodoRecurrenceDto.fromTodoPayload(payload);
-  final normalized = Map<String, dynamic>.from(payload)
-    ..addAll(recurrence.toJson());
+  if (!_recurrenceKeys.any(normalized.containsKey) &&
+      normalized['rrule'] is! String) {
+    return normalized;
+  }
+  final recurrence = TodoRecurrenceDto.fromTodoPayload(normalized);
+  normalized.addAll(recurrence.toJson());
   _validateTodoRecurrenceProjection(normalized, recurrence);
   return normalized;
 }

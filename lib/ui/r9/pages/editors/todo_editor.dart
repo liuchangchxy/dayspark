@@ -15,6 +15,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   late final TextEditingController _notes;
   late int _calendarId;
   late int _priority;
+  late int? _effortMinutes;
   late String _status;
   late DateTime? _due;
   late bool _dueHasTime;
@@ -44,6 +45,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     _notes = TextEditingController(text: todo.description ?? '');
     _calendarId = todo.calendarId;
     _priority = todo.priority;
+    _effortMinutes = normalizeEffortMinutes(todo.effortMinutes);
     _status = todo.status;
     _due = todo.dueDate;
     _dueHasTime = dueHasClock(todo.dueDate, explicit: todo.dueHasTime);
@@ -267,6 +269,9 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     if (_notes.text.trim() != (_todo.description ?? '').trim()) return true;
     if (_calendarId != _todo.calendarId) return true;
     if (_priority != _todo.priority) return true;
+    if (_effortMinutes != normalizeEffortMinutes(_todo.effortMinutes)) {
+      return true;
+    }
     if (_status != _todo.status) return true;
     if (_dueHasTime != dueHasClock(_todo.dueDate, explicit: _todo.dueHasTime)) {
       return true;
@@ -316,6 +321,15 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     }
     final discard = await _confirmEditorDiscard(context);
     if (discard && mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _pickEffort() async {
+    final picked = await showR9EffortPicker(
+      context,
+      initial: _effortMinutes,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _effortMinutes = normalizeEffortMinutes(picked));
   }
 
   Future<void> _aiParse() async {
@@ -521,6 +535,14 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 10),
+              _EditorField(
+                label: l.effort,
+                value: l.effortText(_effortMinutes),
+                icon: Icons.hourglass_empty,
+                mutedValue: _effortMinutes == null,
+                onTap: _pickEffort,
               ),
               const SizedBox(height: 14),
               Row(
@@ -869,6 +891,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           description: Value(notes.isEmpty ? null : notes),
           calendarId: Value(_calendarId),
           priority: Value(_priority),
+          effortMinutes: Value(_effortMinutes),
           status: scope == _EditScope.thisOccurrence
               ? Value(_status)
               : const Value.absent(),
@@ -939,6 +962,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               description: Value(notes.isEmpty ? null : notes),
               calendarId: Value(_calendarId),
               priority: Value(_priority),
+              effortMinutes: Value(_effortMinutes),
               status: targetCompleted ? const Value.absent() : Value(_status),
               dueDate: _unknownLegacy ? const Value.absent() : Value(due),
               dueHasTime: _unknownLegacy

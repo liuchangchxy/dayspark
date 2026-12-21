@@ -3,6 +3,7 @@ import 'package:dayspark/domain/models/calendar_event_adapter.dart';
 import 'package:dayspark/domain/providers/ai_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 
 /// Uses deterministic availability computation and optional AI ranking
 /// to suggest optimal time slots for task scheduling.
@@ -171,6 +172,7 @@ class AiSchedulerService {
     required DateTime rangeStart,
     required DateTime rangeEnd,
     Duration slotDuration = const Duration(hours: 1),
+    int? effortMinutes,
     int maxSuggestions = 3,
     List<({DateTime start, DateTime end})> externalBusyIntervals = const [],
     Future<String> Function({
@@ -185,11 +187,18 @@ class AiSchedulerService {
       externalBusyIntervals: externalBusyIntervals,
     );
 
+    // R9.1 §13.8: the task's own estimate decides how much time a slot
+    // occupies; missing or non-positive estimates fall back to the default
+    // (60 minutes, the historical slotDuration default).
+    final effectiveSlotDuration = effortMinutes != null && effortMinutes > 0
+        ? effortSlotDuration(effortMinutes)
+        : slotDuration;
+
     final candidateSlots = computeFreeSlots(
       rangeStart: rangeStart,
       rangeEnd: rangeEnd,
       busyIntervals: busy,
-      slotDuration: slotDuration,
+      slotDuration: effectiveSlotDuration,
       maxSlots: 10,
     );
 
@@ -208,7 +217,7 @@ class AiSchedulerService {
     try {
       final buffer = StringBuffer();
       buffer.writeln('Task to schedule: "$taskDescription"');
-      buffer.writeln('Task duration: ${slotDuration.inMinutes} minutes');
+      buffer.writeln('Task duration: ${effectiveSlotDuration.inMinutes} minutes');
       buffer.writeln('Authoritative available candidate free slots:');
       for (var i = 0; i < candidateSlots.length; i++) {
         final slot = candidateSlots[i];

@@ -29,6 +29,7 @@ void main() {
     DateTime? createdAt,
     DateTime? deletedAt,
     String? syncId,
+    int? effortMinutes,
   }) => db
       .into(db.todos)
       .insert(
@@ -42,6 +43,7 @@ void main() {
           createdAt: createdAt == null ? const Value.absent() : Value(createdAt),
           deletedAt: Value(deletedAt),
           syncId: Value(syncId),
+          effortMinutes: Value(effortMinutes),
         ),
       );
 
@@ -283,5 +285,135 @@ void main() {
     // Today end: today's due task joins backlog (2 overdue + 1 due today).
     expect(point(today).overdue, 2);
     expect(point(today).backlog, 3);
+  });
+
+  test('completed effort sums estimates inside the period only', () async {
+    final today = DateTime(2026, 12, 21);
+    await insertTodo(
+      summary: 'Estimated today',
+      completedAt: DateTime(2026, 12, 21, 9),
+      status: 'COMPLETED',
+      effortMinutes: 45,
+    );
+    await insertTodo(
+      summary: 'Estimated earlier this week',
+      completedAt: DateTime(2026, 12, 19, 9),
+      status: 'COMPLETED',
+      effortMinutes: 90,
+    );
+    await insertTodo(
+      summary: 'Unestimated today',
+      completedAt: DateTime(2026, 12, 21, 10),
+      status: 'COMPLETED',
+    );
+    await insertTodo(
+      summary: 'Zero estimate today',
+      completedAt: DateTime(2026, 12, 21, 11),
+      status: 'COMPLETED',
+      effortMinutes: 0,
+    );
+    await insertTodo(
+      summary: 'Open with estimate',
+      effortMinutes: 120,
+    );
+    await insertTodo(
+      summary: 'Completed last month',
+      completedAt: DateTime(2026, 11, 10, 9),
+      status: 'COMPLETED',
+      effortMinutes: 30,
+    );
+    final todos = await db.select(db.todos).get();
+
+    final dayReport = TodoStatsService.build(
+      todos: todos,
+      instanceStates: const [],
+      today: today,
+      period: TodoStatsPeriod.day,
+    );
+    expect(dayReport.completed, 3);
+    expect(dayReport.completedEffortMinutes, 45);
+    expect(dayReport.estimatedCompletions, 1);
+
+    final weekReport = TodoStatsService.build(
+      todos: todos,
+      instanceStates: const [],
+      today: today,
+      period: TodoStatsPeriod.week,
+    );
+    expect(weekReport.completedEffortMinutes, 45);
+    expect(weekReport.estimatedCompletions, 1);
+
+    final monthReport = TodoStatsService.build(
+      todos: todos,
+      instanceStates: const [],
+      today: today,
+      period: TodoStatsPeriod.month,
+    );
+    expect(monthReport.completedEffortMinutes, 135);
+    expect(monthReport.estimatedCompletions, 2);
+  });
+
+  test('completed recurring occurrences use their series estimate', () async {
+    final today = DateTime(2026, 12, 21);
+    final seriesId = await insertTodo(
+      summary: 'Daily review',
+      dueDate: today,
+      rrule: 'FREQ=DAILY',
+      syncId: 'series-effort',
+      effortMinutes: 20,
+    );
+    await insertOccurrence(
+      todoId: seriesId,
+      todoSyncId: 'series-effort',
+      occurrenceId: 'occ-effort-1',
+      completedAt: DateTime(2026, 12, 21, 8),
+    );
+    await insertOccurrence(
+      todoId: seriesId,
+      todoSyncId: 'series-effort',
+      occurrenceId: 'occ-effort-2',
+      completedAt: DateTime(2026, 12, 20, 8),
+    );
+    // Completed before the period window: the series estimate must not leak in.
+    await insertOccurrence(
+      todoId: seriesId,
+      todoSyncId: 'series-effort',
+      occurrenceId: 'occ-effort-old',
+      completedAt: DateTime(2026, 11, 1, 8),
+    );
+    final unestimatedSeries = await insertTodo(
+      summary: 'No estimate series',
+      dueDate: today,
+      rrule: 'FREQ=DAILY',
+      syncId: 'series-no-effort',
+    );
+    await insertOccurrence(
+      todoId: unestimatedSeries,
+      todoSyncId: 'series-no-effort',
+      occurrenceId: 'occ-no-effort',
+      completedAt: DateTime(2026, 12, 21, 9),
+    );
+
+    final report = TodoStatsService.build(
+      todos: await db.select(db.todos).get(),
+      instanceStates: await db.select(db.taskInstanceStates).get(),
+      today: today,
+      period: TodoStatsPeriod.day,
+    );
+    // Day window is today only: one estimated occurrence today plus one
+    // unestimated occurrence from the other series.
+    expect(report.completedOccurrences, 2);
+    expect(report.completedEffortMinutes, 20);
+    expect(report.estimatedCompletions, 1);
+
+    // Month window covers Dec 20 and Dec 21 but not Nov 1.
+    final monthReport = TodoStatsService.build(
+      todos: await db.select(db.todos).get(),
+      instanceStates: await db.select(db.taskInstanceStates).get(),
+      today: today,
+      period: TodoStatsPeriod.month,
+    );
+    expect(monthReport.completedEffortMinutes, 40);
+    expect(monthReport.estimatedCompletions, 2);
   });
 }

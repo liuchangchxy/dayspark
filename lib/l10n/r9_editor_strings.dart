@@ -704,6 +704,33 @@ final class R9EditorStrings {
   String get location => zh ? '地点' : 'Location';
   String get noLocation => zh ? '未设置地点' : 'No location';
   String get organizer => zh ? '整理' : 'Organize';
+
+  // ── Effort estimate (R9.1 §13.8) ────────────────────────────────────────
+  String get effort => zh ? '预计工作量' : 'Estimated effort';
+  String get effortUnset => zh ? '未估算' : 'Not estimated';
+  String get effortTitle => zh ? '预计工作量' : 'Estimated effort';
+  String get effortHint => zh
+      ? '大概需要多久完成？用于按工作量排序、统计完成工作量和规划空闲时段。'
+      : 'About how long will it take? Used for effort sorting, completed-effort stats and free-slot planning.';
+  String get effortCustom => zh ? '自定义分钟' : 'Custom minutes';
+  String get effortUnit => zh ? '分钟' : 'min';
+  String get effortInvalid =>
+      zh ? '请输入大于 0 的整数分钟' : 'Enter a whole number of minutes greater than 0';
+  String get effortClear => zh ? '清除估算' : 'Clear estimate';
+  String effortText(int? minutes) {
+    final value = minutes == null || minutes <= 0 ? null : minutes;
+    if (value == null) return effortUnset;
+    final hours = value ~/ 60;
+    final rest = value % 60;
+    if (zh) {
+      if (hours == 0) return '$rest 分钟';
+      if (rest == 0) return '$hours 小时';
+      return '$hours 小时 $rest 分钟';
+    }
+    if (hours == 0) return '$rest min';
+    if (rest == 0) return '${hours}h';
+    return '${hours}h ${rest}m';
+  }
   String get content => zh ? '内容' : 'Content';
   String get timeSection => zh ? '时间' : 'Time';
   String get createdAt => zh ? '创建于' : 'Created';

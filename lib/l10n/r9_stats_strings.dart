@@ -26,6 +26,28 @@ class R9StatsStrings {
       : '已完成 $completed / $total 项';
   String get rateTitle => _t('任务完成率', 'Completion rate');
   String get noDue => _t('本期没有到期任务', 'No deadlines this period');
+  String get effortTitle => _t('完成工作量', 'Effort completed');
+  String get effortNone => _t('未估算', 'Not estimated');
+  String effortDetail(int estimated, int completed) => _en
+      ? '$estimated of $completed with an estimate'
+      : '$completed 项中 $estimated 项已估算';
+  String get effortNoEstimate => _t(
+    '本期完成的任务都没有估算时长',
+    'No completed items had an estimate',
+  );
+  String effortValue(int minutes) {
+    if (minutes <= 0) return effortNone;
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    if (_en) {
+      if (hours == 0) return '$rest min';
+      if (rest == 0) return '${hours}h';
+      return '${hours}h ${rest}m';
+    }
+    if (hours == 0) return '$rest 分钟';
+    if (rest == 0) return '$hours 小时';
+    return '$hours 小时 $rest 分钟';
+  }
   String get overdueNow => _t('当前逾期', 'Overdue now');
   String get backlogNow => _t('当前未完成积压', 'Open backlog');
   String get countUnit => _t('项', '');

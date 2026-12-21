@@ -362,6 +362,7 @@ Future<void> _runAndVerify(File file) async {
     final calendarCols = await columnsOf('calendars');
     // v19: calendars carry a server revision so the entity can be pushed.
     // v20: reminders carry their explicit rule (offset_seconds).
+    // v21: to-dos carry an optional effort estimate in minutes.
     expect(calendarCols, contains('server_rev'));
     expect(calendarCols, isNot(contains('caldav_href')));
     expect(calendarCols, isNot(contains('sync_token')));
@@ -380,6 +381,9 @@ Future<void> _runAndVerify(File file) async {
     expect(todoCols, isNot(contains('etag')));
     expect(todoCols, isNot(contains('is_dirty')));
     expect(todoCols, contains('summary'));
+    expect(todoCols, contains('effort_minutes'));
+    final legacyTodo = await db.select(db.todos).getSingle();
+    expect(legacyTodo.effortMinutes, isNull);
 
     // v8: accounts table gone; v5: sync_queue gone
     expect(await tableExists('accounts'), false);
@@ -1012,6 +1016,18 @@ Future<bool> _tableExists(AppDatabase db, String table) async {
   return row != null;
 }
 
+Map<int, String> _todoSummaries(File file) {
+  final raw = sqlite3.open(file.path);
+  try {
+    final rows = raw.select('SELECT id, summary FROM todos ORDER BY id');
+    return {
+      for (final row in rows) row['id'] as int: row['summary'] as String,
+    };
+  } finally {
+    raw.dispose();
+  }
+}
+
 /// Exercises the downgrade guard with a lower [schemaVersion] through this
 /// build's own migration code. A released older binary does not contain this
 /// guard, so the test proves the guard, not old-binary protection.
@@ -1024,7 +1040,7 @@ class _V9ProbeDatabase extends AppDatabase {
 
 void main() {
   group('Database migration', () {
-    test('v1 → v20 full migration preserves data integrity', () async {
+    test('v1 → v21 full migration preserves data integrity', () async {
       final file = _createV1Database();
       try {
         await _runAndVerify(file);
@@ -1034,13 +1050,13 @@ void main() {
     });
 
     test(
-      'v11 → v20 marks legacy recurrence without inferring timezone or inventing instance state',
+      'v11 → v21 marks legacy recurrence without inferring timezone or inventing instance state',
       () async {
         final file = _createV11Database();
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 20);
+            expect(db.schemaVersion, 21);
             final todos = await (db.select(
               db.todos,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1104,10 +1120,10 @@ void main() {
       },
     );
 
-    test('fresh database at v20 initializes correctly', () async {
+    test('fresh database at v21 initializes correctly', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       try {
-        expect(db.schemaVersion, 20);
+        expect(db.schemaVersion, 21);
         expect(db.migration.onCreate, isNotNull);
         expect(db.migration.onUpgrade, isNotNull);
 
@@ -1132,7 +1148,7 @@ void main() {
     });
 
     test(
-      'physical v16 with user_version 9 upgrades to v20 and preserves data',
+      'physical v16 with user_version 9 upgrades to v21 and preserves data',
       () async {
         final file = _createV16Database();
         try {
@@ -1212,7 +1228,7 @@ void main() {
             await db.close();
           }
 
-          expect(_userVersion(file), 20);
+          expect(_userVersion(file), 21);
           expect(_allocationFingerprints(file), allocationsBefore);
         } finally {
           if (await file.exists()) await file.delete();
@@ -1228,14 +1244,14 @@ void main() {
         final firstDump = _dump(file);
         await _openAndClose(file);
         expect(_dump(file), firstDump);
-        expect(_userVersion(file), 20);
+        expect(_userVersion(file), 21);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
     test(
-      'a complete physical v20 schema with a stale marker repairs only the marker',
+      'a complete physical v21 schema with a stale marker repairs only the marker',
       () async {
         final file = _createV16Database();
         try {
@@ -1246,7 +1262,7 @@ void main() {
           for (final marker in [9, 12]) {
             _setUserVersion(file, marker);
             await _openAndClose(file);
-            expect(_userVersion(file), 20);
+            expect(_userVersion(file), 21);
             expect(_dump(file), before);
           }
         } finally {
@@ -1272,19 +1288,19 @@ void main() {
           await db.close();
         }
 
-        expect(_userVersion(file), 20);
+        expect(_userVersion(file), 21);
         expect(_dump(file), before);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
-    test('genuine v9 upgrades to v20 and marks legacy recurrence', () async {
+    test('genuine v9 upgrades to v21 and marks legacy recurrence', () async {
       final file = _createLegacyDatabase(9);
       try {
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 20);
+          expect(db.schemaVersion, 21);
           final todos = await (db.select(
             db.todos,
           )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1302,7 +1318,7 @@ void main() {
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 20);
+        expect(_userVersion(file), 21);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1315,7 +1331,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 20);
+            expect(db.schemaVersion, 21);
             final allocations = await (db.select(
               db.taskAllocations,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1329,7 +1345,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 20);
+          expect(_userVersion(file), 21);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1345,7 +1361,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 20);
+            expect(db.schemaVersion, 21);
             final allocations = await db.select(db.taskAllocations).get();
             expect(allocations, hasLength(1));
             final allocation = allocations.single;
@@ -1372,7 +1388,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 20);
+          expect(_userVersion(file), 21);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1412,7 +1428,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 20);
+          expect(_userVersion(file), 21);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1534,12 +1550,45 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 20);
+          expect(_userVersion(file), 21);
         } finally {
           if (await file.exists()) await file.delete();
         }
       },
     );
+
+    test('a physical v20 schema adds effort_minutes without touching to-do data', () async {
+      final file = _createV16Database();
+      try {
+        // Build a real v20 physical database first via the previous migration
+        // target, then drop back to the exact v20 column set before opening
+        // the current build: every existing row must survive with a NULL
+        // effort estimate.
+        _setUserVersion(file, 9);
+        await _openAndClose(file);
+        final raw = sqlite3.open(file.path);
+        try {
+          raw.execute('ALTER TABLE todos DROP COLUMN effort_minutes');
+          raw.execute('PRAGMA user_version = 20');
+        } finally {
+          raw.dispose();
+        }
+        final summariesBefore = _todoSummaries(file);
+        final db = AppDatabase.forExecutor(NativeDatabase(file));
+        try {
+          expect(db.schemaVersion, 21);
+          final todos = await db.select(db.todos).get();
+          expect(todos, hasLength(6));
+          expect(todos.every((row) => row.effortMinutes == null), isTrue);
+        } finally {
+          await db.close();
+        }
+        expect(_userVersion(file), 21);
+        expect(_todoSummaries(file), summariesBefore);
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+    });
 
     test(
       'a migration that leaves an unexpected object fails closed and rolls back',

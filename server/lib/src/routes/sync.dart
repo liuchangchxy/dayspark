@@ -30,6 +30,7 @@ void registerSyncRoutes(
             SyncCapability.taskInstanceStateV1,
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
+            SyncCapability.todoEffortV1,
           ],
         ).toJson(),
       );
@@ -70,6 +71,20 @@ void registerSyncRoutes(
                 true;
         if (hasRecurrenceUpdate &&
             !push.capabilities.contains(SyncCapability.todoRecurrenceV1)) {
+          results.add(
+            OpResult(
+              opId: op.opId,
+              status: OpStatus.rejected,
+              code: errValidation,
+            ),
+          );
+          continue;
+        }
+        final hasEffortUpdate =
+            op.type == RecordType.todo &&
+            op.fields?.containsKey('effortMinutes') == true;
+        if (hasEffortUpdate &&
+            !push.capabilities.contains(SyncCapability.todoEffortV1)) {
           results.add(
             OpResult(
               opId: op.opId,

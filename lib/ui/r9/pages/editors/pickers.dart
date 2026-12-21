@@ -1917,3 +1917,195 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
     return item.occurrence.displayLabel;
   }
 }
+
+// ── Effort estimate picker (R9.1 §13.8) ──────────────────────────────────
+
+/// Opens the estimated-effort picker. Returns the chosen minutes, 0 when the
+/// estimate is cleared, or null when the dialog is dismissed without saving.
+Future<int?> showR9EffortPicker(BuildContext context, {int? initial}) {
+  return _showR9Dialog<int>(
+    context,
+    maxWidth: 420,
+    builder: (_) =>
+        _EffortDialog(initial: normalizeEffortMinutes(initial)),
+  );
+}
+
+class _EffortDialog extends StatefulWidget {
+  const _EffortDialog({required this.initial});
+
+  final int? initial;
+
+  @override
+  State<_EffortDialog> createState() => _EffortDialogState();
+}
+
+class _EffortDialogState extends State<_EffortDialog> {
+  static const _presets = [15, 30, 45, 60, 90, 120, 180];
+  late final TextEditingController _custom;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _custom = TextEditingController(
+      text: widget.initial == null ? '' : '${widget.initial}',
+    );
+  }
+
+  @override
+  void dispose() {
+    _custom.dispose();
+    super.dispose();
+  }
+
+  int? get _selected => int.tryParse(_custom.text.trim());
+
+  void _select(int minutes) {
+    setState(() {
+      _custom.text = '$minutes';
+      _error = null;
+    });
+  }
+
+  void _apply(R9EditorStrings l) {
+    final raw = _custom.text.trim();
+    if (raw.isEmpty) {
+      Navigator.of(context).pop(0);
+      return;
+    }
+    final value = int.tryParse(raw);
+    if (value == null || value <= 0) {
+      setState(() => _error = l.effortInvalid);
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final l = R9EditorStrings.of(context);
+    final selected = _selected;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _DialogHead(
+          title: l.effortTitle,
+          onClose: () => Navigator.of(context).pop(),
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l.effortHint,
+                  style: R9Type.meta.copyWith(color: ds.muted),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 8,
+                  children: [
+                    for (final minutes in _presets)
+                      R9Chip(
+                        key: ValueKey('effort:preset:$minutes'),
+                        label: l.effortText(minutes),
+                        selected: selected == minutes,
+                        onTap: () => _select(minutes),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  l.effortCustom,
+                  style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('effort:input'),
+                        controller: _custom,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() => _error = null),
+                        style: R9Type.body.copyWith(color: ds.ink),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: l.effortUnit,
+                          hintStyle: R9Type.body.copyWith(color: ds.faint),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.line),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.line),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      l.effortUnit,
+                      style: R9Type.meta.copyWith(color: ds.muted),
+                    ),
+                  ],
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _error!,
+                      style: R9Type.micro.copyWith(color: ds.danger),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: ds.lineSoft)),
+          ),
+          child: Row(
+            children: [
+              R9Button(
+                key: const ValueKey('effort:clear'),
+                label: l.effortClear,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(0),
+              ),
+              const Spacer(),
+              R9Button(
+                label: l.cancel,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              R9Button(
+                key: const ValueKey('effort:apply'),
+                label: l.apply,
+                variant: R9ButtonVariant.primary,
+                onPressed: () => _apply(l),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

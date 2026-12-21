@@ -19,6 +19,7 @@ import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
 import '../../../domain/records/todo_occurrence.dart';
+import '../../../domain/utils/effort.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -808,6 +809,18 @@ class _TodoDetailBody extends ConsumerWidget {
                 ),
               ),
               _SubtasksSection(parent: todo, l: l, calendars: calendars),
+              _DetailField(
+                label: l.effort,
+                value: l.effortText(todo.effortMinutes),
+                icon: Icons.hourglass_empty,
+                mutedValue: normalizeEffortMinutes(todo.effortMinutes) == null,
+                onTap: scopeThis
+                    ? () => _showSnack(
+                        context,
+                        l.seriesFieldLockedFor(l.effort),
+                      )
+                    : () => _editEffort(context, ref),
+              ),
               R9SectionHead(
                 label: l.attachments,
                 action: R9TextAction(
@@ -1078,6 +1091,29 @@ class _TodoDetailBody extends ConsumerWidget {
     }
   }
 
+  Future<void> _editEffort(BuildContext context, WidgetRef ref) async {
+    final l = R9EditorStrings.of(context);
+    final picked = await showR9EffortPicker(
+      context,
+      initial: normalizeEffortMinutes(todo.effortMinutes),
+    );
+    if (picked == null || !context.mounted) return;
+    final value = normalizeEffortMinutes(picked);
+    if (value == normalizeEffortMinutes(todo.effortMinutes)) return;
+    try {
+      await ref.read(updateTodoProvider)(
+        todo.id,
+        TodosCompanion(
+          effortMinutes: Value(value),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 detail: edit effort failed: $error');
+      if (context.mounted) _showSnack(context, l.actionFailed);
+    }
+  }
+
   Future<void> _setPriority(
     BuildContext context,
     WidgetRef ref,
@@ -1194,6 +1230,7 @@ class _TodoDetailBody extends ConsumerWidget {
         taskDescription: todo.summary,
         rangeStart: now,
         rangeEnd: rangeEnd,
+        effortMinutes: todo.effortMinutes,
       );
     } catch (error) {
       debugPrint('r9 detail: suggest slots failed: $error');

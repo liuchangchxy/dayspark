@@ -206,6 +206,19 @@ class _SummaryGrid extends StatelessWidget {
           ),
         ),
         _StatCard(
+          key: const ValueKey('stats:effort'),
+          title: s.effortTitle,
+          value: report.estimatedCompletions == 0
+              ? '—'
+              : s.effortValue(report.completedEffortMinutes),
+          detail: report.estimatedCompletions == 0
+              ? s.effortNoEstimate
+              : s.effortDetail(
+                  report.estimatedCompletions,
+                  report.completed,
+                ),
+        ),
+        _StatCard(
           key: const ValueKey('stats:overdue'),
           title: s.overdueNow,
           value: s.count(latest?.overdue ?? 0),

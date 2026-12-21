@@ -1741,6 +1741,17 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _effortMinutesMeta = const VerificationMeta(
+    'effortMinutes',
+  );
+  @override
+  late final GeneratedColumn<int> effortMinutes = GeneratedColumn<int>(
+    'effort_minutes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1852,6 +1863,7 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     recurrenceRevision,
     completedAt,
     percentComplete,
+    effortMinutes,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2039,6 +2051,15 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         ),
       );
     }
+    if (data.containsKey('effort_minutes')) {
+      context.handle(
+        _effortMinutesMeta,
+        effortMinutes.isAcceptableOrUnknown(
+          data['effort_minutes']!,
+          _effortMinutesMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -2180,6 +2201,10 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         DriftSqlType.int,
         data['${effectivePrefix}percent_complete'],
       )!,
+      effortMinutes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}effort_minutes'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -2253,6 +2278,11 @@ class Todo extends DataClass implements Insertable<Todo> {
   final int recurrenceRevision;
   final DateTime? completedAt;
   final int percentComplete;
+
+  /// R9.1 §13.8: estimated effort in minutes, not actual focus time. Null
+  /// means "not estimated"; canonical values are null or positive, and every
+  /// write boundary normalises 0 to null.
+  final int? effortMinutes;
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deletedAt;
@@ -2283,6 +2313,7 @@ class Todo extends DataClass implements Insertable<Todo> {
     required this.recurrenceRevision,
     this.completedAt,
     required this.percentComplete,
+    this.effortMinutes,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -2348,6 +2379,9 @@ class Todo extends DataClass implements Insertable<Todo> {
       map['completed_at'] = Variable<DateTime>(completedAt);
     }
     map['percent_complete'] = Variable<int>(percentComplete);
+    if (!nullToAbsent || effortMinutes != null) {
+      map['effort_minutes'] = Variable<int>(effortMinutes);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
@@ -2419,6 +2453,9 @@ class Todo extends DataClass implements Insertable<Todo> {
           ? const Value.absent()
           : Value(completedAt),
       percentComplete: Value(percentComplete),
+      effortMinutes: effortMinutes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(effortMinutes),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -2479,6 +2516,7 @@ class Todo extends DataClass implements Insertable<Todo> {
       recurrenceRevision: serializer.fromJson<int>(json['recurrenceRevision']),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
       percentComplete: serializer.fromJson<int>(json['percentComplete']),
+      effortMinutes: serializer.fromJson<int?>(json['effortMinutes']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -2522,6 +2560,7 @@ class Todo extends DataClass implements Insertable<Todo> {
       'recurrenceRevision': serializer.toJson<int>(recurrenceRevision),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'percentComplete': serializer.toJson<int>(percentComplete),
+      'effortMinutes': serializer.toJson<int?>(effortMinutes),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -2555,6 +2594,7 @@ class Todo extends DataClass implements Insertable<Todo> {
     int? recurrenceRevision,
     Value<DateTime?> completedAt = const Value.absent(),
     int? percentComplete,
+    Value<int?> effortMinutes = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
     Value<DateTime?> deletedAt = const Value.absent(),
@@ -2601,6 +2641,9 @@ class Todo extends DataClass implements Insertable<Todo> {
     recurrenceRevision: recurrenceRevision ?? this.recurrenceRevision,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     percentComplete: percentComplete ?? this.percentComplete,
+    effortMinutes: effortMinutes.present
+        ? effortMinutes.value
+        : this.effortMinutes,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -2661,6 +2704,9 @@ class Todo extends DataClass implements Insertable<Todo> {
       percentComplete: data.percentComplete.present
           ? data.percentComplete.value
           : this.percentComplete,
+      effortMinutes: data.effortMinutes.present
+          ? data.effortMinutes.value
+          : this.effortMinutes,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -2696,6 +2742,7 @@ class Todo extends DataClass implements Insertable<Todo> {
           ..write('recurrenceRevision: $recurrenceRevision, ')
           ..write('completedAt: $completedAt, ')
           ..write('percentComplete: $percentComplete, ')
+          ..write('effortMinutes: $effortMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -2731,6 +2778,7 @@ class Todo extends DataClass implements Insertable<Todo> {
     recurrenceRevision,
     completedAt,
     percentComplete,
+    effortMinutes,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2765,6 +2813,7 @@ class Todo extends DataClass implements Insertable<Todo> {
           other.recurrenceRevision == this.recurrenceRevision &&
           other.completedAt == this.completedAt &&
           other.percentComplete == this.percentComplete &&
+          other.effortMinutes == this.effortMinutes &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt &&
@@ -2797,6 +2846,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
   final Value<int> recurrenceRevision;
   final Value<DateTime?> completedAt;
   final Value<int> percentComplete;
+  final Value<int?> effortMinutes;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<DateTime?> deletedAt;
@@ -2827,6 +2877,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.recurrenceRevision = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.percentComplete = const Value.absent(),
+    this.effortMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2858,6 +2909,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.recurrenceRevision = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.percentComplete = const Value.absent(),
+    this.effortMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2890,6 +2942,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Expression<int>? recurrenceRevision,
     Expression<DateTime>? completedAt,
     Expression<int>? percentComplete,
+    Expression<int>? effortMinutes,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<DateTime>? deletedAt,
@@ -2927,6 +2980,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       if (recurrenceRevision != null) 'recurrence_revision': recurrenceRevision,
       if (completedAt != null) 'completed_at': completedAt,
       if (percentComplete != null) 'percent_complete': percentComplete,
+      if (effortMinutes != null) 'effort_minutes': effortMinutes,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -2960,6 +3014,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Value<int>? recurrenceRevision,
     Value<DateTime?>? completedAt,
     Value<int>? percentComplete,
+    Value<int?>? effortMinutes,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
     Value<DateTime?>? deletedAt,
@@ -2995,6 +3050,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       recurrenceRevision: recurrenceRevision ?? this.recurrenceRevision,
       completedAt: completedAt ?? this.completedAt,
       percentComplete: percentComplete ?? this.percentComplete,
+      effortMinutes: effortMinutes ?? this.effortMinutes,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -3082,6 +3138,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     if (percentComplete.present) {
       map['percent_complete'] = Variable<int>(percentComplete.value);
     }
+    if (effortMinutes.present) {
+      map['effort_minutes'] = Variable<int>(effortMinutes.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -3133,6 +3192,7 @@ class TodosCompanion extends UpdateCompanion<Todo> {
           ..write('recurrenceRevision: $recurrenceRevision, ')
           ..write('completedAt: $completedAt, ')
           ..write('percentComplete: $percentComplete, ')
+          ..write('effortMinutes: $effortMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -8232,6 +8292,7 @@ typedef $$TodosTableCreateCompanionBuilder =
       Value<int> recurrenceRevision,
       Value<DateTime?> completedAt,
       Value<int> percentComplete,
+      Value<int?> effortMinutes,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
       Value<DateTime?> deletedAt,
@@ -8264,6 +8325,7 @@ typedef $$TodosTableUpdateCompanionBuilder =
       Value<int> recurrenceRevision,
       Value<DateTime?> completedAt,
       Value<int> percentComplete,
+      Value<int?> effortMinutes,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
       Value<DateTime?> deletedAt,
@@ -8440,6 +8502,11 @@ class $$TodosTableFilterComposer extends Composer<_$AppDatabase, $TodosTable> {
 
   ColumnFilters<int> get percentComplete => $composableBuilder(
     column: $table.percentComplete,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get effortMinutes => $composableBuilder(
+    column: $table.effortMinutes,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8666,6 +8733,11 @@ class $$TodosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get effortMinutes => $composableBuilder(
+    column: $table.effortMinutes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -8825,6 +8897,11 @@ class $$TodosTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get effortMinutes => $composableBuilder(
+    column: $table.effortMinutes,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
@@ -8977,6 +9054,7 @@ class $$TodosTableTableManager
                 Value<int> recurrenceRevision = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<int> percentComplete = const Value.absent(),
+                Value<int?> effortMinutes = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -9007,6 +9085,7 @@ class $$TodosTableTableManager
                 recurrenceRevision: recurrenceRevision,
                 completedAt: completedAt,
                 percentComplete: percentComplete,
+                effortMinutes: effortMinutes,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,
@@ -9040,6 +9119,7 @@ class $$TodosTableTableManager
                 Value<int> recurrenceRevision = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<int> percentComplete = const Value.absent(),
+                Value<int?> effortMinutes = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -9070,6 +9150,7 @@ class $$TodosTableTableManager
                 recurrenceRevision: recurrenceRevision,
                 completedAt: completedAt,
                 percentComplete: percentComplete,
+                effortMinutes: effortMinutes,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,

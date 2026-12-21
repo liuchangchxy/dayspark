@@ -1,6 +1,7 @@
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 import 'package:uuid/uuid.dart';
 
 const Uuid _calendarUuid = Uuid();
@@ -111,6 +112,8 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     // another device in that window also restores the released plan.
     'completionReversibleUntil': isoOf(t.completionReversibleUntil),
     'percentComplete': t.percentComplete,
+    // R9.1 §13.8: estimated effort in minutes; null means not estimated.
+    'effortMinutes': normalizeEffortMinutes(t.effortMinutes),
     'deletedAt': isoOf(t.deletedAt),
     'createdAt': isoOf(t.createdAt),
     'updatedAt': isoOf(t.updatedAt),

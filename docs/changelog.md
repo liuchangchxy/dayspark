@@ -19,7 +19,8 @@
 
 - [x] **P1-8 中国本地化重复规则**：`X-DS-KIND`（农历每年、法定工作日、艾宾浩斯、每月第 N 个星期几）与 `X-DS-SKIP`（周末/节假日）追加在既有 RRULE 字符串内，不改 schema/sync DTO，旧客户端判 `unsupported` 保留原值；纯函数虚拟展开，支持农历无三十钳位并标记 `adjusted`、每月第 N 个星期几不足时落当月最后一个；ICS 对本地化规则降级仅导出锚点；编辑器预设与中英文案补齐。`packages/dayspark_recurrence` 37 项测试（新增 17 项）与 app 9 项重复语义测试通过。
 - [x] **P1-9 昨日未完成顺延**：今天页一次/日顺延横幅（全部移至今天 / 选择多选 / 今天不再提示），保留 `dueHasTime` 时刻或日期-only，移动后置顶，经 `TodoWriter` + outbox；重复系列不迁移，遗漏实例仍由完成 occurrence 补做。新增服务/Provider/Widget 测试 6 项。
-- [x] **P1-10 统计与复盘（本地聚合）**：「我的 → 统计与复盘」日/周/月完成数、到期任务完成率、近 7 天/8 周/6 个月完成趋势与近 14 天逾期/积压趋势，仅本地数据库聚合，无服务端依赖；新增纯服务 + 页面测试 5 项。专注时间统计（依赖 P2 FocusSessions）与 `effortMinutes` 工作量字段未包含在本轮。
+- [x] **P1-10 统计与复盘（本地聚合）**：「我的 → 统计与复盘」日/周/月完成数、到期任务完成率、近 7 天/8 周/6 个月完成趋势与近 14 天逾期/积压趋势，仅本地数据库聚合，无服务端依赖；新增纯服务 + 页面测试 5 项。
+- [x] **P1-10 工作量估算 `effortMinutes`**：schema v21 幂等加列迁移（旧行保持 null）；字段级 LWW 同步与 `todo_effort_v1` 能力、服务端白名单校验、MCP `effort_minutes` 读写、备份导出/恢复；编辑器/详情页预设与自定义分钟；设置 · 待办新增按工作量升/降序（未估算排最后）；统计页新增“完成工作量”求和；AI 排程按 `effortMinutes ?? 60` 占用空档并保持确定性。专注时间统计（依赖 P2 FocusSessions）仍未包含。
 - [x] **P1-11 系统日历只读集成**：Android CalendarContract / iOS EventKit 只读原生通道，`我的 → 系统日历` 展示权限未决定/拒绝/不支持降级、日历颜色与逐日历开关、未来 7 天事件；外部事件不落库、不进 outbox/同步；AI 排程 busy 计算合并已启用系统事件。新增服务/Provider/Widget/排程测试 8 项。本机 Windows 未跑 Android/iOS 真机验收。
 - [x] **CI 与工具升级**：必过 `test` 聚合门禁新增 `guard-test-tampering` 与 `build-windows`；Windows job 运行桌面提醒回归测试；`guard_test_tampering.py --base` 支持 CI 基线比较；`scripts/setup-hooks.sh` 修复 CRLF 与解释器回退；`tool/test_full.sh` 跨平台；新增 `tool/mumu_notification_smoke.sh`。
 - [x] **Release 降级签名发布**：`release.yml` 在缺少 Apple/Windows 签名 secrets 时仍产出发行包：macOS ad-hoc 签名 DMG（强制 `codesign --verify --deep --strict`）、Windows Inno Setup 未签名安装包、Android 既有签名 APK、Linux/Web 不变；iOS 真机 IPA 变为可选 job，缺签名凭据时跳过且不阻塞发布。发布说明自动写入各平台签名状态与首次运行放行步骤，产物附 `SHA256SUMS.txt`；新增 `workflow_dispatch` 的 `release_tag` 输入以在不移动 tag 的前提下重跑已有版本发布。

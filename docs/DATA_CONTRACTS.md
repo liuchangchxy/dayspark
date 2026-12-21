@@ -30,7 +30,8 @@
 
 - 本地化重复类型（农历每年、法定工作日、艾宾浩斯、每月第 N 个星期几）和跳过过滤器（周末/节假日）编码为 `rrule` 字符串内的 `X-DS-KIND` / `X-DS-SKIP` 组件；数据库列、`TodoRecurrence` 与同步 DTO 形状不变，不需要迁移。旧客户端遇到未知组件必须判为 `unsupported` 并保留原值，不得猜测或清空规则。本地化规则不导出 RRULE 到 ICS（仅导出锚点）。
 - 昨日顺延只写入普通 Todo 的 `dueDate` / `dueHasTime` / `sortOrder`，经 `TodoWriter` 与 outbox 同步；重复系列与已跳过实例不改写。顺延提示日期是本地偏好，不进入数据库或同步。
-- 统计与复盘只在本地聚合 `Todos.completedAt` / `createdAt` / `dueDate` 与 `TaskInstanceStates`，不新增服务端报表 DTO 或同步字段。
+- 统计与复盘只在本地聚合 `Todos.completedAt` / `createdAt` / `dueDate` / `effortMinutes` 与 `TaskInstanceStates`，不新增服务端报表 DTO。
+- 工作量估算 `Todos.effortMinutes`（R10 P1）：可空整数分钟，规范值为 `null`（未估）或正整数，写入边界将 `0` 归一为 `null`、拒绝负数与非整数。客户端 outbox 以既有 Todo 字段级 LWW 发送 `effortMinutes`，推送声明 `todo_effort_v1` 能力；服务端在 Todo payload 规范化/白名单中校验该字段，推送携带 `effortMinutes` 但未声明该能力时按 `VALIDATION` 拒绝。旧客户端忽略未知 payload 字段，旧服务端按普通字段合并保留。MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `effort_minutes`（`null` 清除，0 视为未估），`taskJson` 输出 `effort_minutes`。备份导出/恢复携带该字段，旧备份缺失时恢复为 `null`。
 
 ### 外部系统日历（R10 P1）
 
