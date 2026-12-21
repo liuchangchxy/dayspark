@@ -219,16 +219,43 @@ jobs:
           name: macos-app
           path: dayspark-macos.zip
 
-  test:
-    if: always()
-    needs: [unit-test, build-macos]
+  guard-test-tampering:
     runs-on: ubuntu-latest
     steps:
-      - name: Require unit and macOS checks
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan test assertion deletions / 测试断言防篡改扫描
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          BASE="$PR_BASE"
+          if [ -z "$BASE" ]; then
+            if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+              BASE="$PUSH_BEFORE"
+            elif git rev-parse HEAD~1 >/dev/null 2>&1; then
+              BASE="HEAD~1"
+            else
+              echo "No base commit available; skipping."
+              exit 0
+            fi
+          fi
+          python3 tool/guard_test_tampering.py --base "$BASE"
+
+  test:
+    if: always()
+    needs: [unit-test, guard-test-tampering, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require unit, guard, macOS and Windows checks
         env:
           UNIT_RESULT: ${{ needs.unit-test.result }}
+          GUARD_RESULT: ${{ needs.guard-test-tampering.result }}
           MACOS_RESULT: ${{ needs.build-macos.result }}
-        run: test "$UNIT_RESULT" = success && test "$MACOS_RESULT" = success
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+        run: |
+          test "$UNIT_RESULT" = success && test "$GUARD_RESULT" = success && test "$MACOS_RESULT" = success && test "$WINDOWS_RESULT" = success
 
   build-windows:
     needs: unit-test
@@ -240,6 +267,16 @@ jobs:
           flutter-version: "3.47.3"
           cache: true
       - run: flutter pub get
+      - name: Desktop reminder regression tests (Windows) / 桌面提醒回归测试
+        run: >-
+          flutter test --no-pub
+          test/domain/providers/reminders_provider_test.dart
+          test/domain/records/reminder_acceptance_test.dart
+          test/domain/records/reminder_reconciler_test.dart
+          test/domain/records/reminder_reconciler_id_only_test.dart
+          test/infrastructure/notification_background_test.dart
+          test/infrastructure/notification_payload_test.dart
+          test/infrastructure/alarm_service_test.dart
       - run: flutter build windows --release
       - name: Package Windows portable build
         shell: pwsh
