@@ -10,7 +10,7 @@ enum R9View { today, todo, calendar, me }
 
 enum R9TodoMode { unscheduled, all, due }
 
-enum R9Overlay { none, settings, account, search, ai, stats }
+enum R9Overlay { none, settings, account, search, ai, stats, systemCalendar }
 
 class R9Workspace {
   const R9Workspace({

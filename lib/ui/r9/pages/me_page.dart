@@ -110,6 +110,14 @@ class R9MePage extends ConsumerWidget {
                 .openOverlay(R9Overlay.stats),
           ),
           _MeEntry(
+            icon: Icons.event_available_outlined,
+            label: s.meEntrySystemCalendar,
+            value: s.meSystemCalendarValue,
+            onTap: () => ref
+                .read(r9WorkspaceProvider.notifier)
+                .openOverlay(R9Overlay.systemCalendar),
+          ),
+          _MeEntry(
             icon: Icons.calendar_today_outlined,
             label: s.meEntryCalendar,
             value: s.meCount(calendars.length),

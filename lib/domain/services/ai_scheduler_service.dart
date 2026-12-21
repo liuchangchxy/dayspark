@@ -11,6 +11,7 @@ class AiSchedulerService {
   List<({DateTime start, DateTime end})> computeBusyIntervals({
     required List<CalendaEventAdapter> events,
     required List<TaskAllocationCalendarItem> allocations,
+    List<({DateTime start, DateTime end})> externalBusyIntervals = const [],
   }) {
     final raw = <({DateTime start, DateTime end})>[];
 
@@ -24,6 +25,12 @@ class AiSchedulerService {
       final alloc = item.allocation;
       if (alloc.endAt.isAfter(alloc.startAt)) {
         raw.add((start: alloc.startAt, end: alloc.endAt));
+      }
+    }
+
+    for (final interval in externalBusyIntervals) {
+      if (interval.end.isAfter(interval.start)) {
+        raw.add(interval);
       }
     }
 
@@ -165,6 +172,7 @@ class AiSchedulerService {
     required DateTime rangeEnd,
     Duration slotDuration = const Duration(hours: 1),
     int maxSuggestions = 3,
+    List<({DateTime start, DateTime end})> externalBusyIntervals = const [],
     Future<String> Function({
       required AiConfig config,
       required String systemPrompt,
@@ -174,6 +182,7 @@ class AiSchedulerService {
     final busy = computeBusyIntervals(
       events: events,
       allocations: allocations,
+      externalBusyIntervals: externalBusyIntervals,
     );
 
     final candidateSlots = computeFreeSlots(

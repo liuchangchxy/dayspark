@@ -8,6 +8,10 @@
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>DaySpark reads your system calendars to show meetings and busy times alongside your schedule.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>DaySpark reads your system calendars to show meetings and busy times alongside your schedule.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>DaySpark uses Face ID to protect your data</string>
 	<key>CFBundleDevelopmentRegion</key>

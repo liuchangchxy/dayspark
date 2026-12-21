@@ -22,6 +22,8 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryAi => tr('AI 助手', 'AI assistant');
   String get meEntryStats => tr('统计与复盘', 'Review & stats');
   String get meStatsValue => tr('完成率与趋势', 'Rate & trends');
+  String get meEntrySystemCalendar => tr('系统日历', 'System calendars');
+  String get meSystemCalendarValue => tr('只读', 'Read-only');
   String get meEntryCalendar => tr('日历', 'Calendars');
   String get meEntryTags => tr('标签', 'Tags');
   String get meEntryTrash => tr('回收站', 'Trash');

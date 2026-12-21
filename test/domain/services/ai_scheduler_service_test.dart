@@ -293,4 +293,31 @@ void main() {
       expect(slots.any((s) => s.start.isBefore(DateTime(2026, 10, 20, 9, 30))), isFalse);
     });
   });
+
+  test('external system calendar busy intervals mark slots unavailable', () {
+    final busy = service.computeBusyIntervals(
+      events: const [],
+      allocations: const [],
+      externalBusyIntervals: [
+        (start: DateTime(2026, 12, 21, 10), end: DateTime(2026, 12, 21, 11)),
+      ],
+    );
+    expect(busy, hasLength(1));
+    expect(
+      service.isSlotFree(
+        start: DateTime(2026, 12, 21, 10, 30),
+        end: DateTime(2026, 12, 21, 11, 30),
+        busyIntervals: busy,
+      ),
+      isFalse,
+    );
+    expect(
+      service.isSlotFree(
+        start: DateTime(2026, 12, 21, 11),
+        end: DateTime(2026, 12, 21, 12),
+        busyIntervals: busy,
+      ),
+      isTrue,
+    );
+  });
 }

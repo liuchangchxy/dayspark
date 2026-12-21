@@ -1,3 +1,4 @@
+import EventKit
 import Flutter
 import UIKit
 import flutter_local_notifications
@@ -14,6 +15,7 @@ import flutter_local_notifications
     let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
     if let controller = window?.rootViewController as? FlutterViewController {
       registerWidgetCommandsChannel(messenger: controller.binaryMessenger)
+      registerSystemCalendarChannel(messenger: controller.binaryMessenger)
     }
     return result
   }
@@ -60,6 +62,127 @@ import flutter_local_notifications
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  // Read-only EventKit bridge. The app only requests read access and never
+  // creates, edits or deletes system calendar entries.
+  private func registerSystemCalendarChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "com.dayspark.app/system_calendar",
+      binaryMessenger: messenger
+    )
+    let store = EKEventStore()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result("unsupported")
+        return
+      }
+      switch call.method {
+      case "status":
+        result(self.systemCalendarStatus())
+      case "requestAccess":
+        self.requestSystemCalendarAccess(store: store, result: result)
+      case "listCalendars":
+        result(self.readExternalCalendars(store: store))
+      case "listEvents":
+        guard let args = call.arguments as? [String: Any],
+              let startMs = (args["startMs"] as? NSNumber)?.doubleValue,
+              let endMs = (args["endMs"] as? NSNumber)?.doubleValue else {
+          result(FlutterError(code: "INVALID_ARGUMENT", message: "startMs and endMs required", details: nil))
+          return
+        }
+        result(self.readExternalEvents(store: store, startMs: startMs, endMs: endMs))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func systemCalendarStatus() -> String {
+    let status = EKEventStore.authorizationStatus(for: .event)
+    if #available(iOS 17.0, *) {
+      switch status {
+      case .fullAccess, .authorized:
+        return "granted"
+      case .notDetermined:
+        return "notDetermined"
+      default:
+        return "denied"
+      }
+    } else {
+      switch status {
+      case .authorized:
+        return "granted"
+      case .notDetermined:
+        return "notDetermined"
+      default:
+        return "denied"
+      }
+    }
+  }
+
+  private func requestSystemCalendarAccess(store: EKEventStore, result: @escaping FlutterResult) {
+    if systemCalendarStatus() == "granted" {
+      result("granted")
+      return
+    }
+    if #available(iOS 17.0, *) {
+      store.requestFullAccessToEvents { _, _ in
+        DispatchQueue.main.async {
+          result(self.systemCalendarStatus())
+        }
+      }
+    } else {
+      store.requestAccess(to: .event) { _, _ in
+        DispatchQueue.main.async {
+          result(self.systemCalendarStatus())
+        }
+      }
+    }
+  }
+
+  private func readExternalCalendars(store: EKEventStore) -> [[String: Any?]] {
+    guard systemCalendarStatus() == "granted" else { return [] }
+    return store.calendars(for: .event).map { calendar in
+      var colorValue = 0xFF5F7183
+      if let cgColor = calendar.cgColor,
+         let components = cgColor.components,
+         components.count >= 3 {
+        let red = Int(round(max(0, min(1, components[0])) * 255))
+        let green = Int(round(max(0, min(1, components[1])) * 255))
+        let blue = Int(round(max(0, min(1, components[2])) * 255))
+        colorValue = 0xFF000000 | (red << 16) | (green << 8) | blue
+      }
+      return [
+        "id": calendar.calendarIdentifier,
+        "name": calendar.title,
+        "color": colorValue,
+        "account": calendar.source.title
+      ]
+    }
+  }
+
+  private func readExternalEvents(store: EKEventStore, startMs: Double, endMs: Double) -> [[String: Any?]] {
+    guard systemCalendarStatus() == "granted", endMs > startMs else { return [] }
+    let start = Date(timeIntervalSince1970: startMs / 1000.0)
+    let end = Date(timeIntervalSince1970: endMs / 1000.0)
+    let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+    let events = store.events(matching: predicate)
+      .sorted { $0.startDate < $1.startDate }
+      .prefix(1000)
+    return events.map { event in
+      let identifier = event.eventIdentifier
+        ?? "\(event.calendarItemIdentifier):\(Int64(event.startDate.timeIntervalSince1970 * 1000))"
+      return [
+        "id": identifier,
+        "calendarId": event.calendar.calendarIdentifier,
+        "title": event.title ?? "",
+        "startMs": Int64(event.startDate.timeIntervalSince1970 * 1000),
+        "endMs": Int64(event.endDate.timeIntervalSince1970 * 1000),
+        "allDay": event.isAllDay,
+        "location": event.location
+      ]
     }
   }
 }
