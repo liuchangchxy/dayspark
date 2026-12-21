@@ -80,6 +80,10 @@ class SystemCalendarService {
   static bool get _supported => isNativeMobile;
 
   static const Duration _timeout = Duration(seconds: 5);
+  // The system permission dialog waits for a user decision. A short RPC
+  // timeout abandons the pending result and leaves the page stale until
+  // it is reopened.
+  static const Duration _permissionTimeout = Duration(minutes: 2);
 
   static SystemCalendarAccess _parseAccess(String? raw) => switch (raw) {
     'granted' => SystemCalendarAccess.granted,
@@ -109,7 +113,7 @@ class SystemCalendarService {
     try {
       final raw = await _channel
           .invokeMethod<String>('requestAccess')
-          .timeout(_timeout);
+          .timeout(_permissionTimeout);
       return _parseAccess(raw);
     } on MissingPluginException {
       return SystemCalendarAccess.unsupported;

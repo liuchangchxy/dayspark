@@ -32,7 +32,7 @@
 
 - 已实现：中国本地化重复规则（P1-8）、昨日未完成顺延（P1-9）、本地统计与复盘（P1-10：完成数/完成率/趋势 + `effortMinutes` 工作量估算与完成工作量求和）、系统日历只读集成（P1-11）以及 CI/工具升级（Windows 必过门禁、防篡改基线比较、setup-hooks CRLF 修复、跨平台 test_full、MuMu 冒烟脚本、Release 无付费签名降级发布与发布说明/校验值）。
 - 未包含：专注时间统计依赖 P2 `FocusSessions`。
-- 待真机复验：Android/iOS 系统日历权限弹窗与真实日历读取（本机 Windows 无法验收）；P0 遗留真机验收（iOS 真机、Windows Ctrl+K/WinRT 手动验证等）按要求暂缓。
+- 真机验收：MuMu Android 15 已验证系统日历权限弹窗、同意后自动刷新、真实外部日程只读展示、逐日历开关显隐与持久化；iOS 真机在 Windows 本机无法验收。P0 遗留真机验收（iOS 真机、Windows Ctrl+K/WinRT 手动验证等）按要求暂缓。
 
 ## 已知问题与待确认
 
