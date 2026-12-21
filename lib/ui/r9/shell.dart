@@ -457,40 +457,80 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             R9View.me => const R9MePage(),
           };
 
-    return Scaffold(
-      backgroundColor: ds.bg,
-      body: Focus(
-        autofocus: true,
-        onKeyEvent: _onKey,
-        child: Stack(
-          children: [
-            Column(
+    final canDismissInternal =
+        composerVisible ||
+        workspace.overlay != R9Overlay.none ||
+        workspace.hasDetail;
+    return PopScope(
+      // Android's system back gesture/button closes the topmost in-shell
+      // layer (composer, overlay, detail) before leaving the app. Modal
+      // editors, sheets and dialogs are separate routes, so Navigator pops
+      // them first.
+      canPop: !canDismissInternal,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        backgroundColor: ds.bg,
+        body: SafeArea(
+          child: Focus(
+            autofocus: true,
+            onKeyEvent: _onKey,
+            child: Stack(
               children: [
-                if (desktop) _topBar(context, ref),
-                Expanded(child: desktop ? desktopBody : mobileBody),
-                if (!desktop &&
-                    !workspace.hasDetail &&
-                    workspace.overlay == R9Overlay.none &&
-                    !composerVisible)
-                  _dock(context, ref, workspace.view),
+                Column(
+                  children: [
+                    if (desktop) _topBar(context, ref),
+                    Expanded(child: desktop ? desktopBody : mobileBody),
+                    if (!desktop &&
+                        !workspace.hasDetail &&
+                        workspace.overlay == R9Overlay.none &&
+                        !composerVisible)
+                      _dock(context, ref, workspace.view),
+                  ],
+                ),
+                if (!desktop && composerVisible)
+                  const Positioned.fill(child: R9ComposerSurface(mobile: true)),
+                // `.search-ov{position:fixed;inset:0}` covers the top bar as
+                // well; mounting it at the root keeps the panel's 12vh offset
+                // measured from the real viewport instead of the body area
+                // below the bar.
+                if (desktop && workspace.overlay == R9Overlay.search)
+                  Positioned.fill(
+                    child: R9SearchPage(
+                      overlay: true,
+                      initialQuery: _launchSearchQuery,
+                    ),
+                  ),
               ],
             ),
-            if (!desktop && composerVisible)
-              const Positioned.fill(child: R9ComposerSurface(mobile: true)),
-            // `.search-ov{position:fixed;inset:0}` covers the top bar as well;
-            // mounting it at the root keeps the panel's 12vh offset measured
-            // from the real viewport instead of the body area below the bar.
-            if (desktop && workspace.overlay == R9Overlay.search)
-              Positioned.fill(
-                child: R9SearchPage(
-                  overlay: true,
-                  initialQuery: _launchSearchQuery,
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );
+  }
+
+  void _handleBack() {
+    final workspace = ref.read(r9WorkspaceProvider);
+    final notifier = ref.read(r9WorkspaceProvider.notifier);
+    final draft = ref.read(r9ComposerProvider);
+    final composerOpen = draft != null && ref.read(r9ComposerOpenProvider);
+    if (composerOpen) {
+      // Same semantics as the composer's minimize control: keep the draft,
+      // hide the surface, and return to Search when it was opened from there.
+      ref.read(r9ComposerOpenProvider.notifier).state = false;
+      if (draft.fromSearch && ref.read(r9SearchProvider).returnPending) {
+        notifier.reopenSearch();
+      }
+      return;
+    }
+    if (workspace.overlay != R9Overlay.none) {
+      notifier.closeOverlay();
+      return;
+    }
+    if (workspace.hasDetail) {
+      notifier.closeDetail();
+    }
   }
 
   /// The live workspace for [workspace.view], used behind the desktop Search
