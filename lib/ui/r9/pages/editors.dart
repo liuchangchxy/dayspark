@@ -262,7 +262,9 @@ class _EditorShell extends StatelessWidget {
         children: [
           _EditorHeader(title: title, onClose: onClose, actions: actions),
           Expanded(child: child),
-          footer,
+          // The phone sheet runs under the gesture/navigation bar; keep its
+          // actions inside the surface but above the system inset.
+          SafeArea(top: false, left: false, right: false, child: footer),
         ],
       ),
     );

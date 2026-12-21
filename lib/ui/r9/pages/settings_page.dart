@@ -23,42 +23,60 @@ import 'settings/trash_settings.dart';
 /// page shows the active section directly, titled with its name.
 /// Account & Sync and the AI assistant are their own sub-pages, reached from
 /// General, so the nine stay nine.
-class R9SettingsPage extends ConsumerStatefulWidget {
+class R9SettingsPage extends ConsumerWidget {
   const R9SettingsPage({super.key, this.initialSection});
 
   /// Entry points outside Settings (e.g. Me → Calendar, or a deep link) open
   /// the overlay directly on a section instead of General.
   final R9SettingsSection? initialSection;
 
-  @override
-  ConsumerState<R9SettingsPage> createState() => _R9SettingsPageState();
-}
+  R9SettingsSection _resolveSection(String? name) {
+    for (final section in R9SettingsSection.values) {
+      if (section.name == name) return section;
+    }
+    return initialSection ?? R9SettingsSection.general;
+  }
 
-class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
-  late R9SettingsSection _section =
-      widget.initialSection ?? R9SettingsSection.general;
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final section = _resolveSection(
+      ref.watch(r9WorkspaceProvider.select((state) => state.settingsSection)),
+    );
     final desktop = context.r9Desktop;
     // settings.js `settingsView`: the desktop page is the nav column plus the
     // body, with no band of its own — the app's top bar already sits above it,
     // and 返回工作区 closes it from the nav foot. Only the phone has a
     // `.m-sub-top` band, titled with the section's own name.
-    if (desktop) return _desktopBody(context);
+    if (desktop) return _desktopBody(context, ref, section);
     return Column(
       children: [
-        _header(context),
-        Expanded(child: _mobileBody(context)),
+        _header(context, ref, section),
+        Expanded(child: _mobileBody(context, ref, section)),
       ],
     );
   }
 
-  Widget _header(BuildContext context) {
+  void _select(WidgetRef ref, R9SettingsSection section) {
+    ref.read(r9WorkspaceProvider.notifier).setSettingsSection(section.name);
+  }
+
+  void _back(BuildContext context, WidgetRef ref, R9SettingsSection section) {
+    if (!section.inPrimaryNav) {
+      _select(ref, R9SettingsSection.general);
+      return;
+    }
+    ref.read(r9WorkspaceProvider.notifier).closeOverlay();
+  }
+
+  Widget _header(
+    BuildContext context,
+    WidgetRef ref,
+    R9SettingsSection section,
+  ) {
     final ds = context.r9;
     final s = context.r9s;
     final titleText = Text(
-      _section.label(s),
+      section.label(s),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.center,
@@ -82,8 +100,7 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
             icon: Icons.arrow_back,
             iconSize: 18,
             tooltip: s.back,
-            onPressed: () =>
-                ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
+            onPressed: () => _back(context, ref, section),
           ),
           Expanded(child: Center(child: titleText)),
           const SizedBox(width: 40),
@@ -92,17 +109,21 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
     );
   }
 
-  Widget _desktopBody(BuildContext context) {
+  Widget _desktopBody(
+    BuildContext context,
+    WidgetRef ref,
+    R9SettingsSection section,
+  ) {
     final ds = context.r9;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(width: 212, child: _nav(context)),
+        SizedBox(width: 212, child: _nav(context, ref, section)),
         Container(width: 1, color: ds.line),
         Expanded(
           child: Column(
             children: [
-              if (!_section.inPrimaryNav) _crumb(context),
+              if (!section.inPrimaryNav) _crumb(context, ref),
               Expanded(
                 // base.css `.set-inner { max-width: 620px }`: the settings
                 // column reads as a compact document, not a full-width table.
@@ -110,7 +131,7 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
                   alignment: Alignment.topLeft,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 620),
-                    child: _sectionBody(),
+                    child: _sectionBody(ref, section),
                   ),
                 ),
               ),
@@ -121,7 +142,7 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
     );
   }
 
-  Widget _nav(BuildContext context) {
+  Widget _nav(BuildContext context, WidgetRef ref, R9SettingsSection section) {
     final ds = context.r9;
     final s = context.r9s;
     return Padding(
@@ -140,12 +161,12 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
               ),
             ),
           ),
-          for (final section in R9SettingsSection.values)
-            if (section.inPrimaryNav)
+          for (final item in R9SettingsSection.values)
+            if (item.inPrimaryNav)
               _NavItem(
-                section: section,
-                selected: _section == section,
-                onTap: () => setState(() => _section = section),
+                section: item,
+                selected: section == item,
+                onTap: () => _select(ref, item),
               ),
           const Spacer(),
           Container(height: 1, color: ds.lineSoft),
@@ -162,7 +183,7 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
     );
   }
 
-  Widget _crumb(BuildContext context) {
+  Widget _crumb(BuildContext context, WidgetRef ref) {
     final s = context.r9s;
     return Padding(
       padding: const EdgeInsets.fromLTRB(30, 10, 30, 0),
@@ -173,25 +194,33 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
           icon: Icons.arrow_back,
           variant: R9ButtonVariant.ghost,
           small: true,
-          onPressed: () => setState(() => _section = R9SettingsSection.general),
+          onPressed: () => _select(ref, R9SettingsSection.general),
         ),
       ),
     );
   }
 
-  Widget _mobileBody(BuildContext context) {
+  Widget _mobileBody(
+    BuildContext context,
+    WidgetRef ref,
+    R9SettingsSection section,
+  ) {
     return Column(
       children: [
-        if (!_section.inPrimaryNav) _crumb(context),
-        Expanded(child: _sectionBody()),
+        if (!section.inPrimaryNav) _crumb(context, ref),
+        Expanded(child: _sectionBody(ref, section)),
       ],
     );
   }
 
-  Widget _sectionBody() {
-    switch (_section) {
+  Widget _sectionBody(WidgetRef ref, R9SettingsSection section) {
+    switch (section) {
       case R9SettingsSection.general:
-        return R9GeneralSettings(onJump: _jump);
+        return R9GeneralSettings(
+          onJump: (next) => ref
+              .read(r9WorkspaceProvider.notifier)
+              .setSettingsSection(next.name),
+        );
       case R9SettingsSection.appearance:
         return const R9AppearanceSettings();
       case R9SettingsSection.todo:
@@ -213,10 +242,6 @@ class _R9SettingsPageState extends ConsumerState<R9SettingsPage> {
       case R9SettingsSection.ai:
         return const R9AiSettings();
     }
-  }
-
-  void _jump(R9SettingsSection section) {
-    setState(() => _section = section);
   }
 }
 
@@ -277,4 +302,3 @@ class _NavItem extends StatelessWidget {
     );
   }
 }
-
