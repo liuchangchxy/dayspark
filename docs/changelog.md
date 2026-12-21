@@ -13,6 +13,17 @@
 
 ---
 
+## 未发布 / Unreleased — R10 P1 成熟产品经验融合 / Mature-product P1
+
+**用户反馈原文 / User feedback:** 「嗯，行，136137都合并，然后发布新版本。P0的这些遗留的验收先别弄。然后先把这些P1改掉。CI和工具的升级，然后我确认可以让你动。P0的东西，我们弄完这些东西就之后再说吧。」
+
+- [x] **P1-8 中国本地化重复规则**：`X-DS-KIND`（农历每年、法定工作日、艾宾浩斯、每月第 N 个星期几）与 `X-DS-SKIP`（周末/节假日）追加在既有 RRULE 字符串内，不改 schema/sync DTO，旧客户端判 `unsupported` 保留原值；纯函数虚拟展开，支持农历无三十钳位并标记 `adjusted`、每月第 N 个星期几不足时落当月最后一个；ICS 对本地化规则降级仅导出锚点；编辑器预设与中英文案补齐。`packages/dayspark_recurrence` 37 项测试（新增 17 项）与 app 9 项重复语义测试通过。
+- [x] **P1-9 昨日未完成顺延**：今天页一次/日顺延横幅（全部移至今天 / 选择多选 / 今天不再提示），保留 `dueHasTime` 时刻或日期-only，移动后置顶，经 `TodoWriter` + outbox；重复系列不迁移，遗漏实例仍由完成 occurrence 补做。新增服务/Provider/Widget 测试 6 项。
+- [x] **P1-10 统计与复盘（本地聚合）**：「我的 → 统计与复盘」日/周/月完成数、到期任务完成率、近 7 天/8 周/6 个月完成趋势与近 14 天逾期/积压趋势，仅本地数据库聚合，无服务端依赖；新增纯服务 + 页面测试 5 项。专注时间统计（依赖 P2 FocusSessions）与 `effortMinutes` 工作量字段未包含在本轮。
+- [x] **P1-11 系统日历只读集成**：Android CalendarContract / iOS EventKit 只读原生通道，`我的 → 系统日历` 展示权限未决定/拒绝/不支持降级、日历颜色与逐日历开关、未来 7 天事件；外部事件不落库、不进 outbox/同步；AI 排程 busy 计算合并已启用系统事件。新增服务/Provider/Widget/排程测试 8 项。本机 Windows 未跑 Android/iOS 真机验收。
+- [x] **CI 与工具升级**：必过 `test` 聚合门禁新增 `guard-test-tampering` 与 `build-windows`；Windows job 运行桌面提醒回归测试；`guard_test_tampering.py --base` 支持 CI 基线比较；`scripts/setup-hooks.sh` 修复 CRLF 与解释器回退；`tool/test_full.sh` 跨平台；新增 `tool/mumu_notification_smoke.sh`。
+- [ ] 版本号、发布与合并待单独授权；P0 遗留真机验收按要求暂缓。
+
 ## v0.35.0+35 — R10 核心业务加固 / Core Business Hardening
 
 **用户反馈原文 / User feedback:** 按 `docs/research/r10/R10_PROMPT.md` 执行 R10：先完成 P0 核心业务正确性（重复任务语义闭环、桌面提醒能力、移动端真机验证），保留现有 Flutter/Dart 架构与 W1–W14，虚拟展开、不物化重复任务；版本号由发布流程单独处理。

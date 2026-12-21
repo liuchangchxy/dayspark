@@ -26,6 +26,17 @@
 - 系列剩余次数由规则上限与已跳过的发生计算，是展示信息，不持久化。
 - 列表“每系列最多 N 条”只是展示截断，不改变投影、提醒与同步数据。
 
+### 本地化重复规则与昨日顺延（R10 P1）
+
+- 本地化重复类型（农历每年、法定工作日、艾宾浩斯、每月第 N 个星期几）和跳过过滤器（周末/节假日）编码为 `rrule` 字符串内的 `X-DS-KIND` / `X-DS-SKIP` 组件；数据库列、`TodoRecurrence` 与同步 DTO 形状不变，不需要迁移。旧客户端遇到未知组件必须判为 `unsupported` 并保留原值，不得猜测或清空规则。本地化规则不导出 RRULE 到 ICS（仅导出锚点）。
+- 昨日顺延只写入普通 Todo 的 `dueDate` / `dueHasTime` / `sortOrder`，经 `TodoWriter` 与 outbox 同步；重复系列与已跳过实例不改写。顺延提示日期是本地偏好，不进入数据库或同步。
+- 统计与复盘只在本地聚合 `Todos.completedAt` / `createdAt` / `dueDate` 与 `TaskInstanceStates`，不新增服务端报表 DTO 或同步字段。
+
+### 外部系统日历（R10 P1）
+
+- 系统日历事件由 Android CalendarContract / iOS EventKit 只读实时读取；不建立外部事件缓存表，不进入 outbox、数据库或云同步。逐日历开关（`system_calendar_disabled_ids`）只存本地偏好，跨设备不共享。
+- 原生通道 `com.dayspark.app/system_calendar` 只暴露只读方法 `status` / `requestAccess` / `listCalendars` / `listEvents`，不得提供写入、修改或删除系统日历的入口。调度 busy 计算可合并已启用外部事件，但不把外部事件写成 DaySpark 记录。
+
 ## 提醒投递与系统通知
 
 - 提醒的领域规则是「相对父记录参考时间的提前/延后量」：`trigger = 父参考时间 − offset`。提醒行保存这条显式规则（`offsetSeconds`）与它此刻的绝对投影；父行改期、提醒改写与跨设备同步三者的到达顺序不得改变最终时刻。只有没有显式规则的历史行才按当前父/提醒二元组推断。
