@@ -56,7 +56,8 @@ dependencies:
   enough_icalendar: ^0.17.0
 
   # Notifications
-  flutter_local_notifications: ^21.0.0
+  # 22.x: the last line compatible with AGP 8.11.1 / compileSdk 36; 23.x needs AGP 9.1.1 + compileSdk 37.
+  flutter_local_notifications: ^22.3.3
   timezone: ^0.11.1
 
   # System paths
@@ -119,6 +120,3 @@ flutter_launcher_icons:
     image_path: "assets/icon/icon.png"
     icon_size: 256
 
-dependency_overrides:
-  flutter_local_notifications_windows:
-    path: patches/flutter_local_notifications_windows

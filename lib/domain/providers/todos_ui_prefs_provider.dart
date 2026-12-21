@@ -6,6 +6,42 @@ const _sixThingsKey = 'six_things_mode';
 const _hideCompletedKey = 'hide_completed';
 const _showCalendarNameKey = 'todo_show_calendar';
 const _showDueKey = 'todo_show_due';
+const _seriesCapKey = 'todo_series_cap';
+
+/// How many missed occurrences of one series a list shows before folding the
+/// rest into "还有 N 条" (R9.1 §13.5.4). 0 means no cap.
+class TodoSeriesCapNotifier extends Notifier<int> {
+  @override
+  int build() {
+    Future.microtask(_load);
+    return 2;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getInt(_seriesCapKey);
+      if (stored != null && stored >= 0) state = stored;
+    } catch (error) {
+      debugPrint('todo series cap preference: $error');
+    }
+  }
+
+  Future<void> set(int value) async {
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_seriesCapKey, value);
+    } catch (error) {
+      debugPrint('todo series cap preference: $error');
+    }
+  }
+}
+
+/// Per-series list cap. Display only — the projection keeps every occurrence.
+final todoSeriesCapProvider = NotifierProvider<TodoSeriesCapNotifier, int>(
+  TodoSeriesCapNotifier.new,
+);
 
 /// Six Things is a toggle the user flips and expects to see immediately.
 ///

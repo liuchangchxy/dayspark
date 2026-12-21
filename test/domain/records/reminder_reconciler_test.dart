@@ -28,6 +28,9 @@ final class _FakeOs implements NotificationGateway {
   @override
   bool get supportsScheduling => true;
 
+  @override
+  bool get pendingPayloadsSupported => true;
+
   /// Capacity is declared by the backend, not derived from the test host.
   int budget = 56;
 

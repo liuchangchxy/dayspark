@@ -22,6 +22,7 @@ import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/records/todo_recurrence.dart';
+import '../../../domain/records/todo_series.dart';
 import '../../../domain/services/attachment_files.dart';
 import '../../../domain/services/attachment_service.dart';
 import '../../../domain/utils/due_semantics.dart';

@@ -4,6 +4,7 @@ import 'package:dayspark/domain/providers/action_projection_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/records/todo_series.dart';
 import 'package:dayspark/domain/utils/recurring_event_helper.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 
@@ -25,7 +26,9 @@ class ActionProjectionQuery {
     required List<Todo> recurringTodos,
     required List<Todo> allTodos,
     required List<TaskInstanceState> instanceStates,
+    DateTime? nowUtc,
   }) {
+    final now = nowUtc ?? DateTime.now().toUtc();
     final startOfDay = date.isUtc
         ? DateTime.utc(date.year, date.month, date.day)
         : DateTime(date.year, date.month, date.day);
@@ -53,6 +56,15 @@ class ActionProjectionQuery {
     final statesMap = <String, TaskInstanceState>{
       for (final s in instanceStates) '${s.todoSyncId}:${s.occurrenceId}': s,
     };
+    // Per-series skipped occurrences are the series' EXDATEs (R9.1 §13.5.2).
+    // The end hint counts what is left after them, so they are gathered once.
+    final skippedByTodoSyncId = <String, Set<String>>{};
+    for (final state in instanceStates) {
+      if (state.status != 'skipped') continue;
+      skippedByTodoSyncId
+          .putIfAbsent(state.todoSyncId, () => <String>{})
+          .add(state.occurrenceId);
+    }
 
     final todayTaskInstances = <ProjectedTaskInstance>[];
     final missedTaskInstances = <ProjectedTaskInstance>[];
@@ -61,6 +73,7 @@ class ActionProjectionQuery {
     final earlierMissedSeries = <Todo>[];
     final earlierHistorySeries = <Todo>[];
     final completedTodayTaskInstances = <ProjectedTaskInstance>[];
+    final endInfoByTodoId = <int, SeriesEndInfo>{};
 
     final thirtyDaysAgo = civilDateAddDays(startOfDay, -30);
 
@@ -187,6 +200,15 @@ class ActionProjectionQuery {
             ),
       };
 
+      // §13.5.3: a bounded series close to its end says so. A skipped
+      // occurrence is an EXDATE, so it must not be counted as still ahead.
+      final endInfo = seriesEndInfo(
+        spec,
+        nowUtc: now,
+        skippedOccurrenceIds: skippedByTodoSyncId[todo.syncId!] ?? const {},
+      );
+      if (endInfo != null) endInfoByTodoId[todo.id] = endInfo;
+
       if (anchorDate.isBefore(thirtyDaysAgo)) {
         var pageEnd = thirtyDaysAgo;
         var foundPendingEarlier = false;
@@ -295,6 +317,7 @@ class ActionProjectionQuery {
       unconfirmedRecurringCount: unconfirmedRecurringTodos.length,
       unconfirmedRecurringTodos: unconfirmedRecurringTodos,
       recurrenceExpansionErrors: recurrenceExpansionErrors,
+      seriesEndInfo: endInfoByTodoId,
     );
   }
 

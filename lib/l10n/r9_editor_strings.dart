@@ -737,6 +737,73 @@ final class R9EditorStrings {
       : 'This event uses repeat parts the editor cannot express yet; the original rule is preserved.';
   String get switchToSeries => zh ? '切到系列' : 'Switch to series';
 
+  // ── Recurring scope edits and deletes (R9.1 §13.5) ────────────────────────
+  String get editScopeTitle => zh ? '修改哪几次？' : 'Which occurrences?';
+  String get editScopeBody => zh
+      ? '这个待办重复出现。选择这次修改作用的范围。'
+      : 'This to-do repeats. Choose how far this change reaches.';
+  String get scopeThisOnly => zh ? '仅本次' : 'This occurrence only';
+  String get scopeThisOnlyBody => zh
+      ? '只修改这一次，其他日期保持原样。'
+      : 'Change only this occurrence; every other date stays as it is.';
+  String get scopeThisAndFollowing => zh ? '本次及后续' : 'This and following';
+  String get scopeFollowingBody => zh
+      ? '从这一次起使用新设置，之前的日期保持原样。'
+      : 'From this occurrence onward uses the new settings; earlier dates stay as they are.';
+  String get scopeEntireSeries => zh ? '整个系列' : 'Entire series';
+  String get scopeEntireSeriesBody => zh
+      ? '每一次发生都一起修改。'
+      : 'Every occurrence changes together.';
+  String get scopeFollowingNeedsRepeat => zh
+      ? '关闭重复只能作用于整个系列。'
+      : 'Turning repeat off applies to the entire series.';
+  String get scopeCompletedLocked => zh
+      ? '这一次已完成，属于历史，不能单独修改。'
+      : 'This occurrence is completed; its record is history and cannot be edited alone.';
+  String get scopeFollowingLocked => zh
+      ? '之后有已完成的发生，新设置无法保留它们。'
+      : 'Completed occurrences after this date cannot be kept under the new settings.';
+  String get repeatNotChangedForThis => zh
+      ? '重复规则不能只修改一次；本次保存不会改动重复规则。'
+      : 'The repeat rule cannot change for one occurrence; it was left unchanged.';
+  String get seriesHistoryConflict => zh
+      ? '新设置无法保留已完成的发生，请选择「整个系列」。'
+      : 'The new settings cannot keep completed occurrences; choose “Entire series”.';
+  String get deleteThisAndFollowing => zh
+      ? '仅删除本次及以后'
+      : 'Delete this and following';
+  String get endSeriesKeepHistory => zh
+      ? '结束系列（保留历史）'
+      : 'End series (keep history)';
+  String get deleteThisAndFollowingTitle => zh
+      ? '删除本次及以后？'
+      : 'Delete this and following?';
+  String get deleteThisAndFollowingBody => zh
+      ? '从这一次起不再出现；之前的完成与遗漏记录保留。此操作不能撤销。'
+      : 'This and every later occurrence is removed; earlier completions and misses stay. This cannot be undone.';
+  String get endSeriesTitle => zh ? '结束这个系列？' : 'End this series?';
+  String get endSeriesBody => zh
+      ? '系列停止产生新的发生，已经完成的记录保留。结束不可撤销，但之后可以编辑规则继续延长。'
+      : 'The series stops producing new occurrences and completed records stay. Ending cannot be undone, but the rule can be extended later.';
+  String get deletedThisAndFollowing => zh
+      ? '已删除本次及以后的发生'
+      : 'Deleted this and following occurrences';
+  String get seriesEndedKept => zh
+      ? '系列已结束；历史记录已保留'
+      : 'Series ended; history kept';
+  String get endSeriesDeleted => zh
+      ? '系列没有剩余发生，已移到回收站'
+      : 'No occurrences remained; series moved to Trash';
+  String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
+  String seriesRemaining(int count) => zh ? '还剩 $count 次' : '$count left';
+  String get seriesHasEnded => zh ? '系列已结束' : 'Series ended';
+  String get extendSeries => zh ? '继续延长' : 'Extend';
+  String extendedSeries(int count) =>
+      zh ? '已延长 $count 次' : 'Extended by $count';
+  String get extendSeriesFailed => zh
+      ? '延长没有成功，请重试'
+      : 'The series could not be extended. Retry.';
+
   /// detail.js event note link on an occurrence: `切到系列设置`; the todo
   /// occurrence note and footer menu use the shorter `切到系列`.
   String get switchToSeriesSettings =>

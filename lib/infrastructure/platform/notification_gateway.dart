@@ -8,8 +8,11 @@ import 'package:dayspark/data/local/database/app_database.dart';
 /// iOS and macOS share a hard 64-pending limit; leave room for Snoozes and
 /// other system notifications. Android has no single hard limit, but Samsung's
 /// reported 500-alarm cap, Doze and boot re-scheduling all argue for restraint.
+/// Windows scheduled toasts allow up to 4096 per app; stay conservative and
+/// match Android so every slot stays well inside the platform limit.
 int platformNotificationBudget() {
   if (isAndroid) return 128;
+  if (isWindows) return 128;
   if (isIOS || isMacOS) return 56;
   return 0;
 }
@@ -191,9 +194,15 @@ final class PendingNotification {
 /// only [pendingNotifications] (or the absence of an error) is evidence.
 abstract interface class NotificationGateway {
   /// False on platforms this build cannot schedule local notifications on
-  /// (Windows stub, Linux, Web). A false value must suppress all scheduling
-  /// and be reported honestly to the user.
+  /// (Linux, Web). A false value must suppress all scheduling and be reported
+  /// honestly to the user.
   bool get supportsScheduling;
+
+  /// Whether [pendingNotifications] reports the title, body and payload that
+  /// were scheduled. Mobile backends persist the payload; Windows returns only
+  /// the scheduled toast ids, so the reconciler cannot tell whether the content
+  /// of an id still matches the desired plan and validates snoozes by slot id.
+  bool get pendingPayloadsSupported;
 
   /// How many reminder notifications this backend can hold at once. 0 means
   /// "cannot schedule". Capacity is a property of the delivery backend, not of

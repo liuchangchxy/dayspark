@@ -33,7 +33,7 @@
 以下为仍需真实设备或特定环境才能闭合的问题，不是范围上限：
 
 - **平台实测**：Android widget 启动器布局、iOS 通知冷启动及 widget / Quick Add 交互仍需真机或模拟器证据；Windows Android 验收与 APK 构建优先派到 Windows 环境；旧 CI 或构建通过不代表这些交互已验收。
-- **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android 与 iOS 的真机投递、精确闹钟、设备重启与通知动作仍未验收。
+- **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android（MuMu Android 15）已验证排期/回读/替换/取消、精确闹钟（`RTC_WAKEUP`，`exactAllowReason=policy_permission`）与真实投递（`dumpsys notification` 可见标题、正文与动作），详见 [CONSTRAINTS](CONSTRAINTS.md)「Android 真机（MuMu）验证记录」。**仍未验收**：设备重启后提醒恢复（MuMu 对清单接收器跳过 `BOOT_COMPLETED` 派发，属模拟器策略限制，需真机复验）、iOS 真机投递与冷启动、通知动作点击写入、权限撤回/时区变化/跨 DST 真机行为。
 - **跨设备同步**：多人/多设备的冲突与离线合并仍以服务器与真实账号环境为准；本机验证覆盖的是状态显示与失败提示，不等同于同步语义全链路验收。
 - **后台同步**：后台同步仍未重建（见 [START_HERE](START_HERE.md)），当前同步依赖前台触发与手动 Sync Now。
 

@@ -760,10 +760,77 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       final initialCompleted = _todo.status == 'COMPLETED';
       final targetCompleted = _status == 'COMPLETED';
       final completing = targetCompleted != initialCompleted;
+      final repeatChanged = !_sameRepeat(_initialRepeat, _repeat);
+
+      // R9.1 §13.5.1: an occurrence opened from a confirmed recurring series
+      // chooses how far the edit reaches before anything is written.
+      final occurrenceId = widget.occurrenceId;
+      final existingSpec =
+          r9TodoRecurring(_todo) && !_unknownLegacy && occurrenceId != null
+          ? _existingSpec(_todo)
+          : null;
+      final target = existingSpec == null
+          ? null
+          : occurrenceForId(existingSpec, occurrenceId!);
+      var scope = _EditScope.entireSeries;
+      RecurrenceSpec? remainder;
+      var scoped = false;
+      if (existingSpec != null && target != null) {
+        final db = ref.read(databaseProvider);
+        final syncId = _todo.syncId;
+        final states = syncId == null || syncId.isEmpty
+            ? const <TaskInstanceState>[]
+            : await (db.select(
+                db.taskInstanceStates,
+              )..where((row) => row.todoSyncId.equals(syncId))).get();
+        final targetIsCompleted = states.any(
+          (state) =>
+              state.occurrenceId == occurrenceId &&
+              state.status == 'completed',
+        );
+        final index = seriesIndex(existingSpec, target);
+        final isFirst = index == 0;
+        remainder = _buildRemainder(
+          existing: existingSpec,
+          target: target,
+          repeatChanged: repeatChanged,
+        );
+        final followingNeedsRepeat =
+            repeatChanged && (_repeat.isNone || _repeat.isUnsupported);
+        final followingBlocked =
+            remainder != null &&
+            !isFirst &&
+            _completedAfterTargetUnrepresentable(target, remainder, states);
+        if (!mounted) return;
+        final picked = await _pickEditScope(
+          l,
+          thisEnabled: !targetIsCompleted,
+          repeatChanged: repeatChanged,
+          followingEnabled:
+              !followingNeedsRepeat &&
+              !followingBlocked &&
+              (isFirst || remainder != null),
+          followingNote: followingNeedsRepeat
+              ? l.scopeFollowingNeedsRepeat
+              : followingBlocked
+              ? l.scopeFollowingLocked
+              : null,
+        );
+        if (picked == null || !mounted) return;
+        // The first occurrence has nothing before it to keep: "this and
+        // following" is the whole series.
+        scope = picked == _EditScope.thisAndFollowing && isFirst
+            ? _EditScope.entireSeries
+            : picked;
+        scoped = true;
+      }
+
       // A recurring completion must name its instance. Resolve that choice
       // before the transaction: a picker inside a write would hold it open.
+      // Scoped splits write their own record and never complete the series.
       String? completionOccurrence;
-      if (completing &&
+      if (!scoped &&
+          completing &&
           targetCompleted &&
           r9TodoRecurring(_todo) &&
           _todo.status != 'COMPLETED') {
@@ -778,64 +845,137 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
         completionOccurrence = selected.occurrenceId;
       }
 
-      final repeatChanged = !_sameRepeat(_initialRepeat, _repeat);
-      final recurrenceSpec = _unknownLegacy
-          ? null
-          : _buildSpec(l, preserveRule: !repeatChanged);
-      if (!_unknownLegacy && _hasRule && recurrenceSpec == null) {
-        return;
-      }
       final due = _unknownLegacy
           ? null
           : dueValueFor(_due, withTime: _dueHasTime);
       final notes = _notes.text.trim();
-      final rawRule = _unknownLegacy
-          ? null
-          : !repeatChanged || _repeat.isUnsupported
-          ? (_todo.recurrenceRule ?? _todo.rrule)
-          : (_repeat.isNone ? null : recurrenceSpec?.rule.canonical);
       final newAttachmentBytes = await _resolveNewAttachmentBytes();
       final db = ref.read(databaseProvider);
-      // One transaction owns the completion, the row and every association.
-      // A failed write leaves the stored record untouched instead of a
-      // completed status over an unedited form.
-      await RecordScope.run(db, (tx) async {
-        if (completing) {
-          await ref.read(toggleTodoProvider)(
-            id: _todo.id,
-            isCompleted: targetCompleted,
-            occurrenceId: targetCompleted ? completionOccurrence : null,
+
+      if (scoped && scope != _EditScope.entireSeries) {
+        final dueAnchored =
+            existingSpec!.anchor.source == RecurrenceAnchorSource.due;
+        // "This occurrence" can move its single deadline freely; "this and
+        // following" only moves the series anchor when the series is
+        // due-anchored and the deadline still exists.
+        final dueEdited = scope == _EditScope.thisOccurrence
+            ? _dueFieldsChanged
+            : dueAnchored && _dueFieldsChanged && due != null;
+        final dueHasTimeValue = dueEdited
+            ? dueKindFor(due, withTime: _dueHasTime)
+            : !_ruleDateOnly;
+        final edits = TodosCompanion(
+          summary: Value(title),
+          description: Value(notes.isEmpty ? null : notes),
+          calendarId: Value(_calendarId),
+          priority: Value(_priority),
+          status: scope == _EditScope.thisOccurrence
+              ? Value(_status)
+              : const Value.absent(),
+          dueDate: dueEdited ? Value(due) : const Value.absent(),
+          dueHasTime: Value(dueHasTimeValue),
+          updatedAt: Value(DateTime.now()),
+        );
+        final copied = scope == _EditScope.thisOccurrence
+            ? await _resolveKeptAttachmentBytes(l)
+            : const <({R9AttachmentDraft draft, List<int> bytes})>[];
+        if (copied == null || !mounted) return;
+        await RecordScope.run(db, (tx) async {
+          final int newId;
+          if (scope == _EditScope.thisOccurrence) {
+            newId = await ref.read(splitTodoOccurrenceProvider)(
+              todoId: _todo.id,
+              occurrenceId: occurrenceId!,
+              edits: edits,
+              copyTags: false,
+              copyReminders: false,
+            );
+          } else {
+            newId = await ref.read(splitTodoSeriesProvider)(
+              todoId: _todo.id,
+              occurrenceId: occurrenceId!,
+              edits: edits,
+              remainder: remainder!,
+              copyTags: false,
+              copyReminders: false,
+            );
+          }
+          await _writeAssociationsToNewTodo(
+            tx,
+            newTodoId: newId,
+            newAttachmentBytes: newAttachmentBytes,
+            copiedAttachments: copied,
+            stagedFiles: stagedFiles,
+            uploaded: uploaded,
           );
+        });
+      } else {
+        final recurrenceSpec = _unknownLegacy
+            ? null
+            : _buildSpec(l, preserveRule: !repeatChanged);
+        if (!_unknownLegacy && _hasRule && recurrenceSpec == null) {
+          return;
         }
-        await ref.read(updateTodoProvider)(
-          _todo.id,
-          TodosCompanion(
-            summary: Value(title),
-            description: Value(notes.isEmpty ? null : notes),
-            calendarId: Value(_calendarId),
-            priority: Value(_priority),
-            status: targetCompleted ? const Value.absent() : Value(_status),
-            dueDate: _unknownLegacy ? const Value.absent() : Value(due),
-            dueHasTime: _unknownLegacy
-                ? const Value.absent()
-                : Value(dueKindFor(due, withTime: _dueHasTime)),
-            rrule: _unknownLegacy ? const Value.absent() : Value(rawRule),
-            updatedAt: Value(DateTime.now()),
-          ),
-          recurrenceSpec: recurrenceSpec,
-          replaceRecurrence: !_unknownLegacy,
-        );
-        await _saveTags();
-        await _saveReminders();
-        await _saveAttachments(
-          tx,
-          newAttachmentBytes,
-          stagedFiles,
-          uploaded,
-          removedAttachments,
-        );
-      });
+        final rawRule = _unknownLegacy
+            ? null
+            : !repeatChanged || _repeat.isUnsupported
+            ? (_todo.recurrenceRule ?? _todo.rrule)
+            : (_repeat.isNone ? null : recurrenceSpec?.rule.canonical);
+        // One transaction owns the completion, the row and every association.
+        // A failed write leaves the stored record untouched instead of a
+        // completed status over an unedited form.
+        await RecordScope.run(db, (tx) async {
+          if (completing) {
+            await ref.read(toggleTodoProvider)(
+              id: _todo.id,
+              isCompleted: targetCompleted,
+              occurrenceId: targetCompleted ? completionOccurrence : null,
+            );
+          }
+          await ref.read(updateTodoProvider)(
+            _todo.id,
+            TodosCompanion(
+              summary: Value(title),
+              description: Value(notes.isEmpty ? null : notes),
+              calendarId: Value(_calendarId),
+              priority: Value(_priority),
+              status: targetCompleted ? const Value.absent() : Value(_status),
+              dueDate: _unknownLegacy ? const Value.absent() : Value(due),
+              dueHasTime: _unknownLegacy
+                  ? const Value.absent()
+                  : Value(dueKindFor(due, withTime: _dueHasTime)),
+              rrule: _unknownLegacy ? const Value.absent() : Value(rawRule),
+              updatedAt: Value(DateTime.now()),
+            ),
+            recurrenceSpec: recurrenceSpec,
+            replaceRecurrence: !_unknownLegacy,
+          );
+          await _saveTags();
+          await _saveReminders();
+          await _saveAttachments(
+            tx,
+            newAttachmentBytes,
+            stagedFiles,
+            uploaded,
+            removedAttachments,
+          );
+        });
+      }
       await ref.read(uploadAttachmentsProvider)(uploaded);
+    } on StateError catch (error) {
+      await ref.read(discardStagedFilesProvider)(stagedFiles);
+      debugPrint('r9 todo editor: save refused: $error');
+      if (mounted) {
+        _showSnack(
+          context,
+          error.message.startsWith('The new rule cannot represent')
+              ? l.seriesHistoryConflict
+              : error.message.startsWith('A completed occurrence is history')
+              ? l.scopeCompletedLocked
+              : l.saveFailed,
+        );
+      }
+      return;
     } catch (error) {
       await ref.read(discardStagedFilesProvider)(stagedFiles);
       debugPrint('r9 todo editor: save failed: $error');
@@ -856,6 +996,217 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     }
     if (!mounted) return;
     Navigator.of(context).pop(true);
+  }
+
+  /// The scope chooser for an occurrence of a confirmed recurring series.
+  Future<_EditScope?> _pickEditScope(
+    R9EditorStrings l, {
+    required bool thisEnabled,
+    required bool repeatChanged,
+    required bool followingEnabled,
+    String? followingNote,
+  }) {
+    return _showR9Dialog<_EditScope>(
+      context,
+      maxWidth: 440,
+      builder: (_) => _EditScopeDialog(
+        l: l,
+        thisEnabled: thisEnabled,
+        thisNote: !thisEnabled
+            ? l.scopeCompletedLocked
+            : repeatChanged
+            ? l.repeatNotChangedForThis
+            : null,
+        followingEnabled: followingEnabled,
+        followingNote: followingNote,
+      ),
+    );
+  }
+
+  /// Whether the user changed the deadline or its clock in this session.
+  /// The editor loads the series' own deadline, so an untouched field on a
+  /// later occurrence must not be mistaken for an edit.
+  bool get _dueFieldsChanged {
+    if (_unknownLegacy) return false;
+    final initialDue = dueValueFor(
+      _todo.dueDate,
+      withTime: dueHasClock(_todo.dueDate, explicit: _todo.dueHasTime),
+    );
+    final edited = dueValueFor(_due, withTime: _dueHasTime);
+    return edited?.millisecondsSinceEpoch != initialDue?.millisecondsSinceEpoch;
+  }
+
+  static DateTime? _targetDue(RecurrenceOccurrence target) {
+    final nominal = target.nominal;
+    if (nominal is LocalDate) {
+      return DateTime(nominal.year, nominal.month, nominal.day);
+    }
+    if (nominal is LocalDateTime) {
+      final instant = target.resolvedInstant;
+      if (instant != null) return instant.toLocal();
+      return DateTime(
+        nominal.year,
+        nominal.month,
+        nominal.day,
+        nominal.hour,
+        nominal.minute,
+      );
+    }
+    return null;
+  }
+
+  /// The rule the remainder series keeps when editing "this and following".
+  ///
+  /// The pattern comes from the edited repeat draft, or from the original rule
+  /// with its remaining COUNT when the repeat did not change. The anchor moves
+  /// to the target occurrence (or to the edited deadline for a due-anchored
+  /// series), so the new series starts where the user is standing.
+  RecurrenceSpec? _buildRemainder({
+    required RecurrenceSpec existing,
+    required RecurrenceOccurrence target,
+    required bool repeatChanged,
+  }) {
+    if (_unknownLegacy) return null;
+    if (repeatChanged && (_repeat.isNone || _repeat.isUnsupported)) {
+      return null;
+    }
+    final dateOnly = _ruleDateOnly;
+    final valueType = dateOnly
+        ? RecurrenceValueType.date
+        : RecurrenceValueType.dateTime;
+    final dueAnchored = existing.anchor.source == RecurrenceAnchorSource.due;
+    final editedDue = dueValueFor(_due, withTime: _dueHasTime);
+    final dueEdited = dueAnchored && _dueFieldsChanged && editedDue != null;
+    final effectiveDue = dueEdited ? editedDue : _targetDue(target);
+    final RecurrenceLocalValue anchorValue;
+    if (dueEdited) {
+      final local = effectiveDue!.toLocal();
+      anchorValue = dateOnly
+          ? LocalDate(local.year, local.month, local.day)
+          : LocalDateTime(
+              local.year,
+              local.month,
+              local.day,
+              local.hour,
+              local.minute,
+              0,
+            );
+    } else {
+      anchorValue = target.nominal;
+    }
+    if (anchorValue is LocalDate && !dateOnly) return null;
+    if (anchorValue is LocalDateTime && dateOnly) return null;
+    final String rawRule;
+    if (repeatChanged) {
+      final anchor = effectiveDue ?? _ruleAnchor;
+      if (anchor == null) return null;
+      final raw = _repeat.toRrule(valueType: valueType, anchor: anchor);
+      if (raw == null) return null;
+      rawRule = raw;
+    } else {
+      final base = remainderSpec(existing, target);
+      if (base == null) return null;
+      rawRule = base.rule.canonical;
+    }
+    try {
+      return RecurrenceSpec.parse(
+        anchor: RecurrenceAnchor(
+          source: existing.anchor.source,
+          value: anchorValue,
+        ),
+        timeZone: existing.timeZone,
+        rrule: rawRule,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _completedAfterTargetUnrepresentable(
+    RecurrenceOccurrence target,
+    RecurrenceSpec remainder,
+    List<TaskInstanceState> states,
+  ) {
+    for (final state in states) {
+      if (state.status != 'completed') continue;
+      final parsed = OccurrenceId.parse(state.occurrenceId);
+      if (parsed.nominal.canonical.compareTo(target.nominal.canonical) < 0) {
+        continue;
+      }
+      try {
+        if (!isOccurrenceValidForSpec(remainder, state.occurrenceId)) {
+          return true;
+        }
+      } catch (_) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Bytes of the attachments a split must carry to the new record. Null when
+  /// one exists only on another device — the save stops instead of dropping it.
+  Future<List<({R9AttachmentDraft draft, List<int> bytes})>?>
+  _resolveKeptAttachmentBytes(R9EditorStrings l) async {
+    final load = ref.read(loadAttachmentBytesProvider);
+    final out = <({R9AttachmentDraft draft, List<int> bytes})>[];
+    for (final draft in _attachments) {
+      final id = draft.id;
+      if (id == null) continue;
+      final bytes = await load(id);
+      if (bytes == null) {
+        if (mounted) _showSnack(context, l.attachmentUnavailable);
+        return null;
+      }
+      out.add((draft: draft, bytes: bytes));
+    }
+    return out;
+  }
+
+  /// Writes the form's final tags, reminders and attachments onto the record a
+  /// scoped split created, leaving the original series untouched.
+  Future<void> _writeAssociationsToNewTodo(
+    RecordScope tx, {
+    required int newTodoId,
+    required List<List<int>> newAttachmentBytes,
+    required List<({R9AttachmentDraft draft, List<int> bytes})>
+    copiedAttachments,
+    required List<String?> stagedFiles,
+    required List<({int id, List<int>? bytes})> uploaded,
+  }) async {
+    final addTag = ref.read(addTagToTodoProvider);
+    for (final tagId in _tagIds) {
+      await addTag(todoId: newTodoId, tagId: tagId);
+    }
+    final createReminder = ref.read(createReminderProvider);
+    for (final draft in _reminders) {
+      await createReminder(
+        parentType: 'todo',
+        parentId: newTodoId,
+        triggerTime: draft.triggerTime,
+      );
+    }
+    final copiedById = {
+      for (final item in copiedAttachments) item.draft.id!: item.bytes,
+    };
+    var newIndex = 0;
+    for (final draft in _attachments) {
+      final id = draft.id;
+      final data = id != null
+          ? copiedById[id]
+          : newAttachmentBytes[newIndex++];
+      if (data == null) continue;
+      final stage = await ref.read(insertAttachmentRowProvider)(
+        tx,
+        parentType: 'todo',
+        parentId: newTodoId,
+        fileName: draft.fileName,
+        mimeType: draft.mimeType,
+        data: data,
+        onFileWritten: stagedFiles.add,
+      );
+      uploaded.add((id: stage.id, bytes: data));
+    }
   }
 
   Future<void> _saveTags() async {
@@ -946,5 +1297,132 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       );
       uploaded.add((id: stage.id, bytes: data));
     }
+  }
+}
+
+/// How far a save from an occurrence reaches (R9.1 §13.5.1).
+enum _EditScope { thisOccurrence, thisAndFollowing, entireSeries }
+
+/// The three scopes, each with one plain sentence about what it touches.
+/// A scope that would rewrite history ("this occurrence" on a completed
+/// instance, "this and following" over completions the new rule cannot keep)
+/// is shown disabled with the reason instead of failing after the tap.
+class _EditScopeDialog extends StatelessWidget {
+  const _EditScopeDialog({
+    required this.l,
+    required this.thisEnabled,
+    required this.thisNote,
+    required this.followingEnabled,
+    required this.followingNote,
+  });
+
+  final R9EditorStrings l;
+  final bool thisEnabled;
+  final String? thisNote;
+  final bool followingEnabled;
+  final String? followingNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _DialogHead(
+          title: l.editScopeTitle,
+          onClose: () => Navigator.of(context).pop(),
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  l.editScopeBody,
+                  style: R9Type.meta.copyWith(color: ds.muted),
+                ),
+                const SizedBox(height: 8),
+                _option(
+                  context,
+                  scope: _EditScope.thisOccurrence,
+                  title: l.scopeThisOnly,
+                  body: l.scopeThisOnlyBody,
+                  enabled: thisEnabled,
+                  note: thisNote,
+                ),
+                _option(
+                  context,
+                  scope: _EditScope.thisAndFollowing,
+                  title: l.scopeThisAndFollowing,
+                  body: l.scopeFollowingBody,
+                  enabled: followingEnabled,
+                  note: followingNote,
+                ),
+                _option(
+                  context,
+                  scope: _EditScope.entireSeries,
+                  title: l.scopeEntireSeries,
+                  body: l.scopeEntireSeriesBody,
+                  enabled: true,
+                  note: null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _option(
+    BuildContext context, {
+    required _EditScope scope,
+    required String title,
+    required String body,
+    required bool enabled,
+    String? note,
+  }) {
+    final ds = context.r9;
+    return InkWell(
+      borderRadius: BorderRadius.circular(R9Size.r4),
+      onTap: enabled ? () => Navigator.of(context).pop(scope) : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: R9Type.body.copyWith(
+                fontWeight: FontWeight.w600,
+                color: enabled ? ds.ink : ds.faint,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              body,
+              style: R9Type.meta.copyWith(
+                color: enabled ? ds.muted : ds.faint,
+              ),
+            ),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  note,
+                  style: R9Type.micro.copyWith(
+                    color: enabled ? ds.warn : ds.faint,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

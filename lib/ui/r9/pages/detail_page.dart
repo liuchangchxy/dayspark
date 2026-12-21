@@ -384,6 +384,12 @@ class _TodoDetailBody extends ConsumerWidget {
     final overdue = _isOverdue(due, hasTime, today, done || skipped, cancelled);
     final recurring = r9TodoRecurring(todo);
     final shownRule = todo.recurrenceRule ?? todo.rrule;
+    // §13.5.3: the end hint is read from the projection (display only); the
+    // extension action writes the rule through the scoped writer.
+    final endInfo = recurring
+        ? ref.watch(actionProjectionProvider).valueOrNull?.seriesEndInfo[todo
+              .id]
+        : null;
     // detail.js `scopeThis`: an occurrence is opened from one instance, so the
     // series-owned fields (title, due, priority, tags, attachments, repeat,
     // calendar, notes) are read-only and the plan list shows only this date.
@@ -842,6 +848,17 @@ class _TodoDetailBody extends ConsumerWidget {
         // reminder stays visible no matter how far the body is scrolled. Only
         // the occurrence carries one — the series entry's own fields already
         // say what they are.
+        if (endInfo != null)
+          _DetailNoteBar(
+            tone: _DetailNoteTone.warn,
+            text: endInfo.hasEnded
+                ? l.seriesHasEnded
+                : endInfo.isLast
+                ? l.seriesLastOne
+                : l.seriesRemaining(endInfo.remaining),
+            action: l.extendSeries,
+            onAction: () => _extendSeries(context, ref),
+          ),
         if (occurrenceId != null)
           _DetailNoteBar(
             text: l.thisOccurrenceCompletionNote,
@@ -866,6 +883,10 @@ class _TodoDetailBody extends ConsumerWidget {
           onSkipOccurrence: occurrenceId == null
               ? null
               : () => _skipOccurrence(context, ref, occurrenceId!),
+          onDeleteFollowing: occurrenceId == null
+              ? null
+              : () => _deleteThisAndFollowing(context, ref, occurrenceId!),
+          onEndSeries: recurring ? () => _endSeries(context, ref) : null,
           onViewSeries: occurrenceId == null
               ? null
               : () => ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),
@@ -1536,6 +1557,105 @@ class _TodoDetailBody extends ConsumerWidget {
     }
   }
 
+  /// "Delete this and following": cuts the rule before this occurrence. The
+  /// earlier history stays; this is not undoable, so it asks first.
+  Future<void> _deleteThisAndFollowing(
+    BuildContext context,
+    WidgetRef ref,
+    String occurrenceId,
+  ) async {
+    final l = R9EditorStrings.of(context);
+    final ok = await _confirmScopeAction(
+      context,
+      title: l.deleteThisAndFollowingTitle,
+      body: l.deleteThisAndFollowingBody,
+      action: l.deleteThisAndFollowing,
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await ref.read(deleteTodoThisAndFollowingProvider)(
+        todoId: todo.id,
+        occurrenceId: occurrenceId,
+      );
+      if (!context.mounted) return;
+      ref.read(r9WorkspaceProvider.notifier).closeDetail();
+      _showSnack(context, l.deletedThisAndFollowing);
+    } catch (error) {
+      debugPrint('r9 detail: delete this and following failed: $error');
+      if (context.mounted) _showSnack(context, l.actionFailed);
+    }
+  }
+
+  /// "End series (keep history)": stops new occurrences without deleting any
+  /// record. It cannot be undone, so it asks first.
+  Future<void> _endSeries(BuildContext context, WidgetRef ref) async {
+    final l = R9EditorStrings.of(context);
+    final ok = await _confirmScopeAction(
+      context,
+      title: l.endSeriesTitle,
+      body: l.endSeriesBody,
+      action: l.endSeriesKeepHistory,
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      final outcome = await ref.read(endTodoSeriesProvider)(todoId: todo.id);
+      if (!context.mounted) return;
+      if (occurrenceId != null) {
+        ref.read(r9WorkspaceProvider.notifier).closeDetail();
+      }
+      _showSnack(
+        context,
+        outcome.deleted ? l.endSeriesDeleted : l.seriesEndedKept,
+      );
+    } catch (error) {
+      debugPrint('r9 detail: end series failed: $error');
+      if (context.mounted) _showSnack(context, l.actionFailed);
+    }
+  }
+
+  /// §13.5.3: extend a bounded series by three occurrences.
+  Future<void> _extendSeries(BuildContext context, WidgetRef ref) async {
+    final l = R9EditorStrings.of(context);
+    try {
+      final ok = await ref.read(extendTodoSeriesProvider)(
+        todoId: todo.id,
+        additional: 3,
+      );
+      if (!context.mounted) return;
+      _showSnack(context, ok ? l.extendedSeries(3) : l.extendSeriesFailed);
+    } catch (error) {
+      debugPrint('r9 detail: extend series failed: $error');
+      if (context.mounted) _showSnack(context, l.extendSeriesFailed);
+    }
+  }
+
+  Future<bool> _confirmScopeAction(
+    BuildContext context, {
+    required String title,
+    required String body,
+    required String action,
+  }) async {
+    final l = R9EditorStrings.of(context);
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
   Future<void> _removeTag(BuildContext context, WidgetRef ref, Tag tag) async {
     final l = R9EditorStrings.of(context);
     if (occurrenceId != null) {
@@ -1595,6 +1715,8 @@ class _TodoDetailFooter extends StatelessWidget {
     this.isOccurrence = false,
     this.recurring = false,
     this.onSkipOccurrence,
+    this.onDeleteFollowing,
+    this.onEndSeries,
     this.seriesEntry = false,
     this.scopeNote,
   });
@@ -1607,6 +1729,12 @@ class _TodoDetailFooter extends StatelessWidget {
   final bool isOccurrence;
   final bool recurring;
   final VoidCallback? onSkipOccurrence;
+
+  /// "Delete this and following", offered on an occurrence of a series.
+  final VoidCallback? onDeleteFollowing;
+
+  /// "End series (keep history)", offered on every view of a recurring to-do.
+  final VoidCallback? onEndSeries;
 
   /// True on a recurring series opened from its list entry: the primary asks
   /// which instance to complete instead of claiming a series-wide state.
@@ -1654,6 +1782,10 @@ class _TodoDetailFooter extends StatelessWidget {
             onViewSeries?.call();
           case 'skip':
             onSkipOccurrence?.call();
+          case 'following':
+            onDeleteFollowing?.call();
+          case 'end':
+            onEndSeries?.call();
           case 'edit':
             onEdit();
           case 'trash':
@@ -1665,6 +1797,16 @@ class _TodoDetailFooter extends StatelessWidget {
           PopupMenuItem(value: 'series', child: Text(strings.viewSeries)),
         if (isOccurrence)
           PopupMenuItem(value: 'skip', child: Text(strings.skipThisOccurrence)),
+        if (isOccurrence && onDeleteFollowing != null)
+          PopupMenuItem(
+            value: 'following',
+            child: Text(strings.deleteThisAndFollowing),
+          ),
+        if (recurring && onEndSeries != null)
+          PopupMenuItem(
+            value: 'end',
+            child: Text(strings.endSeriesKeepHistory),
+          ),
         PopupMenuItem(value: 'edit', child: Text(strings.edit)),
         PopupMenuItem(
           value: 'trash',

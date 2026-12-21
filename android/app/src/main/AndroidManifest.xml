@@ -53,7 +53,7 @@
                     android:host="open"/>
             </intent-filter>
         </activity>
-        <!-- flutter_local_notifications 21: required receivers for scheduled
+        <!-- flutter_local_notifications 22.3.x: required receivers for scheduled
              notifications, boot rescheduling, and notification actions -->
         <receiver
             android:exported="false"

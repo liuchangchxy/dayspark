@@ -4,6 +4,7 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/todo_series_writer.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
@@ -326,4 +327,123 @@ final setParentProvider =
         db,
         (tx) => TodoWriter.setParent(db, tx, todoId, parentId),
       );
+    });
+
+// ── Scoped series edits (R9.1 §13.5) ─────────────────────────────────────
+
+/// Edits only one occurrence: skip the series' instance, then carry the edit
+/// on a standalone Todo for that date. Returns the new Todo's id.
+final splitTodoOccurrenceProvider =
+    Provider<
+      Future<int> Function({
+        required int todoId,
+        required String occurrenceId,
+        required TodosCompanion edits,
+        bool copyTags,
+        bool copyReminders,
+      })
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({
+        required int todoId,
+        required String occurrenceId,
+        required TodosCompanion edits,
+        bool copyTags = true,
+        bool copyReminders = true,
+      }) => RecordScope.run(
+        db,
+        (tx) => TodoSeriesWriter.splitThisOccurrence(
+          db,
+          tx,
+          todoId: todoId,
+          occurrenceId: occurrenceId,
+          edits: edits,
+          copyTags: copyTags,
+          copyReminders: copyReminders,
+        ),
+      );
+    });
+
+/// Edits one occurrence and everything after it: the series is cut before it
+/// and continues as a new series with [remainder]. Returns the new id.
+final splitTodoSeriesProvider =
+    Provider<
+      Future<int> Function({
+        required int todoId,
+        required String occurrenceId,
+        required TodosCompanion edits,
+        required RecurrenceSpec remainder,
+        bool copyTags,
+        bool copyReminders,
+      })
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({
+        required int todoId,
+        required String occurrenceId,
+        required TodosCompanion edits,
+        required RecurrenceSpec remainder,
+        bool copyTags = true,
+        bool copyReminders = true,
+      }) => RecordScope.run(
+        db,
+        (tx) => TodoSeriesWriter.splitThisAndFollowing(
+          db,
+          tx,
+          todoId: todoId,
+          occurrenceId: occurrenceId,
+          edits: edits,
+          remainder: remainder,
+          copyTags: copyTags,
+          copyReminders: copyReminders,
+        ),
+      );
+    });
+
+/// Ends the series at its last completed occurrence (or before today) while
+/// keeping every record.
+final endTodoSeriesProvider =
+    Provider<Future<SeriesEndOutcome> Function({required int todoId})>((ref) {
+      final db = ref.read(databaseProvider);
+      return ({required int todoId}) => RecordScope.run(
+        db,
+        (tx) => TodoSeriesWriter.endSeries(db, tx, todoId: todoId),
+      );
+    });
+
+/// Deletes this occurrence and every later one (UNTIL cut; the first
+/// occurrence trashes the whole series).
+final deleteTodoThisAndFollowingProvider =
+    Provider<
+      Future<void> Function({required int todoId, required String occurrenceId})
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({required int todoId, required String occurrenceId}) =>
+          RecordScope.run(
+            db,
+            (tx) => TodoSeriesWriter.deleteThisAndFollowing(
+              db,
+              tx,
+              todoId: todoId,
+              occurrenceId: occurrenceId,
+            ),
+          );
+    });
+
+/// Extends a bounded series by [additional] occurrences (§13.5.3).
+final extendTodoSeriesProvider =
+    Provider<
+      Future<bool> Function({required int todoId, required int additional})
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({required int todoId, required int additional}) =>
+          RecordScope.run(
+            db,
+            (tx) => TodoSeriesWriter.extendSeries(
+              db,
+              tx,
+              todoId: todoId,
+              additional: additional,
+            ),
+          );
     });

@@ -63,8 +63,8 @@ final class ReminderReconciler {
 
   Future<void> _reconcile() async {
     if (!_notifications.supportsScheduling) {
-      // Windows (this build's stub), Linux and Web cannot deliver a local
-      // notification. Schedule nothing and claim nothing.
+      // Linux and Web cannot deliver a local notification. Schedule nothing
+      // and claim nothing.
       return;
     }
 
@@ -102,7 +102,19 @@ final class ReminderReconciler {
     // Snoozes are independent entities. Validate them first: an invalid one is
     // cancelled, a valid one is preserved and counts against the budget.
     final validSnoozes = <PendingNotification>[];
+    final payloadsReadable = _notifications.pendingPayloadsSupported;
+    final liveReminderIds = <int>{for (final row in reminders) row.id};
     for (final row in pending) {
+      if (!payloadsReadable) {
+        // Windows reports only the scheduled toast ids. A snooze slot id
+        // belongs to one reminder; keep it while that reminder still exists.
+        // A fired toast is dropped by Windows itself, so a pending snooze is
+        // still in the future.
+        if (_isLiveSnoozeSlot(row.id, liveReminderIds)) {
+          validSnoozes.add(row);
+        }
+        continue;
+      }
       final payload = row.payload;
       if (payload == null || payload.isLegacy) continue;
       if (payload.kind != NotificationKind.snooze) continue;
@@ -183,6 +195,19 @@ final class ReminderReconciler {
     }
 
     await _reconcileSystemAlarms(desiredPlan.desired, validSnoozes);
+  }
+
+  /// Whether a pending id is a snooze slot whose reminder rule still exists.
+  ///
+  /// Only used when the backend cannot read payloads back (Windows): the slot
+  /// layout is deterministic, so the id alone identifies the reminder.
+  bool _isLiveSnoozeSlot(int id, Set<int> liveReminderIds) {
+    if (id < kReminderSlotStride) return false;
+    if (id % kReminderSlotStride != kMaxSeriesSlotsPerReminder) return false;
+    final reminderId = id ~/ kReminderSlotStride;
+    return reminderId > 0 &&
+        reminderId <= kMaxReminderId &&
+        liveReminderIds.contains(reminderId);
   }
 
   Future<List<PendingNotification>> _pendingNotifications() async {

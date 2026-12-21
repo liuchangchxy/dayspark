@@ -215,6 +215,12 @@ class R9Strings {
   String get seriesNoDue =>
       zh ? '这个系列今天没有实例' : 'No instance today for this series';
 
+  // Series-end hint on rows (R9.1 §13.5.3). Display only.
+  String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
+  String seriesRemaining(int count) =>
+      zh ? '还剩 $count 次' : '$count left';
+  String get seriesEnded => zh ? '系列已结束' : 'Series ended';
+
   // ── Composer ─────────────────────────────────────────────────────────────
   String get eventTitle => zh ? '日程标题' : 'Event title';
   String get todoTitle => zh ? '待办标题' : 'To-do title';
