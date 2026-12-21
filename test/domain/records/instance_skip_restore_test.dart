@@ -10,6 +10,7 @@ import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
+import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 
@@ -103,6 +104,44 @@ void main() {
       )..where((row) => row.id.equals(state.id))).getSingle();
       expect(restored.status, 'pending');
       expect((await readTodo(todoId)).id, todoId);
+    },
+  );
+
+  test(
+    'a completed occurrence cannot be skipped and keeps its completion',
+    () async {
+      final todoId = await createSeries();
+      final todo = await readTodo(todoId);
+      final occurrence = expandTodoOccurrences(
+        todo,
+        startInclusive: DateTime(2026, 12, 7),
+        endExclusive: DateTime(2026, 12, 8),
+      ).occurrences.single;
+      await RecordScope.run(
+        db,
+        (tx) => TaskInstanceWriter.setCompletion(
+          db,
+          tx,
+          todoId: todoId,
+          occurrenceId: occurrence.occurrenceId,
+          completed: true,
+        ),
+      );
+
+      await expectLater(
+        container.read(skipTodoInstanceProvider)(
+          todoId: todoId,
+          occurrenceId: occurrence.occurrenceId,
+          skipped: true,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      final state = await (db.select(db.taskInstanceStates)..where(
+            (row) => row.occurrenceId.equals(occurrence.occurrenceId),
+          ))
+          .getSingle();
+      expect(state.status, 'completed');
+      expect(state.completedAt, isNotNull);
     },
   );
 

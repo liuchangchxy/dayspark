@@ -164,6 +164,18 @@ void main() {
     expect(delivered, isEmpty);
   });
 
+  test('Windows action arguments carry the payload after the action id', () async {
+    final arguments =
+        '${NotificationActions.snooze}|${seriesPayload(reminderId: 7)}';
+    await run(
+      response(actionId: arguments, payload: arguments),
+    );
+
+    expect(delivered, hasLength(1));
+    expect(delivered.single.id, snoozeSlotId(7));
+    expect(delivered.single.payload.parentId, 3);
+  });
+
   test(
     'garbage, missing reminder ids and out-of-range ids do nothing',
     () async {

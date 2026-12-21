@@ -118,6 +118,7 @@ final class EventWriter {
   ) async {
     final reminderIds = await ReminderWriter.idsOfParent(db, 'event', id);
     final targets = await SyncOutbox.captureDeletes(db, RecordType.event, [id]);
+    await _enqueueChildDeletes(db, [id]);
     await db.eventsDao.hardDeleteEventWithChildren(id);
     await SyncOutbox.enqueueDeletes(db, targets);
     tx.removed(RecordType.event, id, reminderIds: reminderIds);
@@ -130,6 +131,7 @@ final class EventWriter {
     final ids = deleted.map((e) => e.id).toList();
     final reminderIds = await ReminderWriter.idsByParent(db, 'event', ids);
     final targets = await SyncOutbox.captureDeletes(db, RecordType.event, ids);
+    await _enqueueChildDeletes(db, ids);
     await db.eventsDao.emptyEventTrash();
     await SyncOutbox.enqueueDeletes(db, targets);
     for (final id in ids) {
@@ -137,6 +139,53 @@ final class EventWriter {
         RecordType.event,
         id,
         reminderIds: reminderIds[id] ?? const <int>[],
+      );
+    }
+  }
+
+  /// Permanently deleting an event also tombstones its synced children.
+  static Future<void> _enqueueChildDeletes(
+    AppDatabase db,
+    List<int> eventIds,
+  ) async {
+    if (eventIds.isEmpty) return;
+    final reminders = await (db.select(
+      db.reminders,
+    )..where(
+          (t) => t.parentType.equals('event') & t.parentId.isIn(eventIds),
+        ))
+        .get();
+    await SyncOutbox.enqueueDeletes(
+      db,
+      await SyncOutbox.captureDeletes(
+        db,
+        RecordType.reminder,
+        reminders.map((row) => row.id).toList(),
+      ),
+    );
+    final attachments = await (db.select(
+      db.attachments,
+    )..where(
+          (t) => t.parentType.equals('event') & t.parentId.isIn(eventIds),
+        ))
+        .get();
+    await SyncOutbox.enqueueDeletes(
+      db,
+      await SyncOutbox.captureDeletes(
+        db,
+        RecordType.attachment,
+        attachments.map((row) => row.id).toList(),
+      ),
+    );
+    final links = await (db.select(
+      db.eventTags,
+    )..where((t) => t.eventId.isIn(eventIds))).get();
+    for (final link in links) {
+      await SyncOutbox.enqueueTagAssociationDelete(
+        db,
+        parentType: 'event',
+        parentId: link.eventId,
+        tagId: link.tagId,
       );
     }
   }

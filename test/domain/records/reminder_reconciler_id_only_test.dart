@@ -124,6 +124,46 @@ void main() {
     expect(os.ids, isNot(contains(strayId)));
   });
 
+  test('a snooze slot is cancelled when its parent todo is completed', () async {
+    final reminderId = await todoWithReminder();
+    await reconciler.reconcileAll();
+    final snoozeId = snoozeSlotId(reminderId);
+    await os.snooze(
+      id: snoozeId,
+      title: 'Snoozed',
+      body: 'Snoozed',
+      scheduledTime: now.add(const Duration(minutes: 30)),
+      payload: null,
+    );
+    await db
+        .update(db.todos)
+        .write(const TodosCompanion(status: Value('COMPLETED')));
+
+    await reconciler.reconcileAll();
+
+    expect(os.ids, isNot(contains(snoozeId)));
+  });
+
+  test('a snooze slot is cancelled when its parent todo is soft-deleted', () async {
+    final reminderId = await todoWithReminder();
+    await reconciler.reconcileAll();
+    final snoozeId = snoozeSlotId(reminderId);
+    await os.snooze(
+      id: snoozeId,
+      title: 'Snoozed',
+      body: 'Snoozed',
+      scheduledTime: now.add(const Duration(minutes: 30)),
+      payload: null,
+    );
+    await db
+        .update(db.todos)
+        .write(TodosCompanion(deletedAt: Value(now)));
+
+    await reconciler.reconcileAll();
+
+    expect(os.ids, isNot(contains(snoozeId)));
+  });
+
   test('systemManaged permission schedules instead of blocking', () async {
     os.permission = R9NotificationPermission.systemManaged;
     final reminderId = await todoWithReminder();

@@ -299,6 +299,10 @@ class R9SettingsStrings {
     'This backup will be validated, then its calendars, todos, events and tags restored. Existing data is kept and merged; items already permanently deleted do not come back.',
   );
   String get restoreDone => _t('备份已恢复。', 'Backup restored.');
+  String get restoreSignOutFirst => _t(
+    '恢复备份前请先退出同步账号，否则恢复内容不会上传并可能被云端覆盖。',
+    'Sign out of sync before restoring a backup; otherwise restored changes will not upload and may be overwritten by the server.',
+  );
   String get backupSummaryTitle => _t('备份内容', 'Backup contents');
   String get backupExportedAt => _t('导出于', 'Exported');
   String get backupVersion => _t('格式版本', 'Format version');

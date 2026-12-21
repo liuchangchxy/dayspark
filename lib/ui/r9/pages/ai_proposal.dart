@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/ai_scheduler_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/reminders_provider.dart';
@@ -488,22 +489,54 @@ class R9ProposalEngine {
     if (items.isEmpty) {
       final target = await findTarget(title);
       if (target != null) {
+        // Arrange uses the same authoritative busy truth as the detail
+        // page: local events, active allocations and enabled system
+        // calendars, with the task's effort deciding the slot length.
         final browse = _ref.read(r9AiBrowseDateProvider);
-        final start = DateTime(browse.year, browse.month, browse.day, 9);
-        final end = start.add(const Duration(hours: 1));
-        items.add(
-          R9ProposalItem(
-            kind: R9ProposalKind.allocation,
-            kindLabel: s.aiKindArrange,
-            calendarId: target.calendarId,
-            todoId: target.id,
-            title: target.summary,
-            allocStart: start,
-            allocEnd: end,
-            occurrenceDate: r9TodoRecurring(target) ? r9Day(start) : null,
-            text: s.aiArrangeText(target.summary, r9MdShort(start)),
-          ),
+        final rangeStart = DateTime(browse.year, browse.month, browse.day);
+        final rangeEnd = rangeStart.add(const Duration(days: 1));
+        final slots = await _ref.read(suggestTimeSlotsProvider)(
+          taskDescription: target.summary,
+          rangeStart: rangeStart,
+          rangeEnd: rangeEnd,
+          effortMinutes: target.effortMinutes,
         );
+        final first = slots.isEmpty ? null : slots.first;
+        final start = first == null
+            ? null
+            : DateTime.tryParse('${first['start']}')?.toLocal();
+        final end = first == null
+            ? null
+            : DateTime.tryParse('${first['end']}')?.toLocal();
+        if (start != null && end != null && end.isAfter(start)) {
+          items.add(
+            R9ProposalItem(
+              kind: R9ProposalKind.allocation,
+              kindLabel: s.aiKindArrange,
+              calendarId: target.calendarId,
+              todoId: target.id,
+              title: target.summary,
+              allocStart: start,
+              allocEnd: end,
+              occurrenceDate: r9TodoRecurring(target) ? r9Day(start) : null,
+              text: s.aiArrangeText(
+                target.summary,
+                r9MdShort(start),
+                r9Clock(start),
+                r9Clock(end),
+              ),
+            ),
+          );
+        } else {
+          items.add(
+            R9ProposalItem(
+              kind: R9ProposalKind.warn,
+              kindLabel: s.aiKindArrange,
+              calendarId: target.calendarId,
+              text: s.aiArrangeNoSlot(target.summary),
+            ),
+          );
+        }
       } else {
         items.add(
           R9ProposalItem(
@@ -695,6 +728,22 @@ class R9ProposalApplier {
     final createAllocation = _ref.read(createTaskAllocationProvider);
     final createReminder = _ref.read(createReminderProvider);
     final db = _ref.read(databaseProvider);
+    final validateSlot = _ref.read(validateSlotAvailabilityProvider);
+    final unavailableAllocations = <R9ProposalItem>{};
+    for (final item in items) {
+      if (item.skip || item.kind != R9ProposalKind.allocation) continue;
+      final start = item.allocStart;
+      final end = item.allocEnd;
+      if (start == null || end == null || !end.isAfter(start)) continue;
+      try {
+        if (!await validateSlot(start: start, end: end)) {
+          unavailableAllocations.add(item);
+        }
+      } catch (error) {
+        debugPrint('r9 ai: slot validation failed: $error');
+        unavailableAllocations.add(item);
+      }
+    }
     R9ProposalRecord? record;
 
     // The whole batch is one transaction. This is what makes an unexpected
@@ -840,6 +889,11 @@ class R9ProposalApplier {
                 continue;
               }
               occurrenceId = occurrence.occurrenceId;
+            }
+            if (unavailableAllocations.contains(item)) {
+              item.status = R9ProposalStatus.failed;
+              failures.add(s.aiSlotBusy);
+              continue;
             }
             final id = await createAllocation(
               todoId: todoId,

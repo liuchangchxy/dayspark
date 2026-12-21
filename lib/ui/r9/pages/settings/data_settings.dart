@@ -12,6 +12,7 @@ import '../../../../data/file_downloader.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../../../domain/providers/record_bus_provider.dart';
+import '../../../../domain/providers/sync_client_provider.dart';
 import '../../../../domain/providers/tags_provider.dart';
 import '../../../../domain/providers/todos_provider.dart';
 import '../../../../domain/services/backup_service.dart';
@@ -207,6 +208,21 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
 
   Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
     final s = context.r9s;
+    // Restore writes tables directly and never passes through the sync
+    // outbox. On a signed-in client the local sync snapshot still describes
+    // pre-restore server truth, so restored edits would never upload and the
+    // next pull would overwrite them. Require signing out first.
+    var signedIn = false;
+    try {
+      signedIn =
+          await ref.read(syncTokenStoreProvider).readRefreshToken() != null;
+    } catch (_) {
+      signedIn = false;
+    }
+    if (signedIn) {
+      if (context.mounted) r9Toast(context, s.restoreSignOutFirst);
+      return;
+    }
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['zip'],

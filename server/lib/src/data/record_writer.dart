@@ -245,6 +245,18 @@ Future<OpResult> _processUpsert(
   }
 
   final existingPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+  if (row.deleted &&
+      existingPayload['hardDelete'] == true &&
+      op.type == RecordType.todo) {
+    // A permanently deleted Todo is gone for good: a stale offline upsert
+    // arriving later must not resurrect it (DATA_CONTRACTS).
+    return OpResult(
+      opId: op.opId,
+      status: OpStatus.conflict,
+      serverRecord: toSyncRecord(row),
+      code: errConflict,
+    );
+  }
   var recurrenceConflict = false;
   var winnerOpId = op.opId;
   late Map<String, dynamic> merged;
@@ -598,6 +610,16 @@ _TodoPayloadMerge _mergeTodoPayload(
       }
     } else {
       conflict = true;
+      // Losing the recurrence tuple must not discard unrelated ordinary
+      // fields carried by the same operation (field-level LWW). The
+      // recurrence keys (including legacy projections) stay with the server.
+      merged.addAll(
+        Map<String, dynamic>.from(incoming)..removeWhere(
+          (key, _) =>
+              _recurrenceKeys.contains(key) ||
+              _legacyRecurrenceKeys.contains(key),
+        ),
+      );
     }
   } else {
     if (currentRecurrence.spec != null &&

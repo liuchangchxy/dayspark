@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart' show EditableTextState, FocusManager;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, EditableTextState, FocusManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/record_bus_provider.dart';
@@ -71,7 +72,15 @@ final homeWidgetAutoRefreshProvider = Provider<void>((ref) {
     isEditing: _hasEditingFocus,
   );
   final subscription = bus.changes.listen((_) => scheduler.request());
+  // Cold start and resume are the fallback for widget taps queued while the
+  // app was not running (the record bus never sees those) and for snapshot
+  // staleness after the OS evicted the app in the background.
+  scheduler.request();
+  final lifecycle = AppLifecycleListener(
+    onResume: () => scheduler.request(),
+  );
   ref.onDispose(() {
+    lifecycle.dispose();
     subscription.cancel();
     scheduler.dispose();
   });

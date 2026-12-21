@@ -285,6 +285,14 @@ void main() {
       container.read(homeWidgetAutoRefreshProvider);
       final bus = container.read(recordBusProvider);
 
+      // The cold-start refresh fires on mount; let it land before measuring
+      // what the record bus and raw writes do.
+      final startupDeadline = DateTime.now().add(const Duration(seconds: 3));
+      while (flushes < 1 && DateTime.now().isBefore(startupDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+
       // The refresh is deliberately deferred (coalescing + IME hold-off), so
       // poll for the flush instead of sleeping a fixed guess: on a loaded
       // runner a fixed sleep can observe zero flushes. The trailing window is
@@ -345,6 +353,34 @@ void main() {
         1,
         reason: '连续提交只允许一次快照重建，否则平台通道风暴会落在打字窗口里',
       );
+    },
+  );
+
+  test(
+    'mount drains widget commands queued while the app was not running',
+    () async {
+      final todoId = await insertTodo();
+      pendingCommands['cmd_1'] = jsonEncode({
+        'version': 1,
+        'commandId': 'cmd_1',
+        'action': 'complete',
+        'target': 'todo',
+        'todoId': todoId,
+        'at': '2026-09-24T05:00:00.000Z',
+      });
+
+      container.read(homeWidgetAutoRefreshProvider);
+
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (pendingCommands.isNotEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(pendingCommands, isEmpty);
+      expect(flushes, greaterThanOrEqualTo(1));
+      final todo = await (testDb.select(
+        testDb.todos,
+      )..where((t) => t.id.equals(todoId))).getSingle();
+      expect(todo.status, 'COMPLETED');
     },
   );
 

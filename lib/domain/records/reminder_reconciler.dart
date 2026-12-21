@@ -103,14 +103,19 @@ final class ReminderReconciler {
     // cancelled, a valid one is preserved and counts against the budget.
     final validSnoozes = <PendingNotification>[];
     final payloadsReadable = _notifications.pendingPayloadsSupported;
-    final liveReminderIds = <int>{for (final row in reminders) row.id};
     for (final row in pending) {
       if (!payloadsReadable) {
         // Windows reports only the scheduled toast ids. A snooze slot id
-        // belongs to one reminder; keep it while that reminder still exists.
-        // A fired toast is dropped by Windows itself, so a pending snooze is
-        // still in the future.
-        if (_isLiveSnoozeSlot(row.id, liveReminderIds)) {
+        // belongs to one reminder; keep it while that reminder and its
+        // parent are still live. A fired toast is dropped by Windows itself,
+        // so a pending snooze is still in the future.
+        if (_isLiveSnoozeSlot(
+          row.id,
+          todos: todos,
+          events: events,
+          reminders: reminders,
+          instanceStates: instanceStates,
+        )) {
           validSnoozes.add(row);
         }
         continue;
@@ -197,17 +202,32 @@ final class ReminderReconciler {
     await _reconcileSystemAlarms(desiredPlan.desired, validSnoozes);
   }
 
-  /// Whether a pending id is a snooze slot whose reminder rule still exists.
+  /// Whether a pending id is a snooze slot whose reminder and parent are live.
   ///
   /// Only used when the backend cannot read payloads back (Windows): the slot
   /// layout is deterministic, so the id alone identifies the reminder.
-  bool _isLiveSnoozeSlot(int id, Set<int> liveReminderIds) {
+  bool _isLiveSnoozeSlot(
+    int id, {
+    required List<Todo> todos,
+    required List<Event> events,
+    required List<Reminder> reminders,
+    required List<TaskInstanceState> instanceStates,
+  }) {
     if (id < kReminderSlotStride) return false;
     if (id % kReminderSlotStride != kMaxSeriesSlotsPerReminder) return false;
     final reminderId = id ~/ kReminderSlotStride;
-    return reminderId > 0 &&
-        reminderId <= kMaxReminderId &&
-        liveReminderIds.contains(reminderId);
+    if (reminderId <= 0 || reminderId > kMaxReminderId) return false;
+    if (!reminders.any((row) => row.id == reminderId)) return false;
+    // The slot id alone has no occurrence identity, so validity reduces to
+    // the parent still being live (not completed/cancelled/soft-deleted).
+    return ReminderPlanner.isSnoozeStillValid(
+      todos: todos,
+      events: events,
+      reminders: reminders,
+      instanceStates: instanceStates,
+      reminderId: reminderId,
+      occurrenceId: null,
+    );
   }
 
   Future<List<PendingNotification>> _pendingNotifications() async {

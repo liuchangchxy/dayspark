@@ -76,6 +76,7 @@ class MemoryCursorStore implements SyncCursorStore {
     todoRecurrenceCapabilityEnabled = null;
     taskInstanceStateCapabilityEnabled = null;
     reminderTagAttachmentCapabilityEnabled = null;
+    calendarEntityEnabled = null;
   }
 }
 

@@ -169,6 +169,79 @@ void main() {
     },
   );
 
+  test('losing recurrence tuple still merges ordinary fields', () async {
+    await apply(app, 'l0', {
+      'summary': 'before',
+      ...tuple(revision: 2, zone: 'Asia/Shanghai', rule: 'FREQ=DAILY;COUNT=5'),
+    });
+    final losing = await applyInternalOp(
+      db: app.db,
+      userId: 'recurrence-user',
+      op: _upsert(
+        'l1',
+        recordId: 'todo-series',
+        fields: {
+          'summary': 'title kept',
+          ...tuple(revision: 1, zone: 'Asia/Tokyo', rule: 'FREQ=WEEKLY;COUNT=2'),
+        },
+      ),
+      notify: (id, seq) {},
+    );
+    expect(losing.status, OpStatus.conflict);
+    final payload = losing.serverRecord!.payload;
+    expect(payload['summary'], 'title kept');
+    expect(payload['recurrenceRevision'], 2);
+    expect((payload['recurrenceSpec'] as Map)['timeZone'], 'Asia/Shanghai');
+    expect(payload['rrule'], 'FREQ=DAILY;COUNT=5');
+  });
+
+  test('hard-deleted todo is not resurrected by a stale upsert', () async {
+    final created = await applyInternalOp(
+      db: app.db,
+      userId: 'hard-user',
+      op: _upsert('h0', recordId: 'todo-hard', fields: {'summary': 'gone'}),
+      notify: (id, seq) {},
+    );
+    expect(created.status, OpStatus.applied);
+    final deleted = await applyInternalOp(
+      db: app.db,
+      userId: 'hard-user',
+      op: PushOp(
+        opId: 'h1',
+        op: OpType.delete,
+        recordId: 'todo-hard',
+        type: RecordType.todo,
+        fields: const {'hardDelete': true},
+        baseRev: 1,
+      ),
+      notify: (id, seq) {},
+    );
+    expect(deleted.status, OpStatus.applied);
+
+    // Later server second: a stale offline upsert must still be refused.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final stale = await applyInternalOp(
+      db: app.db,
+      userId: 'hard-user',
+      op: _upsert(
+        'h2',
+        recordId: 'todo-hard',
+        fields: {'summary': 'back'},
+        baseRev: 1,
+      ),
+      notify: (id, seq) {},
+    );
+    expect(stale.status, OpStatus.conflict);
+    expect(stale.serverRecord!.deleted, isTrue);
+    final row = await (app.db.select(
+      app.db.records,
+    )..where((r) => r.id.equals('todo-hard'))).getSingle();
+    expect(row.deleted, isTrue);
+    final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    expect(payload['hardDelete'], isTrue);
+    expect(payload['summary'], 'gone');
+  });
+
   test('Case D legacy confirmation merges with a normal title edit', () async {
     await apply(app, 'd0', {'summary': 'old', 'rrule': 'FREQ=DAILY'});
     final confirmed = await apply(app, 'd-confirm', {

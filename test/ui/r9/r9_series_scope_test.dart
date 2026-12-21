@@ -1,9 +1,13 @@
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/attachments_provider.dart';
+import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark/domain/records/todo_series.dart';
+import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
+import 'package:dayspark/domain/services/attachment_service.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter/material.dart';
@@ -157,6 +161,167 @@ void main() {
       OccurrenceId.parse(target.occurrenceId).nominal.canonical,
     );
     expect(occurrenceForId(freshSpec, target.occurrenceId), isNotNull);
+  });
+
+  Future<void> verifyScopedCopies(WidgetTester tester, String scopeLabel) async {
+    final bytes = Uint8List.fromList(<int>[1, 2, 3]);
+    final overrides = [
+      loadAttachmentBytesProvider.overrideWithValue((_) async => bytes),
+      insertAttachmentRowProvider.overrideWith((ref) {
+        return (tx, {
+          required parentType,
+          required parentId,
+          required fileName,
+          mimeType,
+          required data,
+          required onFileWritten,
+        }) async {
+          final database = ref.read(databaseProvider);
+          final id = await database
+              .into(database.attachments)
+              .insert(
+                AttachmentsCompanion.insert(
+                  parentType: parentType,
+                  parentId: parentId,
+                  filePath: '',
+                  fileName: fileName,
+                  fileSize: Value(data.length),
+                  mimeType: Value(mimeType),
+                ),
+              );
+          return AttachmentStage(id: id, filePath: null);
+        };
+      }),
+    ];
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+      initialQuery: const {'tab': '2'},
+      overrides: overrides,
+    );
+    final seeded = await seedDaily(tester, db);
+    final target = seeded.occurrences[2];
+    await RecordScope.run(
+      db,
+      (tx) => ReminderWriter.add(
+        db,
+        tx,
+        parentType: 'todo',
+        parentId: seeded.id,
+        triggerTime: seeded.todo.dueDate!.subtract(const Duration(hours: 1)),
+      ),
+    );
+    await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            parentType: 'todo',
+            parentId: seeded.id,
+            filePath: '',
+            fileName: 'brief.pdf',
+            fileSize: const Value(3),
+          ),
+        );
+    await tester.pumpAndSettle();
+
+    await updateR9Query(
+      tester,
+      db,
+      {
+        'tab': '2',
+        'open': 'todo',
+        'id': '${seeded.id}',
+        'occurrence': target.occurrenceId,
+      },
+      locale: const Locale('en'),
+      overrides: overrides,
+    );
+    await tester.pumpAndSettle();
+    await editTitleFromOccurrence(tester, 'Stand-up (edited)');
+    await tester.tap(find.text(scopeLabel));
+    await tester.pumpAndSettle();
+
+    final todos = await db.select(db.todos).get();
+    final fresh = todos.firstWhere((row) => row.id != seeded.id);
+    final reminders = await (db.select(db.reminders)..where(
+          (row) => row.parentType.equals('todo') & row.parentId.equals(fresh.id),
+        ))
+        .get();
+    expect(reminders, hasLength(1));
+    expect(reminders.single.offsetSeconds, 3600);
+    expect(
+      reminders.single.triggerTime,
+      fresh.dueDate!.subtract(const Duration(hours: 1)),
+    );
+    final attachments = await (db.select(db.attachments)..where(
+          (row) => row.parentType.equals('todo') & row.parentId.equals(fresh.id),
+        ))
+        .get();
+    expect(attachments, hasLength(1));
+    expect(attachments.single.fileName, 'brief.pdf');
+  }
+
+  r9TestWidgets('this occurrence keeps relative reminder offset and attachments', (
+    tester,
+  ) async {
+    await verifyScopedCopies(tester, 'This occurrence only');
+  });
+
+  r9TestWidgets(
+    'this and following keeps relative reminder offset and attachments',
+    (tester) async {
+      await verifyScopedCopies(tester, 'This and following');
+    },
+  );
+
+  r9TestWidgets('a completed occurrence hides skip and keeps its history', (
+    tester,
+  ) async {
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+      initialQuery: const {'tab': '2'},
+    );
+    final seeded = await seedDaily(tester, db);
+    final target = seeded.occurrences[2];
+    await RecordScope.run(
+      db,
+      (tx) => TaskInstanceWriter.setCompletion(
+        db,
+        tx,
+        todoId: seeded.id,
+        occurrenceId: target.occurrenceId,
+        completed: true,
+      ),
+    );
+    await openOccurrenceDetail(tester, db, seeded.id, target.occurrenceId);
+    await tester.tap(find.byIcon(Icons.more_horiz).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Skip this occurrence'), findsNothing);
+    expect(find.text('Delete this and following'), findsNothing);
+
+    await expectLater(
+      RecordScope.run(
+        db,
+        (tx) => TaskInstanceWriter.setSkipped(
+          db,
+          tx,
+          todoId: seeded.id,
+          occurrenceId: target.occurrenceId,
+          skipped: true,
+        ),
+      ),
+      throwsA(isA<StateError>()),
+    );
+    final state = await (db.select(db.taskInstanceStates)..where(
+          (row) =>
+              row.todoSyncId.equals(seeded.todo.syncId!) &
+              row.occurrenceId.equals(target.occurrenceId),
+        ))
+        .getSingle();
+    expect(state.status, 'completed');
   });
 
   r9TestWidgets('entire series edits the series row from the occurrence', (

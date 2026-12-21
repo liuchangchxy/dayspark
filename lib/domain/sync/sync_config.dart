@@ -142,6 +142,7 @@ class PrefsSyncCursorStore implements SyncCursorStore {
     await _prefs.remove(_todoRecurrenceCapabilityKey);
     await _prefs.remove(_taskInstanceStateCapabilityKey);
     await _prefs.remove(_reminderTagAttachmentCapabilityKey);
+    await _prefs.remove(_calendarEntityKey);
   }
 }
 
