@@ -897,15 +897,19 @@ class R9GroupHeader extends StatelessWidget {
               ),
               const SizedBox(width: 5),
             ],
-            Text(
-              label,
-              style: compact
-                  ? R9Type.groupLabel.copyWith(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: ds.ink2,
-                    )
-                  : R9Type.groupLabel.copyWith(color: ds.ink2),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: compact
+                    ? R9Type.groupLabel.copyWith(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: ds.ink2,
+                      )
+                    : R9Type.groupLabel.copyWith(color: ds.ink2),
+              ),
             ),
             if (!countAtEnd) ...[
               const SizedBox(width: 6),
@@ -1180,12 +1184,23 @@ Future<T?> showR9Sheet<T>(
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
+    // Modal routes sit in the root Navigator, outside the shell's SafeArea.
+    // Keep every shared sheet clear of the status bar and gesture/navigation
+    // bar on edge-to-edge devices.
+    useSafeArea: true,
     backgroundColor: context.r9.surface,
     barrierColor: context.r9.scrim,
     constraints: const BoxConstraints(maxWidth: 560),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(R9Size.r7)),
     ),
-    builder: builder,
+    // useSafeArea only clears the top and sides; the sheet itself runs under
+    // the gesture/navigation bar, so its content needs the bottom inset.
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      child: Builder(builder: builder),
+    ),
   );
 }

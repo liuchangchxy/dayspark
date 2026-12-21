@@ -332,6 +332,12 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     state = state.copyWith(overlay: overlay, settingsSection: settingsSection);
   }
 
+  /// Keeps the current Settings section in workspace state so system back and
+  /// the header arrow can mirror the in-page breadcrumb.
+  void setSettingsSection(String section) {
+    state = state.copyWith(settingsSection: section);
+  }
+
   void closeOverlay() {
     if (state.overlay == R9Overlay.search) {
       // Esc closes Search and forgets the query, exactly like `closeSearch`

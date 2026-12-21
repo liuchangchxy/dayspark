@@ -525,12 +525,25 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       return;
     }
     if (workspace.overlay != R9Overlay.none) {
-      notifier.closeOverlay();
+      if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
       return;
     }
     if (workspace.hasDetail) {
       notifier.closeDetail();
     }
+  }
+
+  /// Account & Sync and AI settings are reached from General and show a
+  /// breadcrumb back to it. System back / Escape must mirror that first step
+  /// instead of dropping the whole Settings overlay.
+  bool _closeSettingsSubpage(R9Workspace workspace) {
+    if (workspace.overlay != R9Overlay.settings) return false;
+    final section = _settingsSection(workspace.settingsSection);
+    if (section == null || section.inPrimaryNav) return false;
+    ref
+        .read(r9WorkspaceProvider.notifier)
+        .setSettingsSection(R9SettingsSection.general.name);
+    return true;
   }
 
   /// The live workspace for [workspace.view], used behind the desktop Search
@@ -812,7 +825,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       // Prototype precedence: overlay → search → mobile page stack → detail →
       // auxiliary surface → composer.
       if (workspace.overlay != R9Overlay.none) {
-        notifier.closeOverlay();
+        if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
       } else if (workspace.hasDetail) {
         notifier.closeDetail();
       } else if (composerOpen) {
