@@ -140,3 +140,49 @@ final todoShowCalendarProvider =
 final todoShowDueProvider = NotifierProvider<TodoListDetailNotifier, bool>(
   () => TodoListDetailNotifier(_showDueKey, true),
 );
+
+const _rolloverPromptDateKey = 'todo_rollover_prompt_date';
+
+/// Civil date (yyyy-MM-dd) on which the "move unfinished to today" prompt was
+/// last handled (dismissed or applied). Null while the stored value loads, so
+/// the banner never flashes before a same-day dismissal is read back.
+class TodoRolloverPromptNotifier extends Notifier<String?> {
+  @override
+  String? build() {
+    Future.microtask(_load);
+    return null;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getString(_rolloverPromptDateKey) ?? '';
+    } catch (error) {
+      debugPrint('rollover prompt preference: $error');
+      state = '';
+    }
+  }
+
+  Future<void> markHandled(DateTime day) async {
+    final key = rolloverPromptDateKey(day);
+    state = key;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_rolloverPromptDateKey, key);
+    } catch (error) {
+      debugPrint('rollover prompt preference: $error');
+    }
+  }
+}
+
+String rolloverPromptDateKey(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-'
+    '${day.month.toString().padLeft(2, '0')}-'
+    '${day.day.toString().padLeft(2, '0')}';
+
+/// Last date the rollover prompt was dismissed or applied. The Today page
+/// shows the prompt only when it has loaded and is not today's key.
+final todoRolloverPromptProvider =
+    NotifierProvider<TodoRolloverPromptNotifier, String?>(
+      TodoRolloverPromptNotifier.new,
+    );

@@ -104,6 +104,23 @@ class R9Strings {
   String hoursMinutes(int hours, int minutes) =>
       zh ? '$hours 小时 $minutes 分钟' : '${hours}h ${minutes}m';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
+  String rolloverTitle(int count) => zh
+      ? '有 $count 项昨日未完成'
+      : '$count unfinished from earlier days';
+  String get rolloverBody => zh
+      ? '可把截止日改到今天并置顶；重复任务请在「已遗漏」中补做本次。'
+      : 'Move their deadline to today and pin them; make up recurring ones from Missed.';
+  String get rolloverMoveAll => zh ? '全部移至今天' : 'Move all to today';
+  String get rolloverChoose => zh ? '选择' : 'Choose';
+  String get rolloverDismiss => zh ? '今天不再提示' : 'Do not ask again today';
+  String get rolloverDialogTitle => zh ? '移至今天' : 'Move to today';
+  String rolloverMoveSelected(int count) =>
+      zh ? '移至今天（$count）' : 'Move to today ($count)';
+  String rolloverMoved(int count) =>
+      zh ? '已移至今天 $count 项' : '$count moved to today';
+  String get untitled => zh ? '未命名待办' : 'Untitled to-do';
+  String get rolloverFailed =>
+      zh ? '移动失败，请重试' : 'Could not move; try again';
   String nextWeekday(String weekday) => zh ? '下$weekday' : 'Next $weekday';
   String missedOn(String day) => zh ? '遗漏 $day' : 'Missed $day';
   String nowAt(String clock) => zh ? '现在 $clock' : 'Now $clock';

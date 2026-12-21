@@ -8,6 +8,7 @@ import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
+import '../../../domain/services/todo_rollover.dart';
 import '../../../domain/models/calendar_event_adapter.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
@@ -183,6 +184,15 @@ class TodayPage extends ConsumerWidget {
             recent: recent,
             pinnedTodo: pinnedTodo,
           );
+    final rolloverCandidates = overdue
+        .where((todo) => TodoRollover.isCandidate(todo, today))
+        .toList();
+    final todayKey = rolloverPromptDateKey(today);
+    final handledRolloverKey = ref.watch(todoRolloverPromptProvider);
+    final showRollover =
+        rolloverCandidates.isNotEmpty &&
+        handledRolloverKey != null &&
+        handledRolloverKey != todayKey;
     return Column(
       children: [
         if (projection.hasError)
@@ -212,6 +222,8 @@ class TodayPage extends ConsumerWidget {
             ),
           ),
         const R9RecurrenceErrorBanner(),
+        if (showRollover)
+          _RolloverBanner(candidates: rolloverCandidates, today: today),
         Expanded(child: body),
         _composer(context, ref),
       ],
@@ -1795,6 +1807,184 @@ class _AllDayChip extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+
+/// One-per-day prompt offering to move unfinished overdues to today. Actions
+/// go through [rolloverTodosProvider]; dismissing or applying records today's
+/// date so the prompt stays hidden until the next civil day.
+class _RolloverBanner extends ConsumerWidget {
+  const _RolloverBanner({required this.candidates, required this.today});
+
+  final List<Todo> candidates;
+  final DateTime today;
+
+  Future<void> _apply(
+    BuildContext context,
+    WidgetRef ref,
+    List<Todo> selected,
+  ) async {
+    if (selected.isEmpty) return;
+    try {
+      final moved = await ref.read(rolloverTodosProvider)(
+        todos: selected,
+        today: today,
+      );
+      await ref
+          .read(todoRolloverPromptProvider.notifier)
+          .markHandled(today);
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showR9SnackBar(SnackBar(content: Text(r9s.rolloverMoved(moved))));
+      }
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showR9SnackBar(SnackBar(content: Text(r9s.rolloverFailed)));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ds = context.r9;
+    return Container(
+      key: const ValueKey('today:rollover'),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: ds.warnSoft,
+        borderRadius: BorderRadius.circular(R9Size.r6),
+        border: Border.all(color: ds.warn.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            r9s.rolloverTitle(candidates.length),
+            style: R9Type.fieldValue.copyWith(color: ds.ink),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            r9s.rolloverBody,
+            style: R9Type.meta.copyWith(color: ds.muted),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              R9Button(
+                key: const ValueKey('rollover:all'),
+                label: r9s.rolloverMoveAll,
+                small: true,
+                onPressed: () => _apply(context, ref, candidates),
+              ),
+              R9Button(
+                key: const ValueKey('rollover:choose'),
+                label: r9s.rolloverChoose,
+                small: true,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () async {
+                  final selected = await showDialog<List<Todo>>(
+                    context: context,
+                    builder: (_) => _RolloverPickerDialog(
+                      candidates: candidates,
+                    ),
+                  );
+                  if (selected != null && context.mounted) {
+                    await _apply(context, ref, selected);
+                  }
+                },
+              ),
+              R9Button(
+                key: const ValueKey('rollover:dismiss'),
+                label: r9s.rolloverDismiss,
+                small: true,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () => ref
+                    .read(todoRolloverPromptProvider.notifier)
+                    .markHandled(today),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RolloverPickerDialog extends StatefulWidget {
+  const _RolloverPickerDialog({required this.candidates});
+
+  final List<Todo> candidates;
+
+  @override
+  State<_RolloverPickerDialog> createState() => _RolloverPickerDialogState();
+}
+
+class _RolloverPickerDialogState extends State<_RolloverPickerDialog> {
+  late final Set<int> _selected = {
+    for (final todo in widget.candidates) todo.id,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return AlertDialog(
+      title: Text(r9s.rolloverDialogTitle),
+      content: SizedBox(
+        width: 360,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final todo in widget.candidates)
+              CheckboxListTile(
+                key: ValueKey('rollover:item:${todo.id}'),
+                value: _selected.contains(todo.id),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(
+                  todo.summary.isEmpty ? r9s.untitled : todo.summary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: R9Type.fieldValue.copyWith(color: ds.ink),
+                ),
+                onChanged: (checked) => setState(() {
+                  if (checked ?? false) {
+                    _selected.add(todo.id);
+                  } else {
+                    _selected.remove(todo.id);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        R9Button(
+          label: r9s.cancel,
+          variant: R9ButtonVariant.ghost,
+          small: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        R9Button(
+          key: const ValueKey('rollover:confirm'),
+          label: r9s.rolloverMoveSelected(_selected.length),
+          small: true,
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(
+                  context,
+                ).pop(widget.candidates.where((t) => _selected.contains(t.id)).toList()),
+        ),
+      ],
     );
   }
 }
