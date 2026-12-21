@@ -129,6 +129,15 @@ class NotificationService implements NotificationGateway {
             ),
           ],
         ),
+        DarwinNotificationCategory(
+          'calendar_event_reminders',
+          actions: <DarwinNotificationAction>[
+            DarwinNotificationAction.plain(
+              NotificationActions.snooze,
+              'Snooze 1h',
+            ),
+          ],
+        ),
       ],
     );
 
@@ -237,9 +246,10 @@ class NotificationService implements NotificationGateway {
   void _flushPendingLaunch() {
     final response = _pendingLaunch;
     if (response == null) return;
+    final decoded = _decodeResponse(response);
     final isAction =
-        response.actionId == NotificationActions.markComplete ||
-        response.actionId == NotificationActions.snooze;
+        decoded?.actionId == NotificationActions.markComplete ||
+        decoded?.actionId == NotificationActions.snooze;
     if (isAction
         ? _onNotificationAction == null
         : _onNotificationTapped == null) {
@@ -249,14 +259,40 @@ class NotificationService implements NotificationGateway {
     _handleResponse(response);
   }
 
+  /// Decodes a platform response into one action id plus the reminder payload.
+  ///
+  /// Windows delivers an action button's XML `arguments` as both `actionId`
+  /// and `payload`, and never the toast's `launch` payload. Actions therefore
+  /// embed `"<action>|<payload json>"`; a plain body tap carries the bare JSON
+  /// and is treated as an open.
+  static ({String actionId, NotificationPayload payload})? _decodeResponse(
+    NotificationResponse response,
+  ) {
+    final rawPayload = response.payload;
+    if (rawPayload == null) return null;
+    var actionId = response.actionId ?? '';
+    var payloadText = rawPayload;
+    final separator = rawPayload.indexOf('|');
+    if (separator > 0) {
+      final prefix = rawPayload.substring(0, separator);
+      if (prefix == NotificationActions.markComplete ||
+          prefix == NotificationActions.snooze) {
+        actionId = prefix;
+        payloadText = rawPayload.substring(separator + 1);
+      }
+    }
+    final parsed = NotificationPayload.tryParse(payloadText);
+    if (parsed == null) return null;
+    return (actionId: actionId, payload: parsed);
+  }
+
   void _handleResponse(NotificationResponse response) {
-    final payload = response.payload;
-    if (payload == null) return;
+    final decoded = _decodeResponse(response);
+    if (decoded == null) return;
+    final actionId = decoded.actionId;
+    final parsed = decoded.payload;
 
-    final parsed = NotificationPayload.tryParse(payload);
-    if (parsed == null) return;
-
-    if (response.actionId == NotificationActions.markComplete) {
+    if (actionId == NotificationActions.markComplete) {
       _onNotificationAction?.call(
         NotificationActions.markComplete,
         parsed.parentId,
@@ -264,7 +300,7 @@ class NotificationService implements NotificationGateway {
         parsed.reminderId,
         occurrenceId: parsed.occurrenceId,
       );
-    } else if (response.actionId == NotificationActions.snooze) {
+    } else if (actionId == NotificationActions.snooze) {
       _onNotificationAction?.call(
         NotificationActions.snooze,
         parsed.parentId,
@@ -299,8 +335,9 @@ class NotificationService implements NotificationGateway {
     resolveParent,
     Future<void> Function(BackgroundSnooze snooze)? deliver,
   }) async {
-    if (response.actionId != NotificationActions.snooze) return;
-    final payload = NotificationPayload.tryParse(response.payload ?? '');
+    final decoded = _decodeResponse(response);
+    if (decoded?.actionId != NotificationActions.snooze) return;
+    final payload = decoded?.payload;
     final reminderId = payload?.reminderId;
     if (payload == null || reminderId == null) return;
     if (reminderId <= 0 || reminderId > kMaxReminderId) return;
@@ -587,7 +624,7 @@ class NotificationService implements NotificationGateway {
   }) async {
     if (!supportsScheduling) return;
     if (!_initialized) await init();
-    final details = _notificationDetails(withActions: true);
+    final details = _notificationDetails(withActions: true, payload: payload);
 
     final tzDateTime = tz.TZDateTime.from(scheduledTime, tz.local);
     if (tzDateTime.isBefore(tz.TZDateTime.now(tz.local))) return;
@@ -614,7 +651,14 @@ class NotificationService implements NotificationGateway {
   /// One detail set for both first delivery and Snooze. Snooze used to omit
   /// Android's action buttons, so a snoozed reminder could no longer be
   /// completed or snoozed again.
-  NotificationDetails _notificationDetails({required bool withActions}) {
+  NotificationDetails _notificationDetails({
+    required bool withActions,
+    String? payload,
+  }) {
+    // Events cannot be completed; only todos get the Mark Complete action.
+    final canComplete =
+        NotificationPayload.tryParse(payload ?? '')?.parentType != 'event';
+    final encodedPayload = payload ?? '';
     final androidDetails = AndroidNotificationDetails(
       'calendar_todo_reminders',
       'Reminders',
@@ -623,11 +667,12 @@ class NotificationService implements NotificationGateway {
       priority: Priority.high,
       actions: withActions
           ? <AndroidNotificationAction>[
-              const AndroidNotificationAction(
-                NotificationActions.markComplete,
-                'Mark Complete',
-                showsUserInterface: true,
-              ),
+              if (canComplete)
+                const AndroidNotificationAction(
+                  NotificationActions.markComplete,
+                  'Mark Complete',
+                  showsUserInterface: true,
+                ),
               const AndroidNotificationAction(
                 NotificationActions.snooze,
                 'Snooze 1h',
@@ -636,14 +681,23 @@ class NotificationService implements NotificationGateway {
             ]
           : null,
     );
-    const iosDetails = DarwinNotificationDetails(
+    final iosDetails = DarwinNotificationDetails(
       interruptionLevel: InterruptionLevel.timeSensitive,
-      categoryIdentifier: 'calendar_todo_reminders',
+      categoryIdentifier: canComplete
+          ? 'calendar_todo_reminders'
+          : 'calendar_event_reminders',
     );
-    const windowsDetails = WindowsNotificationDetails(
+    final windowsDetails = WindowsNotificationDetails(
       actions: [
-        WindowsAction(content: 'Mark Complete', arguments: 'mark_complete'),
-        WindowsAction(content: 'Snooze 1h', arguments: 'snooze'),
+        if (canComplete)
+          WindowsAction(
+            content: 'Mark Complete',
+            arguments: '${NotificationActions.markComplete}|$encodedPayload',
+          ),
+        WindowsAction(
+          content: 'Snooze 1h',
+          arguments: '${NotificationActions.snooze}|$encodedPayload',
+        ),
       ],
     );
     return NotificationDetails(
@@ -661,7 +715,7 @@ class NotificationService implements NotificationGateway {
     required DateTime scheduledTime,
     String? payload,
   }) async {
-    final details = _notificationDetails(withActions: true);
+    final details = _notificationDetails(withActions: true, payload: payload);
 
     final tzDateTime = tz.TZDateTime.from(scheduledTime, tz.local);
     if (tzDateTime.isBefore(tz.TZDateTime.now(tz.local))) return;

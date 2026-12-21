@@ -358,7 +358,7 @@ final class ReminderPlanner {
     // in the past): stay silent. An unbounded one that produced no occurrence
     // is a horizon we could not reach — keep the user's anchor reminder rather
     // than cancelling it.
-    if (expanded && !_isBoundedRule(event.rrule!)) return const [];
+    if (expanded && _isBoundedRule(event.rrule!)) return const [];
     return reminder.triggerTime.isAfter(now)
         ? <_Candidate>[
             _Candidate(

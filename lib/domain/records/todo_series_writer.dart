@@ -57,6 +57,7 @@ final class TodoSeriesWriter {
     final todo = await _requireSeries(db, todoId);
     final spec = _requireSpec(todo);
     final target = _requireOccurrence(spec, occurrenceId);
+    await _requireNotCompletedInstance(db, todo, occurrenceId);
     final truncated = truncateSpecBefore(spec, target);
     if (truncated == null) {
       await TodoWriter.softDelete(db, tx, todoId);
@@ -310,6 +311,27 @@ final class TodoSeriesWriter {
     if (state?.status == 'completed') {
       throw StateError(
         'A completed occurrence is history and cannot be edited alone.',
+      );
+    }
+  }
+
+  static Future<void> _requireNotCompletedInstance(
+    AppDatabase db,
+    Todo todo,
+    String occurrenceId,
+  ) async {
+    final syncId = todo.syncId;
+    if (syncId == null || syncId.isEmpty) return;
+    final state =
+        await (db.select(db.taskInstanceStates)..where(
+              (row) =>
+                  row.todoSyncId.equals(syncId) &
+                  row.occurrenceId.equals(occurrenceId),
+            ))
+            .getSingleOrNull();
+    if (state?.status == 'completed') {
+      throw StateError(
+        'A completed occurrence is history and cannot be deleted by scope.',
       );
     }
   }

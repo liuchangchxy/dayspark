@@ -144,6 +144,11 @@ final class TaskInstanceWriter {
         'Only an existing instance state can be skipped after a series edit.',
       );
     }
+    if (existing?.status == 'completed' && skipped) {
+      throw StateError(
+        'A completed occurrence is history and cannot be skipped.',
+      );
+    }
     if (existing == null && !skipped) return;
     final now = DateTime.now().toUtc();
     if (existing == null) {

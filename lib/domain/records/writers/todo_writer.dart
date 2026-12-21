@@ -490,6 +490,7 @@ final class TodoWriter {
       ids,
       hardDelete: true,
     );
+    await _enqueueChildDeletes(db, ids);
     await SyncOutbox.enqueueDeletes(db, allocationTargets);
     await SyncOutbox.enqueueDeletes(db, instanceStateTargets);
     await SyncOutbox.enqueueDeletes(db, targets);
@@ -512,6 +513,55 @@ final class TodoWriter {
         RecordType.todo,
         tid,
         reminderIds: reminderIds[tid] ?? const <int>[],
+      );
+    }
+  }
+
+  /// Permanent deletion must propagate child delete facts through the
+  /// outbox: local FK cascades are invisible to other devices. Rows without a
+  /// syncId were never uploaded and have nothing to tombstone on the server.
+  static Future<void> _enqueueChildDeletes(
+    AppDatabase db,
+    List<int> todoIds,
+  ) async {
+    if (todoIds.isEmpty) return;
+    final reminders = await (db.select(
+      db.reminders,
+    )..where(
+          (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
+        ))
+        .get();
+    await SyncOutbox.enqueueDeletes(
+      db,
+      await SyncOutbox.captureDeletes(
+        db,
+        RecordType.reminder,
+        reminders.map((row) => row.id).toList(),
+      ),
+    );
+    final attachments = await (db.select(
+      db.attachments,
+    )..where(
+          (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
+        ))
+        .get();
+    await SyncOutbox.enqueueDeletes(
+      db,
+      await SyncOutbox.captureDeletes(
+        db,
+        RecordType.attachment,
+        attachments.map((row) => row.id).toList(),
+      ),
+    );
+    final links = await (db.select(
+      db.todoTags,
+    )..where((t) => t.todoId.isIn(todoIds))).get();
+    for (final link in links) {
+      await SyncOutbox.enqueueTagAssociationDelete(
+        db,
+        parentType: 'todo',
+        parentId: link.todoId,
+        tagId: link.tagId,
       );
     }
   }
@@ -548,6 +598,7 @@ final class TodoWriter {
       ids,
       hardDelete: true,
     );
+    await _enqueueChildDeletes(db, ids);
     await SyncOutbox.enqueueDeletes(db, allocationTargets);
     await SyncOutbox.enqueueDeletes(db, instanceStateTargets);
     await SyncOutbox.enqueueDeletes(db, targets);

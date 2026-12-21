@@ -380,6 +380,33 @@ void main() {
     );
   });
 
+  test('an unbounded event rule beyond the horizon keeps its anchor', () async {
+    final eventId = await db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calId,
+            summary: 'Distant',
+            startDt: DateTime(2026, 1, 1, 9),
+            endDt: DateTime(2026, 1, 1, 10),
+            rrule: const Value('FREQ=YEARLY;INTERVAL=60'),
+          ),
+        );
+    await addReminder(
+      eventId,
+      DateTime(2026, 6, 6, 8),
+      parentType: 'event',
+    );
+
+    await reconciler.reconcileAll();
+
+    expect(
+      os.fireAts,
+      [DateTime(2026, 6, 6, 8)],
+      reason: 'an unbounded rule outside the horizon must not cancel the anchor',
+    );
+  });
+
   test('a bounded event rule that already ended stays silent', () async {
     final eventId = await db
         .into(db.events)

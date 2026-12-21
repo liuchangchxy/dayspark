@@ -143,9 +143,20 @@ extension R9AiStrings on R9Strings {
   String aiReminderText(String title, int minutes) => zh
       ? '为「$title」加提醒：提前 $minutes 分钟'
       : 'Add a reminder to “$title”: $minutes min before';
-  String aiArrangeText(String title, String date) => zh
-      ? '为「$title」安排到 $date 09:00–10:00（不改截止，不动已有计划）'
-      : 'Schedule “$title” for $date 09:00–10:00 (due and existing plans untouched)';
+  String aiArrangeText(
+    String title,
+    String date,
+    String start,
+    String end,
+  ) => zh
+      ? '为「$title」安排到 $date $start–$end（不改截止，不动已有计划）'
+      : 'Schedule “$title” for $date $start–$end (due and existing plans untouched)';
+  String aiArrangeNoSlot(String title) => zh
+      ? '「$title」当天没有空闲时段，未生成安排。'
+      : '“$title” has no free slot that day; no plan was proposed.';
+  String get aiSlotBusy => zh
+      ? '计划时段已被占用，未写入。'
+      : 'That time slot is already busy; nothing was written.';
   String aiDescribeEvent(
     String title,
     String date,

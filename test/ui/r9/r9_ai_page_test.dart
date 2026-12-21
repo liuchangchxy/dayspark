@@ -125,6 +125,101 @@ void main() {
     expect(find.textContaining('has been edited since'), findsOneWidget);
   });
 
+  r9TestWidgets('arrange uses busy-aware slots and effortMinutes', (
+    tester,
+  ) async {
+    final browse = DateTime(2030, 1, 7);
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+      preferences: {
+        'feature_aiAssistant': true,
+        'r9_workspace_browse': browse.millisecondsSinceEpoch,
+      },
+    );
+    final calId = (await db.select(db.calendars).get()).first.id;
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calId,
+            summary: 'Deep work',
+            effortMinutes: const Value(120),
+          ),
+        );
+    await db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calId,
+            summary: 'Standup',
+            startDt: DateTime(2030, 1, 7, 9),
+            endDt: DateTime(2030, 1, 7, 10),
+          ),
+        );
+    await tester.pumpAndSettle();
+    await openAi(tester);
+    await generate(tester, 'Deep work');
+
+    expect(find.text('Review proposal'), findsOneWidget);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    final allocations = await db.select(db.taskAllocations).get();
+    expect(allocations, hasLength(1));
+    expect(allocations.single.startAt.toLocal(), DateTime(2030, 1, 7, 10));
+    expect(allocations.single.endAt.toLocal(), DateTime(2030, 1, 7, 12));
+  });
+
+  r9TestWidgets('arrange Apply refuses a slot that became busy', (tester) async {
+    final browse = DateTime(2030, 1, 7);
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+      preferences: {
+        'feature_aiAssistant': true,
+        'r9_workspace_browse': browse.millisecondsSinceEpoch,
+      },
+    );
+    final calId = (await db.select(db.calendars).get()).first.id;
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(calendarId: calId, summary: 'Deep work'),
+        );
+    await db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calId,
+            summary: 'Standup',
+            startDt: DateTime(2030, 1, 7, 9),
+            endDt: DateTime(2030, 1, 7, 10),
+          ),
+        );
+    await tester.pumpAndSettle();
+    await openAi(tester);
+    await generate(tester, 'Deep work');
+
+    // The proposed 10:00-11:00 slot becomes occupied before confirmation.
+    await db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calId,
+            summary: 'Conflicting meeting',
+            startDt: DateTime(2030, 1, 7, 10),
+            endDt: DateTime(2030, 1, 7, 11),
+          ),
+        );
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(await db.select(db.taskAllocations).get(), isEmpty);
+  });
+
   r9TestWidgets('an empty title blocks Apply and explains why', (tester) async {
     final db = await pumpR9App(
       tester,

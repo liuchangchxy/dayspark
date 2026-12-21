@@ -713,6 +713,17 @@ void main() {
     },
   );
 
+  test('calendar capability backfill rewinds the cursor to zero', () async {
+    cursors.value = 50;
+    cursors.calendarEntityEnabled = null;
+
+    await buildEngine().start();
+
+    expect(api.pushCalls.single.cursor, 0);
+    expect(api.pullCalls.first, 0);
+    expect(cursors.calendarEntityEnabled, isTrue);
+  });
+
   test(
     'server without TaskAllocation capability leaves allocation queued',
     () async {

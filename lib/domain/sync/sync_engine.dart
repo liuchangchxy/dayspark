@@ -272,7 +272,9 @@ class SyncEngine {
       );
       final priorCalendarEntityEnabled = await cursorStore
           .readCalendarEntityState();
-      if (calendarEntityEnabled && priorCalendarEntityEnabled != true) {
+      final calendarEntityBackfill =
+          calendarEntityEnabled && priorCalendarEntityEnabled != true;
+      if (calendarEntityBackfill) {
         // One-time push of the calendars that predate calendar sync. Their
         // events already reached the server (with a calendarSyncId), but the
         // calendars themselves never did — without this the other device has
@@ -283,7 +285,8 @@ class SyncEngine {
           capabilityBackfill ||
               todoRecurrenceBackfill ||
               taskInstanceStateBackfill ||
-              reminderTagAttachmentBackfill
+              reminderTagAttachmentBackfill ||
+              calendarEntityBackfill
           ? 0
           : cursor;
 

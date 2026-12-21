@@ -12,12 +12,7 @@ import flutter_local_notifications
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().delegate = self as? UNUserNotificationCenterDelegate
     }
-    let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
-    if let controller = window?.rootViewController as? FlutterViewController {
-      registerWidgetCommandsChannel(messenger: controller.binaryMessenger)
-      registerSystemCalendarChannel(messenger: controller.binaryMessenger)
-    }
-    return result
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -29,6 +24,14 @@ import flutter_local_notifications
       GeneratedPluginRegistrant.register(with: registry)
     }
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // UIScene hosts the FlutterViewController in SceneDelegate, so
+    // `window?.rootViewController` is nil in didFinishLaunchingWithOptions.
+    // Register the app channels from the implicit engine's plugin registry,
+    // which exists regardless of who owns the view controller.
+    let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DaysparkChannels")
+    let messenger = registrar.messenger()
+    registerWidgetCommandsChannel(messenger: messenger)
+    registerSystemCalendarChannel(messenger: messenger)
   }
 
   private func registerWidgetCommandsChannel(messenger: FlutterBinaryMessenger) {

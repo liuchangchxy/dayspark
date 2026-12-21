@@ -893,10 +893,12 @@ class _TodoDetailBody extends ConsumerWidget {
           onTrash: () => _delete(context, ref),
           isOccurrence: occurrenceId != null,
           recurring: recurring,
-          onSkipOccurrence: occurrenceId == null
+          // A completed occurrence is history: neither skipping it nor
+          // cutting the series at it may erase the completion record.
+          onSkipOccurrence: occurrenceId == null || done
               ? null
               : () => _skipOccurrence(context, ref, occurrenceId!),
-          onDeleteFollowing: occurrenceId == null
+          onDeleteFollowing: occurrenceId == null || done
               ? null
               : () => _deleteThisAndFollowing(context, ref, occurrenceId!),
           onEndSeries: recurring ? () => _endSeries(context, ref) : null,
@@ -1832,7 +1834,7 @@ class _TodoDetailFooter extends StatelessWidget {
       itemBuilder: (context) => [
         if (onViewSeries != null)
           PopupMenuItem(value: 'series', child: Text(strings.viewSeries)),
-        if (isOccurrence)
+        if (isOccurrence && onSkipOccurrence != null)
           PopupMenuItem(value: 'skip', child: Text(strings.skipThisOccurrence)),
         if (isOccurrence && onDeleteFollowing != null)
           PopupMenuItem(

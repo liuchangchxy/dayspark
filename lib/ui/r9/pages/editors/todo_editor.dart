@@ -899,9 +899,10 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           dueHasTime: Value(dueHasTimeValue),
           updatedAt: Value(DateTime.now()),
         );
-        final copied = scope == _EditScope.thisOccurrence
-            ? await _resolveKeptAttachmentBytes(l)
-            : const <({R9AttachmentDraft draft, List<int> bytes})>[];
+        // Both scoped splits carry the existing attachments onto the new
+        // record: the series keeps its copies, and the fork/new series must
+        // not silently lose files the user already attached.
+        final copied = await _resolveKeptAttachmentBytes(l);
         if (copied == null || !mounted) return;
         await RecordScope.run(db, (tx) async {
           final int newId;
@@ -1203,11 +1204,30 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       await addTag(todoId: newTodoId, tagId: tagId);
     }
     final createReminder = ref.read(createReminderProvider);
+    final db = ref.read(databaseProvider);
+    final newTodo = await (db.select(
+      db.todos,
+    )..where((row) => row.id.equals(newTodoId))).getSingle();
+    final newDue = newTodo.dueDate;
+    final formDue = dueValueFor(_due, withTime: _dueHasTime);
+    final initialReminderById = {
+      for (final row in _initialReminders) row.id: row,
+    };
     for (final draft in _reminders) {
+      final before = draft.id == null ? null : initialReminderById[draft.id];
+      var offsetSeconds =
+          before != null &&
+              draft.triggerTime.isAtSameMomentAs(before.triggerTime)
+          ? before.offsetSeconds
+          : null;
+      offsetSeconds ??= formDue?.difference(draft.triggerTime).inSeconds;
+      final trigger = newDue != null && offsetSeconds != null
+          ? newDue.subtract(Duration(seconds: offsetSeconds))
+          : draft.triggerTime;
       await createReminder(
         parentType: 'todo',
         parentId: newTodoId,
-        triggerTime: draft.triggerTime,
+        triggerTime: trigger,
       );
     }
     final copiedById = {
