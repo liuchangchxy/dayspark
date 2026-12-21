@@ -6,8 +6,125 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to the same PR supersedes its in-flight run; main runs are never
+# cancelled so release artifacts and post-merge checks always finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  unit-test:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      flutter: ${{ steps.classify.outputs.flutter }}
+      recurrence: ${{ steps.classify.outputs.recurrence }}
+      server: ${{ steps.classify.outputs.server }}
+      android_build: ${{ steps.classify.outputs.android_build }}
+      android_unit: ${{ steps.classify.outputs.android_unit }}
+      ios_build: ${{ steps.classify.outputs.ios_build }}
+      web_build: ${{ steps.classify.outputs.web_build }}
+      macos_build: ${{ steps.classify.outputs.macos_build }}
+      windows_build: ${{ steps.classify.outputs.windows_build }}
+      linux_build: ${{ steps.classify.outputs.linux_build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths / 按改动范围裁剪
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # main always runs the full matrix: it publishes signed/portable
+          # artifacts and is the post-merge gate.
+          all=false
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            all=true
+          fi
+
+          flutter_test=false
+          app=false
+          deps=false
+          recurrence=false
+          server=false
+          android_native=false
+          ios_native=false
+          macos_native=false
+          windows_native=false
+          linux_native=false
+          web_native=false
+          full=false
+
+          if [ "$all" = "false" ]; then
+            if [ -z "$PR_BASE" ] || ! git cat-file -e "$PR_BASE^{commit}" 2>/dev/null; then
+              full=true
+            else
+              CHANGED=$(git diff --name-only "$PR_BASE" HEAD)
+              if [ -z "$CHANGED" ]; then
+                full=true
+              else
+                while IFS= read -r file; do
+                  [ -z "$file" ] && continue
+                  case "$file" in
+                    docs/*|design/*|research/*|.claude/*|.agents/*|*.md|LICENSE|NOTICE|.gitattributes|.gitignore)
+                      ;;
+                    server/*|tool/mcp_stdio_wrapper/*|tool/dayspark_cli/*)
+                      server=true ;;
+                    packages/dayspark_contracts/*|packages/dayspark_recurrence/*)
+                      flutter_test=true; app=true; server=true; recurrence=true ;;
+                    lib/*|assets/*|l10n.yaml)
+                      flutter_test=true; app=true ;;
+                    pubspec.yaml|pubspec.lock)
+                      flutter_test=true; app=true; deps=true ;;
+                    test/*|integration_test/*|test_driver/*|analysis_options.yaml)
+                      flutter_test=true ;;
+                    android/*)
+                      android_native=true ;;
+                    ios/*)
+                      ios_native=true ;;
+                    macos/*)
+                      macos_native=true ;;
+                    windows/*)
+                      windows_native=true ;;
+                    linux/*)
+                      linux_native=true ;;
+                    web/*)
+                      web_native=true ;;
+                    *)
+                      # Workflow/tool/unknown paths keep the full matrix so a
+                      # change to the checks themselves is exercised end to end.
+                      full=true ;;
+                  esac
+                done <<< "$CHANGED"
+              fi
+            fi
+          fi
+
+          if [ "$all" = "true" ] || [ "$full" = "true" ]; then
+            flutter_test=true; app=true; recurrence=true; server=true
+            android_native=true; ios_native=true; macos_native=true
+            windows_native=true; linux_native=true; web_native=true
+          fi
+
+          bool_or() { [ "$1" = "true" ] || [ "$2" = "true" ] && echo true || echo false; }
+
+          {
+            echo "flutter=$flutter_test"
+            echo "recurrence=$recurrence"
+            echo "server=$server"
+            echo "android_build=$(bool_or "$app" "$android_native")"
+            echo "android_unit=$android_native"
+            echo "ios_build=$(bool_or "$ios_native" "$deps")"
+            echo "web_build=$(bool_or "$app" "$web_native")"
+            echo "macos_build=$(bool_or "$app" "$macos_native")"
+            echo "windows_build=$(bool_or "$app" "$windows_native")"
+            echo "linux_build=$(bool_or "$app" "$linux_native")"
+          } >> "$GITHUB_OUTPUT"
+
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +147,13 @@ jobs:
 
       - name: GLIBC guard selftest / GLIBC 门禁自证
         run: bash tool/check_glibc_version.sh --selftest
+
+  flutter-test:
+    needs: changes
+    if: ${{ needs.changes.outputs.flutter == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.47.3"
@@ -44,18 +168,38 @@ jobs:
       - name: Resolve mcp_stdio_wrapper package (root analyze scans its tests)
         working-directory: tool/mcp_stdio_wrapper
         run: dart pub get
+      - name: Resolve recurrence package (root analyze scans its tests)
+        working-directory: packages/dayspark_recurrence
+        run: dart pub get
       - name: Resolve dayspark_cli package (root analyze scans its tests)
         working-directory: tool/dayspark_cli
         run: dart pub get
+      - run: flutter gen-l10n
+      - run: flutter analyze
+      - run: flutter test
+
+  recurrence-test:
+    needs: changes
+    if: ${{ needs.changes.outputs.recurrence == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
       - name: Recurrence package analyze + test
         working-directory: packages/dayspark_recurrence
         run: |
           dart pub get
           dart analyze .
           dart test
-      - run: flutter gen-l10n
-      - run: flutter analyze
-      - run: flutter test
+
+  android-unit-test:
+    needs: changes
+    if: ${{ needs.changes.outputs.android_unit == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       # Gradle 8.14 refuses the runner image's JDK 25 (same reason build-android
       # pins 17). The wrapper and local.properties are gitignored on purpose, so
       # Flutter has to generate them before Gradle can run at all.
@@ -63,32 +207,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.3"
+          cache: true
+      - run: flutter pub get
       - name: Provision the Android Gradle project / 生成 Gradle 工程
         run: flutter build apk --debug --config-only
       - name: Android widget touch and intent tests / 小组件触摸与意图测试
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
-  build-ios-simulator:
-    needs: unit-test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - run: flutter build ios --simulator --debug
-      - name: Package iOS Simulator app
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-simulator-app
-          path: dayspark-ios-simulator.zip
-
   server-test:
+    needs: changes
+    if: ${{ needs.changes.outputs.server == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -122,7 +254,8 @@ jobs:
           dart test
 
   build-web:
-    needs: unit-test
+    needs: changes
+    if: ${{ needs.changes.outputs.web_build == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -146,7 +279,8 @@ jobs:
           path: build/web/
 
   build-android:
-    needs: unit-test
+    needs: changes
+    if: ${{ needs.changes.outputs.android_build == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -203,8 +337,13 @@ jobs:
           name: android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
-  build-macos:
-    needs: unit-test
+  # One macOS runner request for both Apple builds. Requesting two
+  # macos-latest jobs at once routinely leaves one queued until GitHub cancels
+  # it for runner capacity; the steps below run only the platforms this change
+  # actually needs.
+  build-apple:
+    needs: changes
+    if: ${{ needs.changes.outputs.macos_build == 'true' || needs.changes.outputs.ios_build == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -214,16 +353,34 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Run native UI integration flows
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: tool/test_ui.sh
-      - run: flutter build macos --release
+      - name: Build macOS release
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
+        run: flutter build macos --release
       - name: Verify macOS bundle signature
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: codesign --verify --deep --strict --verbose=2 build/macos/Build/Products/Release/DaySpark.app
       - name: Package macOS QA app
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/DaySpark.app dayspark-macos.zip
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         with:
           name: macos-app
           path: dayspark-macos.zip
+      - name: Build iOS simulator app
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        run: flutter build ios --simulator --debug
+      - name: Package iOS Simulator app
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        with:
+          name: ios-simulator-app
+          path: dayspark-ios-simulator.zip
 
   guard-test-tampering:
     runs-on: ubuntu-latest
@@ -251,20 +408,71 @@ jobs:
 
   test:
     if: always()
-    needs: [unit-test, guard-test-tampering, build-macos, build-windows]
+    needs:
+      - changes
+      - lint
+      - guard-test-tampering
+      - flutter-test
+      - recurrence-test
+      - server-test
+      - android-unit-test
+      - build-android
+      - build-apple
+      - build-web
+      - build-windows
+      - build-linux
     runs-on: ubuntu-latest
     steps:
-      - name: Require unit, guard, macOS and Windows checks
+      - name: Require every scheduled check to pass
         env:
-          UNIT_RESULT: ${{ needs.unit-test.result }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
           GUARD_RESULT: ${{ needs.guard-test-tampering.result }}
-          MACOS_RESULT: ${{ needs.build-macos.result }}
+          FLUTTER_RESULT: ${{ needs.flutter-test.result }}
+          RECURRENCE_RESULT: ${{ needs.recurrence-test.result }}
+          SERVER_RESULT: ${{ needs.server-test.result }}
+          ANDROID_UNIT_RESULT: ${{ needs.android-unit-test.result }}
+          ANDROID_RESULT: ${{ needs.build-android.result }}
+          APPLE_RESULT: ${{ needs.build-apple.result }}
+          WEB_RESULT: ${{ needs.build-web.result }}
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          LINUX_RESULT: ${{ needs.build-linux.result }}
         run: |
-          test "$UNIT_RESULT" = success && test "$GUARD_RESULT" = success && test "$MACOS_RESULT" = success && test "$WINDOWS_RESULT" = success
+          failed=0
+          check() {
+            name="$1"
+            result="$2"
+            # Jobs not scheduled for this change set report "skipped".
+            if [ "$result" = "success" ] || [ "$result" = "skipped" ]; then
+              echo "$name: $result"
+              return
+            fi
+            echo "::error::$name did not pass: $result"
+            failed=1
+          }
+          # changes must actually run; every other job may be skipped by scope.
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::changes did not pass: $CHANGES_RESULT"
+            failed=1
+          else
+            echo "changes: $CHANGES_RESULT"
+          fi
+          check lint "$LINT_RESULT"
+          check guard-test-tampering "$GUARD_RESULT"
+          check flutter-test "$FLUTTER_RESULT"
+          check recurrence-test "$RECURRENCE_RESULT"
+          check server-test "$SERVER_RESULT"
+          check android-unit-test "$ANDROID_UNIT_RESULT"
+          check build-android "$ANDROID_RESULT"
+          check build-apple "$APPLE_RESULT"
+          check build-web "$WEB_RESULT"
+          check build-windows "$WINDOWS_RESULT"
+          check build-linux "$LINUX_RESULT"
+          exit "$failed"
 
   build-windows:
-    needs: unit-test
+    needs: changes
+    if: ${{ needs.changes.outputs.windows_build == 'true' }}
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -293,7 +501,8 @@ jobs:
           path: dayspark-windows-portable.zip
 
   build-linux:
-    needs: unit-test
+    needs: changes
+    if: ${{ needs.changes.outputs.linux_build == 'true' }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
