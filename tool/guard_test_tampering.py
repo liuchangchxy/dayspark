@@ -48,9 +48,25 @@ def is_test_file_path(path: str) -> bool:
         return True
     return lowered.endswith("test.kt")
 
-def run_git_diff() -> str:
-    """获取暂存区与工作区的完整 diff"""
+def run_git_diff(base: str | None = None) -> str:
+    """获取待检查的 diff。
+
+    默认比较 HEAD 与工作区（本地 pre-commit 用）；传入 --base <ref> 时在 CI
+    中比较 <ref>...HEAD，避免干净 checkout 下 diff 恒为空。
+    """
     try:
+        if base:
+            res = subprocess.run(
+                ["git", "diff", f"{base}...HEAD", "--unified=0"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace"
+            )
+            if res.returncode != 0:
+                print(f"⚠️ [防篡改检查] git diff {base}...HEAD 失败: {res.stderr.strip()}", file=sys.stderr)
+                sys.exit(1)
+            return res.stdout
         res = subprocess.run(
             ["git", "diff", "HEAD", "--unified=0"],
             capture_output=True,
@@ -99,7 +115,19 @@ def check_tampering(diff_text: str) -> list[str]:
     return violations
 
 def main():
-    diff_text = run_git_diff()
+    args = sys.argv[1:]
+    base = None
+    if "--help" in args or "-h" in args:
+        print("usage: python3 tool/guard_test_tampering.py [--base <git-ref>]")
+        print("  --base <ref>  compare <ref>...HEAD (CI / pull request mode)")
+        sys.exit(0)
+    if "--base" in args:
+        index = args.index("--base")
+        if index + 1 >= len(args):
+            print("--base requires a git ref", file=sys.stderr)
+            sys.exit(2)
+        base = args[index + 1]
+    diff_text = run_git_diff(base)
     if not diff_text.strip():
         # 无变更
         sys.exit(0)

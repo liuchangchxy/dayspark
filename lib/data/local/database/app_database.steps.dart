@@ -3931,6 +3931,944 @@ i1.GeneratedColumn<int> _column_72(String aliasedName) =>
       type: i1.DriftSqlType.int,
       $customConstraints: 'NULL',
     );
+
+final class Schema19 extends i0.VersionedSchema {
+  Schema19({required super.database}) : super(version: 19);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    calendars,
+    events,
+    todos,
+    tags,
+    eventTags,
+    todoTags,
+    attachments,
+    reminders,
+    syncOutbox,
+    taskAllocations,
+    taskInstanceStates,
+    taskAllocationsTodoId,
+    taskAllocationsTodoSyncId,
+    taskAllocationsSyncId,
+    taskAllocationsTimeRange,
+  ];
+  late final Shape28 calendars = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'calendars',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_70,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 events = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'events',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+        _column_13,
+        _column_14,
+        _column_69,
+        _column_15,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 todos = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'todos',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_18,
+        _column_71,
+        _column_72,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_12,
+        _column_14,
+        _column_53,
+        _column_54,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_60,
+        _column_59,
+        _column_22,
+        _column_23,
+        _column_16,
+        _column_17,
+        _column_15,
+        _column_6,
+        _column_24,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 tags = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_0, _column_1, _column_25, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 eventTags = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'event_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(event_id, tag_id)'],
+      columns: [_column_26, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 todoTags = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'todo_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(todo_id, tag_id)'],
+      columns: [_column_28, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 attachments = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'attachments',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_31,
+        _column_32,
+        _column_33,
+        _column_34,
+        _column_16,
+        _column_37,
+        _column_67,
+        _column_68,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape23 reminders = Shape23(
+    source: i0.VersionedTable(
+      entityName: 'reminders',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_35,
+        _column_36,
+        _column_37,
+        _column_67,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 syncOutbox = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'sync_outbox',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(op_id)'],
+      columns: [
+        _column_39,
+        _column_40,
+        _column_41,
+        _column_42,
+        _column_43,
+        _column_44,
+        _column_45,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 taskAllocations = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'task_allocations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_50,
+        _column_51,
+        _column_52,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 taskInstanceStates = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'task_instance_states',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['UNIQUE(todo_sync_id, occurrence_id)'],
+      columns: [
+        _column_0,
+        _column_61,
+        _column_62,
+        _column_63,
+        _column_64,
+        _column_65,
+        _column_22,
+        _column_17,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index taskAllocationsTodoId = i1.Index(
+    'task_allocations_todo_id',
+    'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+  );
+  final i1.Index taskAllocationsTodoSyncId = i1.Index(
+    'task_allocations_todo_sync_id',
+    'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+  );
+  final i1.Index taskAllocationsSyncId = i1.Index(
+    'task_allocations_sync_id',
+    'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+  );
+  final i1.Index taskAllocationsTimeRange = i1.Index(
+    'task_allocations_time_range',
+    'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+  );
+}
+
+class Shape28 extends i0.VersionedTable {
+  Shape28({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<int> get id =>
+      columnsByName['id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get name =>
+      columnsByName['name']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get color =>
+      columnsByName['color']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get timezone =>
+      columnsByName['timezone']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get lastSyncedAt =>
+      columnsByName['last_synced_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get isActive =>
+      columnsByName['is_active']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get sortOrder =>
+      columnsByName['sort_order']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get isDefault =>
+      columnsByName['is_default']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get syncId =>
+      columnsByName['sync_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get serverRev =>
+      columnsByName['server_rev']! as i1.GeneratedColumn<int>;
+}
+
+final class Schema20 extends i0.VersionedSchema {
+  Schema20({required super.database}) : super(version: 20);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    calendars,
+    events,
+    todos,
+    tags,
+    eventTags,
+    todoTags,
+    attachments,
+    reminders,
+    syncOutbox,
+    taskAllocations,
+    taskInstanceStates,
+    taskAllocationsTodoId,
+    taskAllocationsTodoSyncId,
+    taskAllocationsSyncId,
+    taskAllocationsTimeRange,
+  ];
+  late final Shape28 calendars = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'calendars',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_70,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 events = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'events',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+        _column_13,
+        _column_14,
+        _column_69,
+        _column_15,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 todos = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'todos',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_18,
+        _column_71,
+        _column_72,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_12,
+        _column_14,
+        _column_53,
+        _column_54,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_60,
+        _column_59,
+        _column_22,
+        _column_23,
+        _column_16,
+        _column_17,
+        _column_15,
+        _column_6,
+        _column_24,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 tags = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_0, _column_1, _column_25, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 eventTags = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'event_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(event_id, tag_id)'],
+      columns: [_column_26, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 todoTags = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'todo_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(todo_id, tag_id)'],
+      columns: [_column_28, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 attachments = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'attachments',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_31,
+        _column_32,
+        _column_33,
+        _column_34,
+        _column_16,
+        _column_37,
+        _column_67,
+        _column_68,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape29 reminders = Shape29(
+    source: i0.VersionedTable(
+      entityName: 'reminders',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_35,
+        _column_73,
+        _column_36,
+        _column_37,
+        _column_67,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 syncOutbox = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'sync_outbox',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(op_id)'],
+      columns: [
+        _column_39,
+        _column_40,
+        _column_41,
+        _column_42,
+        _column_43,
+        _column_44,
+        _column_45,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 taskAllocations = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'task_allocations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_50,
+        _column_51,
+        _column_52,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 taskInstanceStates = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'task_instance_states',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['UNIQUE(todo_sync_id, occurrence_id)'],
+      columns: [
+        _column_0,
+        _column_61,
+        _column_62,
+        _column_63,
+        _column_64,
+        _column_65,
+        _column_22,
+        _column_17,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index taskAllocationsTodoId = i1.Index(
+    'task_allocations_todo_id',
+    'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+  );
+  final i1.Index taskAllocationsTodoSyncId = i1.Index(
+    'task_allocations_todo_sync_id',
+    'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+  );
+  final i1.Index taskAllocationsSyncId = i1.Index(
+    'task_allocations_sync_id',
+    'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+  );
+  final i1.Index taskAllocationsTimeRange = i1.Index(
+    'task_allocations_time_range',
+    'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+  );
+}
+
+class Shape29 extends i0.VersionedTable {
+  Shape29({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<int> get id =>
+      columnsByName['id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get parentType =>
+      columnsByName['parent_type']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get parentId =>
+      columnsByName['parent_id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get triggerTime =>
+      columnsByName['trigger_time']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get offsetSeconds =>
+      columnsByName['offset_seconds']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get isTriggered =>
+      columnsByName['is_triggered']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get syncId =>
+      columnsByName['sync_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get parentSyncId =>
+      columnsByName['parent_sync_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get serverRev =>
+      columnsByName['server_rev']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<int> _column_73(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'offset_seconds',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NULL',
+    );
+
+final class Schema21 extends i0.VersionedSchema {
+  Schema21({required super.database}) : super(version: 21);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    calendars,
+    events,
+    todos,
+    tags,
+    eventTags,
+    todoTags,
+    attachments,
+    reminders,
+    syncOutbox,
+    taskAllocations,
+    taskInstanceStates,
+    taskAllocationsTodoId,
+    taskAllocationsTodoSyncId,
+    taskAllocationsSyncId,
+    taskAllocationsTimeRange,
+  ];
+  late final Shape28 calendars = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'calendars',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_70,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 events = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'events',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+        _column_13,
+        _column_14,
+        _column_69,
+        _column_15,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape30 todos = Shape30(
+    source: i0.VersionedTable(
+      entityName: 'todos',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_7,
+        _column_8,
+        _column_18,
+        _column_71,
+        _column_72,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_12,
+        _column_14,
+        _column_53,
+        _column_54,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_60,
+        _column_59,
+        _column_22,
+        _column_23,
+        _column_74,
+        _column_16,
+        _column_17,
+        _column_15,
+        _column_6,
+        _column_24,
+        _column_37,
+        _column_66,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 tags = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_0, _column_1, _column_25, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 eventTags = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'event_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(event_id, tag_id)'],
+      columns: [_column_26, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 todoTags = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'todo_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(todo_id, tag_id)'],
+      columns: [_column_28, _column_27, _column_37, _column_38],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 attachments = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'attachments',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_31,
+        _column_32,
+        _column_33,
+        _column_34,
+        _column_16,
+        _column_37,
+        _column_67,
+        _column_68,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape29 reminders = Shape29(
+    source: i0.VersionedTable(
+      entityName: 'reminders',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_29,
+        _column_30,
+        _column_35,
+        _column_73,
+        _column_36,
+        _column_37,
+        _column_67,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 syncOutbox = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'sync_outbox',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(op_id)'],
+      columns: [
+        _column_39,
+        _column_40,
+        _column_41,
+        _column_42,
+        _column_43,
+        _column_44,
+        _column_45,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 taskAllocations = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'task_allocations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_0,
+        _column_50,
+        _column_51,
+        _column_52,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_16,
+        _column_17,
+        _column_37,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 taskInstanceStates = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'task_instance_states',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['UNIQUE(todo_sync_id, occurrence_id)'],
+      columns: [
+        _column_0,
+        _column_61,
+        _column_62,
+        _column_63,
+        _column_64,
+        _column_65,
+        _column_22,
+        _column_17,
+        _column_38,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index taskAllocationsTodoId = i1.Index(
+    'task_allocations_todo_id',
+    'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
+  );
+  final i1.Index taskAllocationsTodoSyncId = i1.Index(
+    'task_allocations_todo_sync_id',
+    'CREATE INDEX task_allocations_todo_sync_id ON task_allocations (todo_sync_id)',
+  );
+  final i1.Index taskAllocationsSyncId = i1.Index(
+    'task_allocations_sync_id',
+    'CREATE INDEX task_allocations_sync_id ON task_allocations (sync_id)',
+  );
+  final i1.Index taskAllocationsTimeRange = i1.Index(
+    'task_allocations_time_range',
+    'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+  );
+}
+
+class Shape30 extends i0.VersionedTable {
+  Shape30({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<int> get id =>
+      columnsByName['id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get calendarId =>
+      columnsByName['calendar_id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get summary =>
+      columnsByName['summary']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get dueDate =>
+      columnsByName['due_date']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get dueHasTime =>
+      columnsByName['due_has_time']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get completionReversibleUntil =>
+      columnsByName['completion_reversible_until']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get startDate =>
+      columnsByName['start_date']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get priority =>
+      columnsByName['priority']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get status =>
+      columnsByName['status']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get description =>
+      columnsByName['description']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get rrule =>
+      columnsByName['rrule']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceAnchorSource =>
+      columnsByName['recurrence_anchor_source']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceValueType =>
+      columnsByName['recurrence_value_type']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceAnchorValue =>
+      columnsByName['recurrence_anchor_value']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceTimeZone =>
+      columnsByName['recurrence_time_zone']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceRule =>
+      columnsByName['recurrence_rule']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceLegacyState =>
+      columnsByName['recurrence_legacy_state']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrenceEvidence =>
+      columnsByName['recurrence_evidence']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get recurrenceRevision =>
+      columnsByName['recurrence_revision']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get completedAt =>
+      columnsByName['completed_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get percentComplete =>
+      columnsByName['percent_complete']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get effortMinutes =>
+      columnsByName['effort_minutes']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get createdAt =>
+      columnsByName['created_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get updatedAt =>
+      columnsByName['updated_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get deletedAt =>
+      columnsByName['deleted_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get sortOrder =>
+      columnsByName['sort_order']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get parentId =>
+      columnsByName['parent_id']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get syncId =>
+      columnsByName['sync_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get icsUid =>
+      columnsByName['ics_uid']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get serverRev =>
+      columnsByName['server_rev']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<int> _column_74(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'effort_minutes',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema8 schema) from7To8,
   required Future<void> Function(i1.Migrator m, Schema9 schema) from8To9,
@@ -3943,6 +4881,9 @@ i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema16 schema) from15To16,
   required Future<void> Function(i1.Migrator m, Schema17 schema) from16To17,
   required Future<void> Function(i1.Migrator m, Schema18 schema) from17To18,
+  required Future<void> Function(i1.Migrator m, Schema19 schema) from18To19,
+  required Future<void> Function(i1.Migrator m, Schema20 schema) from19To20,
+  required Future<void> Function(i1.Migrator m, Schema21 schema) from20To21,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -4001,6 +4942,21 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from17To18(migrator, schema);
         return 18;
+      case 18:
+        final schema = Schema19(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from18To19(migrator, schema);
+        return 19;
+      case 19:
+        final schema = Schema20(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from19To20(migrator, schema);
+        return 20;
+      case 20:
+        final schema = Schema21(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from20To21(migrator, schema);
+        return 21;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -4019,6 +4975,9 @@ i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema16 schema) from15To16,
   required Future<void> Function(i1.Migrator m, Schema17 schema) from16To17,
   required Future<void> Function(i1.Migrator m, Schema18 schema) from17To18,
+  required Future<void> Function(i1.Migrator m, Schema19 schema) from18To19,
+  required Future<void> Function(i1.Migrator m, Schema20 schema) from19To20,
+  required Future<void> Function(i1.Migrator m, Schema21 schema) from20To21,
 }) => i0.VersionedSchema.stepByStepHelper(
   step: migrationSteps(
     from7To8: from7To8,
@@ -4032,5 +4991,8 @@ i1.OnUpgrade stepByStep({
     from15To16: from15To16,
     from16To17: from16To17,
     from17To18: from17To18,
+    from18To19: from18To19,
+    from19To20: from19To20,
+    from20To21: from20To21,
   ),
 );

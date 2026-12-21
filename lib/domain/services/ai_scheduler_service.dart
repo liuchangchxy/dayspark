@@ -3,6 +3,7 @@ import 'package:dayspark/domain/models/calendar_event_adapter.dart';
 import 'package:dayspark/domain/providers/ai_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 
 /// Uses deterministic availability computation and optional AI ranking
 /// to suggest optimal time slots for task scheduling.
@@ -11,6 +12,7 @@ class AiSchedulerService {
   List<({DateTime start, DateTime end})> computeBusyIntervals({
     required List<CalendaEventAdapter> events,
     required List<TaskAllocationCalendarItem> allocations,
+    List<({DateTime start, DateTime end})> externalBusyIntervals = const [],
   }) {
     final raw = <({DateTime start, DateTime end})>[];
 
@@ -24,6 +26,12 @@ class AiSchedulerService {
       final alloc = item.allocation;
       if (alloc.endAt.isAfter(alloc.startAt)) {
         raw.add((start: alloc.startAt, end: alloc.endAt));
+      }
+    }
+
+    for (final interval in externalBusyIntervals) {
+      if (interval.end.isAfter(interval.start)) {
+        raw.add(interval);
       }
     }
 
@@ -164,7 +172,9 @@ class AiSchedulerService {
     required DateTime rangeStart,
     required DateTime rangeEnd,
     Duration slotDuration = const Duration(hours: 1),
+    int? effortMinutes,
     int maxSuggestions = 3,
+    List<({DateTime start, DateTime end})> externalBusyIntervals = const [],
     Future<String> Function({
       required AiConfig config,
       required String systemPrompt,
@@ -174,13 +184,21 @@ class AiSchedulerService {
     final busy = computeBusyIntervals(
       events: events,
       allocations: allocations,
+      externalBusyIntervals: externalBusyIntervals,
     );
+
+    // R9.1 §13.8: the task's own estimate decides how much time a slot
+    // occupies; missing or non-positive estimates fall back to the default
+    // (60 minutes, the historical slotDuration default).
+    final effectiveSlotDuration = effortMinutes != null && effortMinutes > 0
+        ? effortSlotDuration(effortMinutes)
+        : slotDuration;
 
     final candidateSlots = computeFreeSlots(
       rangeStart: rangeStart,
       rangeEnd: rangeEnd,
       busyIntervals: busy,
-      slotDuration: slotDuration,
+      slotDuration: effectiveSlotDuration,
       maxSlots: 10,
     );
 
@@ -199,7 +217,7 @@ class AiSchedulerService {
     try {
       final buffer = StringBuffer();
       buffer.writeln('Task to schedule: "$taskDescription"');
-      buffer.writeln('Task duration: ${slotDuration.inMinutes} minutes');
+      buffer.writeln('Task duration: ${effectiveSlotDuration.inMinutes} minutes');
       buffer.writeln('Authoritative available candidate free slots:');
       for (var i = 0; i < candidateSlots.length; i++) {
         final slot = candidateSlots[i];

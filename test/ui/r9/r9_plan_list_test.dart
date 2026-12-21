@@ -108,8 +108,12 @@ void main() {
     tester,
   ) async {
     final db = await pumpR9App(tester, desktop: true);
-    final today = DateTime.now();
-    final todoId = await seedTodo(db, summary: '写周报', dueDate: today);
+    // A past deadline keeps the suggestion window at its full planning week
+    // whatever hour the test runs (today's deadline leaves no working hours
+    // after 18:00), while the to-do still shows in the Today overdue group.
+    final now = DateTime.now();
+    final due = DateTime(now.year, now.month, now.day - 1);
+    final todoId = await seedTodo(db, summary: '写周报', dueDate: due);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('写周报').first);

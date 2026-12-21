@@ -311,6 +311,7 @@ class SyncEngine {
             SyncCapability.taskInstanceStateV1,
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
+            SyncCapability.todoEffortV1,
           ],
         ),
       );

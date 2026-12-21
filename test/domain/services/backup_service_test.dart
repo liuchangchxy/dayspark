@@ -718,4 +718,41 @@ void main() {
     expect(instance.todoId, restoredParent.id);
     expect(instance.todoSyncId, 'todo-parent');
   });
+
+  test('effortMinutes survives a backup round trip and old backups restore null', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Estimate 45',
+        effortMinutes: const Value(45),
+        syncId: const Value('todo-effort-sync'),
+      ),
+    );
+
+    final jsonString = await service.exportJson();
+    expect(jsonString, contains('effortMinutes'));
+
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonString);
+
+    final restored = (await db.select(db.todos).get()).single;
+    expect(restored.effortMinutes, 45);
+
+    // A backup written before the field existed has no effortMinutes key.
+    final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
+    for (final todo in (decoded['todos'] as List<dynamic>)) {
+      (todo as Map<String, dynamic>).remove('effortMinutes');
+    }
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+
+    final legacyRestored = (await db.select(db.todos).get()).single;
+    expect(legacyRestored.summary, 'Estimate 45');
+    expect(legacyRestored.effortMinutes, isNull);
+  });
 }

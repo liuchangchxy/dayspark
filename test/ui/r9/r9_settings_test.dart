@@ -16,8 +16,11 @@ void main() {
       of: find.byType(ListView),
       matching: find.text(label),
     );
+    // Pass the unordered finder to scrollUntilVisible: a `.first` finder
+    // throws on an empty match before the first drag instead of letting the
+    // scroll reveal the lazily built entry.
     await tester.scrollUntilVisible(
-      entry.first,
+      entry,
       140,
       scrollable: find.descendant(
         of: find.byType(ListView),

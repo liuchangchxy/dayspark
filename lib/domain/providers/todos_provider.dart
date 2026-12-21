@@ -4,8 +4,10 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/services/todo_rollover.dart';
 import 'package:dayspark/domain/records/todo_series_writer.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
@@ -106,6 +108,7 @@ final createTodoProvider =
         String? rrule,
         RecurrenceSpec? recurrenceSpec,
         int? parentId,
+        int? effortMinutes,
       })
     >((ref) {
       final db = ref.read(databaseProvider);
@@ -121,6 +124,7 @@ final createTodoProvider =
         rrule,
         recurrenceSpec,
         parentId,
+        effortMinutes,
       }) {
         return RecordScope.run(
           db,
@@ -149,6 +153,9 @@ final createTodoProvider =
               rrule: rrule != null ? Value(rrule) : const Value.absent(),
               parentId: parentId != null
                   ? Value(parentId)
+                  : const Value.absent(),
+              effortMinutes: effortMinutes != null
+                  ? Value(normalizeEffortMinutes(effortMinutes))
                   : const Value.absent(),
             ),
             recurrenceSpec: recurrenceSpec,
@@ -446,4 +453,41 @@ final extendTodoSeriesProvider =
               additional: additional,
             ),
           );
+    });
+
+
+/// Moves the selected unfinished overdues to today and pins them at the top of
+/// today's deadline list (lower `sortOrder` sorts first). Every write goes
+/// through [TodoWriter.updateTodo] inside one [RecordScope] transaction so the
+/// outbox and reminders follow the normal single write entry.
+final rolloverTodosProvider =
+    Provider<
+      Future<int> Function({required List<Todo> todos, required DateTime today})
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({required todos, required today}) => RecordScope.run(db, (tx) async {
+        final all = await db.select(db.todos).get();
+        var nextSort = 0;
+        for (final row in all) {
+          if (row.sortOrder < nextSort) nextSort = row.sortOrder;
+        }
+        var moved = 0;
+        for (final candidate in todos) {
+          final fresh = await (db.select(
+            db.todos,
+          )..where((row) => row.id.equals(candidate.id))).getSingleOrNull();
+          if (fresh == null || !TodoRollover.isCandidate(fresh, today)) {
+            continue;
+          }
+          nextSort -= 1;
+          await TodoWriter.updateTodo(
+            db,
+            tx,
+            fresh.id,
+            TodoRollover.companion(fresh, today, sortOrder: nextSort),
+          );
+          moved += 1;
+        }
+        return moved;
+      });
     });

@@ -743,15 +743,18 @@ class TodoPage extends ConsumerWidget {
     // || b.priority - a.priority)` — the deadline's DAY decides the order, and
     // same-day items go by priority. Comparing the full instant instead pushed
     // a 17:00 deadline below every date-only item of the same day.
-    final withDue = todos.where((todo) => todo.dueDate != null).toList()
+    final sortMode = ref.watch(todoSortModeProvider);
+    var withDue = todos.where((todo) => todo.dueDate != null).toList()
       ..sort((a, b) {
         final da = r9Day(a.dueDate!);
         final db = r9Day(b.dueDate!);
         final byDate = da.compareTo(db);
         return byDate != 0 ? byDate : b.priority.compareTo(a.priority);
       });
-    final noDue = todos.where((todo) => todo.dueDate == null).toList()
+    var noDue = todos.where((todo) => todo.dueDate == null).toList()
       ..sort((a, b) => b.priority.compareTo(a.priority));
+    withDue = applyTodoSortMode(withDue, sortMode, (todo) => todo);
+    noDue = applyTodoSortMode(noDue, sortMode, (todo) => todo);
 
     if (withDue.isEmpty && noDue.isEmpty) {
       return R9EmptyState(
@@ -848,11 +851,11 @@ class TodoPage extends ConsumerWidget {
         if (!(pinnedIds.contains(todo.id) && !r9TodoRecurring(todo))) todo,
     ];
 
-    final overdue = <Todo>[];
-    final dueToday = <Todo>[];
-    final series = <Todo>[];
-    final later = <Todo>[];
-    final none = <Todo>[];
+    var overdue = <Todo>[];
+    var dueToday = <Todo>[];
+    var series = <Todo>[];
+    var later = <Todo>[];
+    var none = <Todo>[];
     for (final todo in liveActive) {
       final isDone = _isDoneToday(todo, today, stateMap);
       final isOverdue = _isOverdue(todo, today, stateMap);
@@ -885,6 +888,12 @@ class TodoPage extends ConsumerWidget {
     later.sort((a, b) => _sortDue(a, b, today));
     none.sort((a, b) => b.priority.compareTo(a.priority));
     series.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final sortMode = ref.watch(todoSortModeProvider);
+    overdue = applyTodoSortMode(overdue, sortMode, (todo) => todo);
+    dueToday = applyTodoSortMode(dueToday, sortMode, (todo) => todo);
+    later = applyTodoSortMode(later, sortMode, (todo) => todo);
+    none = applyTodoSortMode(none, sortMode, (todo) => todo);
+    series = applyTodoSortMode(series, sortMode, (todo) => todo);
 
     // Pinned records merge into the group they came from, exactly once.
     final present = <int>{
@@ -1155,6 +1164,13 @@ class TodoPage extends ConsumerWidget {
       final byClock = am.compareTo(bm);
       return byClock != 0 ? byClock : b.$1.priority.compareTo(a.$1.priority);
     });
+    final sortMode = ref.watch(todoSortModeProvider);
+    if (sortMode != TodoSortMode.defaultOrder) {
+      final ordered = applyTodoSortMode(rows, sortMode, (row) => row.$1);
+      rows
+        ..clear()
+        ..addAll(ordered);
+    }
 
     final pinned = [
       for (final record in recent)

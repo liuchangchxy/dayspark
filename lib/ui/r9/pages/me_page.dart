@@ -102,6 +102,22 @@ class R9MePage extends ConsumerWidget {
         s.meManageGroup,
         [
           _MeEntry(
+            icon: Icons.insights_outlined,
+            label: s.meEntryStats,
+            value: s.meStatsValue,
+            onTap: () => ref
+                .read(r9WorkspaceProvider.notifier)
+                .openOverlay(R9Overlay.stats),
+          ),
+          _MeEntry(
+            icon: Icons.event_available_outlined,
+            label: s.meEntrySystemCalendar,
+            value: s.meSystemCalendarValue,
+            onTap: () => ref
+                .read(r9WorkspaceProvider.notifier)
+                .openOverlay(R9Overlay.systemCalendar),
+          ),
+          _MeEntry(
             icon: Icons.calendar_today_outlined,
             label: s.meEntryCalendar,
             value: s.meCount(calendars.length),

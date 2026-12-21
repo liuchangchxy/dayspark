@@ -36,6 +36,11 @@ class Todos extends Table {
       integer().withDefault(const Constant(0))();
   DateTimeColumn get completedAt => dateTime().nullable()();
   IntColumn get percentComplete => integer().withDefault(const Constant(0))();
+
+  /// R9.1 §13.8: estimated effort in minutes, not actual focus time. Null
+  /// means "not estimated"; canonical values are null or positive, and every
+  /// write boundary normalises 0 to null.
+  IntColumn get effortMinutes => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get deletedAt => dateTime().nullable()();

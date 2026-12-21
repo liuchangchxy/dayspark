@@ -82,7 +82,7 @@ flutter build web / macos / apk / ios
 
 ## 更新日志 / Changelog
 
-见 [GitHub Releases](https://github.com/liuchangchxy/dayspark/releases)。
+见 [GitHub Releases](https://github.com/liuchangchxy/dayspark/releases)。发布说明会标注各平台签名状态、首次运行放行步骤与 SHA-256 校验值 / Release notes list per-platform signing status, first-run steps and SHA-256 checksums.
 
 ## 致谢 / Acknowledgments
 

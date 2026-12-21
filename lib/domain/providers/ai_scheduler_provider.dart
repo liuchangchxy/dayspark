@@ -3,6 +3,7 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/ai_provider.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
+import 'package:dayspark/domain/providers/system_calendar_provider.dart';
 import 'package:dayspark/domain/services/ai_scheduler_service.dart';
 import 'package:dayspark/domain/utils/recurring_event_helper.dart';
 
@@ -17,6 +18,7 @@ final suggestTimeSlotsProvider =
         required DateTime rangeStart,
         required DateTime rangeEnd,
         Duration slotDuration,
+        int? effortMinutes,
       })
     >((ref) {
       return ({
@@ -24,6 +26,7 @@ final suggestTimeSlotsProvider =
         required rangeStart,
         required rangeEnd,
         slotDuration = const Duration(hours: 1),
+        int? effortMinutes,
       }) async {
         final configAsync = ref.read(aiConfigProvider);
         final config = configAsync.value;
@@ -44,6 +47,14 @@ final suggestTimeSlotsProvider =
           rangeEnd,
         );
 
+        // External system calendar events are read-only busy boundaries; they
+        // can only make fewer slots available, never leak into local data.
+        final externalBusy = await loadSystemCalendarBusy(
+          ref,
+          rangeStart,
+          rangeEnd,
+        );
+
         final service = ref.read(aiSchedulerServiceProvider);
         return service.suggestTimeSlots(
           config: config,
@@ -53,6 +64,8 @@ final suggestTimeSlotsProvider =
           rangeStart: rangeStart,
           rangeEnd: rangeEnd,
           slotDuration: slotDuration,
+          effortMinutes: effortMinutes,
+          externalBusyIntervals: externalBusy,
         );
       };
     });
@@ -94,8 +107,14 @@ final validateSlotAvailabilityProvider = Provider<
     required DateTime end,
   }) async {
     final db = ref.read(databaseProvider);
-    final busy = await fetchAuthoritativeBusyIntervals(db, start, end);
+    final localBusy = await fetchAuthoritativeBusyIntervals(db, start, end);
+    final externalBusy = await loadSystemCalendarBusy(ref, start, end);
     final service = ref.read(aiSchedulerServiceProvider);
+    final busy = service.computeBusyIntervals(
+      events: const [],
+      allocations: const [],
+      externalBusyIntervals: [...localBusy, ...externalBusy],
+    );
     return service.isSlotFree(
       start: start,
       end: end,

@@ -144,6 +144,19 @@
 - **测试注意**：Android 13+ 首次安装后 `POST_NOTIFICATIONS` 运行时弹窗会阻塞 `NotificationService.init()`；集成测试前用 `adb shell pm grant com.dayspark.app android.permission.POST_NOTIFICATIONS` 授权（须在安装完成后执行，重装会重置）。
 - **Date**: 2026-12-21
 
+### R10 P1 工具链与本地门禁（2026-12-21）
+
+- `scripts/setup-hooks.sh` 改为 LF 输出（此前 CRLF 会让 Git Bash 的 `/bin/sh` 在 shebang 处失败），生成的 pre-commit hook 会回退查找 `python3`/`python`，缺少 `dart`/`python` 时明确报错退出。
+- `tool/guard_test_tampering.py` 新增 `--base <ref>` 供 CI 在干净 checkout 上比较 `<ref>...HEAD`；本地钩子与默认调用仍比较 `git diff HEAD`。既有策略不变：命中既有断言删除时输出审查提示（不阻断）。
+- `tool/test_full.sh` 跨平台：守卫、Dart 包 analyze/test、Flutter analyze/test 在 Linux/macOS/Windows 均可运行；macOS 额外跑原生 UI 流程与 release 构建签名校验；Linux/Windows 仅当 `DAYPARK_FULL_BUILD=1` 时构建对应桌面 release（本机 Windows 缺 MSVC 时可跳过）。
+- `.github/workflows/ci.yml` 的必过 `test` 聚合门禁现在同时要求 `unit-test`、`guard-test-tampering`、`build-macos`、`build-windows`；Windows job 在 release 构建前运行桌面提醒回归测试（提醒 provider、接受/规划/收敛、id-only、后台通知、payload、alarm）。
+- `tool/mumu_notification_smoke.sh` 自动执行 MuMu（默认 `127.0.0.1:16384`）通知冒烟的可重复部分：设备检查、安装 APK（可选）、授予 `POST_NOTIFICATIONS`、可选原生集成测试、采集 `dumpsys notification/alarm/activity broadcasts/package` 与 `scheduled_notifications.xml`；`--reboot` 额外采集重启后的同组证据。证据默认写入仓库内 `.local/mumu-smoke-<时间>`，手工清单仍以本文「通知链手工验证清单」为准。
+
+### 系统日历只读约束（2026-12-21，R10 P1）
+
+- 原生通道只读；外部日程不写数据库、outbox、同步，也不得修改用户原有系统日历。Android 权限只申请 `READ_CALENDAR`；iOS 使用 EventKit 只读授权并补充 `NSCalendarsFullAccessUsageDescription` / `NSCalendarsUsageDescription`。
+- 本机 Windows 无法运行 Android/iOS 真机验收；Android Kotlin 编译以 `flutter build apk`/CI `build-android` 为准，iOS 以 macOS CI 构建为准。权限弹窗与真实系统日历数据仍需真机复验。
+
 ### Alarm ID 用偏移量避免冲突
 - Event alarm: id + 500000
 - Todo alarm: id + 600000
@@ -491,6 +504,13 @@
 - **Why**: 防止 bug 通过未经验证的 release 直接暴露给用户；给"打磨"留一道质检关卡
 - **例外**: 不影响已有 prerelease 标记（`isPrerelease` 仍然为 true，v0.x 全部是 prerelease）
 - **Date**: 2026-05-16
+
+### Release 缺付费签名时降级发布（fail-soft）
+- `release.yml` 不把付费签名当作构建前提：缺少 Apple/Windows secrets 时，macOS 走 ad-hoc 签名并生成 DMG、Windows 走 Inno Setup 生成未签名安装包、Android 继续使用既有发布密钥签名、Web/Linux 不变；secrets 齐全时自动切回 Developer ID 签名 + 公证与 Windows signtool 签名路径。
+- macOS 无论走哪条路径都必须通过 `codesign --verify --deep --strict --verbose=2`；iOS 真机 IPA 是可选 job，仅当 4 个 iOS 签名 secrets 齐全时运行，缺凭据时跳过且不阻塞 `release`。
+- Release 说明（`body_path`）必须写清各平台签名状态与 Windows SmartScreen / macOS Gatekeeper 首次运行放行步骤，并附 `SHA256SUMS.txt`；`release.yml` 支持 `workflow_dispatch` 的 `release_tag` 输入，checkout 指定已存在 tag 并由 `version-gate` 校验 tag 与 pubspec 一致，用于不移动 tag 重跑已有版本发布。
+- **Why**: 个人开源项目早期不购买 Windows 证书或 Apple Developer Program；未签名/ad-hoc 的可见代价用发布说明和校验值显式披露，同时保留未来补齐 secrets 后无改动升级到正式签名路径的能力。
+- **Date**: 2026-12-21
 
 ## Android Build / Android 构建
 

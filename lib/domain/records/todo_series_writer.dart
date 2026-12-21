@@ -562,6 +562,9 @@ final class TodoSeriesWriter {
       priority: edits.priority.present
           ? edits.priority
           : Value(todo.priority),
+      effortMinutes: edits.effortMinutes.present
+          ? edits.effortMinutes
+          : Value(todo.effortMinutes),
       status: edits.status.present
           ? edits.status
           : const Value('NEEDS-ACTION'),
@@ -593,6 +596,9 @@ final class TodoSeriesWriter {
       priority: edits.priority.present
           ? edits.priority
           : Value(todo.priority),
+      effortMinutes: edits.effortMinutes.present
+          ? edits.effortMinutes
+          : Value(todo.effortMinutes),
       status: const Value('NEEDS-ACTION'),
       startDate: Value(
         edits.startDate.present ? edits.startDate.value : start,

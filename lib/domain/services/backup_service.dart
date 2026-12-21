@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../data/local/database/app_database.dart';
 import 'attachment_files.dart';
+import '../utils/effort.dart';
 
 /// Full DaySpark native backup & restore service.
 ///
@@ -114,6 +115,7 @@ class BackupService {
               'recurrenceEvidence': t.recurrenceEvidence,
               'recurrenceRevision': t.recurrenceRevision,
               'percentComplete': t.percentComplete,
+              'effortMinutes': t.effortMinutes,
               'dueHasTime': t.dueHasTime,
               'completionReversibleUntil': t.completionReversibleUntil
                   ?.toUtc()
@@ -605,6 +607,9 @@ class BackupService {
           recurrenceEvidence: Value(t['recurrenceEvidence'] as String?),
           recurrenceRevision: Value(t['recurrenceRevision'] as int? ?? 0),
           percentComplete: Value(t['percentComplete'] as int? ?? 0),
+          effortMinutes: Value(
+            normalizeEffortMinutes(t['effortMinutes'] as int?),
+          ),
           dueHasTime: Value(t['dueHasTime'] as bool?),
           completionReversibleUntil: Value(
             t['completionReversibleUntil'] == null

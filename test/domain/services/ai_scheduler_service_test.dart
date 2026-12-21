@@ -293,4 +293,99 @@ void main() {
       expect(slots.any((s) => s.start.isBefore(DateTime(2026, 10, 20, 9, 30))), isFalse);
     });
   });
+
+  test('external system calendar busy intervals mark slots unavailable', () {
+    final busy = service.computeBusyIntervals(
+      events: const [],
+      allocations: const [],
+      externalBusyIntervals: [
+        (start: DateTime(2026, 12, 21, 10), end: DateTime(2026, 12, 21, 11)),
+      ],
+    );
+    expect(busy, hasLength(1));
+    expect(
+      service.isSlotFree(
+        start: DateTime(2026, 12, 21, 10, 30),
+        end: DateTime(2026, 12, 21, 11, 30),
+        busyIntervals: busy,
+      ),
+      isFalse,
+    );
+    expect(
+      service.isSlotFree(
+        start: DateTime(2026, 12, 21, 11),
+        end: DateTime(2026, 12, 21, 12),
+        busyIntervals: busy,
+      ),
+      isTrue,
+    );
+  });
+
+  group('AiSchedulerService - effort estimate drives slot occupancy', () {
+    test('a 30-minute estimate produces 30-minute candidate slots', () async {
+      final suggestions = await service.suggestTimeSlots(
+        config: null,
+        events: const [],
+        allocations: const [],
+        taskDescription: 'Quick review',
+        rangeStart: DateTime(2026, 10, 20, 9, 0),
+        rangeEnd: DateTime(2026, 10, 20, 18, 0),
+        effortMinutes: 30,
+        maxSuggestions: 3,
+      );
+
+      expect(suggestions, hasLength(3));
+      expect(DateTime.parse(suggestions[0]['start'] as String), DateTime(2026, 10, 20, 9, 0));
+      expect(DateTime.parse(suggestions[0]['end'] as String), DateTime(2026, 10, 20, 9, 30));
+      expect(DateTime.parse(suggestions[1]['start'] as String), DateTime(2026, 10, 20, 9, 30));
+      expect(DateTime.parse(suggestions[1]['end'] as String), DateTime(2026, 10, 20, 10, 0));
+    });
+
+    test('a missing or zero estimate keeps the default one-hour slot', () async {
+      for (final estimate in <int?>[null, 0]) {
+        final suggestions = await service.suggestTimeSlots(
+          config: null,
+          events: const [],
+          allocations: const [],
+          taskDescription: 'Default length',
+          rangeStart: DateTime(2026, 10, 20, 9, 0),
+          rangeEnd: DateTime(2026, 10, 20, 18, 0),
+          effortMinutes: estimate,
+          maxSuggestions: 1,
+        );
+
+        expect(suggestions, hasLength(1));
+        expect(DateTime.parse(suggestions[0]['start'] as String), DateTime(2026, 10, 20, 9, 0));
+        expect(DateTime.parse(suggestions[0]['end'] as String), DateTime(2026, 10, 20, 10, 0));
+      }
+    });
+
+    test('the model only ranks 30-minute candidates and the prompt carries the estimate', () async {
+      String? capturedPrompt;
+      final config = AiConfig(
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'test-key',
+        model: 'gpt-4o',
+      );
+      final suggestions = await service.suggestTimeSlots(
+        config: config,
+        events: const [],
+        allocations: const [],
+        taskDescription: 'Quick review',
+        rangeStart: DateTime.utc(2026, 10, 20, 9, 0),
+        rangeEnd: DateTime.utc(2026, 10, 20, 18, 0),
+        effortMinutes: 30,
+        maxSuggestions: 2,
+        aiCaller: ({required config, required systemPrompt, required userPrompt}) async {
+          capturedPrompt = userPrompt;
+          return '[{"id": 2, "reason": "Slot 2 preferred"}]';
+        },
+      );
+
+      expect(capturedPrompt, contains('Task duration: 30 minutes'));
+      expect(suggestions, hasLength(1));
+      expect(DateTime.parse(suggestions[0]['start'] as String), DateTime.utc(2026, 10, 20, 9, 30));
+      expect(DateTime.parse(suggestions[0]['end'] as String), DateTime.utc(2026, 10, 20, 10, 0));
+    });
+  });
 }

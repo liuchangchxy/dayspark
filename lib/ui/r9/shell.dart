@@ -26,6 +26,8 @@ import 'feedback.dart';
 import 'format.dart';
 import 'pages/account_page.dart';
 import 'pages/ai_page.dart';
+import 'pages/stats_page.dart';
+import 'pages/system_calendar_page.dart';
 import 'pages/calendar_page.dart';
 import 'pages/composer.dart';
 import 'pages/detail_page.dart';
@@ -411,6 +413,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       R9Overlay.account => const R9AccountPage(),
       R9Overlay.search => R9SearchPage(initialQuery: _launchSearchQuery),
       R9Overlay.ai => R9AiPage(startInChat: _aiStartInChat),
+      R9Overlay.stats => const R9StatsPage(),
+      R9Overlay.systemCalendar => const R9SystemCalendarPage(),
       R9Overlay.none => switch (workspace.view) {
         R9View.today => const TodayPage(),
         R9View.todo => const TodoPage(),

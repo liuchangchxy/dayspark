@@ -106,7 +106,19 @@ class _DialogFoot extends StatelessWidget {
 
 // ── Repeat rule draft ────────────────────────────────────────────────────
 
-enum R9RepeatFrequency { none, daily, weekly, monthly, yearly }
+enum R9RepeatFrequency {
+  none,
+  daily,
+  weekly,
+  workday,
+  monthly,
+  monthlyLastDay,
+  monthlyNthWeekday,
+  yearly,
+  lunarYearly,
+  statutoryWorkday,
+  ebbinghaus,
+}
 
 enum R9RepeatEndMode { never, onDate, afterCount }
 
@@ -120,6 +132,10 @@ class R9RepeatDraft {
     this.count,
     this.unsupportedRule,
     this.explicitWeekdays = false,
+    this.skipWeekend = false,
+    this.skipHoliday = false,
+    this.nthOrdinal = 1,
+    this.nthWeekday,
   });
 
   final R9RepeatFrequency frequency;
@@ -134,6 +150,14 @@ class R9RepeatDraft {
   /// there would freeze the series to the old day when the deadline moves.
   final bool explicitWeekdays;
 
+  /// Skip filters (`X-DS-SKIP`) applied on top of a standard rule.
+  final bool skipWeekend;
+  final bool skipHoliday;
+
+  /// "Nth weekday of the month" parameters for [R9RepeatFrequency.monthlyNthWeekday].
+  final int nthOrdinal;
+  final int? nthWeekday;
+
   /// Set when an existing rule uses parts this editor cannot express. The raw
   /// rule is preserved until a dedicated editor can own it.
   final String? unsupportedRule;
@@ -142,19 +166,151 @@ class R9RepeatDraft {
 
   bool get isUnsupported => unsupportedRule != null;
 
+  /// Localized kinds that ignore the interval field.
+  bool get _fixedCadence => switch (frequency) {
+    R9RepeatFrequency.workday ||
+    R9RepeatFrequency.monthlyLastDay ||
+    R9RepeatFrequency.lunarYearly ||
+    R9RepeatFrequency.statutoryWorkday ||
+    R9RepeatFrequency.ebbinghaus => true,
+    _ => false,
+  };
+
+  bool get supportsSkipFilters => switch (frequency) {
+    R9RepeatFrequency.daily ||
+    R9RepeatFrequency.weekly ||
+    R9RepeatFrequency.monthly ||
+    R9RepeatFrequency.yearly => true,
+    _ => false,
+  };
+
+  static const _weekdayCodes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
   static R9RepeatDraft fromRule(String? rrule, {DateTime? fallbackStart}) {
     final parts = _ruleParts(rrule);
     if (parts == null) return const R9RepeatDraft();
-    const supported = {'FREQ', 'INTERVAL', 'BYDAY', 'UNTIL', 'COUNT'};
+    const supported = {
+      'FREQ',
+      'INTERVAL',
+      'BYDAY',
+      'BYMONTHDAY',
+      'UNTIL',
+      'COUNT',
+      'X-DS-KIND',
+      'X-DS-SKIP',
+    };
     if (parts.keys.any((key) => !supported.contains(key))) {
       return R9RepeatDraft(unsupportedRule: rrule);
     }
-    final byDayRaw = parts['BYDAY'];
-    if (byDayRaw != null &&
-        byDayRaw.split(',').any((token) => RegExp(r'\d').hasMatch(token))) {
-      return R9RepeatDraft(unsupportedRule: rrule);
-    }
     final freq = parts['FREQ'];
+    final interval = int.tryParse(parts['INTERVAL'] ?? '1') ?? 1;
+    final byDay = parts['BYDAY'];
+    final byMonthDay = parts['BYMONTHDAY'];
+    final kind = parts['X-DS-KIND'];
+    final skipRaw = parts['X-DS-SKIP'];
+    final count = int.tryParse(parts['COUNT'] ?? '');
+    final until = _parseUntil(parts['UNTIL']);
+    final endMode = until != null
+        ? R9RepeatEndMode.onDate
+        : (count != null
+              ? R9RepeatEndMode.afterCount
+              : R9RepeatEndMode.never);
+
+    R9RepeatDraft unexpected() => R9RepeatDraft(unsupportedRule: rrule);
+
+    var skipWeekend = false;
+    var skipHoliday = false;
+    if (skipRaw != null) {
+      for (final token in skipRaw.split(',')) {
+        if (token == 'WEEKEND') {
+          skipWeekend = true;
+        } else if (token == 'HOLIDAY') {
+          skipHoliday = true;
+        } else {
+          return unexpected();
+        }
+      }
+    }
+
+    if (kind != null) {
+      if (skipRaw != null || until != null) {
+        // Kinds still support UNTIL through the engine, but the editor keeps
+        // end-date editing on the standard frequencies to avoid ambiguous
+        // previews; preserving unsupported keeps the rule untouched.
+        if (skipRaw != null) return unexpected();
+      }
+      switch (kind) {
+        case 'LUNAR_YEARLY':
+          if (freq != 'YEARLY' ||
+              interval != 1 ||
+              byDay != null ||
+              byMonthDay != null) {
+            return unexpected();
+          }
+          return R9RepeatDraft(
+            frequency: R9RepeatFrequency.lunarYearly,
+            endMode: endMode,
+            until: until,
+            count: count,
+          );
+        case 'STATUTORY_WORKDAY':
+          if (freq != 'DAILY' ||
+              interval != 1 ||
+              byDay != null ||
+              byMonthDay != null) {
+            return unexpected();
+          }
+          return R9RepeatDraft(
+            frequency: R9RepeatFrequency.statutoryWorkday,
+            endMode: endMode,
+            until: until,
+            count: count,
+          );
+        case 'EBINGHAUS':
+          if (freq != 'DAILY' ||
+              interval != 1 ||
+              byDay != null ||
+              byMonthDay != null) {
+            return unexpected();
+          }
+          return R9RepeatDraft(
+            frequency: R9RepeatFrequency.ebbinghaus,
+            endMode: endMode,
+            until: until,
+            count: count,
+          );
+        case 'MONTHLY_NTH_WEEKDAY':
+          if (freq != 'MONTHLY' || byMonthDay != null || byDay == null) {
+            return unexpected();
+          }
+          final match = RegExp(r'^([1-5])(MO|TU|WE|TH|FR|SA|SU)$').firstMatch(byDay);
+          if (match == null) return unexpected();
+          return R9RepeatDraft(
+            frequency: R9RepeatFrequency.monthlyNthWeekday,
+            interval: interval,
+            nthOrdinal: int.parse(match.group(1)!),
+            nthWeekday: _weekdayCodes.indexOf(match.group(2)!) + 1,
+            endMode: endMode,
+            until: until,
+            count: count,
+          );
+        default:
+          return unexpected();
+      }
+    }
+
+    if (byMonthDay != null) {
+      if (freq != 'MONTHLY' || byMonthDay != '-1' || byDay != null) {
+        return unexpected();
+      }
+      return R9RepeatDraft(
+        frequency: R9RepeatFrequency.monthlyLastDay,
+        endMode: endMode,
+        until: until,
+        count: count,
+      );
+    }
+
     final frequency = switch (freq) {
       'DAILY' => R9RepeatFrequency.daily,
       'WEEKLY' => R9RepeatFrequency.weekly,
@@ -163,50 +319,43 @@ class R9RepeatDraft {
       _ => R9RepeatFrequency.none,
     };
     if (frequency == R9RepeatFrequency.none) {
-      return R9RepeatDraft(unsupportedRule: rrule);
+      return unexpected();
     }
-    final interval = int.tryParse(parts['INTERVAL'] ?? '1') ?? 1;
     final weekdays = <int>{};
-    final byDay = parts['BYDAY'];
     // BYDAY is only expressible on a weekly rule. Keeping it for DAILY,
     // MONTHLY or YEARLY would silently drop a valid part on save, so the raw
     // rule is preserved instead of being "edited" into something else.
     if (byDay != null &&
         byDay.isNotEmpty &&
         frequency != R9RepeatFrequency.weekly) {
-      return R9RepeatDraft(unsupportedRule: rrule);
+      return unexpected();
     }
     if (byDay != null && byDay.isNotEmpty) {
       for (final token in byDay.split(',')) {
-        final code = token.replaceAll(RegExp(r'^[-+]?\d+'), '');
-        final index = const [
-          'MO',
-          'TU',
-          'WE',
-          'TH',
-          'FR',
-          'SA',
-          'SU',
-        ].indexOf(code);
-        if (index >= 0) weekdays.add(index + 1);
+        if (RegExp(r'\d').hasMatch(token)) return unexpected();
+        final index = _weekdayCodes.indexOf(token);
+        if (index < 0) return unexpected();
+        weekdays.add(index + 1);
       }
     }
     if (frequency == R9RepeatFrequency.weekly && weekdays.isEmpty) {
       final seed = fallbackStart ?? DateTime.now();
       weekdays.add(seed.weekday);
     }
-    final count = int.tryParse(parts['COUNT'] ?? '');
-    final until = _parseUntil(parts['UNTIL']);
+    final isWorkday =
+        frequency == R9RepeatFrequency.weekly &&
+        interval == 1 &&
+        byDay != null &&
+        weekdays.length == 5 &&
+        weekdays.containsAll(const {1, 2, 3, 4, 5});
     return R9RepeatDraft(
-      frequency: frequency,
+      frequency: isWorkday ? R9RepeatFrequency.workday : frequency,
       interval: interval,
       weekdays: weekdays,
-      explicitWeekdays: byDay != null && byDay.isNotEmpty,
-      endMode: until != null
-          ? R9RepeatEndMode.onDate
-          : (count != null
-                ? R9RepeatEndMode.afterCount
-                : R9RepeatEndMode.never),
+      explicitWeekdays: !isWorkday && byDay != null && byDay.isNotEmpty,
+      skipWeekend: skipWeekend,
+      skipHoliday: skipHoliday,
+      endMode: endMode,
       until: until,
       count: count,
     );
@@ -220,22 +369,50 @@ class R9RepeatDraft {
   }) {
     if (unsupportedRule != null) return unsupportedRule;
     if (isNone) return null;
-    final parts = <String>[
-      'FREQ=${switch (frequency) {
-        R9RepeatFrequency.daily => 'DAILY',
-        R9RepeatFrequency.weekly => 'WEEKLY',
-        R9RepeatFrequency.monthly => 'MONTHLY',
-        R9RepeatFrequency.yearly => 'YEARLY',
-        R9RepeatFrequency.none => 'DAILY',
-      }}',
-    ];
-    if (interval > 1) parts.add('INTERVAL=$interval');
+    final parts = <String>[];
+    String? kind;
+    switch (frequency) {
+      case R9RepeatFrequency.daily:
+        parts.add('FREQ=DAILY');
+      case R9RepeatFrequency.weekly:
+        parts.add('FREQ=WEEKLY');
+      case R9RepeatFrequency.workday:
+        parts
+          ..add('FREQ=WEEKLY')
+          ..add('BYDAY=MO,TU,WE,TH,FR');
+      case R9RepeatFrequency.monthly:
+        parts.add('FREQ=MONTHLY');
+      case R9RepeatFrequency.monthlyLastDay:
+        parts
+          ..add('FREQ=MONTHLY')
+          ..add('BYMONTHDAY=-1');
+      case R9RepeatFrequency.monthlyNthWeekday:
+        final weekday = nthWeekday ?? anchor.weekday;
+        final ordinal = nthOrdinal.clamp(1, 5);
+        parts
+          ..add('FREQ=MONTHLY')
+          ..add('BYDAY=$ordinal${_weekdayCodes[weekday - 1]}');
+        kind = 'MONTHLY_NTH_WEEKDAY';
+      case R9RepeatFrequency.yearly:
+        parts.add('FREQ=YEARLY');
+      case R9RepeatFrequency.lunarYearly:
+        parts.add('FREQ=YEARLY');
+        kind = 'LUNAR_YEARLY';
+      case R9RepeatFrequency.statutoryWorkday:
+        parts.add('FREQ=DAILY');
+        kind = 'STATUTORY_WORKDAY';
+      case R9RepeatFrequency.ebbinghaus:
+        parts.add('FREQ=DAILY');
+        kind = 'EBINGHAUS';
+      case R9RepeatFrequency.none:
+        return null;
+    }
+    if (!_fixedCadence && interval > 1) parts.add('INTERVAL=$interval');
     if (frequency == R9RepeatFrequency.weekly &&
         explicitWeekdays &&
         weekdays.isNotEmpty) {
-      const codes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
       final ordered = weekdays.toList()..sort();
-      parts.add('BYDAY=${ordered.map((day) => codes[day - 1]).join(',')}');
+      parts.add('BYDAY=${ordered.map((day) => _weekdayCodes[day - 1]).join(',')}');
     }
     if (endMode == R9RepeatEndMode.onDate && until != null) {
       if (valueType == RecurrenceValueType.date) {
@@ -266,6 +443,14 @@ class R9RepeatDraft {
         count != null &&
         count! > 0) {
       parts.add('COUNT=$count');
+    }
+    if (kind != null) parts.add('X-DS-KIND=$kind');
+    if (supportsSkipFilters && (skipWeekend || skipHoliday)) {
+      final filters = [
+        if (skipWeekend) 'WEEKEND',
+        if (skipHoliday) 'HOLIDAY',
+      ];
+      parts.add('X-DS-SKIP=${filters.join(',')}');
     }
     return parts.join(';');
   }
@@ -362,6 +547,10 @@ class _RepeatDialogState extends State<_RepeatDialog> {
   late R9RepeatEndMode _endMode;
   DateTime? _until;
   int? _count;
+  late bool _skipWeekend;
+  late bool _skipHoliday;
+  late int _nthOrdinal;
+  late int _nthWeekday;
   late final TextEditingController _intervalController;
   late final TextEditingController _countController;
   String? _error;
@@ -377,6 +566,10 @@ class _RepeatDialogState extends State<_RepeatDialog> {
     _endMode = initial.endMode;
     _until = initial.until;
     _count = initial.count;
+    _skipWeekend = initial.skipWeekend;
+    _skipHoliday = initial.skipHoliday;
+    _nthOrdinal = initial.nthOrdinal;
+    _nthWeekday = initial.nthWeekday ?? widget.anchor.weekday;
     _intervalController = TextEditingController(text: '$_interval');
     _countController = TextEditingController(text: '${_count ?? 10}');
   }
@@ -389,6 +582,23 @@ class _RepeatDialogState extends State<_RepeatDialog> {
   }
 
   bool get _locked => widget.lockUnsupported && widget.initial.isUnsupported;
+
+  bool get _fixedCadence => switch (_frequency) {
+    R9RepeatFrequency.workday ||
+    R9RepeatFrequency.monthlyLastDay ||
+    R9RepeatFrequency.lunarYearly ||
+    R9RepeatFrequency.statutoryWorkday ||
+    R9RepeatFrequency.ebbinghaus => true,
+    _ => false,
+  };
+
+  bool get _supportsSkipFilters => switch (_frequency) {
+    R9RepeatFrequency.daily ||
+    R9RepeatFrequency.weekly ||
+    R9RepeatFrequency.monthly ||
+    R9RepeatFrequency.yearly => true,
+    _ => false,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -417,59 +627,96 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    R9Chip(
-                      label: l.repeatNever,
-                      selected: _frequency == R9RepeatFrequency.none,
-                      onTap: _locked
-                          ? null
-                          : () => setState(() {
-                              _frequency = R9RepeatFrequency.none;
-                              _until = null;
-                              _count = null;
-                            }),
-                    ),
-                    R9Chip(
-                      label: l.repeatDaily,
-                      selected: _frequency == R9RepeatFrequency.daily,
-                      onTap: _locked
-                          ? null
-                          : () => setState(
-                              () => _frequency = R9RepeatFrequency.daily,
-                            ),
-                    ),
-                    R9Chip(
-                      label: l.repeatWeekly,
-                      selected: _frequency == R9RepeatFrequency.weekly,
-                      onTap: _locked
-                          ? null
-                          : () => setState(() {
-                              _frequency = R9RepeatFrequency.weekly;
-                              if (_weekdays.isEmpty) {
-                                _weekdays.add(widget.anchor.weekday);
-                              }
-                            }),
-                    ),
-                    R9Chip(
-                      label: l.repeatMonthly,
-                      selected: _frequency == R9RepeatFrequency.monthly,
-                      onTap: _locked
-                          ? null
-                          : () => setState(
-                              () => _frequency = R9RepeatFrequency.monthly,
-                            ),
-                    ),
-                    R9Chip(
-                      label: l.repeatYearly,
-                      selected: _frequency == R9RepeatFrequency.yearly,
-                      onTap: _locked
-                          ? null
-                          : () => setState(
-                              () => _frequency = R9RepeatFrequency.yearly,
-                            ),
-                    ),
+                    for (final option in <(R9RepeatFrequency, String, VoidCallback?)>[
+                      (
+                        R9RepeatFrequency.none,
+                        l.repeatNever,
+                        () => setState(() {
+                          _frequency = R9RepeatFrequency.none;
+                          _until = null;
+                          _count = null;
+                        }),
+                      ),
+                      (
+                        R9RepeatFrequency.daily,
+                        l.repeatDaily,
+                        () => setState(
+                          () => _frequency = R9RepeatFrequency.daily,
+                        ),
+                      ),
+                      (
+                        R9RepeatFrequency.weekly,
+                        l.repeatWeekly,
+                        () => setState(() {
+                          _frequency = R9RepeatFrequency.weekly;
+                          if (_weekdays.isEmpty) {
+                            _weekdays.add(widget.anchor.weekday);
+                          }
+                        }),
+                      ),
+                      (
+                        R9RepeatFrequency.workday,
+                        l.repeatWorkday,
+                        () => setState(() => _frequency = R9RepeatFrequency.workday),
+                      ),
+                      (
+                        R9RepeatFrequency.monthly,
+                        l.repeatMonthly,
+                        () => setState(() => _frequency = R9RepeatFrequency.monthly),
+                      ),
+                      (
+                        R9RepeatFrequency.monthlyLastDay,
+                        l.repeatMonthlyLastDay,
+                        () => setState(
+                          () => _frequency = R9RepeatFrequency.monthlyLastDay,
+                        ),
+                      ),
+                      (
+                        R9RepeatFrequency.monthlyNthWeekday,
+                        l.repeatMonthlyNthWeekday,
+                        () => setState(
+                          () => _frequency = R9RepeatFrequency.monthlyNthWeekday,
+                        ),
+                      ),
+                      (
+                        R9RepeatFrequency.yearly,
+                        l.repeatYearly,
+                        () => setState(() => _frequency = R9RepeatFrequency.yearly),
+                      ),
+                      (
+                        R9RepeatFrequency.lunarYearly,
+                        l.repeatLunarYearly,
+                        () => setState(() => _frequency = R9RepeatFrequency.lunarYearly),
+                      ),
+                      (
+                        R9RepeatFrequency.statutoryWorkday,
+                        l.repeatStatutoryWorkday,
+                        () => setState(
+                          () => _frequency = R9RepeatFrequency.statutoryWorkday,
+                        ),
+                      ),
+                      (
+                        R9RepeatFrequency.ebbinghaus,
+                        l.repeatEbbinghaus,
+                        () => setState(() {
+                          _frequency = R9RepeatFrequency.ebbinghaus;
+                          _endMode = R9RepeatEndMode.afterCount;
+                          _count ??= 30;
+                          _countController.text = '$_count';
+                        }),
+                      ),
+                    ])
+                      R9Chip(
+                        label: option.$2,
+                        selected: _frequency == option.$1,
+                        onTap: _locked
+                            ? null
+                            : option.$3,
+                      ),
                   ],
                 ),
                 if (_frequency != R9RepeatFrequency.none) ...[
+                  if (!_fixedCadence) ...[
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -502,9 +749,66 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                         R9RepeatFrequency.monthly => l.repeatUnitMonth,
                         R9RepeatFrequency.yearly => l.repeatUnitYear,
                         R9RepeatFrequency.none => '',
+                        _ => '',
                       }, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
                     ],
                   ),
+                  ],
+                  if (_frequency == R9RepeatFrequency.monthlyNthWeekday) ...[
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (var ordinal = 1; ordinal <= 5; ordinal++)
+                          R9Chip(
+                            label: l.repeatNthOrdinal(ordinal),
+                            selected: _nthOrdinal == ordinal,
+                            onTap: _locked
+                                ? null
+                                : () => setState(() => _nthOrdinal = ordinal),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (var weekday = 1; weekday <= 7; weekday++)
+                          R9Chip(
+                            label: weekdayLabels[weekday - 1],
+                            selected: _nthWeekday == weekday,
+                            onTap: _locked
+                                ? null
+                                : () => setState(() => _nthWeekday = weekday),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (_supportsSkipFilters) ...[
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        R9Chip(
+                          label: l.repeatSkipWeekend,
+                          selected: _skipWeekend,
+                          onTap: _locked
+                              ? null
+                              : () => setState(() => _skipWeekend = !_skipWeekend),
+                        ),
+                        R9Chip(
+                          label: l.repeatSkipHoliday,
+                          selected: _skipHoliday,
+                          onTap: _locked
+                              ? null
+                              : () => setState(() => _skipHoliday = !_skipHoliday),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_frequency == R9RepeatFrequency.weekly) ...[
                     const SizedBox(height: 14),
                     Text(
@@ -651,7 +955,9 @@ class _RepeatDialogState extends State<_RepeatDialog> {
       Navigator.of(context).pop(const R9RepeatEditResult(R9RepeatDraft()));
       return;
     }
-    final interval = int.tryParse(_intervalController.text.trim());
+    final interval = _fixedCadence
+        ? 1
+        : int.tryParse(_intervalController.text.trim());
     if (interval == null || interval < 1 || interval > 30) {
       setState(() => _error = widget.l.invalidInterval);
       return;
@@ -698,6 +1004,10 @@ class _RepeatDialogState extends State<_RepeatDialog> {
           endMode: _endMode,
           until: _endMode == R9RepeatEndMode.onDate ? _until : null,
           count: _endMode == R9RepeatEndMode.afterCount ? count : null,
+          skipWeekend: _supportsSkipFilters && _skipWeekend,
+          skipHoliday: _supportsSkipFilters && _skipHoliday,
+          nthOrdinal: _nthOrdinal,
+          nthWeekday: _nthWeekday,
         ),
       ),
     );
@@ -1605,5 +1915,197 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
       );
     }
     return item.occurrence.displayLabel;
+  }
+}
+
+// ── Effort estimate picker (R9.1 §13.8) ──────────────────────────────────
+
+/// Opens the estimated-effort picker. Returns the chosen minutes, 0 when the
+/// estimate is cleared, or null when the dialog is dismissed without saving.
+Future<int?> showR9EffortPicker(BuildContext context, {int? initial}) {
+  return _showR9Dialog<int>(
+    context,
+    maxWidth: 420,
+    builder: (_) =>
+        _EffortDialog(initial: normalizeEffortMinutes(initial)),
+  );
+}
+
+class _EffortDialog extends StatefulWidget {
+  const _EffortDialog({required this.initial});
+
+  final int? initial;
+
+  @override
+  State<_EffortDialog> createState() => _EffortDialogState();
+}
+
+class _EffortDialogState extends State<_EffortDialog> {
+  static const _presets = [15, 30, 45, 60, 90, 120, 180];
+  late final TextEditingController _custom;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _custom = TextEditingController(
+      text: widget.initial == null ? '' : '${widget.initial}',
+    );
+  }
+
+  @override
+  void dispose() {
+    _custom.dispose();
+    super.dispose();
+  }
+
+  int? get _selected => int.tryParse(_custom.text.trim());
+
+  void _select(int minutes) {
+    setState(() {
+      _custom.text = '$minutes';
+      _error = null;
+    });
+  }
+
+  void _apply(R9EditorStrings l) {
+    final raw = _custom.text.trim();
+    if (raw.isEmpty) {
+      Navigator.of(context).pop(0);
+      return;
+    }
+    final value = int.tryParse(raw);
+    if (value == null || value <= 0) {
+      setState(() => _error = l.effortInvalid);
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final l = R9EditorStrings.of(context);
+    final selected = _selected;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _DialogHead(
+          title: l.effortTitle,
+          onClose: () => Navigator.of(context).pop(),
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l.effortHint,
+                  style: R9Type.meta.copyWith(color: ds.muted),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 8,
+                  children: [
+                    for (final minutes in _presets)
+                      R9Chip(
+                        key: ValueKey('effort:preset:$minutes'),
+                        label: l.effortText(minutes),
+                        selected: selected == minutes,
+                        onTap: () => _select(minutes),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  l.effortCustom,
+                  style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('effort:input'),
+                        controller: _custom,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() => _error = null),
+                        style: R9Type.body.copyWith(color: ds.ink),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: l.effortUnit,
+                          hintStyle: R9Type.body.copyWith(color: ds.faint),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.line),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.line),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderSide: BorderSide(color: ds.primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      l.effortUnit,
+                      style: R9Type.meta.copyWith(color: ds.muted),
+                    ),
+                  ],
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _error!,
+                      style: R9Type.micro.copyWith(color: ds.danger),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: ds.lineSoft)),
+          ),
+          child: Row(
+            children: [
+              R9Button(
+                key: const ValueKey('effort:clear'),
+                label: l.effortClear,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(0),
+              ),
+              const Spacer(),
+              R9Button(
+                label: l.cancel,
+                variant: R9ButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              R9Button(
+                key: const ValueKey('effort:apply'),
+                label: l.apply,
+                variant: R9ButtonVariant.primary,
+                onPressed: () => _apply(l),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

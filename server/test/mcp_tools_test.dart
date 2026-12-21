@@ -1835,6 +1835,50 @@ void main() {
       expect(payload['completedAt'], isNull);
     });
 
+    test('accepts an effort estimate and treats zero as not estimated', () async {
+      final timed = await _toolData(app, token, 'create_task', {
+        'title': 'Estimated task',
+        'effort_minutes': 45,
+      });
+      final timedTask = timed['task'] as Map<String, dynamic>;
+      expect(timedTask['effort_minutes'], 45);
+      final row = await _row(app, userId, timedTask['task_id'] as String);
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['effortMinutes'], 45);
+
+      final unestimated = await _toolData(app, token, 'create_task', {
+        'title': 'Zero effort task',
+        'effort_minutes': 0,
+      });
+      final zeroTask = unestimated['task'] as Map<String, dynamic>;
+      expect(zeroTask['effort_minutes'], isNull);
+      final zeroRow = await _row(app, userId, zeroTask['task_id'] as String);
+      final zeroPayload = jsonDecode(zeroRow!.payloadJson) as Map<String, dynamic>;
+      expect(zeroPayload['effortMinutes'], isNull);
+
+      final negative = await _toolError(app, token, 'create_task', {
+        'title': 'Negative effort',
+        'effort_minutes': -1,
+      });
+      expect(negative['code'], 'VALIDATION');
+    });
+
+    test('batch_create_tasks carries effort_minutes per item', () async {
+      final data = await _toolData(app, token, 'batch_create_tasks', {
+        'tasks': [
+          {'title': 'Batched estimated', 'effort_minutes': 25},
+          {'title': 'Batched unestimated'},
+        ],
+      });
+      final results = data['results'] as List;
+      expect(results, hasLength(2));
+      final first = results[0] as Map<String, dynamic>;
+      final firstTask = first['task'] as Map<String, dynamic>;
+      expect(firstTask['effort_minutes'], 25);
+      final second = results[1] as Map<String, dynamic>;
+      expect((second['task'] as Map<String, dynamic>)['effort_minutes'], isNull);
+    });
+
     test('rejects a naive due datetime', () async {
       final payload = await _toolError(app, token, 'create_task', {
         'title': 'Naive due',
@@ -1932,6 +1976,37 @@ void main() {
       expect(task['title'], 'Original title');
       expect(task['priority'], 5);
       expect(task['status'], 'NEEDS-ACTION');
+    });
+
+    test('sets, clears and zero-normalises effort_minutes', () async {
+      await _seed(
+        app,
+        userId,
+        'td-effort',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Effort task',
+          'status': 'NEEDS-ACTION',
+          'percentComplete': 0,
+        },
+      );
+      final set = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-effort',
+        'effort_minutes': 30,
+      });
+      expect((set['task'] as Map<String, dynamic>)['effort_minutes'], 30);
+
+      final cleared = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-effort',
+        'effort_minutes': null,
+      });
+      expect((cleared['task'] as Map<String, dynamic>)['effort_minutes'], isNull);
+
+      final zeroed = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-effort',
+        'effort_minutes': 0,
+      });
+      expect((zeroed['task'] as Map<String, dynamic>)['effort_minutes'], isNull);
     });
 
     test('missing task reports TASK_NOT_FOUND', () async {

@@ -102,7 +102,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -317,6 +317,11 @@ class AppDatabase extends _$AppDatabase {
         ) - trigger_time
         WHERE offset_seconds IS NULL
       ''');
+    }
+    if (from < 21) {
+      // R9.1 §13.8: estimated effort in minutes. Existing rows stay NULL
+      // (not estimated) — nothing invents an estimate for old todos.
+      await _addColumnIfMissing(m, todos, todos.effortMinutes);
     }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {

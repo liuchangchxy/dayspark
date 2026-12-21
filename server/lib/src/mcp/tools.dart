@@ -196,6 +196,7 @@ Map<String, Object?> taskJson(
         ? relations.tagsOf(row.id)
         : (payload['tags'] is List ? payload['tags'] : const <String>[]),
     'percent': payload['percentComplete'] ?? 0,
+    'effort_minutes': payload['effortMinutes'],
     'completed_at': _payloadIso(payload['completedAt']),
     'trashed': _trashed(row),
     'created_at': _payloadIso(payload['createdAt']),
@@ -548,6 +549,7 @@ Map<String, Object?> _taskPayloadCreate({
   String? calendarSyncId,
   String? parentSyncId,
   String? rrule,
+  int? effortMinutes,
 }) {
   return <String, Object?>{
     'summary': title,
@@ -559,6 +561,9 @@ Map<String, Object?> _taskPayloadCreate({
     'rrule': rrule,
     'completedAt': null,
     'percentComplete': 0,
+    'effortMinutes': effortMinutes != null && effortMinutes > 0
+        ? effortMinutes
+        : null,
     'deletedAt': null,
     'createdAt': isoZ(now),
     'updatedAt': isoZ(now),
@@ -2010,6 +2015,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'due': {'type': 'string'},
         'start_date': {'type': 'string'},
         'priority': {'type': 'integer', 'minimum': 0, 'maximum': 9},
+        'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
         'description': {
           'type': ['string', 'null'],
         },
@@ -2065,6 +2071,7 @@ final List<McpTool> mcpTools = <McpTool>[
         calendarSyncId: calendarSyncId,
         parentSyncId: parentId,
         rrule: rrule,
+        effortMinutes: args['effort_minutes'] as int?,
       );
       final result = await _writeChecked(
         ctx,
@@ -2129,6 +2136,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'minimum': 0,
           'maximum': 9,
         },
+        'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
         'description': {
           'type': ['string', 'null'],
         },
@@ -2174,6 +2182,10 @@ final List<McpTool> mcpTools = <McpTool>[
       if (args.containsKey('priority')) {
         fields['priority'] = args['priority'] ?? 0;
       }
+      if (args.containsKey('effort_minutes')) {
+        final effort = args['effort_minutes'] as int?;
+        fields['effortMinutes'] = effort != null && effort > 0 ? effort : null;
+      }
       if (args.containsKey('description')) {
         fields['description'] = args['description'];
       }
@@ -2209,7 +2221,7 @@ final List<McpTool> mcpTools = <McpTool>[
         throw mcpValidation(
           'no updatable fields supplied',
           hint:
-              'Pass at least one of title, due, start_date, priority, description, tags, calendar, parent_id, reminder, recurrence.',
+              'Pass at least one of title, due, start_date, priority, effort_minutes, description, tags, calendar, parent_id, reminder, recurrence.',
         );
       }
       fields['updatedAt'] = isoZ(now);
@@ -2495,6 +2507,7 @@ final List<McpTool> mcpTools = <McpTool>[
               'title': {'type': 'string', 'minLength': 1},
               'due': {'type': 'string'},
               'priority': {'type': 'integer', 'minimum': 0, 'maximum': 9},
+              'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
               'description': {
                 'type': ['string', 'null'],
               },
@@ -2545,6 +2558,7 @@ final List<McpTool> mcpTools = <McpTool>[
               description: item['description'],
               calendarId: calendar,
               calendarSyncId: calendarSyncId,
+              effortMinutes: item['effort_minutes'] as int?,
             ),
             requestArgs: item,
             idempotencyKey: item['idempotency_key'] as String?,

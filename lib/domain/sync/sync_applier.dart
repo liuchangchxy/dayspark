@@ -4,6 +4,7 @@ import 'package:dayspark/domain/records/writers/event_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_allocation_writer.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/utils/effort.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -286,6 +287,9 @@ class SyncApplier {
         parseIso(payload['completionReversibleUntil']),
       ),
       percentComplete: Value(optionalInt(payload['percentComplete']) ?? 0),
+      effortMinutes: Value(
+        normalizeEffortMinutes(optionalInt(payload['effortMinutes'])),
+      ),
       deletedAt: Value(parseIso(payload['deletedAt'])),
       createdAt: Value(parseIso(payload['createdAt']) ?? DateTime.now()),
       updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),

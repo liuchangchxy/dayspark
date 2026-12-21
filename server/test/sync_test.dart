@@ -165,6 +165,7 @@ void main() {
       'task_instance_state_v1',
       'reminder_tag_attachment_v1',
       'calendar_v1',
+      'todo_effort_v1',
     ]);
 
     final unsupportedPush = await _push(
@@ -1536,4 +1537,128 @@ void main() {
       );
     },
   );
+
+  test('todo effortMinutes is capability-gated, validated and field-level LWW', () async {
+    final token = (await _register(app, 'effort@example.com'))['token']!;
+
+    // Without todo_effort_v1 the push is rejected and nothing is stored.
+    final rejected = await _push(
+      app,
+      token,
+      ops: [
+        _upsertOp(
+          opId: 'effort-no-cap',
+          recordId: 'rec-effort',
+          fields: {'summary': 'Write report', 'effortMinutes': 45},
+        ),
+      ],
+    );
+    expect(_results(rejected).single['status'], 'rejected');
+    expect(_results(rejected).single['code'], errValidation);
+
+    final created = await _push(
+      app,
+      token,
+      capabilities: ['todo_effort_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'effort-create',
+          recordId: 'rec-effort',
+          fields: {
+            'summary': 'Write report',
+            'status': 'NEEDS-ACTION',
+            'effortMinutes': 45,
+            'updatedAt': '2026-12-01T08:00:00.000Z',
+          },
+        ),
+      ],
+    );
+    final createResult = _results(created).single as Map<String, dynamic>;
+    expect(createResult['status'], 'applied');
+    expect(
+      (createResult['serverRecord'] as Map<String, dynamic>)['payload']['effortMinutes'],
+      45,
+    );
+
+    // Device A changes the estimate; device B (stale baseRev) edits only the
+    // summary — both changes survive, and the estimate is isolated.
+    final fromA = await _push(
+      app,
+      token,
+      capabilities: ['todo_effort_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'effort-a',
+          recordId: 'rec-effort',
+          baseRev: 1,
+          fields: {'effortMinutes': 90},
+        ),
+      ],
+    );
+    expect(
+      ((_results(fromA).single as Map<String, dynamic>)['serverRecord']
+          as Map<String, dynamic>)['payload']['effortMinutes'],
+      90,
+    );
+    final fromB = await _push(
+      app,
+      token,
+      capabilities: ['todo_effort_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'effort-b',
+          recordId: 'rec-effort',
+          baseRev: 1,
+          fields: {'summary': 'Write weekly report'},
+        ),
+      ],
+    );
+    final merged = (_results(fromB).single as Map<String, dynamic>)['serverRecord']
+        as Map<String, dynamic>;
+    expect(merged['payload']['summary'], 'Write weekly report');
+    expect(merged['payload']['effortMinutes'], 90);
+
+    // Zero canonicalises to null (not estimated); a later explicit update can
+    // set a new estimate; negatives are rejected without touching the row.
+    final cleared = await _push(
+      app,
+      token,
+      capabilities: ['todo_effort_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'effort-clear',
+          recordId: 'rec-effort',
+          baseRev: 3,
+          fields: {'effortMinutes': 0},
+        ),
+      ],
+    );
+    final clearedPayload =
+        ((_results(cleared).single as Map<String, dynamic>)['serverRecord']
+                as Map<String, dynamic>)['payload']
+            as Map<String, dynamic>;
+    expect(clearedPayload.containsKey('effortMinutes'), isTrue);
+    expect(clearedPayload['effortMinutes'], isNull);
+
+    final invalid = await _push(
+      app,
+      token,
+      capabilities: ['todo_effort_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'effort-negative',
+          recordId: 'rec-effort',
+          baseRev: 4,
+          fields: {'effortMinutes': -5},
+        ),
+      ],
+    );
+    expect(_results(invalid).single['status'], 'rejected');
+    expect(_results(invalid).single['code'], errValidation);
+
+    final pull = await _pull(app, token, cursor: 0, capabilities: ['todo_effort_v1']);
+    final row = (pull['changes'] as List<dynamic>).single as Map<String, dynamic>;
+    expect((row['payload'] as Map<String, dynamic>)['effortMinutes'], isNull);
+    expect((row['payload'] as Map<String, dynamic>)['summary'], 'Write weekly report');
+  });
 }

@@ -1,0 +1,431 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../domain/providers/todo_stats_provider.dart';
+import '../../../domain/services/todo_stats.dart';
+import '../../../l10n/r9_stats_strings.dart';
+import '../format.dart';
+import '../primitives.dart';
+import '../state.dart';
+import '../tokens.dart';
+
+/// Local review page: day/week/month completion, completion rate, and the
+/// overdue/backlog trend. Everything is aggregated from the local database.
+class R9StatsPage extends ConsumerStatefulWidget {
+  const R9StatsPage({super.key});
+
+  @override
+  ConsumerState<R9StatsPage> createState() => _R9StatsPageState();
+}
+
+class _R9StatsPageState extends ConsumerState<R9StatsPage> {
+  TodoStatsPeriod _period = TodoStatsPeriod.day;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final desktop = context.r9Desktop;
+    final s = R9StatsStrings(Localizations.localeOf(context));
+    final today = r9Day(ref.watch(r9ClockProvider));
+    final async = ref.watch(
+      todoStatsProvider((period: _period, day: today)),
+    );
+    final report = async.valueOrNull;
+
+    final back = R9IconButton(
+      icon: Icons.arrow_back,
+      iconSize: 18,
+      onPressed: () => ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
+    );
+    final title = Text(
+      s.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: desktop ? TextAlign.start : TextAlign.center,
+      style: desktop
+          ? R9Type.meta.copyWith(fontSize: 12.5, color: ds.muted)
+          : R9Type.rowTitle.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: ds.ink,
+            ),
+    );
+
+    final body = ListView(
+      padding: EdgeInsets.fromLTRB(
+        desktop ? 26 : 16,
+        desktop ? 18 : 12,
+        desktop ? 26 : 16,
+        28,
+      ),
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (period, label) in [
+              (TodoStatsPeriod.day, s.periodDay),
+              (TodoStatsPeriod.week, s.periodWeek),
+              (TodoStatsPeriod.month, s.periodMonth),
+            ])
+              R9Chip(
+                key: ValueKey('stats:period:${period.name}'),
+                label: label,
+                selected: _period == period,
+                onTap: () => setState(() => _period = period),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (async.hasError && report == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(s.loadFailed, style: R9Type.meta.copyWith(color: ds.danger)),
+          )
+        else if (report == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(s.loading, style: R9Type.meta.copyWith(color: ds.muted)),
+          )
+        else ...[
+          _SummaryGrid(report: report, s: s),
+          const SizedBox(height: 18),
+          _TrendSection(
+            title: switch (_period) {
+              TodoStatsPeriod.day => s.completionTrendDay,
+              TodoStatsPeriod.week => s.completionTrendWeek,
+              TodoStatsPeriod.month => s.completionTrendMonth,
+            },
+            items: [
+              for (final bucket in report.completionTrend)
+                (
+                  _bucketLabel(bucket.start, bucket.end, _period),
+                  bucket.completed,
+                ),
+            ],
+            color: ds.primary,
+          ),
+          const SizedBox(height: 18),
+          _OverdueSection(report: report, s: s),
+          const SizedBox(height: 16),
+          Text(
+            s.localNote,
+            style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
+          ),
+        ],
+      ],
+    );
+
+    return Column(
+      children: [
+        Container(
+          height: desktop ? 50 : 52,
+          padding: EdgeInsets.symmetric(horizontal: desktop ? 18 : 8),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: ds.line)),
+          ),
+          child: desktop
+              ? Row(
+                  children: [
+                    back,
+                    const SizedBox(width: 10),
+                    Expanded(child: title),
+                  ],
+                )
+              : Row(
+                  children: [
+                    back,
+                    Expanded(child: Center(child: title)),
+                    const SizedBox(width: 40),
+                  ],
+                ),
+        ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: body,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _bucketLabel(DateTime start, DateTime end, TodoStatsPeriod period) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    switch (period) {
+      case TodoStatsPeriod.day:
+        return '${two(start.month)}-${two(start.day)}';
+      case TodoStatsPeriod.week:
+        return '${two(start.month)}-${two(start.day)}';
+      case TodoStatsPeriod.month:
+        return '${start.year}-${two(start.month)}';
+    }
+  }
+}
+
+class _SummaryGrid extends StatelessWidget {
+  const _SummaryGrid({required this.report, required this.s});
+
+  final TodoStatsReport report;
+  final R9StatsStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final latest = report.overdueTrend.isEmpty
+        ? null
+        : report.overdueTrend.last;
+    final rate = report.completionRate;
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        _StatCard(
+          key: const ValueKey('stats:completed'),
+          title: s.completedTitle,
+          value: s.count(report.completed),
+          detail: s.completedDetail(
+            report.completedTodos,
+            report.completedOccurrences,
+          ),
+        ),
+        _StatCard(
+          key: const ValueKey('stats:due'),
+          title: s.dueTitle,
+          value: '${report.dueCompleted}/${report.dueTotal}',
+          detail: s.dueDetail(report.dueCompleted, report.dueTotal),
+        ),
+        _StatCard(
+          key: const ValueKey('stats:rate'),
+          title: s.rateTitle,
+          value: rate == null ? '—' : '${(rate * 100).round()}%',
+          detail: rate == null ? s.noDue : s.dueDetail(
+            report.dueCompleted,
+            report.dueTotal,
+          ),
+        ),
+        _StatCard(
+          key: const ValueKey('stats:effort'),
+          title: s.effortTitle,
+          value: report.estimatedCompletions == 0
+              ? '—'
+              : s.effortValue(report.completedEffortMinutes),
+          detail: report.estimatedCompletions == 0
+              ? s.effortNoEstimate
+              : s.effortDetail(
+                  report.estimatedCompletions,
+                  report.completed,
+                ),
+        ),
+        _StatCard(
+          key: const ValueKey('stats:overdue'),
+          title: s.overdueNow,
+          value: s.count(latest?.overdue ?? 0),
+          detail: '${s.backlogNow} ${s.count(latest?.backlog ?? 0)}',
+        ),
+      ],
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.detail,
+  });
+
+  final String title;
+  final String value;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Container(
+      width: 160,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: ds.surface,
+        borderRadius: BorderRadius.circular(R9Size.r5),
+        border: Border.all(color: ds.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: R9Type.micro.copyWith(color: ds.muted)),
+          const SizedBox(height: 4),
+          Text(value, style: R9Type.sectionTitle.copyWith(color: ds.ink)),
+          const SizedBox(height: 2),
+          Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: R9Type.micro.copyWith(color: ds.faint),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrendSection extends StatelessWidget {
+  const _TrendSection({
+    required this.title,
+    required this.items,
+    required this.color,
+  });
+
+  final String title;
+  final List<(String, int)> items;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final maxValue = items.fold<int>(0, (m, item) => item.$2 > m ? item.$2 : m);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: R9Type.rowTitle.copyWith(color: ds.ink)),
+        const SizedBox(height: 8),
+        for (final (label, value) in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    label,
+                    style: R9Type.micro.copyWith(color: ds.muted),
+                  ),
+                ),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(R9Size.r1),
+                    child: Container(
+                      height: 8,
+                      color: ds.surface2,
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: maxValue == 0 ? 0 : value / maxValue,
+                        child: Container(color: color),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 26,
+                  child: Text(
+                    '$value',
+                    textAlign: TextAlign.right,
+                    style: R9Type.micro.copyWith(color: ds.ink2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _OverdueSection extends StatelessWidget {
+  const _OverdueSection({required this.report, required this.s});
+
+  final TodoStatsReport report;
+  final R9StatsStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final points = report.overdueTrend;
+    final maxValue = points.fold<int>(
+      0,
+      (m, p) => [m, p.overdue, p.backlog].reduce((a, b) => a > b ? a : b),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(s.overdueTrend, style: R9Type.rowTitle.copyWith(color: ds.ink)),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            _legend(context, ds.warn, s.overdueLegend),
+            const SizedBox(width: 12),
+            _legend(context, ds.primary, s.backlogLegend),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (final point in points)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    '${point.day.month.toString().padLeft(2, '0')}-'
+                    '${point.day.day.toString().padLeft(2, '0')}',
+                    style: R9Type.micro.copyWith(color: ds.muted),
+                  ),
+                ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final scale = maxValue == 0
+                          ? 0.0
+                          : constraints.maxWidth / maxValue;
+                      final open = (point.backlog - point.overdue) * scale;
+                      return Container(
+                        height: 8,
+                        color: ds.surface2,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: point.overdue * scale,
+                              color: ds.warn,
+                            ),
+                            Container(width: open, color: ds.primary),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 68,
+                  child: Text(
+                    '${point.overdue}/${point.backlog}',
+                    textAlign: TextAlign.right,
+                    style: R9Type.micro.copyWith(color: ds.ink2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _legend(BuildContext context, Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 4),
+      Text(
+        label,
+        style: R9Type.micro.copyWith(color: context.r9.muted),
+      ),
+    ],
+  );
+}
