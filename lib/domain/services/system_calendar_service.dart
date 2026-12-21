@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import '../../core/utils/platform_target.dart';
 
 enum SystemCalendarAccess { granted, denied, notDetermined, unsupported }
 
@@ -70,6 +74,13 @@ class SystemCalendarService {
 
   final MethodChannel _channel;
 
+  /// Only the Android/iOS hosts register this channel. Desktop, web and VM
+  /// tests have no handler, so answer `unsupported` without a round trip
+  /// that could hang a pending caller.
+  static bool get _supported => isNativeMobile;
+
+  static const Duration _timeout = Duration(seconds: 5);
+
   static SystemCalendarAccess _parseAccess(String? raw) => switch (raw) {
     'granted' => SystemCalendarAccess.granted,
     'notDetermined' => SystemCalendarAccess.notDetermined,
@@ -78,30 +89,43 @@ class SystemCalendarService {
   };
 
   Future<SystemCalendarAccess> checkAccess() async {
+    if (!_supported) return SystemCalendarAccess.unsupported;
     try {
-      final raw = await _channel.invokeMethod<String>('status');
+      final raw = await _channel
+          .invokeMethod<String>('status')
+          .timeout(_timeout);
       return _parseAccess(raw);
     } on MissingPluginException {
       return SystemCalendarAccess.unsupported;
     } on PlatformException {
+      return SystemCalendarAccess.unsupported;
+    } on TimeoutException {
       return SystemCalendarAccess.unsupported;
     }
   }
 
   Future<SystemCalendarAccess> requestAccess() async {
+    if (!_supported) return SystemCalendarAccess.unsupported;
     try {
-      final raw = await _channel.invokeMethod<String>('requestAccess');
+      final raw = await _channel
+          .invokeMethod<String>('requestAccess')
+          .timeout(_timeout);
       return _parseAccess(raw);
     } on MissingPluginException {
       return SystemCalendarAccess.unsupported;
     } on PlatformException {
       return SystemCalendarAccess.denied;
+    } on TimeoutException {
+      return SystemCalendarAccess.denied;
     }
   }
 
   Future<List<ExternalCalendarInfo>> listCalendars() async {
+    if (!_supported) return const [];
     try {
-      final raw = await _channel.invokeMethod<List<Object?>>('listCalendars');
+      final raw = await _channel
+          .invokeMethod<List<Object?>>('listCalendars')
+          .timeout(_timeout);
       if (raw == null) return const [];
       return [
         for (final item in raw)
@@ -113,6 +137,8 @@ class SystemCalendarService {
     } on PlatformException catch (error) {
       debugPrint('system calendar listCalendars: $error');
       return const [];
+    } on TimeoutException {
+      return const [];
     }
   }
 
@@ -120,11 +146,14 @@ class SystemCalendarService {
     DateTime start,
     DateTime end,
   ) async {
+    if (!_supported) return const [];
     try {
-      final raw = await _channel.invokeMethod<List<Object?>>('listEvents', {
-        'startMs': start.millisecondsSinceEpoch,
-        'endMs': end.millisecondsSinceEpoch,
-      });
+      final raw = await _channel
+          .invokeMethod<List<Object?>>('listEvents', {
+            'startMs': start.millisecondsSinceEpoch,
+            'endMs': end.millisecondsSinceEpoch,
+          })
+          .timeout(_timeout);
       if (raw == null) return const [];
       return [
         for (final item in raw)
@@ -135,6 +164,8 @@ class SystemCalendarService {
       return const [];
     } on PlatformException catch (error) {
       debugPrint('system calendar listEvents: $error');
+      return const [];
+    } on TimeoutException {
       return const [];
     }
   }
