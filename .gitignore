@@ -118,3 +118,7 @@ design/opendesign/todo-mobile-v030/final/
 .r6-worktree/
 .r7-worktree/
 .r8-worktree/
+
+# 本机 QA、备份、归档与 R10 交接原始证据（不入公开仓库）
+.local/
+docs/research/r10/evidence/

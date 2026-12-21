@@ -1,0 +1,37 @@
+area	path	symbol_or_line	note
+recurrence-validator	packages/dayspark_recurrence/lib/src/rrule_validator.dart	ValidatedRRule.parse; RecurrenceRuleErrorKind.unsupported; _supportedParts	FREQ/INTERVAL/BYDAY/BYMONTHDAY/COUNT/UNTIL only; max len 512; COUNT 1..10000
+recurrence-engine	packages/dayspark_recurrence/lib/src/engine.dart	RecurrenceEngine.expand; maximumCalendarPeriodsToScan=100000; _resolveLocalDateTime; RecurrenceExpansionException	expand(spec, window, limit<=10000)
+recurrence-model	packages/dayspark_recurrence/lib/src/model.dart	RecurrenceSpec; RecurrenceAnchor; RecurrenceValueType	anchor+timeZone+rrule
+recurrence-identity	packages/dayspark_recurrence/lib/src/identity.dart	OccurrenceId.forNominal; OccurrenceId.parse	v2:DATE:YYYY-MM-DD | v1:DT:<canonical>@<IANA>
+recurrence-valid	packages/dayspark_recurrence/lib/dayspark_recurrence.dart	isOccurrenceValidForSpec	re-expand +-2/3 days, limit 10000
+todo-recurrence-persist	lib/domain/records/todo_recurrence.dart	TodoRecurrence.fromTodo; recurrenceColumns; TodoRecurrenceDto	strict persistence validation
+todo-occurrence	lib/domain/records/todo_occurrence.dart	expandTodoOccurrences:262; loadOccurrencePage:165; isMissedWithin30Days:106; resolveTodoOccurrence:365	past30d+future90d, page 30d, max 100
+todo-writer	lib/domain/records/writers/todo_writer.dart	updateTodo:15; create:104; setCompletion:266; softDelete:386; restore:403; permanentDelete:456; emptyTrash:519; applyRemote:600; applyRemoteTombstone:662	recurrence edits require RecurrenceSpec; completionUndoWindow 5s
+task-instance-writer	lib/domain/records/writers/task_instance_writer.dart	setCompletion:12; setSkipped:110	occurrence-level sparse state; allocations invalidate/restore
+reminder-planner	lib/domain/records/reminder_planner.dart	ReminderPlanner.plan:61; _todoOccurrenceDue:471; windows:237; maxOccurrences:240	pure function; budget fairness
+reminder-reconciler	lib/domain/records/reminder_reconciler.dart	reconcileAll:48; _reconcile:64	returns early when !supportsScheduling
+notification-service	lib/infrastructure/platform/notification_service.dart	init:100; supportsScheduling:527; pendingNotifications:534; scheduleNotification:552; snooze:566	Windows/Linux/Web no-op
+notification-gateway	lib/infrastructure/platform/notification_gateway.dart	platformNotificationBudget:11; kMaxSeriesSlotsPerReminder:241; seriesSlotId:251; snoozeSlotId:261	Android128/iOSmacOS56/other0
+alarm-service	lib/infrastructure/platform/alarm_service.dart	AlarmService; AlarmBackend; reconcile:200; _supported	native mobile only
+windows-notif-stub	patches/flutter_local_notifications_windows/lib/flutter_local_notifications_windows.dart	FlutterLocalNotificationsWindows (3.0.0-stub)	pure Dart stub; overridden in pubspec.yaml:123
+notif-settings-ui	lib/ui/r9/pages/settings/notification_settings.dart	available = NotificationService().supportsScheduling:75	shows unsupported honestly
+repeat-picker	lib/ui/r9/pages/editors/pickers.dart	R9RepeatDraft:113; toRrule:213; showR9RepeatEditor; _RepeatDialog:338	none/daily/weekly/monthly/yearly; interval 1..30
+todo-editor	lib/ui/r9/pages/editors/todo_editor.dart	_buildSpec:149; _pickRepeat:667; _save:728	whole-series recurrence replace
+detail-delete	lib/ui/r9/pages/detail_page.dart	deleteTodoProvider:1497; deleteSeries labels:1674,1822; _deleteSeries:2518	recurring todo delete = whole series only
+todos-provider	lib/domain/providers/todos_provider.dart	createTodoProvider; updateTodoProvider; toggleTodoProvider; skipTodoInstanceProvider; deleteTodoProvider; permanentDeleteTodoProvider:298	write API surface
+sync-payload	lib/domain/sync/sync_payload.dart	dirtyFields:19; todoToPayload:88	recurrence three-key atomic dirty set
+recurrence-dto	packages/dayspark_contracts/lib/src/todo_recurrence_dto.dart	RecurrenceSpecDto:15; TodoRecurrenceDto	closed key sets
+sync-capabilities	packages/dayspark_contracts/lib/src/sync_api.dart	SyncCapability.*	task_allocation_v1, todo_recurrence_v1, task_instance_state_v1, reminder_tag_attachment_v1, calendar_v1
+server-sync	server/lib/src/routes/sync.dart	capabilities:28-32; gating:72,83,94	--
+server-lww	server/lib/src/sync/lww.dart	decideTombstoneVsUpsert; mergeFields	field-level LWW, tombstone second granularity + opId tie-break
+db-schema	lib/data/local/database/app_database.dart	schemaVersion:49; _addColumnIfMissing	v20; drift_schemas/app_database/drift_schema_v20.json
+todos-table	lib/data/local/database/tables/todos_table.dart	Todos	typed columns; no exdates/effort/workload
+task-instance-states-table	lib/data/local/database/tables/task_instance_states_table.dart	TaskInstanceStates	unique(todoSyncId,occurrenceId)
+reminders-table	lib/data/local/database/tables/reminders_table.dart	Reminders	offsetSeconds
+chinese-calendar	lib/domain/services/chinese_calendar_service.dart	solarTerm; holiday; HolidayMark	lunar 1.7.8 HolidayUtil; only tests reference it
+nlp	lib/domain/utils/r9_nlp.dart	parseR9Nlp:148; _isRealDate:39	suggestions only
+ai-scheduler	lib/domain/services/ai_scheduler_service.dart	computeBusyIntervals; computeFreeSlots	deterministic; 1h slot 9-18 max 10
+backup	lib/domain/services/backup_service.dart	exportData; inspectZip; restoreData	syncId-first remap
+widget-snapshot	lib/infrastructure/platform/home_widget_service.dart	snapshotVersion 5; caps 30/30/30/50/8	--
+widget-command	lib/infrastructure/platform/widget_command.dart	WidgetCommand v1; CommandExecutionResult	idempotent fail-closed
+home-widget-inactivity	lib/infrastructure/platform/home_widget_interactivity.dart	-	exists (not inspected in detail)
