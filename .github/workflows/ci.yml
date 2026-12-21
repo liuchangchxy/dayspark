@@ -165,6 +165,9 @@ jobs:
       - name: Resolve mcp_stdio_wrapper package (root analyze scans its tests)
         working-directory: tool/mcp_stdio_wrapper
         run: dart pub get
+      - name: Resolve recurrence package (root analyze scans its tests)
+        working-directory: packages/dayspark_recurrence
+        run: dart pub get
       - name: Resolve dayspark_cli package (root analyze scans its tests)
         working-directory: tool/dayspark_cli
         run: dart pub get
