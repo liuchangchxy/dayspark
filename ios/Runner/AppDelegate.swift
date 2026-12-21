@@ -28,10 +28,13 @@ import flutter_local_notifications
     // `window?.rootViewController` is nil in didFinishLaunchingWithOptions.
     // Register the app channels from the implicit engine's plugin registry,
     // which exists regardless of who owns the view controller.
-    let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DaysparkChannels")
-    let messenger = registrar.messenger()
-    registerWidgetCommandsChannel(messenger: messenger)
-    registerSystemCalendarChannel(messenger: messenger)
+    if let registrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "DaysparkChannels"
+    ) {
+      let messenger = registrar.messenger()
+      registerWidgetCommandsChannel(messenger: messenger)
+      registerSystemCalendarChannel(messenger: messenger)
+    }
   }
 
   private func registerWidgetCommandsChannel(messenger: FlutterBinaryMessenger) {
