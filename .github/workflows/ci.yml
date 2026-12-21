@@ -47,6 +47,7 @@ jobs:
 
           flutter_test=false
           app=false
+          deps=false
           recurrence=false
           server=false
           android_native=false
@@ -74,8 +75,10 @@ jobs:
                       server=true ;;
                     packages/dayspark_contracts/*|packages/dayspark_recurrence/*)
                       flutter_test=true; app=true; server=true; recurrence=true ;;
-                    lib/*|assets/*|pubspec.yaml|pubspec.lock|l10n.yaml)
+                    lib/*|assets/*|l10n.yaml)
                       flutter_test=true; app=true ;;
+                    pubspec.yaml|pubspec.lock)
+                      flutter_test=true; app=true; deps=true ;;
                     test/*|integration_test/*|test_driver/*|analysis_options.yaml)
                       flutter_test=true ;;
                     android/*)
@@ -114,7 +117,7 @@ jobs:
             echo "server=$server"
             echo "android_build=$(bool_or "$app" "$android_native")"
             echo "android_unit=$android_native"
-            echo "ios_build=$(bool_or "$app" "$ios_native")"
+            echo "ios_build=$(bool_or "$ios_native" "$deps")"
             echo "web_build=$(bool_or "$app" "$web_native")"
             echo "macos_build=$(bool_or "$app" "$macos_native")"
             echo "windows_build=$(bool_or "$app" "$windows_native")"
@@ -214,26 +217,6 @@ jobs:
       - name: Android widget touch and intent tests / 小组件触摸与意图测试
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --console=plain
-
-  build-ios-simulator:
-    needs: changes
-    if: ${{ needs.changes.outputs.ios_build == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - run: flutter build ios --simulator --debug
-      - name: Package iOS Simulator app
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-simulator-app
-          path: dayspark-ios-simulator.zip
 
   server-test:
     needs: changes
@@ -354,9 +337,13 @@ jobs:
           name: android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
-  build-macos:
+  # One macOS runner request for both Apple builds. Requesting two
+  # macos-latest jobs at once routinely leaves one queued until GitHub cancels
+  # it for runner capacity; the steps below run only the platforms this change
+  # actually needs.
+  build-apple:
     needs: changes
-    if: ${{ needs.changes.outputs.macos_build == 'true' }}
+    if: ${{ needs.changes.outputs.macos_build == 'true' || needs.changes.outputs.ios_build == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -366,16 +353,34 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Run native UI integration flows
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: tool/test_ui.sh
-      - run: flutter build macos --release
+      - name: Build macOS release
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
+        run: flutter build macos --release
       - name: Verify macOS bundle signature
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: codesign --verify --deep --strict --verbose=2 build/macos/Build/Products/Release/DaySpark.app
       - name: Package macOS QA app
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/DaySpark.app dayspark-macos.zip
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.changes.outputs.macos_build == 'true' }}
         with:
           name: macos-app
           path: dayspark-macos.zip
+      - name: Build iOS simulator app
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        run: flutter build ios --simulator --debug
+      - name: Package iOS Simulator app
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.changes.outputs.ios_build == 'true' }}
+        with:
+          name: ios-simulator-app
+          path: dayspark-ios-simulator.zip
 
   guard-test-tampering:
     runs-on: ubuntu-latest
@@ -412,9 +417,8 @@ jobs:
       - server-test
       - android-unit-test
       - build-android
-      - build-ios-simulator
+      - build-apple
       - build-web
-      - build-macos
       - build-windows
       - build-linux
     runs-on: ubuntu-latest
@@ -429,9 +433,8 @@ jobs:
           SERVER_RESULT: ${{ needs.server-test.result }}
           ANDROID_UNIT_RESULT: ${{ needs.android-unit-test.result }}
           ANDROID_RESULT: ${{ needs.build-android.result }}
-          IOS_RESULT: ${{ needs.build-ios-simulator.result }}
+          APPLE_RESULT: ${{ needs.build-apple.result }}
           WEB_RESULT: ${{ needs.build-web.result }}
-          MACOS_RESULT: ${{ needs.build-macos.result }}
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
           LINUX_RESULT: ${{ needs.build-linux.result }}
         run: |
@@ -461,9 +464,8 @@ jobs:
           check server-test "$SERVER_RESULT"
           check android-unit-test "$ANDROID_UNIT_RESULT"
           check build-android "$ANDROID_RESULT"
-          check build-ios-simulator "$IOS_RESULT"
+          check build-apple "$APPLE_RESULT"
           check build-web "$WEB_RESULT"
-          check build-macos "$MACOS_RESULT"
           check build-windows "$WINDOWS_RESULT"
           check build-linux "$LINUX_RESULT"
           exit "$failed"
