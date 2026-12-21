@@ -505,6 +505,13 @@
 - **例外**: 不影响已有 prerelease 标记（`isPrerelease` 仍然为 true，v0.x 全部是 prerelease）
 - **Date**: 2026-05-16
 
+### Release 缺付费签名时降级发布（fail-soft）
+- `release.yml` 不把付费签名当作构建前提：缺少 Apple/Windows secrets 时，macOS 走 ad-hoc 签名并生成 DMG、Windows 走 Inno Setup 生成未签名安装包、Android 继续使用既有发布密钥签名、Web/Linux 不变；secrets 齐全时自动切回 Developer ID 签名 + 公证与 Windows signtool 签名路径。
+- macOS 无论走哪条路径都必须通过 `codesign --verify --deep --strict --verbose=2`；iOS 真机 IPA 是可选 job，仅当 4 个 iOS 签名 secrets 齐全时运行，缺凭据时跳过且不阻塞 `release`。
+- Release 说明（`body_path`）必须写清各平台签名状态与 Windows SmartScreen / macOS Gatekeeper 首次运行放行步骤，并附 `SHA256SUMS.txt`；`release.yml` 支持 `workflow_dispatch` 的 `release_tag` 输入，checkout 指定已存在 tag 并由 `version-gate` 校验 tag 与 pubspec 一致，用于不移动 tag 重跑已有版本发布。
+- **Why**: 个人开源项目早期不购买 Windows 证书或 Apple Developer Program；未签名/ad-hoc 的可见代价用发布说明和校验值显式披露，同时保留未来补齐 secrets 后无改动升级到正式签名路径的能力。
+- **Date**: 2026-12-21
+
 ## Android Build / Android 构建
 
 ### home_widget 必须 ≥0.9.2（钉住浮动 Android 依赖）
