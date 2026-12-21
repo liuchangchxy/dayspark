@@ -2,6 +2,19 @@ part of '../dayspark_recurrence.dart';
 
 enum RecurrenceRuleErrorKind { invalid, unsupported }
 
+/// Localized recurrence kinds that RFC 5545 cannot express. They are stored as
+/// `X-DS-KIND` components inside the same bare RRULE string so the database,
+/// sync payload and DTO shape stay unchanged; older clients reject the unknown
+/// component as unsupported instead of silently dropping it.
+enum RecurrenceLocalizedKind {
+  lunarYearly,
+  statutoryWorkday,
+  ebbinghaus,
+  monthlyNthWeekday,
+}
+
+enum RecurrenceSkipFilter { weekend, holiday }
+
 final class RecurrenceRuleException implements Exception {
   const RecurrenceRuleException(this.kind, this.message);
 
@@ -23,6 +36,8 @@ final class ValidatedRRule {
     this.count,
     this.until,
     this._untilDate,
+    this.localizedKind,
+    this.skipFilters,
   );
 
   static const maximumCount = 10000;
@@ -35,6 +50,14 @@ final class ValidatedRRule {
     'BYMONTHDAY',
     'COUNT',
     'UNTIL',
+    'X-DS-KIND',
+    'X-DS-SKIP',
+  };
+  static const _localizedKinds = {
+    'LUNAR_YEARLY': RecurrenceLocalizedKind.lunarYearly,
+    'STATUTORY_WORKDAY': RecurrenceLocalizedKind.statutoryWorkday,
+    'EBINGHAUS': RecurrenceLocalizedKind.ebbinghaus,
+    'MONTHLY_NTH_WEEKDAY': RecurrenceLocalizedKind.monthlyNthWeekday,
   };
   static const _frequencies = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
   static const _weekdayOrder = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -48,6 +71,13 @@ final class ValidatedRRule {
   final int? count;
   final DateTime? until;
   final LocalDate? _untilDate;
+  final RecurrenceLocalizedKind? localizedKind;
+  final Set<RecurrenceSkipFilter> skipFilters;
+
+  /// True when expansion needs the localized engine path instead of the plain
+  /// RFC 5545 library rule.
+  bool get hasLocalizedExpansion =>
+      localizedKind != null || skipFilters.isNotEmpty;
 
   factory ValidatedRRule.parse(
     String input, {
@@ -247,6 +277,81 @@ final class ValidatedRRule {
       }
     }
 
+    RecurrenceLocalizedKind? localizedKind;
+    final kindRaw = parts['X-DS-KIND'];
+    if (kindRaw != null) {
+      localizedKind = _localizedKinds[kindRaw];
+      if (localizedKind == null) {
+        throw RecurrenceRuleException(
+          RecurrenceRuleErrorKind.unsupported,
+          'Unsupported X-DS-KIND: $kindRaw.',
+        );
+      }
+    }
+    final skipFilters = <RecurrenceSkipFilter>{};
+    final skipRaw = parts['X-DS-SKIP'];
+    if (skipRaw != null) {
+      for (final token in skipRaw.split(',')) {
+        final filter = switch (token) {
+          'WEEKEND' => RecurrenceSkipFilter.weekend,
+          'HOLIDAY' => RecurrenceSkipFilter.holiday,
+          _ => throw RecurrenceRuleException(
+            RecurrenceRuleErrorKind.invalid,
+            'X-DS-SKIP contains an unknown filter.',
+          ),
+        };
+        if (!skipFilters.add(filter)) {
+          throw const RecurrenceRuleException(
+            RecurrenceRuleErrorKind.invalid,
+            'X-DS-SKIP values must be unique.',
+          );
+        }
+      }
+    }
+    if (localizedKind != null && skipFilters.isNotEmpty) {
+      throw const RecurrenceRuleException(
+        RecurrenceRuleErrorKind.invalid,
+        'X-DS-SKIP cannot be combined with X-DS-KIND.',
+      );
+    }
+    if (localizedKind != null) {
+      final needsDaily =
+          localizedKind == RecurrenceLocalizedKind.statutoryWorkday ||
+          localizedKind == RecurrenceLocalizedKind.ebbinghaus;
+      final needsYearly =
+          localizedKind == RecurrenceLocalizedKind.lunarYearly;
+      final needsMonthly =
+          localizedKind == RecurrenceLocalizedKind.monthlyNthWeekday;
+      if ((needsDaily && frequency != 'DAILY') ||
+          (needsYearly && frequency != 'YEARLY') ||
+          (needsMonthly && frequency != 'MONTHLY')) {
+        throw const RecurrenceRuleException(
+          RecurrenceRuleErrorKind.invalid,
+          'X-DS-KIND does not match FREQ.',
+        );
+      }
+      if (days.isNotEmpty && !needsMonthly || monthDays.isNotEmpty) {
+        throw const RecurrenceRuleException(
+          RecurrenceRuleErrorKind.invalid,
+          'X-DS-KIND cannot be combined with BYDAY or BYMONTHDAY.',
+        );
+      }
+      if (needsMonthly &&
+          (days.length != 1 ||
+              !RegExp(r'^[1-5](MO|TU|WE|TH|FR|SA|SU)$').hasMatch(days.single))) {
+        throw const RecurrenceRuleException(
+          RecurrenceRuleErrorKind.invalid,
+          'MONTHLY_NTH_WEEKDAY requires one positive ordinal BYDAY (1..5).',
+        );
+      }
+      if ((needsDaily || needsYearly) && interval != 1) {
+        throw const RecurrenceRuleException(
+          RecurrenceRuleErrorKind.invalid,
+          'X-DS-KIND does not support INTERVAL other than 1.',
+        );
+      }
+    }
+
     final canonicalParts = <String>['FREQ=$frequency'];
     if (parts.containsKey('INTERVAL')) canonicalParts.add('INTERVAL=$interval');
     if (days.isNotEmpty) canonicalParts.add('BYDAY=${days.join(',')}');
@@ -256,6 +361,19 @@ final class ValidatedRRule {
     if (count != null) canonicalParts.add('COUNT=$count');
     if (parts.containsKey('UNTIL')) {
       canonicalParts.add('UNTIL=${parts['UNTIL']}');
+    }
+    if (localizedKind != null) {
+      final wire = _localizedKinds.entries
+          .firstWhere((entry) => entry.value == localizedKind)
+          .key;
+      canonicalParts.add('X-DS-KIND=$wire');
+    }
+    if (skipFilters.isNotEmpty) {
+      final ordered = [
+        if (skipFilters.contains(RecurrenceSkipFilter.weekend)) 'WEEKEND',
+        if (skipFilters.contains(RecurrenceSkipFilter.holiday)) 'HOLIDAY',
+      ];
+      canonicalParts.add('X-DS-SKIP=${ordered.join(',')}');
     }
 
     final result = ValidatedRRule._(
@@ -268,6 +386,8 @@ final class ValidatedRRule {
       count,
       until,
       untilDate,
+      localizedKind,
+      Set.unmodifiable(skipFilters),
     );
     try {
       rrule.RecurrenceRule.fromString('RRULE:${result._libraryText}');
@@ -286,17 +406,28 @@ final class ValidatedRRule {
   }
 
   String get _libraryText {
+    final parts = canonical
+        .split(';')
+        .where((part) => !part.startsWith('X-DS-'))
+        .toList();
     if (valueType == RecurrenceValueType.dateTime && until != null) {
-      return canonical
-          .split(';')
-          .where((part) => !part.startsWith('UNTIL='))
-          .join(';');
+      parts.removeWhere((part) => part.startsWith('UNTIL='));
     }
-    return canonical;
+    return parts.join(';');
   }
 
   rrule.RecurrenceRule toLibraryRule() =>
       rrule.RecurrenceRule.fromString('RRULE:$_libraryText');
+
+  /// Library rule without COUNT, used when a skip filter decides which
+  /// candidates count toward COUNT. UNTIL stays so bounded iteration stops.
+  rrule.RecurrenceRule toLibraryRuleOmittingCount() {
+    final parts = _libraryText
+        .split(';')
+        .where((part) => !part.startsWith('COUNT='))
+        .join(';');
+    return rrule.RecurrenceRule.fromString('RRULE:$parts');
+  }
 
   static int _parseInt(
     String value, {

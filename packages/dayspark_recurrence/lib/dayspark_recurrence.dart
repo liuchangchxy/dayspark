@@ -1,3 +1,4 @@
+import 'package:lunar/lunar.dart' show HolidayUtil, Lunar, LunarMonth;
 import 'package:rrule/rrule.dart' as rrule;
 import 'package:timezone/timezone.dart' as tz;
 

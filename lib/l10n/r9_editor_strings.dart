@@ -338,6 +338,16 @@ final class R9EditorStrings {
   String get repeatWeekly => zh ? '每周' : 'Every week';
   String get repeatMonthly => zh ? '每月' : 'Every month';
   String get repeatYearly => zh ? '每年' : 'Every year';
+  String get repeatWorkday => zh ? '工作日（周一至周五）' : 'Weekdays (Mon–Fri)';
+  String get repeatMonthlyLastDay => zh ? '每月最后一天' : 'Last day of month';
+  String get repeatMonthlyNthWeekday => zh ? '每月第 N 个周 X' : 'Nth weekday of month';
+  String get repeatLunarYearly => zh ? '每年农历' : 'Yearly (lunar)';
+  String get repeatStatutoryWorkday => zh ? '法定工作日' : 'Statutory workdays';
+  String get repeatEbbinghaus => zh ? '艾宾浩斯复习' : 'Ebbinghaus review';
+  String get repeatSkipWeekend => zh ? '跳过周末' : 'Skip weekends';
+  String get repeatSkipHoliday => zh ? '跳过法定节假日' : 'Skip public holidays';
+  String repeatNthOrdinal(int ordinal) => zh ? '第 $ordinal 个' : 'Nth $ordinal';
+  String weekdayName(int day) => weekday(DateTime(2024, 1, day));
   String get repeats => zh ? '重复' : 'Repeats';
 
   String repeatSummary(String? rrule) {
@@ -351,49 +361,49 @@ final class R9EditorStrings {
         .split(',')
         .where((value) => value.isNotEmpty)
         .toList();
+    final kind = parts['X-DS-KIND'];
+    final skipFilters = (parts['X-DS-SKIP'] ?? '')
+        .split(',')
+        .where((value) => value.isNotEmpty)
+        .toSet();
 
     String base;
-    switch (freq) {
-      case 'DAILY':
-        base = interval <= 1
-            ? repeatDaily
-            : (zh ? '每 $interval 天' : 'Every $interval days');
-        break;
-      case 'WEEKLY':
-        if (days.isNotEmpty) {
-          final list = days.join(zh ? '、' : ', ');
-          base = interval <= 1
-              ? (zh ? '每周 $list' : 'Weekly on $list')
-              : (zh
-                    ? '每 $interval 周 · $list'
-                    : 'Every $interval weeks on $list');
-        } else {
-          base = interval <= 1
-              ? repeatWeekly
-              : (zh ? '每 $interval 周' : 'Every $interval weeks');
-        }
-        break;
-      case 'MONTHLY':
-        if (monthDays.isNotEmpty) {
-          final list = monthDays.join(zh ? '、' : ', ');
-          base = interval <= 1
-              ? (zh ? '每月 $list 日' : 'Monthly on day $list')
-              : (zh
-                    ? '每 $interval 个月 · $list 日'
-                    : 'Every $interval months on day $list');
-        } else {
-          base = interval <= 1
-              ? repeatMonthly
-              : (zh ? '每 $interval 个月' : 'Every $interval months');
-        }
-        break;
-      case 'YEARLY':
-        base = interval <= 1
-            ? repeatYearly
-            : (zh ? '每 $interval 年' : 'Every $interval years');
-        break;
+    switch (kind) {
+      case 'LUNAR_YEARLY':
+        base = repeatLunarYearly;
+      case 'STATUTORY_WORKDAY':
+        base = repeatStatutoryWorkday;
+      case 'EBINGHAUS':
+        base = repeatEbbinghaus;
+      case 'MONTHLY_NTH_WEEKDAY':
+        final byDay = parts['BYDAY'] ?? '';
+        final match = RegExp(
+          r'^([1-5])(MO|TU|WE|TH|FR|SA|SU)$',
+        ).firstMatch(byDay);
+        if (match == null) return repeats;
+        final ordinal = int.parse(match.group(1)!);
+        final weekdayName =
+            const ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].indexOf(
+              match.group(2)!,
+            ) +
+            1;
+        base = zh
+            ? '每月第 $ordinal 个${weekday(DateTime(2024, 1, weekdayName))}'
+            : '${ordinal}th ${weekday(DateTime(2024, 1, weekdayName))} of month';
       default:
-        return repeats;
+        base = _standardRepeatBase(
+          freq: freq,
+          interval: interval,
+          days: days,
+          monthDays: monthDays,
+        );
+        if (base.isEmpty) return repeats;
+    }
+    if (skipFilters.contains('WEEKEND')) {
+      base = zh ? '$base（跳过周末）' : '$base (skip weekends)';
+    }
+    if (skipFilters.contains('HOLIDAY')) {
+      base = zh ? '$base（跳过法定节假日）' : '$base (skip holidays)';
     }
 
     final count = int.tryParse(parts['COUNT'] ?? '');
@@ -407,6 +417,53 @@ final class R9EditorStrings {
           : '$base · until ${monthDay(until)}';
     }
     return base;
+  }
+
+  String _standardRepeatBase({
+    required String freq,
+    required int interval,
+    required List<String> days,
+    required List<String> monthDays,
+  }) {
+    switch (freq) {
+      case 'DAILY':
+        return interval <= 1
+            ? repeatDaily
+            : (zh ? '每 $interval 天' : 'Every $interval days');
+      case 'WEEKLY':
+        if (days.isNotEmpty) {
+          final list = days.join(zh ? '、' : ', ');
+          return interval <= 1
+              ? (zh ? '每周 $list' : 'Weekly on $list')
+              : (zh
+                    ? '每 $interval 周 · $list'
+                    : 'Every $interval weeks on $list');
+        }
+        return interval <= 1
+            ? repeatWeekly
+            : (zh ? '每 $interval 周' : 'Every $interval weeks');
+      case 'MONTHLY':
+        if (monthDays.length == 1 && monthDays.single == '-1') {
+          return repeatMonthlyLastDay;
+        }
+        if (monthDays.isNotEmpty) {
+          final list = monthDays.join(zh ? '、' : ', ');
+          return interval <= 1
+              ? (zh ? '每月 $list 日' : 'Monthly on day $list')
+              : (zh
+                    ? '每 $interval 个月 · $list 日'
+                    : 'Every $interval months on day $list');
+        }
+        return interval <= 1
+            ? repeatMonthly
+            : (zh ? '每 $interval 个月' : 'Every $interval months');
+      case 'YEARLY':
+        return interval <= 1
+            ? repeatYearly
+            : (zh ? '每 $interval 年' : 'Every $interval years');
+      default:
+        return '';
+    }
   }
 
   DateTime? repeatUntil(String? rrule) {

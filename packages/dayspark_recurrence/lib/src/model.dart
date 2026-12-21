@@ -227,9 +227,15 @@ final class RecurrenceOccurrence {
     required this.nominal,
     required this.occurrenceId,
     required this.resolvedInstant,
+    this.adjusted = false,
   });
 
   final RecurrenceLocalValue nominal;
   final OccurrenceId occurrenceId;
   final DateTime? resolvedInstant;
+
+  /// True when the requested rule day did not exist in that month and the
+  /// occurrence was placed on the closest valid day (for example a lunar day
+  /// 30 falling in a 29-day lunar month).
+  final bool adjusted;
 }

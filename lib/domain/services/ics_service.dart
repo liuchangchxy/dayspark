@@ -110,7 +110,7 @@ class IcsService {
       if (todo.description != null) vtodo.description = todo.description;
       if (todo.priority > 0) vtodo.priorityInt = todo.priority;
       vtodo.status = _converter.mapTodoStatus(todo.status);
-      if (todo.rrule != null && todo.rrule!.isNotEmpty) {
+      if (spec == null && todo.rrule != null && todo.rrule!.isNotEmpty) {
         vtodo.recurrenceRule = Recurrence.parse(todo.rrule!);
       }
       if (spec != null) {
@@ -128,7 +128,13 @@ class IcsService {
                 '$propertyName;TZID=${spec.timeZone}:${_icsDateTime(anchor as LocalDateTime)}',
               );
         vtodo.setProperty(property);
-        vtodo.setProperty(TextProperty('RRULE:${spec.rule.canonical}'));
+        // Expanded localized kinds (lunar, statutory workdays, Ebbinghaus,
+        // skip filters, clamped nth weekday) have no RFC 5545 equivalent.
+        // Export the anchor occurrence only instead of writing an RRULE that
+        // other calendar apps would misread or reject.
+        if (!spec.rule.hasLocalizedExpansion) {
+          vtodo.setProperty(TextProperty('RRULE:${spec.rule.canonical}'));
+        }
       }
       cal.children.add(vtodo);
     }

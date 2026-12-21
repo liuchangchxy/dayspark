@@ -16,6 +16,12 @@ final class RecurrenceEngine {
 
   static const maximumOccurrencesPerExpansion = 10000;
   static const maximumCalendarPeriodsToScan = 100000;
+
+  /// Raw candidates examined before a skip filter gives up. COUNT is capped at
+  /// 10000 and weekend/holiday filters skip at most about a third of daily
+  /// candidates, so a well-formed filtered series stays under this; exceeding
+  /// it throws instead of silently returning fewer occurrences.
+  static const _filteredCandidateScanLimit = 20000;
   static const _offsetSafetyMargin = Duration(days: 2);
 
   List<RecurrenceOccurrence> expand(
@@ -59,6 +65,16 @@ final class RecurrenceEngine {
     if (!isDate && before.year > _timezoneHorizonYear()) {
       throw const RecurrenceExpansionException(
         'The query exceeds the future transition horizon in the bundled timezone database.',
+      );
+    }
+    if (spec.rule.hasLocalizedExpansion) {
+      return _expandLocalized(
+        spec,
+        window,
+        limit,
+        isDate: isDate,
+        location: location,
+        bounds: _CandidateBounds(candidateBounds.after, before),
       );
     }
     _checkScanDistance(start, candidateBounds.after, before, spec.rule);
@@ -247,6 +263,235 @@ final class RecurrenceEngine {
     }
     return resolvedInstant != null && !resolvedInstant.isAfter(rule.until!);
   }
+
+  List<RecurrenceOccurrence> _expandLocalized(
+    RecurrenceSpec spec,
+    RecurrenceWindow window,
+    int limit, {
+    required bool isDate,
+    required tz.Location? location,
+    required _CandidateBounds bounds,
+  }) {
+    final rule = spec.rule;
+    final anchor = spec.anchor.value._calendarCandidate;
+    final result = <RecurrenceOccurrence>[];
+    var counted = 0;
+    var scanned = 0;
+
+    bool addCandidate(DateTime calendarDate, {bool adjusted = false}) {
+      scanned++;
+      if (scanned > maximumCalendarPeriodsToScan) {
+        throw const RecurrenceExpansionException(
+          'Candidate safety limit exceeded.',
+        );
+      }
+      if (calendarDate.isBefore(anchor) ||
+          !calendarDate.isBefore(bounds.before)) {
+        return true;
+      }
+      final nominal = isDate
+          ? LocalDate(
+              calendarDate.year,
+              calendarDate.month,
+              calendarDate.day,
+            )
+          : LocalDateTime(
+              calendarDate.year,
+              calendarDate.month,
+              calendarDate.day,
+              anchor.hour,
+              anchor.minute,
+              anchor.second,
+            );
+      final resolvedInstant = switch (nominal) {
+        LocalDateTime value => _resolveLocalDateTime(value, location!),
+        LocalDate() => null,
+      };
+      if (!_insideWindow(nominal, resolvedInstant, window)) return true;
+      if (!_beforeUntil(rule, nominal, resolvedInstant)) return true;
+      counted++;
+      result.add(
+        RecurrenceOccurrence(
+          nominal: nominal,
+          occurrenceId: OccurrenceId.forNominal(nominal, spec.timeZone),
+          resolvedInstant: resolvedInstant,
+          adjusted: adjusted,
+        ),
+      );
+      if (result.length > limit) {
+        throw RecurrenceExpansionException(
+          'Expansion exceeds the requested limit of $limit occurrences.',
+        );
+      }
+      return rule.count == null || counted < rule.count!;
+    }
+
+    Iterable<_LocalizedCandidate> candidates() sync* {
+      switch (rule.localizedKind) {
+        case RecurrenceLocalizedKind.statutoryWorkday:
+          var cursor = anchor;
+          while (cursor.isBefore(bounds.before)) {
+            if (_isWorkingDay(cursor)) {
+              yield _LocalizedCandidate(cursor);
+            }
+            cursor = cursor.add(const Duration(days: 1));
+          }
+        case RecurrenceLocalizedKind.ebbinghaus:
+          const offsets = [0, 1, 2, 4, 7, 15];
+          for (var index = 0; ; index++) {
+            final offset = index < offsets.length
+                ? offsets[index]
+                : 15 + (index - 5) * 15;
+            final candidate = anchor.add(Duration(days: offset));
+            if (!candidate.isBefore(bounds.before)) break;
+            yield _LocalizedCandidate(candidate);
+          }
+        case RecurrenceLocalizedKind.lunarYearly:
+          final anchorLunar = Lunar.fromDate(anchor);
+          final month = anchorLunar.getMonth().abs();
+          final wantedDay = anchorLunar.getDay();
+          var lunarYear = anchorLunar.getYear();
+          while (true) {
+            final monthInfo = LunarMonth.fromYm(lunarYear, month);
+            if (monthInfo == null) {
+              throw const RecurrenceExpansionException(
+                'Year is outside the bundled lunar calendar data range.',
+              );
+            }
+            final dayCount = monthInfo.getDayCount();
+            final day = wantedDay > dayCount ? dayCount : wantedDay;
+            final solar = Lunar.fromYmd(lunarYear, month, day).getSolar();
+            final candidate = DateTime.utc(
+              solar.getYear(),
+              solar.getMonth(),
+              solar.getDay(),
+            );
+            if (!candidate.isBefore(bounds.before) &&
+                candidate.isAfter(anchor)) {
+              break;
+            }
+            yield _LocalizedCandidate(candidate, adjusted: day != wantedDay);
+            lunarYear++;
+          }
+        case RecurrenceLocalizedKind.monthlyNthWeekday:
+          final token = rule.byDay.single;
+          final ordinal = int.parse(token.substring(0, token.length - 2));
+          final weekday = _weekdayCode(token.substring(token.length - 2));
+          var monthIndex = anchor.year * 12 + anchor.month - 1;
+          while (true) {
+            final year = monthIndex ~/ 12;
+            final month = monthIndex % 12 + 1;
+            final firstOfMonth = DateTime.utc(year, month, 1);
+            if (!firstOfMonth.isBefore(bounds.before)) break;
+            final daysInMonth = DateTime.utc(year, month + 1, 0).day;
+            final first = 1 + (weekday - firstOfMonth.weekday + 7) % 7;
+            var day = first + (ordinal - 1) * 7;
+            var adjusted = false;
+            if (day > daysInMonth) {
+              day = first + ((daysInMonth - first) ~/ 7) * 7;
+              adjusted = true;
+            }
+            yield _LocalizedCandidate(
+              DateTime.utc(year, month, day),
+              adjusted: adjusted,
+            );
+            monthIndex += rule.interval;
+          }
+        case null:
+          for (final instance in _filteredLibraryInstances(
+            rule,
+            anchor: anchor,
+            bounds: bounds,
+          )) {
+            yield _LocalizedCandidate(instance);
+          }
+      }
+    }
+
+    for (final candidate in candidates()) {
+      if (!addCandidate(candidate.date, adjusted: candidate.adjusted)) break;
+    }
+    return List.unmodifiable(result);
+  }
+
+  Iterable<DateTime> _filteredLibraryInstances(
+    ValidatedRRule rule, {
+    required DateTime anchor,
+    required _CandidateBounds bounds,
+  }) sync* {
+    final countBounded = rule.count != null;
+    final libraryRule = countBounded
+        ? rule.toLibraryRuleOmittingCount()
+        : rule.toLibraryRule();
+    final Iterable<DateTime> instances;
+    if (countBounded) {
+      // COUNT counts emitted occurrences after filtering, so every candidate
+      // from the anchor must be examined; the caller enforces the scan cap.
+      instances = libraryRule.getInstances(
+        start: anchor,
+        before: bounds.before,
+      );
+    } else {
+      instances = libraryRule.getInstances(
+        start: anchor,
+        after: bounds.after,
+        before: bounds.before,
+      );
+    }
+    var rawScanned = 0;
+    for (final instance in instances) {
+      rawScanned++;
+      if (rawScanned > _filteredCandidateScanLimit) {
+        throw const RecurrenceExpansionException(
+          'Candidate safety limit exceeded.',
+        );
+      }
+      if (_passesSkipFilters(rule, instance)) yield instance;
+    }
+  }
+
+  bool _passesSkipFilters(ValidatedRRule rule, DateTime date) {
+    if (rule.skipFilters.contains(RecurrenceSkipFilter.weekend) &&
+        (date.weekday == DateTime.saturday ||
+            date.weekday == DateTime.sunday)) {
+      return false;
+    }
+    if (rule.skipFilters.contains(RecurrenceSkipFilter.holiday) &&
+        _isRestDay(date)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _isWorkingDay(DateTime date) => !_isRestDay(date);
+
+  /// Chinese statutory rest days and weekends are rest days; makeup workdays
+  /// (`班`, a weekend day marked as work) are working days. Days outside the
+  /// bundled holiday table fall back to Monday–Friday.
+  bool _isRestDay(DateTime date) {
+    final mark = HolidayUtil.getHolidayByYmd(date.year, date.month, date.day);
+    if (mark != null) return !mark.isWork();
+    return date.weekday == DateTime.saturday ||
+        date.weekday == DateTime.sunday;
+  }
+
+  int _weekdayCode(String code) => switch (code) {
+    'MO' => DateTime.monday,
+    'TU' => DateTime.tuesday,
+    'WE' => DateTime.wednesday,
+    'TH' => DateTime.thursday,
+    'FR' => DateTime.friday,
+    'SA' => DateTime.saturday,
+    'SU' => DateTime.sunday,
+    _ => throw const RecurrenceExpansionException('Invalid weekday code.'),
+  };
+}
+
+final class _LocalizedCandidate {
+  const _LocalizedCandidate(this.date, {this.adjusted = false});
+
+  final DateTime date;
+  final bool adjusted;
 }
 
 final class _CandidateBounds {
