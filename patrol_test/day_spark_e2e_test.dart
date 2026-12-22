@@ -13,6 +13,11 @@ import 'support/app_harness.dart';
 /// CI emulators render software-only frames and can stall close to the 10s
 /// default finder timeout (one observed `tap` took 9.9s), so visible/resume
 /// waits get headroom without changing what is asserted.
+///
+/// On iOS, Patrol 4.12's native automator only localizes its permission
+/// helpers for en, de, fr, pl, ja and ko. Run the simulator in one of those
+/// languages (CI uses English); a zh simulator fails inside
+/// `isPermissionDialogVisible` before any app code runs.
 const _testerConfig = PatrolTesterConfig(
   printLogs: true,
   existsTimeout: Duration(seconds: 30),
@@ -71,31 +76,36 @@ void main() {
     expect(prefs.getString('theme_mode'), 'dark');
   }, config: _testerConfig);
 
-  patrolTest('notification permission, system UI and resume reflect real state', (
-    $,
-  ) async {
-    final db = await launchDaySpark($);
-    addTearDown(db.close);
+  patrolTest(
+    'notification permission, system UI and resume reflect real state',
+    ($) async {
+      final db = await launchDaySpark($);
+      addTearDown(db.close);
 
-    await $('Me').tap();
-    await $('Notifications & alarm').tap();
-    await $('Local notifications available').waitUntilVisible();
-    await $('Granted').waitUntilVisible();
+      await $('Me').tap();
+      // The notification entry sits below the fold on taller phones, so bring it
+      // into view before tapping instead of relying on the initial viewport.
+      await $('Notifications & alarm').scrollTo();
+      await $('Notifications & alarm').tap();
+      await $('Local notifications available').waitUntilVisible();
+      await $('Granted').waitUntilVisible();
 
-    if (Platform.isAndroid) {
-      // Exercise the system notification shade, then close it.
-      await $.platform.mobile.openNotifications();
-      await $.platform.mobile.closeNotifications();
-    }
+      if (Platform.isAndroid) {
+        // Exercise the system notification shade, then close it.
+        await $.platform.mobile.openNotifications();
+        await $.platform.mobile.closeNotifications();
+      }
 
-    await $.platform.mobile.pressHome();
-    await $.platform.mobile.openApp();
-    await $('Local notifications available').waitUntilVisible();
-    await $('Granted').waitUntilVisible();
+      await $.platform.mobile.pressHome();
+      await $.platform.mobile.openApp();
+      await $('Local notifications available').waitUntilVisible();
+      await $('Granted').waitUntilVisible();
 
-    if (Platform.isAndroid) {
-      await $.platform.android.pressBack();
-      await $('Appearance').waitUntilVisible();
-    }
-  }, config: _testerConfig);
+      if (Platform.isAndroid) {
+        await $.platform.android.pressBack();
+        await $('Appearance').waitUntilVisible();
+      }
+    },
+    config: _testerConfig,
+  );
 }
