@@ -250,13 +250,12 @@ import flutter_local_notifications
     }
     let calendar = EKCalendar(for: .event, eventStore: store)
     calendar.title = name
-    if let localSource = store.sources.first(where: { $0.sourceType == .local }) {
-      calendar.source = localSource
-    } else if let source = store.defaultCalendarForNewEvents?.source {
-      calendar.source = source
-    } else {
+    // Only a local source is allowed: the dedicated calendar must never be
+    // created inside the user's iCloud/Exchange/Google account.
+    guard let localSource = store.sources.first(where: { $0.sourceType == .local }) else {
       return nil
     }
+    calendar.source = localSource
     do {
       try store.saveCalendar(calendar, commit: true)
     } catch {
