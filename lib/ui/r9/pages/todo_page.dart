@@ -413,7 +413,7 @@ class TodoPage extends ConsumerWidget {
       return;
     }
     ref.read(r9WorkspaceProvider.notifier)
-      ..setView(R9View.calendar)
+      ..pushView(R9View.calendar)
       ..setPlanOpen(true);
     ref
         .read(calendarViewModeProvider.notifier)

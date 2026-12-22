@@ -79,7 +79,7 @@ class R9Strings {
   String get backToToday => zh ? '回今天' : 'Back to today';
   String get prevWeek => zh ? '上一周' : 'Previous week';
   String get nextWeek => zh ? '下一周' : 'Next week';
-  String get jumpToDate => zh ? '远跳' : 'Jump to date';
+  String get jumpToDate => zh ? '选择日期' : 'Choose date';
   String get filtered => zh ? '已筛选' : 'Filtered';
   String get createTodo => zh ? '创建待办' : 'New to-do';
   String get localOnly => zh ? '仅本机' : 'On this device';
@@ -158,7 +158,7 @@ class R9Strings {
 
   /// Phone Today's timeline section (mobile.js `今天的时间`), with its own
   /// "打开日历" action that switches to Calendar · Day.
-  String get todayTimeline => zh ? '今天的时间' : "Today's timeline";
+  String get todayTimeline => zh ? '今天日程' : "Today's schedule";
   String get openCalendar => zh ? '打开日历' : 'Open calendar';
 
   /// mobile.js prints a one-line hint when today's timeline is empty, not the
@@ -266,7 +266,7 @@ class R9Strings {
   String get setLocation => zh ? '地点' : 'Place';
   String get setTags => zh ? '标签' : 'Tags';
   String tagCount(int count) => zh ? '$count 个标签' : '$count tags';
-  String get setReminders => zh ? '提醒' : 'Reminders';
+  String get setReminders => zh ? '添加提醒' : 'Add reminder';
   String reminderCount(int count) => zh ? '$count 条提醒' : '$count reminders';
   String get setAttachments => zh ? '附件' : 'Attachments';
   String attachmentCount(int count) => zh ? '$count 个附件' : '$count attachments';
@@ -346,7 +346,7 @@ class R9Strings {
   String get timedRange => zh ? '指定时段' : 'Timed';
   String get browsePickerNote =>
       zh ? '点日期立即生效 · 只改浏览，不写数据' : 'Tap a date to browse · nothing is written';
-  String get farJump => zh ? '远跳' : 'Jump';
+  String get farJump => zh ? '选择日期' : 'Choose date';
   String get thisMonth => zh ? '本月' : 'This month';
   String get previousMonth => zh ? '上个月' : 'Previous month';
   String get nextMonth => zh ? '下个月' : 'Next month';

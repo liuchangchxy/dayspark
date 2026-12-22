@@ -684,7 +684,7 @@ final class R9EditorStrings {
   String get notes => zh ? '备注' : 'Notes';
   String get noNotes => zh ? '还没有备注。' : 'No notes yet.';
   String get noTags => zh ? '没有标签。' : 'No tags.';
-  String get noReminders => zh ? '还没有提醒。' : 'No reminders yet.';
+  String get noReminders => zh ? '还没有提醒，点此添加。' : 'No reminders yet — tap to add.';
   String get attachments => zh ? '附件' : 'Attachments';
   String get noAttachments => zh ? '还没有附件。' : 'No attachments yet.';
   String get subtasks => zh ? '子任务' : 'Subtasks';
@@ -967,7 +967,7 @@ final class R9EditorStrings {
   String get reminderNoAnchor => zh
       ? '这个对象没有定时截止或开始时间，只提供绝对提醒。'
       : 'This object has no timed anchor, so only absolute reminders are offered.';
-  String get reminderAnchorLabel => zh ? '相对锚点' : 'Relative to';
+  String get reminderAnchorLabel => zh ? '相对于' : 'Relative to';
   String get tagEditorTitle => zh ? '标签' : 'Tags';
   String get tagSearchHint => zh ? '搜索或新建标签' : 'Search or create a tag';
   String get createTag => zh ? '新建' : 'Create';

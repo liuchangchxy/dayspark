@@ -15,6 +15,8 @@ enum R9Overlay { none, settings, account, search, ai, stats, systemCalendar }
 class R9Workspace {
   const R9Workspace({
     this.view = R9View.today,
+    this.viewStack = const [],
+    this.dockOrder = defaultDockOrder,
     required this.browseDate,
     this.todoMode = R9TodoMode.all,
     this.overlay = R9Overlay.none,
@@ -32,6 +34,20 @@ class R9Workspace {
   });
 
   final R9View view;
+
+  /// Origins of in-page jumps (Today → Todo unscheduled, Today → Calendar,
+  /// Todo → Calendar …). Direct tab clicks clear it; system back pops it
+  /// before leaving the app.
+  final List<R9View> viewStack;
+
+  /// Mobile bottom-navigation order, persisted after a long-press drag.
+  final List<R9View> dockOrder;
+  static const List<R9View> defaultDockOrder = [
+    R9View.today,
+    R9View.todo,
+    R9View.calendar,
+    R9View.me,
+  ];
   final DateTime browseDate;
   final R9TodoMode todoMode;
   final R9Overlay overlay;
@@ -66,11 +82,15 @@ class R9Workspace {
 
   bool get hasDetail => todoDetailId != null || eventDetailId != null;
 
+  bool get hasViewHistory => viewStack.isNotEmpty;
+
   bool groupOpen(String key, {bool fallback = true}) =>
       expandedGroups[key] ?? fallback;
 
   R9Workspace copyWith({
     R9View? view,
+    List<R9View>? viewStack,
+    List<R9View>? dockOrder,
     DateTime? browseDate,
     R9TodoMode? todoMode,
     R9Overlay? overlay,
@@ -88,6 +108,8 @@ class R9Workspace {
   }) {
     return R9Workspace(
       view: view ?? this.view,
+      viewStack: viewStack ?? this.viewStack,
+      dockOrder: dockOrder ?? this.dockOrder,
       browseDate: browseDate ?? this.browseDate,
       todoMode: todoMode ?? this.todoMode,
       overlay: overlay ?? this.overlay,
@@ -134,6 +156,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsCalendar = 'r9_workspace_calendar_filter';
   static const _prefsTag = 'r9_workspace_tag_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
+  static const _prefsDockOrder = 'r9_workspace_dock_order';
 
   @override
   R9Workspace build() {
@@ -151,7 +174,8 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final calendarId = prefs.getInt(_prefsCalendar);
       final tagId = prefs.getInt(_prefsTag);
       final planOpen = prefs.getBool(_prefsPlanOpen);
-      var next = state;
+      final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
+      var next = state.copyWith(dockOrder: dockOrder);
       if (browse != null) {
         next = next.copyWith(
           browseDate: r9Day(DateTime.fromMillisecondsSinceEpoch(browse)),
@@ -202,19 +226,101 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           await prefs.setInt(_prefsTag, tagId);
         }
         await prefs.setBool(_prefsPlanOpen, snapshot.planOpen);
+        await prefs.setString(
+          _prefsDockOrder,
+          snapshot.dockOrder.map((view) => view.name).join(','),
+        );
       } catch (error) {
         debugPrint('workspace: save failed: $error');
       }
     }());
   }
 
+  static List<R9View> _parseDockOrder(String? raw) {
+    final parsed = <R9View>[];
+    if (raw != null) {
+      for (final part in raw.split(',')) {
+        for (final view in R9View.values) {
+          if (view.name == part && !parsed.contains(view)) parsed.add(view);
+        }
+      }
+    }
+    for (final view in R9Workspace.defaultDockOrder) {
+      if (!parsed.contains(view)) parsed.add(view);
+    }
+    return parsed;
+  }
+
+  /// Moves a bottom-navigation tab after a long-press drag and persists it.
+  void reorderDock(int oldIndex, int newIndex) {
+    final order = [...state.dockOrder];
+    if (oldIndex < 0 ||
+        oldIndex >= order.length ||
+        newIndex < 0 ||
+        newIndex >= order.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final moved = order.removeAt(oldIndex);
+    order.insert(newIndex, moved);
+    state = state.copyWith(dockOrder: order);
+    _persist();
+  }
+
+  /// Direct top-level navigation (dock / top-bar tabs / deep links). Clears
+  /// both any aux layer and the in-page back stack.
   void setView(R9View view) {
     state = state.copyWith(
       view: view,
+      viewStack: const [],
       overlay: R9Overlay.none,
       todoDetailId: null,
+      todoOccurrence: null,
       eventDetailId: null,
+      eventOccurrenceStart: null,
     );
+  }
+
+  /// A jump from one workspace page to another (not a tab switch). Records
+  /// the origin so system back returns there instead of exiting the app.
+  void pushView(R9View view) {
+    if (view == state.view) {
+      state = state.copyWith(
+        overlay: R9Overlay.none,
+        todoDetailId: null,
+        todoOccurrence: null,
+        eventDetailId: null,
+        eventOccurrenceStart: null,
+      );
+      return;
+    }
+    state = state.copyWith(
+      view: view,
+      viewStack: [...state.viewStack, state.view],
+      overlay: R9Overlay.none,
+      todoDetailId: null,
+      todoOccurrence: null,
+      eventDetailId: null,
+      eventOccurrenceStart: null,
+    );
+  }
+
+  /// Returns to the page that opened the current one. False when there is no
+  /// in-page history to pop.
+  bool popView() {
+    if (state.viewStack.isEmpty) return false;
+    final stack = [...state.viewStack];
+    final previous = stack.removeLast();
+    state = state.copyWith(
+      view: previous,
+      viewStack: stack,
+      overlay: R9Overlay.none,
+      todoDetailId: null,
+      todoOccurrence: null,
+      eventDetailId: null,
+      eventOccurrenceStart: null,
+    );
+    return true;
   }
 
   void setBrowseDate(DateTime date) {

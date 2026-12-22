@@ -10,10 +10,13 @@ import '../../../domain/providers/action_projection_provider.dart';
 import '../../../domain/providers/calendar_view_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
+import '../../../domain/providers/system_calendar_provider.dart';
+import '../../../domain/services/system_calendar_service.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../l10n/r9_calendar_strings.dart';
+import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -102,10 +105,51 @@ class CalendarPage extends ConsumerWidget {
       calendars,
       context,
     );
+    final systemOverlay = ref
+        .watch(
+          systemCalendarOverlayProvider((
+            start: rangeStart,
+            end: rangeEnd,
+          )),
+        )
+        .valueOrNull;
+    final externalEvents = <CalendaEventAdapter>[];
+    if (systemOverlay != null) {
+      final byId = {
+        for (final calendar in systemOverlay.calendars) calendar.id: calendar,
+      };
+      for (var index = 0; index < systemOverlay.events.length; index++) {
+        final row = systemOverlay.events[index];
+        final calendar = byId[row.calendarId];
+        externalEvents.add(
+          CalendaEventAdapter(
+            drifId: -1,
+            calendarId: -(index + 1),
+            title: row.title.trim().isEmpty ? strings.untitledEvent : row.title,
+            start: row.start,
+            end: row.end,
+            description: row.notes,
+            location: row.location,
+            color: Color(calendar?.colorValue ?? 0xFF5F7183),
+            isAllDay: row.allDay,
+            isExternal: true,
+            externalEventId: row.eventId,
+            externalCalendarId: row.calendarId,
+            externalCalendarName:
+                calendar?.name ?? strings.systemCalendarsGroup,
+          ),
+        );
+      }
+    }
+    final systemCalendars =
+        ref.watch(systemCalendarCalendarsProvider).valueOrNull ??
+        const <ExternalCalendarInfo>[];
+    final systemDisabled =
+        ref.watch(systemCalendarEnabledProvider) ?? const <String>{};
 
     final model = _CalendarModel.build(
       days: days,
-      events: events,
+      events: [...events, ...externalEvents],
       allocations: allocationRows,
       todos: todos,
       instanceStates: instanceStates,
@@ -114,9 +158,15 @@ class CalendarPage extends ConsumerWidget {
       rangeEnd: rangeEnd,
     );
 
-    void openEvent(CalendaEventAdapter event) => ref
-        .read(r9WorkspaceProvider.notifier)
-        .openEvent(event.drifId, occurrenceStart: event.occurrenceStart);
+    void openEvent(CalendaEventAdapter event) {
+      if (event.isExternal) {
+        _showExternalEventDetail(context, ref, event, strings);
+        return;
+      }
+      ref
+          .read(r9WorkspaceProvider.notifier)
+          .openEvent(event.drifId, occurrenceStart: event.occurrenceStart);
+    }
     void openTodo(Todo todo, String? occurrence) => ref
         .read(r9WorkspaceProvider.notifier)
         .openTodo(todo.id, occurrence: occurrence);
@@ -152,13 +202,20 @@ class CalendarPage extends ConsumerWidget {
     final header = _CalendarHeader(
       mode: mode,
       browse: browse,
+      today: today,
       strings: strings,
-      hiddenCount: hidden.where(calendars.containsKey).length,
-      calendarCount: calendars.length,
+      hiddenCount:
+          hidden.where(calendars.containsKey).length +
+          systemCalendars.where((c) => systemDisabled.contains(c.id)).length,
+      calendarCount: calendars.length + systemCalendars.length,
       onPrevious: () => _shift(ref, mode, browse, -1),
       onNext: () => _shift(ref, mode, browse, 1),
       onToday: () =>
           ref.read(r9WorkspaceProvider.notifier).setBrowseDate(today),
+      onSearch: () {
+        ref.read(r9SearchProvider.notifier).open(R9View.calendar);
+        ref.read(r9WorkspaceProvider.notifier).openOverlay(R9Overlay.search);
+      },
       onMode: (value) =>
           ref.read(calendarViewModeProvider.notifier).setViewMode(value),
       onPickDate: () => _pickDate(context, ref, browse, strings),
@@ -228,7 +285,13 @@ class CalendarPage extends ConsumerWidget {
             : ListView(
                 padding: EdgeInsets.zero,
                 children: [
-                  board,
+                  // Mobile month paging: the grid swipes to the previous /
+                  // next month; the agenda below scrolls on its own.
+                  R9HorizontalSwipe(
+                    onPrevious: () => _shift(ref, mode, browse, -1),
+                    onNext: () => _shift(ref, mode, browse, 1),
+                    child: board,
+                  ),
                   const SizedBox(height: 10),
                   // mobile.js `mobileMonth`: the day agenda flows in the same
                   // page scroll under the grid, not in a fixed 340px pane.
@@ -285,37 +348,41 @@ class CalendarPage extends ConsumerWidget {
                 strings,
                 openTodo,
               )
-            : Column(
-                children: [
-                  _WeekStrip(
-                    days: days,
-                    browse: browse,
-                    today: today,
-                    model: model,
-                    strings: strings,
-                    onSelect: selectDay,
-                    onEnterDay: enterDay,
-                  ),
-                  // mobile.js `mobileWeek`: a week context strip over the
-                  // selected day's agenda. A compressed 24-hour grid left the
-                  // phone with empty hours and no readable items. The strip
-                  // already is the day picker, so Week carries no 日视图 link
-                  // (only Month's agenda pane does).
-                  Expanded(
-                    child: _AgendaPanel(
-                      day: browse,
+            : R9HorizontalSwipe(
+                onPrevious: () => _shift(ref, mode, browse, -1),
+                onNext: () => _shift(ref, mode, browse, 1),
+                child: Column(
+                  children: [
+                    _WeekStrip(
+                      days: days,
+                      browse: browse,
                       today: today,
-                      now: now,
-                      digest: model.day(browse),
-                      calendars: calendars,
+                      model: model,
                       strings: strings,
-                      onDayView: () => enterDay(browse),
-                      onOpenEvent: openEvent,
-                      onOpenTodo: openTodo,
-                      showDayViewLink: false,
+                      onSelect: selectDay,
+                      onEnterDay: enterDay,
                     ),
-                  ),
-                ],
+                    // mobile.js `mobileWeek`: a week context strip over the
+                    // selected day's agenda. A compressed 24-hour grid left the
+                    // phone with empty hours and no readable items. The strip
+                    // already is the day picker, so Week carries no 日视图 link
+                    // (only Month's agenda pane does).
+                    Expanded(
+                      child: _AgendaPanel(
+                        day: browse,
+                        today: today,
+                        now: now,
+                        digest: model.day(browse),
+                        calendars: calendars,
+                        strings: strings,
+                        onDayView: () => enterDay(browse),
+                        onOpenEvent: openEvent,
+                        onOpenTodo: openTodo,
+                        showDayViewLink: false,
+                      ),
+                    ),
+                  ],
+                ),
               );
       case CalendarViewMode.day:
         final grid = _TimeGrid(
@@ -345,27 +412,32 @@ class CalendarPage extends ConsumerWidget {
                 openTodo,
               )
             // mobile.js `mobileDay`: the day is a timeline plus every blank
-            // hour as a real action, not a squeezed desktop grid.
-            : _MobileDayView(
-                day: browse,
-                today: today,
-                now: now,
-                digest: model.day(browse),
-                calendars: calendars,
-                strings: strings,
-                onOpenEvent: openEvent,
-                onOpenTodo: openTodo,
-                onSlot: (hour) => openSlot(
-                  browse,
-                  DateTime(browse.year, browse.month, browse.day, hour),
-                  hour + 1 >= 24
-                      ? DateTime(browse.year, browse.month, browse.day + 1)
-                      : DateTime(
-                          browse.year,
-                          browse.month,
-                          browse.day,
-                          hour + 1,
-                        ),
+            // hour as a real action, not a squeezed desktop grid. Swiping
+            // pages to the previous / next day.
+            : R9HorizontalSwipe(
+                onPrevious: () => _shift(ref, mode, browse, -1),
+                onNext: () => _shift(ref, mode, browse, 1),
+                child: _MobileDayView(
+                  day: browse,
+                  today: today,
+                  now: now,
+                  digest: model.day(browse),
+                  calendars: calendars,
+                  strings: strings,
+                  onOpenEvent: openEvent,
+                  onOpenTodo: openTodo,
+                  onSlot: (hour) => openSlot(
+                    browse,
+                    DateTime(browse.year, browse.month, browse.day, hour),
+                    hour + 1 >= 24
+                        ? DateTime(browse.year, browse.month, browse.day + 1)
+                        : DateTime(
+                            browse.year,
+                            browse.month,
+                            browse.day,
+                            hour + 1,
+                          ),
+                  ),
                 ),
               );
     }
@@ -498,6 +570,126 @@ class CalendarPage extends ConsumerWidget {
     ref.read(r9WorkspaceProvider.notifier).setBrowseDate(picked);
   }
 
+  static Future<void> _showExternalEventDetail(
+    BuildContext context,
+    WidgetRef ref,
+    CalendaEventAdapter event,
+    R9CalendarStrings strings,
+  ) async {
+    final service = ref.read(systemCalendarServiceProvider);
+    String dateRange() {
+      if (event.isAllDay) {
+        final lastDay = event.end.subtract(const Duration(days: 1));
+        final sameDay = r9SameDay(event.start, lastDay);
+        final dates = sameDay
+            ? strings.monthDay(event.start)
+            : '${strings.monthDay(event.start)} – ${strings.monthDay(lastDay)}';
+        return '$dates · ${strings.allDay}';
+      }
+      final sameDay = r9SameDay(event.start, event.end);
+      final endPart = sameDay
+          ? strings.clock(event.end)
+          : '${strings.monthDay(event.end)} ${strings.clock(event.end)}';
+      return '${strings.monthDay(event.start)} '
+          '${strings.clock(event.start)}–$endPart';
+    }
+
+    Widget detailRow(String label, String value) {
+      final ds = context.r9;
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: R9Type.micro.copyWith(color: ds.muted)),
+            const SizedBox(height: 2),
+            Text(value, style: R9Type.body.copyWith(fontSize: 13, color: ds.ink)),
+          ],
+        ),
+      );
+    }
+
+    await showR9Sheet<void>(
+      context,
+      desktopDialog: true,
+      builder: (sheetContext) {
+        final ds = sheetContext.r9;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      event.title,
+                      style: R9Type.sheetTitle.copyWith(color: ds.ink),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  R9Badge(strings.readOnly, tone: R9BadgeTone.plan),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${strings.systemEventReadOnly} · ${dateRange()}',
+                style: R9Type.meta.copyWith(color: ds.muted),
+              ),
+              detailRow(
+                strings.detailCalendar,
+                event.externalCalendarName ?? strings.systemCalendarsGroup,
+              ),
+              if (event.location != null && event.location!.trim().isNotEmpty)
+                detailRow(strings.detailLocation, event.location!),
+              if (event.description != null &&
+                  event.description!.trim().isNotEmpty)
+                detailRow(strings.detailNotes, event.description!),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: R9Button(
+                      label: strings.openInSystemCalendar,
+                      variant: R9ButtonVariant.primary,
+                      stretch: true,
+                      onPressed: () async {
+                        final opened = await service.openInSystemCalendar(
+                          eventId: event.externalEventId ?? '',
+                          start: event.start,
+                        );
+                        if (!sheetContext.mounted) return;
+                        if (opened) {
+                          Navigator.of(sheetContext).pop();
+                        } else {
+                          ScaffoldMessenger.maybeOf(sheetContext)
+                              ?.showR9SnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    strings.openSystemCalendarFailed,
+                                  ),
+                                ),
+                              );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  R9Button(
+                    label: strings.close,
+                    variant: R9ButtonVariant.ghost,
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   static Future<void> _showCalendarFilter(
     BuildContext context,
     WidgetRef ref,
@@ -508,126 +700,198 @@ class CalendarPage extends ConsumerWidget {
     await showR9Sheet<void>(
       context,
       desktopDialog: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setState) {
-          final ds = sheetContext.r9;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 10, 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        strings.calendarsShown,
-                        style: R9Type.sheetTitle.copyWith(color: ds.ink),
+      builder: (sheetContext) => Consumer(
+        builder: (sheetContext, sheetRef, _) => StatefulBuilder(
+          builder: (sheetContext, setState) {
+            final ds = sheetContext.r9;
+            final systemCalendars =
+                sheetRef.watch(systemCalendarCalendarsProvider).valueOrNull ??
+                const <ExternalCalendarInfo>[];
+            final disabledSystem =
+                sheetRef.watch(systemCalendarEnabledProvider) ??
+                const <String>{};
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 10, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings.calendarsShown,
+                          style: R9Type.sheetTitle.copyWith(color: ds.ink),
+                        ),
                       ),
-                    ),
-                    R9IconButton(
-                      icon: Icons.close,
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                    ),
-                  ],
+                      R9IconButton(
+                        icon: Icons.close,
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                  children: [
-                    for (final calendar in calendars.values)
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    children: [
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          children: [
-                            R9Dot(
-                              color: r9CalendarColor(
-                                calendars,
-                                calendar.id,
-                                sheetContext,
-                              ),
-                              size: 8,
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Text(
-                                calendar.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: R9Type.body.copyWith(
-                                  fontSize: 13,
-                                  color: ds.ink,
-                                ),
-                              ),
-                            ),
-                            if (calendar.isDefault)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 6,
-                                  right: 8,
-                                ),
-                                child: R9Badge(
-                                  strings.defaultCalendar,
-                                  tone: R9BadgeTone.plan,
-                                ),
-                              ),
-                            R9Switch(
-                              value: !draft.contains(calendar.id),
-                              onChanged: (value) {
-                                setState(() {
-                                  if (value) {
-                                    draft.remove(calendar.id);
-                                  } else {
-                                    draft.add(calendar.id);
-                                  }
-                                });
-                              },
-                            ),
-                          ],
+                        child: Text(
+                          strings.daySparkCalendars,
+                          style: R9Type.groupLabel.copyWith(color: ds.muted),
                         ),
                       ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        strings.filterNote,
-                        style: R9Type.micro.copyWith(
-                          color: ds.muted,
-                          height: 1.6,
+                      for (final calendar in calendars.values)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              R9Dot(
+                                color: r9CalendarColor(
+                                  calendars,
+                                  calendar.id,
+                                  sheetContext,
+                                ),
+                                size: 8,
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  calendar.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: R9Type.body.copyWith(
+                                    fontSize: 13,
+                                    color: ds.ink,
+                                  ),
+                                ),
+                              ),
+                              if (calendar.isDefault)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 6,
+                                    right: 8,
+                                  ),
+                                  child: R9Badge(
+                                    strings.defaultCalendar,
+                                    tone: R9BadgeTone.plan,
+                                  ),
+                                ),
+                              R9Switch(
+                                value: !draft.contains(calendar.id),
+                                onChanged: (value) {
+                                  setState(() {
+                                    if (value) {
+                                      draft.remove(calendar.id);
+                                    } else {
+                                      draft.add(calendar.id);
+                                    }
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 6),
+                        child: Text(
+                          strings.systemCalendarsGroup,
+                          style: R9Type.groupLabel.copyWith(color: ds.muted),
                         ),
                       ),
-                    ),
-                  ],
+                      if (systemCalendars.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            strings.noSystemCalendars,
+                            style: R9Type.meta.copyWith(color: ds.muted),
+                          ),
+                        )
+                      else
+                        for (final calendar in systemCalendars)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: [
+                                R9Dot(
+                                  color: Color(calendar.colorValue),
+                                  size: 8,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    calendar.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: R9Type.body.copyWith(
+                                      fontSize: 13,
+                                      color: ds.ink,
+                                    ),
+                                  ),
+                                ),
+                                R9Switch(
+                                  value: !disabledSystem.contains(calendar.id),
+                                  onChanged: (value) => sheetRef
+                                      .read(
+                                        systemCalendarEnabledProvider.notifier,
+                                      )
+                                      .setEnabled(calendar.id, value),
+                                ),
+                              ],
+                            ),
+                          ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          strings.filterNote,
+                          style: R9Type.micro.copyWith(
+                            color: ds.muted,
+                            height: 1.6,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-                child: Row(
-                  children: [
-                    R9Button(
-                      label: strings.showAll,
-                      small: true,
-                      variant: R9ButtonVariant.ghost,
-                      onPressed: () => setState(draft.clear),
-                    ),
-                    const Spacer(),
-                    R9Button(
-                      label: strings.done,
-                      variant: R9ButtonVariant.primary,
-                      onPressed: () {
-                        ref.read(hiddenCalendarIdsProvider.notifier).replace({
-                          ...draft,
-                        });
-                        Navigator.of(sheetContext).pop();
-                      },
-                    ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
+                  child: Row(
+                    children: [
+                      R9Button(
+                        label: strings.showAll,
+                        small: true,
+                        variant: R9ButtonVariant.ghost,
+                        onPressed: () {
+                          setState(draft.clear);
+                          for (final calendar in systemCalendars) {
+                            if (disabledSystem.contains(calendar.id)) {
+                              sheetRef
+                                  .read(systemCalendarEnabledProvider.notifier)
+                                  .setEnabled(calendar.id, true);
+                            }
+                          }
+                        },
+                      ),
+                      const Spacer(),
+                      R9Button(
+                        label: strings.done,
+                        variant: R9ButtonVariant.primary,
+                        onPressed: () {
+                          ref.read(hiddenCalendarIdsProvider.notifier).replace({
+                            ...draft,
+                          });
+                          Navigator.of(sheetContext).pop();
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -936,6 +1200,7 @@ class CalendarPage extends ConsumerWidget {
     try {
       switch (data) {
         case _EventDragData(:final event, :final fromDay):
+          if (event.isExternal) return;
           // Moving one occurrence of a series would shift the whole series,
           // which the writers cannot express; refuse instead of corrupting it.
           if (event.rrule != null && event.rrule!.isNotEmpty) {
@@ -1303,12 +1568,14 @@ class _CalendarHeader extends StatelessWidget {
   const _CalendarHeader({
     required this.mode,
     required this.browse,
+    required this.today,
     required this.strings,
     required this.hiddenCount,
     required this.calendarCount,
     required this.onPrevious,
     required this.onNext,
     required this.onToday,
+    required this.onSearch,
     required this.onMode,
     required this.onPickDate,
     required this.onFilter,
@@ -1320,12 +1587,14 @@ class _CalendarHeader extends StatelessWidget {
 
   final CalendarViewMode mode;
   final DateTime browse;
+  final DateTime today;
   final R9CalendarStrings strings;
   final int hiddenCount;
   final int calendarCount;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
   final VoidCallback onToday;
+  final VoidCallback onSearch;
   final ValueChanged<CalendarViewMode> onMode;
   final VoidCallback onPickDate;
   final VoidCallback onFilter;
@@ -1393,11 +1662,15 @@ class _CalendarHeader extends StatelessWidget {
       tooltip: strings.next,
       onPressed: onNext,
     );
-    final today = R9Button(
+    // “今天” is a text action on both widths: the old calendar-shaped icon
+    // read as “open calendar” instead of “back to today”. It dims when the
+    // browsed date already is today so a tap never looks broken.
+    final atToday = r9SameDay(browse, today);
+    final todayButton = R9Button(
       label: strings.today,
       small: true,
       variant: R9ButtonVariant.ghost,
-      onPressed: onToday,
+      onPressed: atToday ? null : onToday,
     );
     final segmented = R9Segmented<CalendarViewMode>(
       value: mode,
@@ -1501,12 +1774,11 @@ class _CalendarHeader extends StatelessWidget {
                         child: mobileTitle,
                       ),
                     ),
-                    R9IconButton(
-                      icon: Icons.today_outlined,
-                      size: 44,
-                      iconSize: 17,
-                      tooltip: strings.today,
-                      onPressed: onToday,
+                    R9Button(
+                      label: strings.today,
+                      height: 44,
+                      variant: R9ButtonVariant.ghost,
+                      onPressed: atToday ? null : onToday,
                     ),
                     R9IconButton(
                       icon: Icons.filter_alt_outlined,
@@ -1514,6 +1786,13 @@ class _CalendarHeader extends StatelessWidget {
                       iconSize: 17,
                       tooltip: filterTooltip,
                       onPressed: onFilter,
+                    ),
+                    R9IconButton(
+                      icon: Icons.search,
+                      size: 44,
+                      iconSize: 18,
+                      tooltip: r9s.search,
+                      onPressed: onSearch,
                     ),
                   ],
                 ),
@@ -1576,7 +1855,7 @@ class _CalendarHeader extends StatelessWidget {
           const SizedBox(width: 2),
           next,
           const SizedBox(width: 4),
-          today,
+          todayButton,
           const Spacer(),
           segmented,
           const SizedBox(width: 8),
@@ -3115,6 +3394,7 @@ class _DayColumn extends StatelessWidget {
           color: _eventColor(event, calendars, context),
           title: event.title,
           canDrag:
+              !event.isExternal &&
               r9SameDay(event.start, dayStart) &&
               (event.rrule == null || event.rrule!.isEmpty),
         ),
@@ -3156,7 +3436,12 @@ class _DayColumn extends StatelessWidget {
       width: width,
       height: height,
       strings: strings,
-      calendarName: _calendarName(calendars, _calendarIdOf(segment), strings),
+      calendarName: _eventCalendarName(
+        segment.event,
+        calendars,
+        _calendarIdOf(segment),
+        strings,
+      ),
       onTap: () {
         final event = segment.event;
         if (event != null) {
@@ -3171,7 +3456,8 @@ class _DayColumn extends StatelessWidget {
     );
     final resizable =
         segment.event == null ||
-        (segment.event!.rrule == null || segment.event!.rrule!.isEmpty);
+        (!segment.event!.isExternal &&
+            (segment.event!.rrule == null || segment.event!.rrule!.isEmpty));
     final withHandle = resizable
         ? Stack(
             clipBehavior: Clip.none,
@@ -3922,7 +4208,7 @@ class _AgendaPanel extends StatelessWidget {
           time: strings.clockMinutes(startMin),
           meta:
               '${strings.timeRangeMinutes(startMin, endMin)} · '
-              '${_calendarName(calendars, event.calendarId, strings)}',
+              '${_eventCalendarName(event, calendars, event.calendarId, strings)}',
           color: _eventColor(event, calendars, context),
           overdue: false,
           onTap: () => onOpenEvent(event),
@@ -4158,6 +4444,18 @@ String _calendarName(
   int? id,
   R9CalendarStrings strings,
 ) => (id == null ? null : calendars[id])?.name ?? strings.calendar;
+
+String _eventCalendarName(
+  CalendaEventAdapter? event,
+  Map<int, Calendar> calendars,
+  int? id,
+  R9CalendarStrings strings,
+) {
+  if (event != null && event.isExternal) {
+    return event.externalCalendarName ?? strings.systemCalendarsGroup;
+  }
+  return _calendarName(calendars, id, strings);
+}
 
 int _snap(num minutes, int step) => (minutes / step).round() * step;
 

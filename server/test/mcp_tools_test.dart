@@ -1597,6 +1597,39 @@ void main() {
     },
   );
 
+  test(
+    'create_event stores timezone and expands wall-clock recurrence in it',
+    () async {
+      final created = await _toolData(app, token, 'create_event', {
+        'title': 'Morning check-in',
+        'start': '2026-03-06T14:00:00Z',
+        'end': '2026-03-06T14:30:00Z',
+        'timezone': 'America/New_York',
+        'recurrence': {'freq': 'DAILY', 'count': 4},
+      });
+      final id = (created['event'] as Map)['event_id'] as String;
+      final row = await _row(app, userId, id);
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['timezone'], 'America/New_York');
+
+      final events = await _toolData(app, token, 'get_events', {
+        'from': '2026-03-05T00:00:00Z',
+        'to': '2026-03-12T00:00:00Z',
+        'limit': 200,
+      });
+      final starts = (events['events'] as List)
+          .where((e) => (e as Map)['event_id'] == id)
+          .map((e) => DateTime.parse((e as Map)['start'] as String).toUtc())
+          .toList();
+      expect(starts, [
+        DateTime.utc(2026, 3, 6, 14),
+        DateTime.utc(2026, 3, 7, 14),
+        DateTime.utc(2026, 3, 8, 13),
+        DateTime.utc(2026, 3, 9, 13),
+      ]);
+    },
+  );
+
   group('update_event', () {
     test('PATCH only the provided fields', () async {
       await _seed(
@@ -1626,6 +1659,31 @@ void main() {
 
       final row = await _row(app, userId, 'ev-patch');
       expect(row!.rev, 2);
+    });
+
+    test('PATCH updates timezone', () async {
+      await _seed(
+        app,
+        userId,
+        'ev-timezone',
+        type: RecordType.event,
+        fields: {
+          'summary': 'Zoned',
+          'startDt': '2026-03-06T14:00:00Z',
+          'endDt': '2026-03-06T14:30:00Z',
+          'isAllDay': false,
+          'rrule': null,
+          'timezone': 'America/New_York',
+          'deletedAt': null,
+        },
+      );
+      await _toolData(app, token, 'update_event', {
+        'event_id': 'ev-timezone',
+        'timezone': 'Asia/Shanghai',
+      });
+      final row = await _row(app, userId, 'ev-timezone');
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['timezone'], 'Asia/Shanghai');
     });
 
     test('missing event reports EVENT_NOT_FOUND', () async {

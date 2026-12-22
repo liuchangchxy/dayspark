@@ -6,6 +6,16 @@
 
 **R10：正式产品质量收口（`v0.36.0`，2026-12-22 起）。** 主分支 `main` 已发布 `v0.36.0`（合并提交 `d55c74ca`），CI 与 Release 工作流均通过。本轮冻结新功能扩张：不启动 P2 `FocusSessions`，不重启旧功能 PR；唯一主线是按真实用户流程完成产品验收，并集中修复阻塞正式可用的问题。项目真实状态以本文件与 [验收记录](evidence/r10-product-closure-2026-12-22.md) 为准。
 
+### R11 日历交互与系统日历双向同步（2026-12-22 起，进行中）
+
+用户已确认日历交互方案并授权启动本轮（先更新规范，再按批次实施），排在 R10 遗留项之前。
+
+- 规范：R9.1_SPEC §27（另见 §5.3.1、§13.9.1）；DATA_CONTRACTS「系统日历双向同步（R11）」；CONSTRAINTS「系统日历双向同步约束（R11）」。
+- 第四批（2026-12-22，代码与测试完成，待真机/桌面视觉验收）：补齐用户 9 项清单（§27.6）——主题风格整套配色（暖纸/雾蓝/松绿/暮紫，浅深色完整 token）、Toast 改表面+正文色非反相样式、手机底部导航长按拖拽排序并持久化、页内跨页跳转返回栈（Android 返回/桌面 Esc 回来源页，直接切标签清栈）、提醒与闹钟入口（“通知与闹钟”“添加提醒”“提醒 · 系统闹钟”与说明）、手机 Today 隐藏 0 计数空分组、清理“今天的时间/应用到应用/相对锚点/打开 Planning/带 Apply 的时段编辑器”等文案。`dart analyze .`、`python tool/check_whitespace.py`、`flutter test --no-pub`（833 项）通过。
+- 第一批（代码与测试完成，待提交/真机验收）：手机三视图左右滑动翻页、日期选择器年月快选与滑动切月、去掉“远跳”标题、Calendar 搜索入口、头部“今天”文字按钮、日视图空白时段文案、手机头部搜索按钮对齐。
+- 第二批（代码与测试完成，待提交/真机验收）：主日历只读叠加系统日历事件、筛选分组、系统事件只读详情与“在系统日历中打开”、已映射专用日历事件不重复显示。
+- 第三批（代码与测试完成，原生编译已验证，待真机验收）：Android `WRITE_CALENDAR`、专用本地 DaySpark 系统日历、Drift schema v22 `system_calendar_links` 迁移与测试、三种回写规则与冲突解决、待办安排写入、重复事项 90 天/60 实例展开、清理专用日历。Android `flutter build apk --debug --no-pub` 与 `:app:compileDebugKotlin` 通过；iOS 在 MacBook Pro（Xcode 27.2，Flutter 3.47.3）以提交 `f3af76dc` 执行 `flutter build ios --release --no-codesign` 通过（exit 0，8m59s，Runner.app 31.8 MB，`com.dayspark.app/system_calendar` 与 `EKEventStore` 符号已编译进 arm64 Runner）；真机权限、读写回环与提醒投递仍需真实设备验收。
+
 ### 当前版本状态（2026-12-22）
 
 - **已合并交付**：R9.1 正式 Flutter 重建（PR #123/#124）、R10 P0 核心业务加固（PR #137，`v0.35.0`）、R10 P1（PR #139，`v0.36.0`，含 `effortMinutes` 全链路）。

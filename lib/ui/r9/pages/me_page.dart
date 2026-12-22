@@ -35,7 +35,7 @@ class R9MePage extends ConsumerWidget {
     final sync = ref.watch(syncStatusProvider);
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final flags = ref.watch(featureFlagsProvider).valueOrNull;
-    final mode = ref.watch(themeModeProvider);
+    final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final calendars = ref.watch(calendarsProvider).valueOrNull ?? const [];
     final tags = ref.watch(tagsProvider).valueOrNull ?? const [];
@@ -51,11 +51,6 @@ class R9MePage extends ConsumerWidget {
         ? email.substring(0, 1).toUpperCase()
         : null;
 
-    final themeLabel = switch (mode) {
-      ThemeMode.system => s.themeSystem,
-      ThemeMode.light => s.themeLight,
-      ThemeMode.dark => s.themeDark,
-    };
     final syncState = r9SyncStateOf(
       loggedIn: loggedIn,
       status: sync,
@@ -144,7 +139,7 @@ class R9MePage extends ConsumerWidget {
             icon: Icons.palette_outlined,
             label: s.meEntryAppearance,
             value:
-                '$themeLabel · ${s.accentName(accent.zhName, accent.enName)}',
+                '${s.styleName(style.zhName, style.enName)} · ${s.accentName(accent.zhName, accent.enName)}',
             onTap: () => openSection(R9SettingsSection.appearance),
           ),
           _MeEntry(

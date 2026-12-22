@@ -587,6 +587,7 @@ Map<String, Object?> _eventPayloadCreate({
   String? rrule,
   Object? calendarId,
   String? calendarSyncId,
+  String? timezone,
 }) {
   return <String, Object?>{
     'summary': title,
@@ -596,6 +597,7 @@ Map<String, Object?> _eventPayloadCreate({
     'isAllDay': allDay,
     'location': location is String ? location : null,
     'rrule': rrule,
+    if (timezone != null) 'timezone': timezone,
     'deletedAt': null,
     'createdAt': isoZ(now),
     'updatedAt': isoZ(now),
@@ -1757,6 +1759,7 @@ final List<McpTool> mcpTools = <McpTool>[
         rrule: rrule,
         calendarId: calendar,
         calendarSyncId: calendarSyncId,
+        timezone: args['timezone'] as String?,
       );
       final result = await _writeChecked(
         ctx,
@@ -1875,6 +1878,7 @@ final List<McpTool> mcpTools = <McpTool>[
       }
       if (args.containsKey('timezone')) {
         parseIanaZone(args['timezone'], 'timezone');
+        fields['timezone'] = args['timezone'];
       }
       if (args.containsKey('all_day')) {
         fields['isAllDay'] = args['all_day'];
@@ -2015,7 +2019,10 @@ final List<McpTool> mcpTools = <McpTool>[
         'due': {'type': 'string'},
         'start_date': {'type': 'string'},
         'priority': {'type': 'integer', 'minimum': 0, 'maximum': 9},
-        'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
+        'effort_minutes': {
+          'type': ['integer', 'null'],
+          'minimum': 0,
+        },
         'description': {
           'type': ['string', 'null'],
         },
@@ -2136,7 +2143,10 @@ final List<McpTool> mcpTools = <McpTool>[
           'minimum': 0,
           'maximum': 9,
         },
-        'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
+        'effort_minutes': {
+          'type': ['integer', 'null'],
+          'minimum': 0,
+        },
         'description': {
           'type': ['string', 'null'],
         },
@@ -2507,7 +2517,10 @@ final List<McpTool> mcpTools = <McpTool>[
               'title': {'type': 'string', 'minLength': 1},
               'due': {'type': 'string'},
               'priority': {'type': 'integer', 'minimum': 0, 'maximum': 9},
-              'effort_minutes': {'type': ['integer', 'null'], 'minimum': 0},
+              'effort_minutes': {
+                'type': ['integer', 'null'],
+                'minimum': 0,
+              },
               'description': {
                 'type': ['string', 'null'],
               },

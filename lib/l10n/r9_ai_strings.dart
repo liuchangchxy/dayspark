@@ -62,7 +62,7 @@ extension R9AiStrings on R9Strings {
       ? '输入一句话，例如「明天下午三点写论文，提醒我提前 15 分钟」。所有结果都先进入 Review，确认后才写入。'
       : 'Type a sentence such as “Write the paper tomorrow at 3pm, remind me 15 minutes before”. Everything goes through Review before anything is written.';
   String get aiReviewTitle => zh ? 'Review 提案' : 'Review proposal';
-  String get aiApplyAll => zh ? '应用到应用' : 'Apply';
+  String get aiApplyAll => zh ? '全部应用' : 'Apply all';
   String get aiItemSkipped => zh ? '跳过' : 'Skipped';
   String get aiItemFailed => zh ? '未写入' : 'Not written';
   String get aiItemRevoked => zh ? '已撤销' : 'Undone';

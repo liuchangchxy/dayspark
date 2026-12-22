@@ -43,7 +43,7 @@ class R9SettingsStrings {
   String get sectionCalendar => _t('日历', 'Calendars');
   String get sectionTags => _t('标签', 'Tags');
   String get sectionData => _t('数据', 'Data');
-  String get sectionNotifications => _t('通知', 'Notifications');
+  String get sectionNotifications => _t('通知与闹钟', 'Notifications & alarm');
   String get sectionTrash => _t('回收站', 'Trash');
   String get sectionAbout => _t('关于', 'About');
   String get sectionAccount => _t('账号与同步', 'Account & sync');
@@ -60,6 +60,7 @@ class R9SettingsStrings {
     'An overview of six live settings, with shortcuts into the section that owns each one.',
   );
   String get theme => _t('主题', 'Theme');
+  String get style => _t('主题风格', 'Theme style');
   String get accent => _t('强调色', 'Accent');
   String get language => _t('界面语言', 'Language');
   String get startup => _t('启动页面', 'Start page');
@@ -89,12 +90,14 @@ class R9SettingsStrings {
   // -------------------------------------------------------------- appearance
 
   String get appearanceIntro => _t(
-    '主题、强调色、语言与启动页面。颜色体系沿用 R9。',
-    'Theme, accent, language and start page. Colours follow the R9 system.',
+    '深浅模式、主题风格、强调色、语言与启动页面。主题风格会同时改变浅色与深色的整套配色。',
+    'Light/dark mode, theme style, accent, language and start page. A theme style changes the full light and dark palette together.',
   );
   String get themeSystem => _t('跟随系统', 'System');
   String get themeLight => _t('浅色', 'Light');
   String get themeDark => _t('深色', 'Dark');
+  String get styleSection => _t('主题风格', 'Theme style');
+  String styleName(String zhName, String enName) => _t(zhName, enName);
   String get accentSection => _t('强调色', 'Accent');
   String get languageSystem => _t('跟随系统', 'System');
   String get languageZh => _t('简体中文', '简体中文');
@@ -320,7 +323,7 @@ class R9SettingsStrings {
 
   // ----------------------------------------------------------- notifications
 
-  String get notificationsTitle => _t('通知', 'Notifications');
+  String get notificationsTitle => _t('通知与闹钟', 'Notifications & alarm');
   String get working => _t('正在处理', 'Working');
   String get notificationsIntro => _t(
     '平台通知能力；不支持时这一项仍然存在，只是内容不同。',
@@ -363,8 +366,8 @@ class R9SettingsStrings {
   );
   String get remindersSection => _t('提醒', 'Reminders');
   String get remindersNote => _t(
-    '提醒作为绝对时间随事项保存，并在本机排程。默认规则：日程提前 5 分钟与 15 分钟，待办在截止前 1 小时与 1 天。具体提醒可在事项详情里调整。',
-    'Reminders are saved as absolute instants and scheduled on this device. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Adjust them per item in its detail view.',
+    '在待办或日程的新建/编辑页点「提醒 → 添加提醒」设置提前多久或指定时间；事项详情里的提醒行也可点击修改。默认规则：日程提前 5 分钟与 15 分钟，待办在截止前 1 小时与 1 天。提醒要送达，需先在上方允许通知权限；需要响铃时再打开系统闹钟。',
+    'Set reminders in a to-do or event editor via Reminder → Add reminder, or tap the reminder row in its detail view. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Allow notifications above so reminders are delivered; turn on System alarm if you want them to ring.',
   );
   String get notificationsPermissionNote => _t(
     '系统级定时通知、稍后提醒与通知栏操作属于原生能力；这里只展示平台实际提供的入口。',

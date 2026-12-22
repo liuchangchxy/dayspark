@@ -14,6 +14,7 @@ import '../../domain/providers/feature_flags_provider.dart';
 import '../../domain/providers/locale_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
 import '../../domain/providers/sync_client_provider.dart';
+import '../../domain/providers/system_calendar_provider.dart';
 import '../../domain/providers/theme_provider.dart';
 import '../../domain/providers/todos_provider.dart';
 import '../../domain/records/todo_occurrence.dart';
@@ -388,6 +389,18 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         messenger?.removeCurrentSnackBar();
       }
     });
+    ref.listen<R9Workspace>(r9WorkspaceProvider, (previous, next) {
+      final wasCalendar =
+          previous?.overlay == R9Overlay.none &&
+          previous?.view == R9View.calendar;
+      final isCalendar =
+          next.overlay == R9Overlay.none && next.view == R9View.calendar;
+      if (!wasCalendar && isCalendar) {
+        // Page visible: refresh the system overlay and pull system-side edits.
+        ref.read(systemCalendarSyncRuntimeProvider).requestSync();
+        ref.invalidate(systemCalendarOverlayRevisionProvider);
+      }
+    });
     R9Locale.code = Localizations.localeOf(context).languageCode;
     final workspace = ref.watch(r9WorkspaceProvider);
     // The search page consumed the linked query when it was built this frame;
@@ -460,7 +473,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final canDismissInternal =
         composerVisible ||
         workspace.overlay != R9Overlay.none ||
-        workspace.hasDetail;
+        workspace.hasDetail ||
+        workspace.hasViewHistory;
     return PopScope(
       // Android's system back gesture/button closes the topmost in-shell
       // layer (composer, overlay, detail) before leaving the app. Modal
@@ -530,6 +544,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     }
     if (workspace.hasDetail) {
       notifier.closeDetail();
+      return;
+    }
+    if (workspace.hasViewHistory) {
+      notifier.popView();
     }
   }
 
@@ -750,6 +768,14 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
 
   Widget _dock(BuildContext context, WidgetRef ref, R9View view) {
     final ds = context.r9;
+    final order = ref.watch(r9WorkspaceProvider).dockOrder;
+    final width = MediaQuery.sizeOf(context).width / order.length;
+    (String, IconData) meta(R9View target) => switch (target) {
+      R9View.today => (r9s.today, Icons.wb_sunny_outlined),
+      R9View.todo => (r9s.todo, R9Icons.todo),
+      R9View.calendar => (r9s.calendar, Icons.calendar_today_outlined),
+      R9View.me => (r9s.me, Icons.person_outline),
+    };
     return Container(
       height: R9Size.dockHeight + MediaQuery.paddingOf(context).bottom,
       padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
@@ -757,38 +783,49 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         color: ds.bg,
         border: Border(top: BorderSide(color: ds.line)),
       ),
-      child: Row(
-        children: [
-          for (final entry in [
-            (R9View.today, r9s.today, Icons.wb_sunny_outlined),
-            (R9View.todo, r9s.todo, R9Icons.todo),
-            (R9View.calendar, r9s.calendar, Icons.calendar_today_outlined),
-            (R9View.me, r9s.me, Icons.person_outline),
-          ])
-            Expanded(
+      child: ReorderableListView.builder(
+        scrollDirection: Axis.horizontal,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.zero,
+        buildDefaultDragHandles: false,
+        itemCount: order.length,
+        onReorderItem: (oldIndex, newIndex) {
+          ref
+              .read(r9WorkspaceProvider.notifier)
+              .reorderDock(oldIndex, newIndex);
+        },
+        itemBuilder: (context, index) {
+          final target = order[index];
+          final (label, icon) = meta(target);
+          return ReorderableDelayedDragStartListener(
+            key: ValueKey('r9-dock-${target.name}'),
+            index: index,
+            child: SizedBox(
+              width: width,
               child: InkWell(
                 onTap: () =>
-                    ref.read(r9WorkspaceProvider.notifier).setView(entry.$1),
+                    ref.read(r9WorkspaceProvider.notifier).setView(target),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      entry.$3,
+                      icon,
                       size: 19,
-                      color: view == entry.$1 ? ds.ink : ds.muted,
+                      color: view == target ? ds.ink : ds.muted,
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      entry.$2,
+                      label,
                       style: R9Type.dockLabel.copyWith(
-                        color: view == entry.$1 ? ds.ink : ds.muted,
+                        color: view == target ? ds.ink : ds.muted,
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -828,6 +865,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
       } else if (workspace.hasDetail) {
         notifier.closeDetail();
+      } else if (workspace.hasViewHistory) {
+        notifier.popView();
       } else if (composerOpen) {
         ref.read(r9ComposerOpenProvider.notifier).state = false;
       }

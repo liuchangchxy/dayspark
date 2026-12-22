@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/sync/sync_payload.dart';
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   late AppDatabase db;
@@ -70,6 +73,31 @@ void main() {
     final dirty = dirtyFields(after, before);
     expect(dirty.keys, ['effortMinutes']);
     expect(dirty['effortMinutes'], 90);
+  });
+
+  test('event payload carries the pinned series wall-clock timezone', () async {
+    tzdata.initializeTimeZones();
+    tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+    final now = DateTime.utc(2026, 12, 21);
+    final event = Event(
+      id: 1,
+      calendarId: calendarId,
+      summary: 'Zoned series',
+      startDt: DateTime.utc(2026, 3, 6, 14),
+      endDt: DateTime.utc(2026, 3, 6, 14, 30),
+      isAllDay: false,
+      rrule: 'FREQ=DAILY;COUNT=4',
+      exdates: '2026-03-07T09:00:00',
+      createdAt: now,
+      updatedAt: now,
+      serverRev: 0,
+    );
+    final payload = await eventToPayload(db, event);
+    final timezone = payload['timezone'] as String;
+    expect(() => IanaTimeZone.validateSyntax(timezone), returnsNormally);
+    expect(timezone, 'Asia/Shanghai');
+    expect(payload['startDt'], '2026-03-06T14:00:00.000Z');
+    expect(payload['exdates'], '2026-03-07T09:00:00');
   });
 
   test('a recurrence change always carries its whole revisioned group', () {

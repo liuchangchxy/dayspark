@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import '../../../../domain/providers/default_tab_provider.dart';
 import '../../../../domain/providers/locale_provider.dart';
 import '../../../../domain/providers/theme_provider.dart';
@@ -16,6 +17,7 @@ class R9AppearanceSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = context.r9s;
     final themeMode = ref.watch(themeModeProvider);
+    final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final locale = ref.watch(localeProvider);
     final startup = ref.watch(defaultTabProvider);
@@ -40,6 +42,22 @@ class R9AppearanceSettings extends ConsumerWidget {
             (ThemeMode.dark, s.themeDark),
           ],
         ),
+        R9SectionHead(label: s.styleSection),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final option in AppThemeStyle.values)
+              _StyleChoice(
+                label: s.styleName(option.zhName, option.enName),
+                palette: option.palette(brightness),
+                selected: option == style,
+                onTap: () =>
+                    ref.read(themeStyleProvider.notifier).setStyle(option),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
         R9SectionHead(label: s.accentSection),
         Wrap(
           spacing: 7,
@@ -155,6 +173,79 @@ class _QuickRow<T> extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// A theme-style chip: a miniature surface/paper swatch plus its accent dot,
+/// so the choice reads as a palette rather than a single colour.
+class _StyleChoice extends StatelessWidget {
+  const _StyleChoice({
+    required this.label,
+    required this.palette,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final DsColors palette;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Material(
+      color: selected ? ds.surface : Colors.transparent,
+      borderRadius: BorderRadius.circular(R9Size.r4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(R9Size.r4),
+        child: Container(
+          height: context.r9Desktop ? 34 : 48,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected ? ds.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(R9Size.r4),
+            border: Border.all(color: selected ? ds.ink : ds.line),
+            boxShadow: selected
+                ? [BoxShadow(color: ds.ink, spreadRadius: 1)]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: palette.bg,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: palette.line),
+                ),
+                alignment: Alignment.center,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: palette.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: R9Type.micro.copyWith(
+                  fontSize: 11.5,
+                  color: selected ? ds.ink : ds.ink2,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

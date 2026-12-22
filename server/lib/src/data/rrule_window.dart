@@ -1,10 +1,14 @@
 import 'dart:convert';
 
-import 'package:rrule/rrule.dart';
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 import '../db.dart';
 
 const int windowExpansionCap = 500;
+
+const String _fallbackTimeZone = 'UTC';
 
 class WindowInstance {
   const WindowInstance({
@@ -33,10 +37,14 @@ class WindowExpansion {
 // Half-open [from, to) expansion over rows already window-filtered by
 // queryRecords: recurring masters (payload.rrule set) generate one instance
 // per occurrence overlapping the window, non-recurring rows contribute their
-// raw interval when it overlaps. Invalid rrule strings fall back to the raw
-// [start, end) overlap and are listed in invalidRruleIds so callers can
-// surface degraded recurrence. Total instances are capped (500 by default);
-// truncated tells the caller the window held more.
+// raw interval when it overlaps. Expansion uses the shared recurrence engine
+// so wall-clock zone rules and DST gap/fold semantics match the clients:
+// payload.timezone is the series IANA zone when present and valid; legacy
+// payloads without it expand in UTC. payload.exdates removes individual
+// occurrences in that zone. Invalid or unsupported rrule strings fall back to
+// the raw [start, end) overlap and are listed in invalidRruleIds so callers
+// can surface degraded recurrence. Total instances are capped (500 by
+// default); truncated tells the caller the window held more.
 WindowExpansion expandRecordsInWindow(
   Iterable<RecordRow> rows, {
   required DateTime from,
@@ -62,10 +70,11 @@ WindowExpansion expandRecordsInWindow(
       continue;
     }
     final isAllDay = payload['isAllDay'] == true;
-    final duration =
-        effectiveEventEnd(start, _parseUtc(payload['endDt']) ?? start,
-                isAllDay: isAllDay)
-            .difference(start);
+    final duration = effectiveEventEnd(
+      start,
+      _parseUtc(payload['endDt']) ?? start,
+      isAllDay: isAllDay,
+    ).difference(start);
 
     final rawRrule = payload['rrule'];
     if (rawRrule is! String || rawRrule.isEmpty) {
@@ -77,10 +86,30 @@ WindowExpansion expandRecordsInWindow(
       continue;
     }
 
-    RecurrenceRule rule;
+    final zone = _resolveTimeZone(payload['timezone']);
+    final exdates = _parseExdates(payload['exdates'], zone.location);
+
+    final String normalizedRule;
+    final RecurrenceSpec spec;
     try {
-      rule = RecurrenceRule.fromString(rawRrule);
-    } catch (_) {
+      normalizedRule = _normalizeRule(rawRrule);
+      final localStart = tz.TZDateTime.from(start, zone.location);
+      spec = RecurrenceSpec.parse(
+        anchor: RecurrenceAnchor(
+          source: RecurrenceAnchorSource.start,
+          value: LocalDateTime(
+            localStart.year,
+            localStart.month,
+            localStart.day,
+            localStart.hour,
+            localStart.minute,
+            localStart.second,
+          ),
+        ),
+        timeZone: zone.name,
+        rrule: normalizedRule,
+      );
+    } on Object {
       invalidRruleIds.add(row.id);
       if (_overlaps(start, duration, fromUtc, toUtc)) {
         instances.add(
@@ -90,20 +119,50 @@ WindowExpansion expandRecordsInWindow(
       continue;
     }
 
-    // Occurrences run from DTSTART forward, so the search starts at the
-    // first instant that could still overlap the window; before=to keeps
-    // infinite rules finite.
-    final afterBound = fromUtc.subtract(duration);
-    final after = afterBound.isBefore(start) ? null : afterBound;
-    for (final raw in rule.getInstances(
-      start: start,
-      after: after,
-      before: toUtc,
-    )) {
-      final instanceStart = raw.toUtc();
-      if (!_overlaps(instanceStart, duration, fromUtc, toUtc)) {
-        continue;
+    // Occurrences run from DTSTART forward, so the search starts at the first
+    // instant that could still overlap the window; before=to keeps infinite
+    // rules finite. One microsecond past from-duration drops an occurrence
+    // that ends exactly at the window start (half-open overlap excludes it).
+    final searchStart = fromUtc
+        .subtract(duration)
+        .add(const Duration(microseconds: 1));
+    if (!searchStart.isBefore(toUtc)) {
+      continue;
+    }
+    // Leave room for every EXDATE plus one extra so the probe still sees an
+    // occurrence beyond the total cap after exclusions are applied.
+    final remaining = cap - instances.length;
+    final probeCap = remaining + exdates.length + 1;
+    if (probeCap < 1) {
+      continue;
+    }
+    final CappedExpansion expansion;
+    try {
+      expansion = const RecurrenceEngine().expandCapped(
+        spec,
+        window: InstantWindow(startInclusive: searchStart, endExclusive: toUtc),
+        cap: probeCap > RecurrenceEngine.maximumOccurrencesPerExpansion
+            ? RecurrenceEngine.maximumOccurrencesPerExpansion
+            : probeCap,
+      );
+    } on Object {
+      invalidRruleIds.add(row.id);
+      if (_overlaps(start, duration, fromUtc, toUtc)) {
+        instances.add(
+          WindowInstance(master: row, start: start, end: start.add(duration)),
+        );
       }
+      continue;
+    }
+
+    for (final occurrence in expansion.occurrences) {
+      final nominal = occurrence.nominal;
+      if (nominal is! LocalDateTime) continue;
+      if (exdates.contains(_minuteKey(nominal))) continue;
+      final instanceStart = occurrence.resolvedInstant?.toUtc();
+      if (instanceStart == null) continue;
+      if (!_overlaps(instanceStart, duration, fromUtc, toUtc)) continue;
+
       if (instances.length >= cap) {
         truncated = true;
         break;
@@ -115,6 +174,16 @@ WindowExpansion expandRecordsInWindow(
           end: instanceStart.add(duration),
         ),
       );
+    }
+    if (truncated) {
+      break;
+    }
+    // `expandCapped` stopped because the row held more candidates than the
+    // probe requested. Since the probe included room for every EXDATE, that
+    // means there are more real occurrences past the total cap.
+    if (expansion.truncated) {
+      truncated = true;
+      break;
     }
   }
 
@@ -159,3 +228,86 @@ DateTime? _parseUtc(Object? raw) {
   }
   return parsed.toUtc();
 }
+
+String _normalizeRule(String raw) {
+  final trimmed = raw.trim();
+  final bare = trimmed.toUpperCase().startsWith('RRULE:')
+      ? trimmed.substring(6).trim()
+      : trimmed;
+  // Legacy MCP payloads stored UNTIL without the UTC Z suffix because the
+  // rrule library defaulted to local-time formatting. The stored startDt was
+  // always UTC and old expansion treated those fields as UTC, so restore Z.
+  return bare.replaceAllMapped(
+    RegExp(r'UNTIL=(\d{8}T\d{6})(?=;|$)', caseSensitive: false),
+    (match) => 'UNTIL=${match.group(1)}Z',
+  );
+}
+
+bool _timezoneDataReady = false;
+
+void _ensureTimezoneData() {
+  if (_timezoneDataReady) return;
+  if (!tz.timeZoneDatabase.isInitialized) {
+    tzdata.initializeTimeZones();
+  }
+  _timezoneDataReady = true;
+}
+
+({String name, tz.Location location}) _resolveTimeZone(Object? raw) {
+  _ensureTimezoneData();
+  if (raw is String) {
+    final name = raw.trim();
+    try {
+      IanaTimeZone.validateSyntax(name);
+      return (name: name, location: tz.getLocation(name));
+    } on Object {
+      // Unknown or malformed legacy metadata: fall through to UTC.
+    }
+  }
+  return (name: _fallbackTimeZone, location: tz.getLocation(_fallbackTimeZone));
+}
+
+/// EXDATE keys are nominal wall-clock minutes in the series zone so a local
+/// date-time matches the occurrence's local date-time, while an offset/Z
+/// value is converted to the series zone first. Malformed lines are ignored
+/// like the client parser does.
+Set<String> _parseExdates(Object? raw, tz.Location location) {
+  if (raw is! String || raw.trim().isEmpty) return const <String>{};
+  final keys = <String>{};
+  for (final line in raw.split('\n')) {
+    final value = line.trim();
+    if (value.isEmpty) continue;
+    try {
+      if (RegExp(r'(?:[zZ]|[+-]\d{2}:?\d{2})$').hasMatch(value)) {
+        final instant = DateTime.parse(value).toUtc();
+        final local = tz.TZDateTime.from(instant, location);
+        keys.add(
+          _key(local.year, local.month, local.day, local.hour, local.minute),
+        );
+      } else {
+        final match = RegExp(
+          r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?',
+        ).firstMatch(value);
+        if (match == null) continue;
+        keys.add(
+          _key(
+            int.parse(match.group(1)!),
+            int.parse(match.group(2)!),
+            int.parse(match.group(3)!),
+            int.parse(match.group(4) ?? '0'),
+            int.parse(match.group(5) ?? '0'),
+          ),
+        );
+      }
+    } on Object {
+      // Drop a bad line rather than failing the whole series.
+    }
+  }
+  return keys;
+}
+
+String _minuteKey(LocalDateTime value) =>
+    _key(value.year, value.month, value.day, value.hour, value.minute);
+
+String _key(int year, int month, int day, int hour, int minute) =>
+    '$year-$month-$day $hour:$minute';

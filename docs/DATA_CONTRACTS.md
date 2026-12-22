@@ -17,6 +17,12 @@
 - 时区跳变的不存在时刻（gap）按跳变前 offset 解释；重复时刻（fold）取较早的实际时间，身份仍保留原名义时间。展开须使用有限窗口与上限，无法解析或超出支持范围时明确失败，不能伪装成空列表或完整结果。重复实例的完成、撤销和安排必须携带准确 occurrence ID；不影响系列及其他实例。修改系列规则不得猜测重绑已有安排。未解析父项或无效记录不得作为正常日历或忙碌投影；有关 orphan 的有效时段需保留并按领域规则处理。
 - 空闲计算来自展开的 Event occurrence 与有效 Allocation，截止日期本身不占用时间。时间区间使用半开区间；安排的开始和结束是实际时间点，不改变重复实例身份。
 
+### 重复 Event 的服务端展开与 EXDATE（2026-12-22）
+
+- Event 同步载荷的 `startDt`/`endDt` 是绝对 UTC 时刻；可选 `timezone` 字段（IANA 名称）记录写入时的墙钟时区，供服务端还原重复规则的本地锚点。服务端窗口展开（忙碌计算、MCP 事件列表与资源）在 `timezone` 合法时按共享 `dayspark_recurrence` 语义解释该时区的本地日期时间，包括 DST gap 取跳变前 offset、fold 取较早时刻，以及本地化规则；缺失或非法 `timezone` 的旧载荷按 UTC 兼容展开。无效或不受支持的 RRULE 仍记入 `invalidRruleIds` 并回退为原始区间单次实例。
+- Event 的 `exdates` 为换行分隔的 ISO-8601 时间列表，表示只排除单次发生而不改变系列规则。服务端按该系列时区的名义本地时间匹配并过滤 occurrence：无偏移的墙钟值直接按名义时间匹配，带 `Z` 或偏移的值先换算到系列时区；非法行忽略。匹配粒度与客户端幂等过滤一致到分钟。服务端折叠/展开必须与客户端及共享 recurrence 向量在窗口、COUNT/UNTIL 与 EXDATE 上保持一致。
+- 服务端返回的 occurrence 是解析后的绝对时刻；调用方按半开区间 `[from, to)` 重叠判断。单次上限截断时设置 `truncated`，不得把截断结果当作完整结果。
+
 ### 重复待办的稀疏实例状态与作用域写入（R10）
 
 - 重复待办不物化发生：系列只存规则，单次发生的事实（完成、跳过/排除）存为稀疏实例状态（`TaskInstanceStates`），以 `{todoSyncId, occurrenceId}` 为唯一身份，经 `task_instance_state_v1` 同步。完成与跳过是同一张表的不同 `status`，不是 EXDATE 文本列；任何派生视图（Today、日历、提醒、忙碌计算、系列剩余次数）都必须过滤已跳过发生，而不是把它当作待完成。
@@ -37,6 +43,15 @@
 
 - 系统日历事件由 Android CalendarContract / iOS EventKit 只读实时读取；不建立外部事件缓存表，不进入 outbox、数据库或云同步。逐日历开关（`system_calendar_disabled_ids`）只存本地偏好，跨设备不共享。
 - 原生通道 `com.dayspark.app/system_calendar` 只暴露只读方法 `status` / `requestAccess` / `listCalendars` / `listEvents`，不得提供写入、修改或删除系统日历的入口。调度 busy 计算可合并已启用外部事件，但不把外部事件写成 DaySpark 记录。
+
+### 系统日历双向同步（R11，2026-12-22）
+
+- 本小节按 R9.1_SPEC §27.4 修订上一小节：非 DaySpark 的外部日历仍只读实时读取，不缓存、不写库、不进入 outbox 或云同步，逐日历开关仍为本地偏好 `system_calendar_disabled_ids`。原生通道新增写入、修改、删除方法只允许作用于 DaySpark 专用本地日历（名称 DaySpark，id 存本地偏好）。
+- 同步对象为 DaySpark Event 与有效 TaskAllocation。TaskAllocation 写入系统日历时标题带「待办：」/「Todo: 」前缀并在备注写来源行，回写时据此识别并还原标题。提醒不写入系统事件。
+- 同步映射与上次同步快照保存在本地数据库（新 Drift 表，具体列在实现迁移时定义）：每条映射至少含 DaySpark 身份（Event id/syncId 或 Allocation id/occurrence）、`system_calendar_id`、`system_event_id`、快照（标题、起止、全天、备注、地点）与 `last_synced_at`。映射与快照不进入 outbox、云同步或备份；外部事件不写入该表。
+- 本地偏好：`system_calendar_sync_enabled`（开关，默认关闭）、`system_calendar_sync_mode`（`source_of_truth` 默认 / `write_only` / `ask_on_conflict`）、`system_calendar_id`（专用日历 id），均不跨设备共享。
+- 重复事项统一展开为未来 90 天内最多 60 个单次实例逐条写入并映射（不写系统 RRULE），实例级回写不改系列规则。
+- 系统端修改或删除回写到 DaySpark 时走既有领域写入器（EventWriter / TaskAllocationWriter）与 outbox，保持同步、回收站与 Undo 语义；失败逐条记录并可重试。
 
 ## 提醒投递与系统通知
 

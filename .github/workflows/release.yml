@@ -11,6 +11,10 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   version-gate:
     runs-on: ubuntu-latest
@@ -20,10 +24,33 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.release_tag || github.ref }}
+          fetch-depth: 0
       - name: Version + tag guard / 版本与 tag 一致性门
         env:
           TAG_NAME: ${{ github.event.inputs.release_tag || github.ref_name }}
         run: tool/check_version_consistency.sh --tag "$TAG_NAME"
+      - name: Require the release commit to be on main / 发布提交必须已在 main 上
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          SHA=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
+            echo "::error::Release commit $SHA is not on main; merge it to main first."
+            exit 1
+          fi
+      - name: Require a successful CI run for this commit / 发布提交必须有通过的 CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          RESP=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&status=completed&per_page=50")
+          if ! printf '%s' "$RESP" | jq -e '[.workflow_runs[] | select(.conclusion == "success")] | length > 0' >/dev/null; then
+            echo "::error::No successful completed CI run found for commit $SHA. Wait for CI on main, then rerun this release via workflow_dispatch."
+            exit 1
+          fi
       - name: Detect optional iOS signing credentials
         id: signing
         env:
@@ -40,313 +67,71 @@ jobs:
 
   build-web:
     needs: version-gate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - run: flutter build web --release
-      - name: Web smoke — 白屏即红 / fail if the page renders blank
-        run: dart run tool/web_smoke.dart --dir build/web --screenshot build/web-smoke.png
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: web-smoke-screenshot
-          path: build/web-smoke.png
-          if-no-files-found: ignore
-      - run: cd build/web && zip -r $GITHUB_WORKSPACE/dayspark-web.zip .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web-build
-          path: dayspark-web.zip
+    uses: ./.github/workflows/_build-web.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
+
+  build-android:
+    needs: version-gate
+    uses: ./.github/workflows/_build-android.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
+      sign_release: true
+    secrets:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
   build-ios:
     needs: version-gate
     # iOS real-device signing is optional. Without all four secrets the job is
     # skipped and the community release ships without an IPA.
     if: needs.version-gate.outputs.ios_signed == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - name: Require iOS signing credentials
-        env:
-          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
-          IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
-        run: |
-          test -n "$IOS_DISTRIBUTION_CERTIFICATE"
-          test -n "$IOS_CERTIFICATE_PASSWORD"
-          test -n "$IOS_APP_PROVISIONING_PROFILE"
-          test -n "$IOS_WIDGET_PROVISIONING_PROFILE"
-      - name: Install iOS signing certificate and provisioning profiles
-        env:
-          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
-          IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/ios-build.keychain-db"
-          CERT="$RUNNER_TEMP/ios-distribution.p12"
-          APP_PROFILE="$RUNNER_TEMP/app.mobileprovision"
-          WIDGET_PROFILE="$RUNNER_TEMP/widget.mobileprovision"
-
-          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE" | base64 --decode > "$CERT"
-          printf '%s' "$IOS_APP_PROVISIONING_PROFILE" | base64 --decode > "$APP_PROFILE"
-          printf '%s' "$IOS_WIDGET_PROVISIONING_PROFILE" | base64 --decode > "$WIDGET_PROFILE"
-
-          security create-keychain -p "" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "" "$KEYCHAIN"
-          security import "$CERT" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN"
-
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          security cms -D -i "$APP_PROFILE" > "$RUNNER_TEMP/app-profile.plist"
-          security cms -D -i "$WIDGET_PROFILE" > "$RUNNER_TEMP/widget-profile.plist"
-          APP_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/app-profile.plist")
-          WIDGET_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/widget-profile.plist")
-          APP_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/app-profile.plist")
-          WIDGET_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/widget-profile.plist")
-          cp "$APP_PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$APP_UUID.mobileprovision"
-          cp "$WIDGET_PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$WIDGET_UUID.mobileprovision"
-
-          cat > "$RUNNER_TEMP/ExportOptions.plist" << EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>ad-hoc</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>teamID</key>
-            <string>7GA69JD95M</string>
-            <key>provisioningProfiles</key>
-            <dict>
-              <key>com.dayspark.app</key>
-              <string>$APP_NAME</string>
-              <key>com.dayspark.app.CalendarTodoWidget</key>
-              <string>$WIDGET_NAME</string>
-            </dict>
-          </dict>
-          </plist>
-          EOF
-      - run: flutter pub get
-      - name: Build signed iOS IPA
-        run: flutter build ipa --release --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-ipa
-          path: build/ios/ipa/*.ipa
-
-  build-android:
-    needs: version-gate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      # Same reason as ci.yml: the image's default JDK is newer than the
-      # Gradle wrapper this project pins, so the build gets its own JDK.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - name: Setup Android signing
-        run: |
-          echo "${{ secrets.ANDROID_KEYSTORE }}" | base64 -d > android/app/release-keystore.jks
-          cat > android/app/key.properties << EOF
-          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
-          storeFile=release-keystore.jks
-          EOF
-      - run: flutter pub get
-      - run: flutter build apk --release
-      - name: Verify the APK carries the production signing identity
-        run: bash tool/check_apk_signer.sh build/app/outputs/flutter-apk/app-release.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+    uses: ./.github/workflows/_build-apple.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
+      build_macos: false
+      build_ios: true
+      ios_mode: ipa
+      allow_macos_signing: false
+    secrets:
+      IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
+      IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
 
   build-macos:
     needs: version-gate
-    runs-on: macos-latest
-    outputs:
-      signed: ${{ steps.signing.outputs.signed }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - name: Detect optional macOS signing and notarization credentials
-        id: signing
-        env:
-          MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          if [ -n "$MACOS_DEVELOPER_ID_CERTIFICATE" ] && [ -n "$MACOS_CERTIFICATE_PASSWORD" ] && [ -n "$MACOS_SIGNING_IDENTITY" ] && [ -n "$APPLE_NOTARY_KEY" ] && [ -n "$APPLE_NOTARY_KEY_ID" ] && [ -n "$APPLE_NOTARY_ISSUER_ID" ]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install Developer ID certificate
-        if: steps.signing.outputs.signed == 'true'
-        env:
-          MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/macos-build.keychain-db"
-          CERT="$RUNNER_TEMP/developer-id.p12"
-          printf '%s' "$MACOS_DEVELOPER_ID_CERTIFICATE" | base64 --decode > "$CERT"
-          security create-keychain -p "" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "" "$KEYCHAIN"
-          security import "$CERT" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN"
-      - run: flutter pub get
-      - run: flutter build macos --release
-      - name: Sign and verify macOS app
-        if: steps.signing.outputs.signed == 'true'
-        env:
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-        run: |
-          APP="build/macos/Build/Products/Release/DaySpark.app"
-          codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-      - name: Verify macOS bundle signature
-        run: codesign --verify --deep --strict --verbose=2 build/macos/Build/Products/Release/DaySpark.app
-      - name: Create DMG
-        run: |
-          APP="build/macos/Build/Products/Release/DaySpark.app"
-          DMG="$GITHUB_WORKSPACE/dayspark-macos.dmg"
-          hdiutil create -volname "DaySpark" -srcfolder "$APP" -ov -format UDZO "$DMG"
-      - name: Notarize and staple DMG
-        if: steps.signing.outputs.signed == 'true'
-        env:
-          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          DMG="$GITHUB_WORKSPACE/dayspark-macos.dmg"
-          KEY="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s' "$APPLE_NOTARY_KEY" | base64 --decode > "$KEY"
-          xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" --wait
-          xcrun stapler staple "$DMG"
-          xcrun stapler validate "$DMG"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-dmg
-          path: dayspark-macos.dmg
+    uses: ./.github/workflows/_build-apple.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
+      build_macos: true
+      build_ios: false
+      allow_macos_signing: true
+    secrets:
+      MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
 
   build-windows:
     needs: version-gate
-    runs-on: windows-2022
-    outputs:
-      signed: ${{ steps.signing.outputs.signed }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - name: Detect optional Windows signing credentials
-        id: signing
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $signed = (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) -and (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD))
-          $value = if ($signed) { 'true' } else { 'false' }
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=$value" -Encoding ascii
-      - run: flutter pub get
-      - run: flutter build windows --release
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress
-      - name: Extract version for installer
-        shell: pwsh
-        run: |
-          $version = Select-String -Path pubspec.yaml -Pattern 'version: (.+)' | % { $_.Matches.Groups[1].Value }
-          echo "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Build installer
-        run: |
-          iscc windows/app_installer.iss /DMyAppVersion=$env:APP_VERSION
-      - name: Sign and verify installer
-        if: steps.signing.outputs.signed == 'true'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-          if (-not $signtool) { throw "signtool.exe not found" }
-          Get-ChildItem build/installer/DaySpark-*-Setup.exe | ForEach-Object {
-            & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
-            & $signtool verify /pa /v $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed" }
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer
-          path: build/installer/DaySpark-*-Setup.exe
+    uses: ./.github/workflows/_build-windows.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
+      run_tests: false
+      allow_signing: true
+    secrets:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
   build-linux:
     needs: version-gate
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.release_tag || github.ref }}
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev
-      - run: flutter pub get
-      - run: flutter build linux --release
-      - run: tool/check_glibc_version.sh build/linux/x64/release/bundle/
-      - name: Package Linux bundle preserving executable bits
-        run: tar -C build/linux/x64/release -czf dayspark-linux.tar.gz bundle
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-build
-          path: dayspark-linux.tar.gz
+    uses: ./.github/workflows/_build-linux.yml
+    with:
+      ref: ${{ github.event.inputs.release_tag || github.ref }}
 
   release:
     needs: [build-web, build-android, build-ios, build-macos, build-windows, build-linux]
@@ -364,6 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
     steps:
@@ -389,12 +175,14 @@ jobs:
           (cd release-assets && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort | xargs -r sha256sum > SHA256SUMS.txt)
       - name: Write signing and install notes
         env:
-          MACOS_SIGNED: ${{ needs.build-macos.outputs.signed }}
+          MACOS_SIGNED: ${{ needs.build-macos.outputs.macos_signed }}
           WINDOWS_SIGNED: ${{ needs.build-windows.outputs.signed }}
           IOS_RESULT: ${{ needs.build-ios.result }}
         run: |
           {
             echo "## 签名与首次运行说明 / Signing & first run"
+            echo
+            echo "> 社区版发行策略 / Community signing policy：未配置 Apple/Windows 签名凭据时，macOS 使用 ad-hoc 签名、Windows 安装包未签名、iOS 不包含真机 IPA；Android APK 始终使用项目发布密钥签名。各平台当前状态如下。"
             echo
             echo "- **Android**：APK 使用项目发布密钥签名。"
             if [ "$WINDOWS_SIGNED" = "true" ]; then
@@ -410,7 +198,7 @@ jobs:
             if [ "$IOS_RESULT" = "success" ]; then
               echo "- **iOS**：IPA 已使用分发证书签名，可通过 TestFlight / Ad Hoc 安装。"
             else
-              echo "- **iOS**：本次未包含真机 IPA（未配置 Apple 签名凭据）；源码构建与模拟器构建仍受支持。"
+              echo "- **iOS**：本次未包含真机 IPA（未配置 Apple 分发证书与两个 provisioning profile）；源码构建、模拟器构建和未签名 release 编译仍由 CI 验证。"
             fi
             echo "- **Linux / Web**：无系统签名要求。"
             echo

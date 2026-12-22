@@ -77,6 +77,14 @@ String r9DateMonthLabel(DateTime day) => R9Locale.isZh
     ? '${day.year} 年 ${day.month} 月'
     : '${_monthsLongEn[day.month - 1]} ${day.year}';
 
+/// Short month name for month pickers: “12 月” / “Dec”.
+String r9DateMonthShort(DateTime day) => R9Locale.isZh
+    ? '${day.month} 月'
+    : _monthsShortEn[day.month - 1];
+
+/// Year title for the date picker's year / month panels.
+String r9DateYearLabel(int year) => R9Locale.isZh ? '$year 年' : '$year';
+
 String r9DateDurationText(int minutes) {
   if (minutes <= 0) return R9Locale.isZh ? '0 分钟' : '0 min';
   final hours = minutes ~/ 60;

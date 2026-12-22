@@ -1,9 +1,11 @@
+import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const themeModePrefKey = 'theme_mode';
 const _keyThemeColor = 'theme_color';
+const _keyThemeStyle = 'theme_style';
 
 /// The accent saved by the settings page, for painters with no widget tree to
 /// read `themeColorProvider` from — the home-widget snapshot is the one caller.
@@ -63,6 +65,74 @@ enum AppAccent {
   }
 }
 
+/// Whole-scheme palettes (DESIGN 主题风格扩展).
+///
+/// A style changes the paper, surface, ink and semantic families together, in
+/// both light and dark mode. It also carries a suggested accent; picking a
+/// style applies that accent, after which the accent presets stay independent.
+enum AppThemeStyle {
+  paper('paper', '暖纸', 'Warm paper', 'terracotta'),
+  mist('mist', '雾蓝', 'Mist', 'blue'),
+  sage('sage', '松绿', 'Sage', 'green'),
+  plum('plum', '暮紫', 'Plum', 'purple');
+
+  const AppThemeStyle(this.id, this.zhName, this.enName, this.accentId);
+
+  final String id;
+  final String zhName;
+  final String enName;
+  final String accentId;
+
+  AppAccent get suggestedAccent => AppAccent.fromId(accentId);
+
+  DsColors palette(Brightness brightness) => switch ((this, brightness)) {
+    (AppThemeStyle.paper, Brightness.light) => DsColors.light,
+    (AppThemeStyle.paper, Brightness.dark) => DsColors.dark,
+    (AppThemeStyle.mist, Brightness.light) => DsColors.mistLight,
+    (AppThemeStyle.mist, Brightness.dark) => DsColors.mistDark,
+    (AppThemeStyle.sage, Brightness.light) => DsColors.sageLight,
+    (AppThemeStyle.sage, Brightness.dark) => DsColors.sageDark,
+    (AppThemeStyle.plum, Brightness.light) => DsColors.plumLight,
+    (AppThemeStyle.plum, Brightness.dark) => DsColors.plumDark,
+  };
+
+  String nameFor(Locale locale) =>
+      locale.languageCode == 'zh' ? zhName : enName;
+
+  static AppThemeStyle fromId(String? id) =>
+      values.firstWhere((s) => s.id == id, orElse: () => AppThemeStyle.paper);
+}
+
+final themeStyleProvider =
+    StateNotifierProvider<ThemeStyleNotifier, AppThemeStyle>(
+      (ref) => ThemeStyleNotifier(ref),
+    );
+
+class ThemeStyleNotifier extends StateNotifier<AppThemeStyle> {
+  ThemeStyleNotifier(this._ref) : super(AppThemeStyle.paper) {
+    _load();
+  }
+
+  final Ref _ref;
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_keyThemeStyle);
+    if (saved != null && mounted) state = AppThemeStyle.fromId(saved);
+  }
+
+  Future<void> setStyle(AppThemeStyle style) async {
+    state = style;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyThemeStyle, style.id);
+    // A new style should read as a new look immediately, not keep the previous
+    // accent until the user changes it separately.
+    await _ref
+        .read(themeColorProvider.notifier)
+        .setAccent(style.suggestedAccent);
+  }
+}
+
 final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>(
   (ref) => ThemeModeNotifier(),
 );
@@ -112,6 +182,13 @@ class ThemeColorNotifier extends StateNotifier<AppAccent> {
       if (mounted) state = migrated;
       await prefs.setString(_keyThemeColor, migrated.id);
       await prefs.remove(_keyThemeColor);
+      return;
+    }
+    // A saved style without a saved accent (first run after choosing a style
+    // elsewhere) falls back to the style's own suggested accent.
+    final savedStyle = prefs.getString(_keyThemeStyle);
+    if (savedStyle != null) {
+      if (mounted) state = AppThemeStyle.fromId(savedStyle).suggestedAccent;
     }
   }
 
