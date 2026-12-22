@@ -11,6 +11,13 @@ final class RecurrenceExpansionException implements Exception {
   String toString() => 'RecurrenceExpansionException: $message';
 }
 
+final class CappedExpansion {
+  const CappedExpansion({required this.occurrences, required this.truncated});
+
+  final List<RecurrenceOccurrence> occurrences;
+  final bool truncated;
+}
+
 final class RecurrenceEngine {
   const RecurrenceEngine();
 
@@ -28,6 +35,32 @@ final class RecurrenceEngine {
     RecurrenceSpec spec, {
     required RecurrenceWindow window,
     required int limit,
+  }) {
+    return _expandInternal(
+      spec,
+      window: window,
+      limit: limit,
+      truncate: false,
+    ).occurrences;
+  }
+
+  /// Expands up to [cap] occurrences in [window]. Unlike [expand], a series
+  /// with more matches does not fail: the first [cap] are returned in order
+  /// with [CappedExpansion.truncated] set, which lets callers bound work
+  /// without turning an over-full window into an error.
+  CappedExpansion expandCapped(
+    RecurrenceSpec spec, {
+    required RecurrenceWindow window,
+    required int cap,
+  }) {
+    return _expandInternal(spec, window: window, limit: cap, truncate: true);
+  }
+
+  CappedExpansion _expandInternal(
+    RecurrenceSpec spec, {
+    required RecurrenceWindow window,
+    required int limit,
+    required bool truncate,
   }) {
     if (limit < 1 || limit > maximumOccurrencesPerExpansion) {
       throw ArgumentError.value(
@@ -60,7 +93,7 @@ final class RecurrenceEngine {
     if (before.isBefore(start) ||
         (candidateBounds.after != null &&
             !candidateBounds.after!.isBefore(before))) {
-      return const [];
+      return const CappedExpansion(occurrences: [], truncated: false);
     }
     if (!isDate && before.year > _timezoneHorizonYear()) {
       throw const RecurrenceExpansionException(
@@ -75,6 +108,7 @@ final class RecurrenceEngine {
         isDate: isDate,
         location: location,
         bounds: _CandidateBounds(candidateBounds.after, before),
+        truncate: truncate,
       );
     }
     _checkScanDistance(start, candidateBounds.after, before, spec.rule);
@@ -110,6 +144,17 @@ final class RecurrenceEngine {
       };
       if (!_insideWindow(nominal, resolvedInstant, window)) continue;
       if (!_beforeUntil(spec.rule, nominal, resolvedInstant)) continue;
+      if (result.length == limit) {
+        if (truncate) {
+          return CappedExpansion(
+            occurrences: List.unmodifiable(result),
+            truncated: true,
+          );
+        }
+        throw RecurrenceExpansionException(
+          'Expansion exceeds the requested limit of $limit occurrences.',
+        );
+      }
       result.add(
         RecurrenceOccurrence(
           nominal: nominal,
@@ -117,13 +162,11 @@ final class RecurrenceEngine {
           resolvedInstant: resolvedInstant,
         ),
       );
-      if (result.length > limit) {
-        throw RecurrenceExpansionException(
-          'Expansion exceeds the requested limit of $limit occurrences.',
-        );
-      }
     }
-    return List.unmodifiable(result);
+    return CappedExpansion(
+      occurrences: List.unmodifiable(result),
+      truncated: false,
+    );
   }
 
   tz.Location _getLocation(String timeZone) {
@@ -264,19 +307,21 @@ final class RecurrenceEngine {
     return resolvedInstant != null && !resolvedInstant.isAfter(rule.until!);
   }
 
-  List<RecurrenceOccurrence> _expandLocalized(
+  CappedExpansion _expandLocalized(
     RecurrenceSpec spec,
     RecurrenceWindow window,
     int limit, {
     required bool isDate,
     required tz.Location? location,
     required _CandidateBounds bounds,
+    required bool truncate,
   }) {
     final rule = spec.rule;
     final anchor = spec.anchor.value._calendarCandidate;
     final result = <RecurrenceOccurrence>[];
     var counted = 0;
     var scanned = 0;
+    var truncated = false;
 
     bool addCandidate(DateTime calendarDate, {bool adjusted = false}) {
       scanned++;
@@ -290,11 +335,7 @@ final class RecurrenceEngine {
         return true;
       }
       final nominal = isDate
-          ? LocalDate(
-              calendarDate.year,
-              calendarDate.month,
-              calendarDate.day,
-            )
+          ? LocalDate(calendarDate.year, calendarDate.month, calendarDate.day)
           : LocalDateTime(
               calendarDate.year,
               calendarDate.month,
@@ -309,6 +350,15 @@ final class RecurrenceEngine {
       };
       if (!_insideWindow(nominal, resolvedInstant, window)) return true;
       if (!_beforeUntil(rule, nominal, resolvedInstant)) return true;
+      if (result.length == limit) {
+        if (truncate) {
+          truncated = true;
+          return false;
+        }
+        throw RecurrenceExpansionException(
+          'Expansion exceeds the requested limit of $limit occurrences.',
+        );
+      }
       counted++;
       result.add(
         RecurrenceOccurrence(
@@ -318,11 +368,6 @@ final class RecurrenceEngine {
           adjusted: adjusted,
         ),
       );
-      if (result.length > limit) {
-        throw RecurrenceExpansionException(
-          'Expansion exceeds the requested limit of $limit occurrences.',
-        );
-      }
       return rule.count == null || counted < rule.count!;
     }
 
@@ -411,7 +456,10 @@ final class RecurrenceEngine {
     for (final candidate in candidates()) {
       if (!addCandidate(candidate.date, adjusted: candidate.adjusted)) break;
     }
-    return List.unmodifiable(result);
+    return CappedExpansion(
+      occurrences: List.unmodifiable(result),
+      truncated: truncated,
+    );
   }
 
   Iterable<DateTime> _filteredLibraryInstances(
@@ -471,8 +519,7 @@ final class RecurrenceEngine {
   bool _isRestDay(DateTime date) {
     final mark = HolidayUtil.getHolidayByYmd(date.year, date.month, date.day);
     if (mark != null) return !mark.isWork();
-    return date.weekday == DateTime.saturday ||
-        date.weekday == DateTime.sunday;
+    return date.weekday == DateTime.saturday || date.weekday == DateTime.sunday;
   }
 
   int _weekdayCode(String code) => switch (code) {

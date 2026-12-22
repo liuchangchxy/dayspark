@@ -14,7 +14,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | Golden visual regression | `test/ui/r9/r9_golden_test.dart` + `test/ui/r9/goldens/{windows,linux}/` | `flutter-test` | Three deterministic R9 screen baselines per host OS with frozen clock and bundled test fonts | Windows and Linux (Ubuntu 24.04 WSL) baselines verified locally; other hosts fall back to Linux baselines; `matchesGoldenFile` has no tolerance knob in this Flutter version |
 | Runtime invariants | `test/integration/runtime_invariants_test.dart` | `flutter-test` | Real Shelf server `/health` response + local sync outbox keeps one valid op per record across edits | Not a long-running soak or production staging monitor |
 | Two-device sync | `test/integration/two_device_sync_test.dart` | `flutter-test` | Two clients against a real server exchange records through sync | In-process test harness, not two physical devices on a lossy network |
-| Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with shared recurrence vectors | Server still ignores `payload.exdates` and wall-clock timezone differences; covered as a documented gap below |
+| Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with the shared engine across COUNT/UNTIL/BYDAY/BYMONTHDAY, wall-clock DST gap/fold zones, localized skip filters, `payload.exdates`, cap/truncation and legacy fallback | Legacy events without `payload.timezone` expand in UTC; cross-device server parity depends on clients sending the series zone |
 | Server / packages | `server/`, `packages/`, `tool/mcp_stdio_wrapper`, `tool/dayspark_cli` tests | `server-test`, `recurrence-test` | Contracts, server, recurrence, MCP wrapper and CLI regressions | — |
 | Native macOS UI | `tool/test_ui.sh` → `integration_test/app_test.dart` + `integration_test/notification_native_test.dart` | `build-apple` macOS UI step | Shipped `DaySparkApp` shell, composer, completion, search, theme persistence, back stack, mobile calendar/dock, native notification acceptance | Requires macOS host; notification acceptance is platform-specific |
 | Web real-browser E2E | `e2e/web/tests/smoke.spec.ts` (Playwright) | `build-web` | Boot + four tabs, create to-do and reload persistence, complete + undo, search, appearance persistence via real browser storage | Chromium/Edge only; canvas interactions go through Flutter semantics |
@@ -28,7 +28,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | To-do capture, CRUD, complete/undo, drafts | Domain/provider tests; R9 widget tests; R9 golden baseline | Patrol Android/iOS create-complete-undo; Playwright create + reload + complete/undo | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Physical-device acceptance of keyboard, IME and gesture edge cases |
 | Search across to-dos/events/tags | R9 search tests; runtime query tests | macOS integration flow; Playwright search flow | `flutter-test`; `build-apple`; `build-web` | Large-dataset performance and CJK fuzzy matching on real devices |
 | Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests; R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; `build-apple` | Native touch/mouse drag gestures and system-calendar overlay on device |
-| Recurrence, occurrences, time zones | `packages/dayspark_recurrence` tests; server differential test; R9 recurrence tests | — | `recurrence-test`; `server-test`; `flutter-test` | Server expansion still omits `payload.exdates` and wall-clock timezone handling; add before claiming server-side parity |
+| Recurrence, occurrences, time zones | `packages/dayspark_recurrence` tests; server differential test (including EXDATE/DST/localized rules); R9 recurrence tests; sync payload timezone test | — | `recurrence-test`; `server-test`; `flutter-test` | Legacy stored events without `payload.timezone` fall back to UTC; native device-timezone changes still need real-device checks |
 | Appearance, theme style/accent/mode, l10n | Theme + l10n widget tests | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Native dark status bar/system theme switching on physical devices |
 | Notifications, reminders, permissions | Reminder/alarm unit tests; `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `build-apple`; `android_e2e` / `ios_e2e` | Actual scheduled alarm delivery and notification taps on physical Android/iOS devices |
 | Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox |
@@ -80,9 +80,11 @@ Simulator in `_build-apple.yml`. Both jobs are gated by the `android_e2e` /
   GitHub Ubuntu CI run still needs to confirm the Linux set there. Do not add
   pixel tolerance to hide platform differences; regenerate and review the
   affected platform's baseline instead.
-- The server RRULE differential test intentionally compares shared recurrence
-  vectors and normalization only; do not infer full server-side EXDATE/timezone
-  parity from it.
+- The server RRULE differential test covers shared vectors, wall-clock DST
+  gap/fold zones, localized skip filters, EXDATE matching/conversion,
+  cap/truncation and legacy prefix/naive-UNTIL normalization. Legacy events
+  without `payload.timezone` still expand in UTC; the client supplies its
+  pinned local zone on event sync payloads.
 - Playwright smoke flows run in Chromium/Edge. Safari/Firefox and real mobile
   browsers are outside this matrix.
 - No mutation testing or external commercial QA platform is part of the core

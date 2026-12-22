@@ -225,7 +225,7 @@ void main() {
     expect(container.read(themeStyleProvider), AppThemeStyle.mist);
     expect(container.read(themeColorProvider), AppAccent.blue);
 
-    await tester.tap(find.text('深色模式'));
+    await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();
     expect(prefs.getString('theme_mode'), 'dark');
     expect(container.read(themeModeProvider), ThemeMode.dark);

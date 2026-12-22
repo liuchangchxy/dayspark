@@ -1,5 +1,7 @@
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark/domain/utils/effort.dart';
 import 'package:uuid/uuid.dart';
@@ -65,6 +67,17 @@ Future<String> ensureCalendarSyncId(AppDatabase db, int calendarId) async {
   return newSyncId;
 }
 
+String _localTimeZoneName() {
+  try {
+    if (!tz.timeZoneDatabase.isInitialized) {
+      tzdata.initializeTimeZones();
+    }
+    return tz.local.name;
+  } on Object {
+    return 'UTC';
+  }
+}
+
 Future<Map<String, Object?>> eventToPayload(AppDatabase db, Event e) async {
   final calSyncId = await ensureCalendarSyncId(db, e.calendarId);
   return <String, Object?>{
@@ -78,6 +91,9 @@ Future<Map<String, Object?>> eventToPayload(AppDatabase db, Event e) async {
     'location': e.location,
     'rrule': e.rrule,
     'exdates': e.exdates,
+    // The series wall-clock zone lets the server expand recurring events with
+    // the same DST semantics as the client; startDt/endDt stay UTC instants.
+    'timezone': _localTimeZoneName(),
     'deletedAt': isoOf(e.deletedAt),
     'createdAt': isoOf(e.createdAt),
     'updatedAt': isoOf(e.updatedAt),

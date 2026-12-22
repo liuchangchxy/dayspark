@@ -57,7 +57,7 @@ python3 tool/guard_test_tampering.py
 |---|---|---|---|---|
 | 26 | `test/ui/r9/r9_golden_test.dart` + 每平台 3 张 golden（`goldens/windows/`、`goldens/linux/`） | R9 关键页面视觉回归（固定时钟与测试字体；按宿主 OS 分基线） | `flutter-test`（全量 `flutter test`） | ✅ 本地 2026-12-22 Windows 3 passed、WSL Ubuntu 24.04 Linux 3 passed；⏳ GitHub Ubuntu CI 首次运行待验证 |
 | 27 | `test/integration/runtime_invariants_test.dart` | 真实 Shelf `/health` + 本地 sync outbox 每条记录仅保留一个有效 op | `flutter-test` | ✅ 本地 2026-12-22 2 passed |
-| 28 | `test/integration/two_device_sync_test.dart` + `server/test/rrule_window_differential_test.dart` | 两设备真实同步路径；服务端 RRULE 窗口与共享 recurrence 向量一致 | `flutter-test` / `server-test` | ✅ 本地 2026-12-22 differential 5 passed；两设备用例在原全量中通过 |
+| 28 | `test/integration/two_device_sync_test.dart` + `server/test/rrule_window_differential_test.dart` | 两设备真实同步路径；服务端 RRULE 窗口与共享 recurrence 引擎一致（含 EXDATE、DST 墙钟时区、跳过过滤器、截断与遗留规则归一化） | `flutter-test` / `server-test` | ✅ 本地 2026-12-22 differential 14 passed；两设备用例在原全量中通过 |
 | 29 | `e2e/web/tests/smoke.spec.ts`（Playwright，5 flows） | 真实浏览器：四页导航、创建+刷新持久化、完成+撤销、搜索、外观偏好持久化；CI 以 `--no-web-resources-cdn` 构建自托管 CanvasKit | `_build-web.yml` → `build-web` job | ✅ 本地 2026-12-22 Edge 5 passed；⏳ CI Chromium 首次运行待验证 |
 | 30 | `patrol_test/day_spark_e2e_test.dart`（Android/iOS，3 flows） | 原生移动端：真实插件偏好持久化、待办创建/完成/撤销、通知权限/系统通知面板/前后台恢复（含 Android 返回栈） | `_build-android.yml` e2e job（API 35 emulator + orchestrator）；`_build-apple.yml` iOS simulator steps | ✅ 本地 2026-12-22 API 35 模拟器 Android 3 passed / 0 failed（含原生权限对话框、通知面板、Home/恢复与返回栈）；⏳ CI emulator job 与 iOS simulator 待首次运行，iOS `RunnerUITests` target 未在 Mac/Xcode 打开 |
 | 31 | `tool/test_ui.sh`（追加 `integration_test/notification_native_test.dart`） | macOS 原生应用的通知提醒验收（与既有 `app_test.dart` 流程一起跑） | `_build-apple.yml` macOS UI step | ⏳ 待首次 macOS CI 验证（2026-12-22 接入） |
@@ -87,7 +87,7 @@ python3 tool/guard_test_tampering.py
 
 ## 三点五、当前红灯
 
-无。`flutter test` 838 passed / 0 failed；Robolectric 58 passed / 0 failed / skipped=0；Web Playwright 本地 Edge 5 passed / 0 failed；Patrol Android 本地 API 35 模拟器 3 passed / 0 failed。Patrol iOS、CI 模拟器 job 与 macOS 原生通知测试尚未在本机运行，首次 CI/macOS 结果为准。
+无。`flutter test` 839 passed / 0 failed；`dayspark_recurrence` 39 passed；`server` 298 passed；Robolectric 58 passed / 0 failed / skipped=0；Web Playwright 本地 Edge 5 passed / 0 failed；Patrol Android 本地 API 35 模拟器 3 passed / 0 failed。Patrol iOS、CI 模拟器 job 与 macOS 原生通知测试尚未在本机运行，首次 CI/macOS 结果为准。
 
 ### 已关的假红（2026-10-01）
 
@@ -113,7 +113,7 @@ python3 tool/guard_test_tampering.py
 3. **pre-commit 不跑全量测试**：`flutter test` 太慢，仍由 CI 与发布流程卡口。这是有意的取舍，不是遗漏。
 4. **Patrol 移动 E2E 的 iOS 与 CI 模拟器尚未验证**：Android 3 条流程已于 2026-12-22 在本机 API 35 `google_apis` x86_64 模拟器 3/3 通过（覆盖待办创建/完成/撤销、真实偏好插件持久化、通知权限/通知面板/Home 恢复/返回栈）。GitHub Actions 的 Android emulator job、iOS simulator steps 尚未首次运行；iOS `RunnerUITests` target 未在 Xcode 打开，因此不能声称 iOS 移动端验收通过。
 5. **Golden 基线与平台渲染**：Windows 与 Linux 的 Skia 文字栅格化存在约 0.5% 像素差异，因此基线按宿主 OS 分目录（`goldens/windows/`、`goldens/linux/`），两套均已于 2026-12-22 本地通过（Linux 在 WSL Ubuntu 24.04 运行）；GitHub Ubuntu CI 首次运行仍需确认 Linux 基线一致。其他宿主回退使用 Linux 基线，尚未在 macOS 验证。不放宽容差（当前 Flutter 版本 `matchesGoldenFile` 无容差参数）。
-6. **服务端 recurrence 差异测试边界**：仅覆盖共享向量与 `RRULE:` 前缀归一化；服务端仍未处理 `payload.exdates` 与按墙钟时区展开，属于待实现业务缺口。
+6. **服务端 recurrence 边界**：已由共享引擎展开 `payload.timezone` 墙钟时区与 `payload.exdates`，差异测试覆盖 DST gap/fold、本地化跳过过滤器、EXDATE 时区转换、截断与遗留 `RRULE:`/无 Z `UNTIL` 归一化。遗留事件缺少 `timezone` 时按 UTC 展开；客户端同步 payload 携带其固定的本地 IANA 时区。
 7. **E2E 覆盖边界**：Playwright 仅覆盖 Chromium/Edge 的 5 条 smoke 流程；Patrol 覆盖 3 条核心流程，不等于全部 V1 功能或真机通知定时投递验收。
 
 ## 五、待办

@@ -404,6 +404,48 @@ void main() {
       },
     );
 
+    test(
+      'expandCapped returns the first cap occurrences and flags overflow',
+      () {
+        const engine = RecurrenceEngine();
+        final spec = _spec(
+          LocalDateTime(2026, 10, 1, 9, 0, 0),
+          'America/New_York',
+          'FREQ=DAILY;COUNT=5',
+        );
+        final window = _window('2026-09-30T00:00:00Z', '2026-10-10T00:00:00Z');
+        final capped = engine.expandCapped(spec, window: window, cap: 3);
+        expect(capped.truncated, isTrue);
+        expect(capped.occurrences.map((o) => o.nominal.canonical), [
+          '2026-10-01T09:00:00',
+          '2026-10-02T09:00:00',
+          '2026-10-03T09:00:00',
+        ]);
+        final exact = engine.expandCapped(spec, window: window, cap: 5);
+        expect(exact.truncated, isFalse);
+        expect(exact.occurrences, hasLength(5));
+      },
+    );
+
+    test('expandCapped bounds localized skip filters too', () {
+      const engine = RecurrenceEngine();
+      final spec = _spec(
+        LocalDate(2026, 10, 1),
+        'Asia/Shanghai',
+        'FREQ=DAILY;X-DS-SKIP=WEEKEND',
+      );
+      final window = LocalDateWindow(
+        startInclusive: LocalDate(2026, 10, 1),
+        endExclusive: LocalDate(2026, 10, 20),
+      );
+      final capped = engine.expandCapped(spec, window: window, cap: 2);
+      expect(capped.truncated, isTrue);
+      expect(capped.occurrences.map((o) => o.nominal.canonical), [
+        '2026-10-01',
+        '2026-10-02',
+      ]);
+    });
+
     test('fails closed beyond the bundled timezone transition horizon', () {
       const engine = RecurrenceEngine();
       final spec = _spec(

@@ -369,7 +369,9 @@ String parseRruleStructured(Object? raw, String field) {
       bySeconds: intList('bysecond', min: 0, max: 59),
       bySetPositions: intList('bysetpos', nonZero: true),
     );
-    return rule.toString();
+    return rule.toString(
+      options: const RecurrenceRuleToStringOptions(isTimeUtc: true),
+    );
   } on McpToolException {
     rethrow;
   } catch (e) {
