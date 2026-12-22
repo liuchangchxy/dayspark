@@ -1,0 +1,124 @@
+name: Build Android (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out; defaults to the caller ref.
+        required: false
+        type: string
+        default: ''
+      sign_release:
+        description: Build and verify a production-signed release APK instead of a debug QA APK.
+        required: false
+        type: boolean
+        default: false
+      run_e2e_tests:
+        description: Run Patrol Android E2E flows on an emulator.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # Gradle 8.14 refuses the runner image's newer default JDK; the Android
+      # build gets the JDK the wrapper and AGP are written for.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: ./.github/actions/setup-flutter
+        with:
+          gradle: 'true'
+      - name: Setup Android release signing
+        if: inputs.sign_release
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          test -n "$ANDROID_KEYSTORE" && test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS"
+          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > android/app/release-keystore.jks
+          cat > android/app/key.properties << EOF
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=release-keystore.jks
+          EOF
+      - run: flutter pub get
+      - name: Build signed release APK
+        if: inputs.sign_release
+        run: flutter build apk --release
+      - name: Verify the APK carries the production signing identity
+        if: inputs.sign_release
+        run: bash tool/check_apk_signer.sh build/app/outputs/flutter-apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: inputs.sign_release
+        with:
+          name: android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Build installable QA APK
+        if: ${{ !inputs.sign_release }}
+        run: flutter build apk --debug
+      - name: Verify QA APK signature
+        if: ${{ !inputs.sign_release }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose build/app/outputs/flutter-apk/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.sign_release }}
+        with:
+          name: android-apk-qa
+          path: build/app/outputs/flutter-apk/app-debug.apk
+
+  e2e:
+    if: ${{ inputs.run_e2e_tests }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: ./.github/actions/setup-flutter
+        with:
+          gradle: 'true'
+      - name: Install Patrol CLI
+        run: |
+          dart pub global activate patrol_cli 4.10.0
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Patrol Android E2E flows
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            export PATH="$PATH:$HOME/.pub-cache/bin"
+            patrol test -t patrol_test/day_spark_e2e_test.dart --no-label

@@ -1,0 +1,91 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:patrol/patrol.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/app_harness.dart';
+
+/// Mobile E2E for the flows a widget test cannot finish: real SQLite, real
+/// plugin channels, the system permission dialog, and native background /
+/// resume. Runs on an Android emulator or iOS simulator through `patrol test`.
+void main() {
+  patrolTest('creates, completes and undoes a to-do through the shipped UI', (
+    $,
+  ) async {
+    final db = await launchDaySpark($);
+    addTearDown(db.close);
+
+    await $('Jot something down…').tap();
+    await $(TextField).enterText('Native E2E task');
+    await $('Create to-do').tap();
+
+    await $('Added: Native E2E task').waitUntilVisible();
+    await $('To-dos').tap();
+    await $('Native E2E task').waitUntilVisible();
+
+    await $(find.bySemanticsLabel('Complete Native E2E task')).tap();
+    await $('Undo').waitUntilVisible();
+    var rows = await db.select(db.todos).get();
+    expect(
+      rows.where((row) => row.summary == 'Native E2E task').single.status,
+      'COMPLETED',
+    );
+
+    await $('Undo').tap();
+    await $('Native E2E task').waitUntilVisible();
+    rows = await db.select(db.todos).get();
+    expect(
+      rows.where((row) => row.summary == 'Native E2E task').single.status,
+      'NEEDS-ACTION',
+    );
+  });
+
+  patrolTest('appearance choices persist through the real preferences plugin', (
+    $,
+  ) async {
+    final db = await launchDaySpark($);
+    addTearDown(db.close);
+
+    await $('Me').tap();
+    await $('Appearance').tap();
+    await $('Mist').tap();
+    await $('Dark').tap();
+
+    await $('THEME STYLE').waitUntilVisible();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getString('theme_style'), 'mist');
+    expect(prefs.getString('theme_color'), 'blue');
+    expect(prefs.getString('theme_mode'), 'dark');
+  });
+
+  patrolTest('notification permission, system UI and resume reflect real state', (
+    $,
+  ) async {
+    final db = await launchDaySpark($);
+    addTearDown(db.close);
+
+    await $('Me').tap();
+    await $('Notifications & alarm').tap();
+    await $('Local notifications available').waitUntilVisible();
+    await $('Granted').waitUntilVisible();
+
+    if (Platform.isAndroid) {
+      // Exercise the system notification shade, then close it.
+      await $.platform.mobile.openNotifications();
+      await $.platform.mobile.closeNotifications();
+    }
+
+    await $.platform.mobile.pressHome();
+    await $.platform.mobile.openApp();
+    await $('Local notifications available').waitUntilVisible();
+    await $('Granted').waitUntilVisible();
+
+    if (Platform.isAndroid) {
+      await $.platform.android.pressBack();
+      await $('Appearance').waitUntilVisible();
+    }
+  });
+}

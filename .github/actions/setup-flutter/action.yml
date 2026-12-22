@@ -1,0 +1,62 @@
+name: Setup Flutter with caches
+description: Install the pinned Flutter SDK and restore pub, Gradle, CocoaPods and SwiftPM caches.
+
+inputs:
+  gradle:
+    description: Restore the Gradle cache (Android builds).
+    required: false
+    default: 'false'
+  pods:
+    description: Restore the CocoaPods and SwiftPM caches (Apple builds).
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: "3.47.3"
+        cache: true
+
+    - name: Cache pub dependencies (Unix)
+      if: runner.os != 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: ~/.pub-cache
+        key: pub-${{ runner.os }}-${{ hashFiles('**/pubspec.lock') }}
+        restore-keys: |
+          pub-${{ runner.os }}-
+
+    - name: Cache pub dependencies (Windows)
+      if: runner.os == 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: ~/AppData/Local/Pub/Cache
+        key: pub-${{ runner.os }}-${{ hashFiles('**/pubspec.lock') }}
+        restore-keys: |
+          pub-${{ runner.os }}-
+
+    - name: Cache Gradle
+      if: inputs.gradle == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/pubspec.lock') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-
+
+    - name: Cache CocoaPods and SwiftPM
+      if: inputs.pods == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cocoapods
+          ~/Library/Caches/CocoaPods
+          ~/Library/Caches/org.swift.swiftpm
+          ~/Library/org.swift.swiftpm
+        key: pods-${{ runner.os }}-${{ hashFiles('**/Podfile.lock') }}
+        restore-keys: |
+          pods-${{ runner.os }}-

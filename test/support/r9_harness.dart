@@ -1,6 +1,7 @@
 import 'package:dayspark/core/theme/app_theme.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/providers/theme_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
@@ -28,17 +29,44 @@ Future<void> updateR9Query(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db), ...overrides],
-      child: MaterialApp(
+      child: _R9TestApp(
         locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
         home: R9AppShell(initialQuery: initialQuery),
       ),
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// Mirrors DaySparkApp's theme wiring so stored theme mode, style and accent
+/// reach the same MaterialApp properties the product uses.
+class _R9TestApp extends ConsumerWidget {
+  const _R9TestApp({required this.locale, required this.home});
+
+  final Locale locale;
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+    final style = ref.watch(themeStyleProvider);
+    final accent = ref.watch(themeColorProvider);
+    return MaterialApp(
+      locale: locale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: AppTheme.light(
+        accent: accent.light,
+        palette: style.palette(Brightness.light),
+      ),
+      darkTheme: AppTheme.dark(
+        accent: accent.dark,
+        palette: style.palette(Brightness.dark),
+      ),
+      themeMode: mode,
+      home: home,
+    );
+  }
 }
 
 /// Pumps the real R9 shell against an in-memory database.
@@ -84,12 +112,8 @@ Future<AppDatabase> pumpR9App(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db), ...overrides],
-      child: MaterialApp(
+      child: _R9TestApp(
         locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
         home: R9AppShell(initialQuery: initialQuery),
       ),
     ),

@@ -1,0 +1,34 @@
+name: Build Linux (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out; defaults to the caller ref.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/setup-flutter
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - run: tool/check_glibc_version.sh --require build/linux/x64/release/bundle/
+      - name: Package Linux bundle preserving executable bits
+        run: tar -C build/linux/x64/release -czf dayspark-linux.tar.gz bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-build
+          path: dayspark-linux.tar.gz

@@ -1,0 +1,107 @@
+name: Build Windows (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out; defaults to the caller ref.
+        required: false
+        type: string
+        default: ''
+      run_tests:
+        description: Run the Windows desktop reminder regression tests before building.
+        required: false
+        type: boolean
+        default: true
+      allow_signing:
+        description: Sign the installer when Windows code-signing secrets are configured.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      WINDOWS_CERTIFICATE:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
+    outputs:
+      signed:
+        description: Whether the installer was code-signed.
+        value: ${{ jobs.build.outputs.signed }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/setup-flutter
+      - name: Detect optional Windows signing credentials
+        id: signing
+        shell: pwsh
+        env:
+          ALLOW_SIGNING: ${{ inputs.allow_signing }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $signed = ($env:ALLOW_SIGNING -eq 'true') -and (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) -and (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD))
+          $value = if ($signed) { 'true' } else { 'false' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=$value" -Encoding ascii
+      - run: flutter pub get
+      - name: Desktop reminder regression tests (Windows) / 桌面提醒回归测试
+        if: inputs.run_tests
+        run: >-
+          flutter test --no-pub
+          test/domain/providers/reminders_provider_test.dart
+          test/domain/records/reminder_acceptance_test.dart
+          test/domain/records/reminder_reconciler_test.dart
+          test/domain/records/reminder_reconciler_id_only_test.dart
+          test/infrastructure/notification_background_test.dart
+          test/infrastructure/notification_payload_test.dart
+          test/infrastructure/alarm_service_test.dart
+      - run: flutter build windows --release
+      - name: Package Windows portable build
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dayspark-windows-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dayspark-windows-portable.zip
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress
+      - name: Extract version for installer
+        shell: pwsh
+        run: |
+          $version = Select-String -Path pubspec.yaml -Pattern 'version: (.+)' | % { $_.Matches.Groups[1].Value }
+          echo "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build installer
+        run: |
+          iscc windows/app_installer.iss /DMyAppVersion=$env:APP_VERSION
+      - name: Sign and verify installer
+        if: steps.signing.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found" }
+          Get-ChildItem build/installer/DaySpark-*-Setup.exe | ForEach-Object {
+            & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
+            & $signtool verify /pa /v $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: build/installer/DaySpark-*-Setup.exe

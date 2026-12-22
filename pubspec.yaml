@@ -100,6 +100,8 @@ dev_dependencies:
   # Testing
   crypto: ^3.0.7
   mocktail: ^1.0.4
+  # Native mobile E2E (permissions, notifications, system UI). Test-only.
+  patrol: ^4.12.0
   # Real server for the two-device e2e (test-only import; never ships).
   dayspark_server:
     path: server
@@ -113,6 +115,14 @@ dev_dependencies:
 flutter:
   generate: true
   uses-material-design: true
+
+patrol:
+  app_name: DaySpark
+  test_directory: patrol_test
+  android:
+    package_name: com.dayspark.app
+  ios:
+    bundle_id: com.dayspark.app
 
 flutter_launcher_icons:
   windows:

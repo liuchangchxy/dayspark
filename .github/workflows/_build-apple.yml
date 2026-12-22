@@ -1,0 +1,288 @@
+name: Build Apple (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out; defaults to the caller ref.
+        required: false
+        type: string
+        default: ''
+      build_macos:
+        description: Build, verify and package the macOS release DMG.
+        required: false
+        type: boolean
+        default: false
+      build_ios:
+        description: Build the iOS target selected by ios_mode.
+        required: false
+        type: boolean
+        default: false
+      ios_mode:
+        description: simulator-and-compile (CI) or ipa (release with signing credentials).
+        required: false
+        type: string
+        default: simulator-and-compile
+      run_macos_ui_tests:
+        description: Run the macOS native UI integration flows before building.
+        required: false
+        type: boolean
+        default: false
+      run_ios_e2e_tests:
+        description: Run Patrol iOS E2E flows on a simulator.
+        required: false
+        type: boolean
+        default: false
+      allow_macos_signing:
+        description: Sign and notarize the macOS app when Apple credentials are configured.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      MACOS_DEVELOPER_ID_CERTIFICATE:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_SIGNING_IDENTITY:
+        required: false
+      APPLE_NOTARY_KEY:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE:
+        required: false
+      IOS_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_APP_PROVISIONING_PROFILE:
+        required: false
+      IOS_WIDGET_PROVISIONING_PROFILE:
+        required: false
+    outputs:
+      macos_signed:
+        description: Whether the macOS app was Developer ID signed and notarized.
+        value: ${{ jobs.build.outputs.macos_signed }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    outputs:
+      macos_signed: ${{ steps.macos_signing.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/setup-flutter
+        with:
+          pods: 'true'
+
+      - name: Detect optional macOS signing and notarization credentials
+        id: macos_signing
+        env:
+          ALLOW_SIGNING: ${{ inputs.allow_macos_signing }}
+          MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          if [ "$ALLOW_SIGNING" = "true" ] && [ -n "$MACOS_DEVELOPER_ID_CERTIFICATE" ] && [ -n "$MACOS_CERTIFICATE_PASSWORD" ] && [ -n "$MACOS_SIGNING_IDENTITY" ] && [ -n "$APPLE_NOTARY_KEY" ] && [ -n "$APPLE_NOTARY_KEY_ID" ] && [ -n "$APPLE_NOTARY_ISSUER_ID" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Developer ID certificate
+        if: ${{ inputs.build_macos && steps.macos_signing.outputs.signed == 'true' }}
+        env:
+          MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/macos-build.keychain-db"
+          CERT="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$MACOS_DEVELOPER_ID_CERTIFICATE" | base64 --decode > "$CERT"
+          security create-keychain -p "" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          security import "$CERT" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+
+      - run: flutter pub get
+
+      - name: Run native UI integration flows
+        if: ${{ inputs.build_macos && inputs.run_macos_ui_tests }}
+        run: bash tool/test_ui.sh
+      - name: Build macOS release
+        if: ${{ inputs.build_macos }}
+        run: flutter build macos --release
+      - name: Sign and verify macOS app
+        if: ${{ inputs.build_macos && steps.macos_signing.outputs.signed == 'true' }}
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          APP="build/macos/Build/Products/Release/DaySpark.app"
+          codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+      - name: Verify macOS bundle signature
+        if: ${{ inputs.build_macos }}
+        run: codesign --verify --deep --strict --verbose=2 build/macos/Build/Products/Release/DaySpark.app
+      - name: Create DMG
+        if: ${{ inputs.build_macos }}
+        run: |
+          APP="build/macos/Build/Products/Release/DaySpark.app"
+          DMG="$GITHUB_WORKSPACE/dayspark-macos.dmg"
+          hdiutil create -volname "DaySpark" -srcfolder "$APP" -ov -format UDZO "$DMG"
+      - name: Notarize and staple DMG
+        if: ${{ inputs.build_macos && steps.macos_signing.outputs.signed == 'true' }}
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          DMG="$GITHUB_WORKSPACE/dayspark-macos.dmg"
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_NOTARY_KEY" | base64 --decode > "$KEY"
+          xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_macos }}
+        with:
+          name: macos-dmg
+          path: dayspark-macos.dmg
+
+      - name: Validate iOS mode
+        if: ${{ inputs.build_ios && inputs.ios_mode != 'simulator-and-compile' && inputs.ios_mode != 'ipa' }}
+        run: |
+          echo "::error::Unknown ios_mode '${{ inputs.ios_mode }}'"
+          exit 1
+      - name: Build iOS simulator app
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        run: flutter build ios --simulator --debug
+      - name: Package iOS Simulator app
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        with:
+          name: ios-simulator-app
+          path: dayspark-ios-simulator.zip
+      - name: Build iOS release app without signing
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        run: flutter build ios --release --no-codesign
+      - name: Verify unsigned iOS release bundle
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        run: |
+          test -d build/ios/iphoneos/Runner.app
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app dayspark-ios-release-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'simulator-and-compile' }}
+        with:
+          name: ios-release-unsigned-app
+          path: dayspark-ios-release-unsigned.zip
+
+      - name: Require iOS signing credentials
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'ipa' }}
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
+          IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
+        run: |
+          test -n "$IOS_DISTRIBUTION_CERTIFICATE"
+          test -n "$IOS_CERTIFICATE_PASSWORD"
+          test -n "$IOS_APP_PROVISIONING_PROFILE"
+          test -n "$IOS_WIDGET_PROVISIONING_PROFILE"
+      - name: Install iOS signing certificate and provisioning profiles
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'ipa' }}
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
+          IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/ios-build.keychain-db"
+          CERT="$RUNNER_TEMP/ios-distribution.p12"
+          APP_PROFILE="$RUNNER_TEMP/app.mobileprovision"
+          WIDGET_PROFILE="$RUNNER_TEMP/widget.mobileprovision"
+
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE" | base64 --decode > "$CERT"
+          printf '%s' "$IOS_APP_PROVISIONING_PROFILE" | base64 --decode > "$APP_PROFILE"
+          printf '%s' "$IOS_WIDGET_PROVISIONING_PROFILE" | base64 --decode > "$WIDGET_PROFILE"
+
+          security create-keychain -p "" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          security import "$CERT" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          security cms -D -i "$APP_PROFILE" > "$RUNNER_TEMP/app-profile.plist"
+          security cms -D -i "$WIDGET_PROFILE" > "$RUNNER_TEMP/widget-profile.plist"
+          APP_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/app-profile.plist")
+          WIDGET_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/widget-profile.plist")
+          APP_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/app-profile.plist")
+          WIDGET_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/widget-profile.plist")
+          cp "$APP_PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$APP_UUID.mobileprovision"
+          cp "$WIDGET_PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$WIDGET_UUID.mobileprovision"
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>ad-hoc</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>7GA69JD95M</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.dayspark.app</key>
+              <string>$APP_NAME</string>
+              <key>com.dayspark.app.CalendarTodoWidget</key>
+              <string>$WIDGET_NAME</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+      - name: Build signed iOS IPA
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'ipa' }}
+        run: flutter build ipa --release --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_ios && inputs.ios_mode == 'ipa' }}
+        with:
+          name: ios-ipa
+          path: build/ios/ipa/*.ipa
+
+      - name: Install Patrol CLI
+        if: ${{ inputs.run_ios_e2e_tests }}
+        run: |
+          dart pub global activate patrol_cli 4.10.0
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+      - name: Configure iOS project for Patrol tests
+        if: ${{ inputs.run_ios_e2e_tests }}
+        run: flutter build ios --config-only patrol_test/day_spark_e2e_test.dart
+      - name: Boot iOS simulator
+        if: ${{ inputs.run_ios_e2e_tests }}
+        run: |
+          UDID=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.*(\([0-9A-F-]\{36\}\)) (.*/\1/p' | head -n 1)
+          test -n "$UDID"
+          echo "Selected iOS simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          echo "IOS_SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Run Patrol iOS E2E flows
+        if: ${{ inputs.run_ios_e2e_tests }}
+        run: |
+          export PATH="$PATH:$HOME/.pub-cache/bin"
+          patrol test -d "$IOS_SIMULATOR_UDID" -t patrol_test/day_spark_e2e_test.dart --no-label

@@ -463,7 +463,7 @@
 - **根因**: Dart VM `gen_snapshot` 对 `NativeLaunchDetails` FFI struct 的 AOT 序列化 bug。该 struct 在回调中按值传递（`ffi.Void Function(NativeLaunchDetails details)`），包含嵌套 struct 和 `Pointer<Utf8>` 字段，触发 VM 内部 class ID 错误
 - **最终方案（2026-05-16，已被 2026-12-21 取代）**: 将 `patches/flutter_local_notifications_windows/` 替换为纯 Dart stub 实现，不依赖 FFI、不编译原生 DLL。Windows 通知功能暂时禁用，但 Windows release 构建可以成功
 - **2026-12-21 更新**: 仓库与 CI 已升到 Flutter 3.47.3（Dart 3.13.3），用上游 `flutter_local_notifications_windows` 3.1.1 实跑 release AOT assemble 不再崩溃；stub 与 `dependency_overrides` 已移除，Windows 桌面提醒恢复（详见「Notifications / 通知 → Windows 桌面提醒」）。若将来回退到 3.41.x 工具链，需要重新验证该 AOT 崩溃是否复现。
-- **Flutter 版本**: release.yml 统一使用 3.41.7（与 CI debug 和 macOS release 一致；2026-12-21 已随 CI 升级，以 `.github/workflows/` 为准）
+- **Flutter 版本**: release.yml / ci.yml 与 `.github/actions/setup-flutter/action.yml` 统一使用 3.47.3（2026-12-21 已随 CI 升级，以 `.github/workflows/` 与 action 为准）
 - **Date**: 2026-05-16
 
 ## Web 构建 / Web Build
@@ -499,11 +499,11 @@
 - **Date**: 2026-09-26
 
 ### CI 必须构建 release 模式
-- `ci.yml` 中所有平台的 `flutter build` 命令使用 `--release` 而非 `--debug`
-- Web/macOS/Linux/Windows/Android 全部走 release 构建
+- `ci.yml` 中除 PR QA debug APK 与 iOS simulator debug 外，各平台构建使用 `--release`；Web/Android（main/发布）/macOS/Linux/Windows/Apple release（iOS `--no-codesign`）均覆盖 release 路径
+- 纯 `lib/`/`assets/` PR 默认只跑测试与 Web release；原生目录改动触发对应平台；`ci:full` 标签或 main/定时/手动触发全矩阵
 - **Why**: `--debug` 不会触发 AOT 编译、tree-shaking、R8 混淆等 release-only 阶段， 只测 debug 就放行会导致发版时才暴露构建崩溃
-- **验证方法**: CI 绿了等于 release 构建通过了
-- **Date**: 2026-05-16
+- **验证方法**: CI 全矩阵绿了等于各平台 release 构建与打包形态验证通过
+- **Date**: 2026-05-16（2026-12-22 补充 PR 裁剪与无签名 release 形态验证）
 
 ### Release 必须从 Draft 发布
 - `release.yml` 使用 `draft: true`，tag 推了只创建草稿 release
@@ -516,8 +516,17 @@
 - `release.yml` 不把付费签名当作构建前提：缺少 Apple/Windows secrets 时，macOS 走 ad-hoc 签名并生成 DMG、Windows 走 Inno Setup 生成未签名安装包、Android 继续使用既有发布密钥签名、Web/Linux 不变；secrets 齐全时自动切回 Developer ID 签名 + 公证与 Windows signtool 签名路径。
 - macOS 无论走哪条路径都必须通过 `codesign --verify --deep --strict --verbose=2`；iOS 真机 IPA 是可选 job，仅当 4 个 iOS 签名 secrets 齐全时运行，缺凭据时跳过且不阻塞 `release`。
 - Release 说明（`body_path`）必须写清各平台签名状态与 Windows SmartScreen / macOS Gatekeeper 首次运行放行步骤，并附 `SHA256SUMS.txt`；`release.yml` 支持 `workflow_dispatch` 的 `release_tag` 输入，checkout 指定已存在 tag 并由 `version-gate` 校验 tag 与 pubspec 一致，用于不移动 tag 重跑已有版本发布。
+- **社区版发行口径**：当前仓库只配置 Android 发布签名 secrets；macOS 为 ad-hoc、未公证，Windows 未签名，iOS 不包含真机 IPA。Release 说明开头必须显式声明这一社区版签名策略，缺 iOS IPA 时不得含糊表述为“已支持 iOS 真机安装”。补齐 Apple/Windows secrets 属于仓库管理员操作，代码侧保持无 secrets 可用。
 - **Why**: 个人开源项目早期不购买 Windows 证书或 Apple Developer Program；未签名/ad-hoc 的可见代价用发布说明和校验值显式披露，同时保留未来补齐 secrets 后无改动升级到正式签名路径的能力。
-- **Date**: 2026-12-21
+- **Date**: 2026-12-21（2026-12-22 补充社区版签名口径）
+
+### CI 可复用构建与发布源门禁（2026-12-22）
+- 构建步骤统一在 `.github/workflows/_build-{web,android,apple,windows,linux}.yml`，`ci.yml` 与 `release.yml` 都通过 `uses:` 调用；Flutter 安装与 pub/Gradle/CocoaPods/SwiftPM 缓存集中在 `.github/actions/setup-flutter/action.yml`（Flutter 版本仍钉 `3.47.3`）。
+- 真实发版形态在 CI 中提前验证：`build-apple` 构建 macOS DMG 与 iOS 无签名 release（`flutter build ios --release --no-codesign`）并保留模拟器 debug；`build-windows` 构建 Inno Setup 安装包；`build-linux` 产出 tar 并跑 glibc 门；`build-web` 产出 zip 并跑冒烟。
+- PR 裁剪规则：纯 `lib/`/`assets/`/`l10n.yaml` 只跑 `flutter-test` 与 Web release 构建；原生目录只触发对应平台；`pubspec.yaml`/`pubspec.lock` 与未知路径跑全矩阵；`ci:full` 标签强制全矩阵。`main` 推送、每周定时任务和 `workflow_dispatch` 跑全矩阵。Android PR 仍出 debug QA APK，main push/定时/手动 main 分支与 release 出签名 release APK。
+- `release.yml` 的 `version-gate` 除版本/tag 一致外，还必须确认发布提交是 `origin/main` 的祖先且该 commit 有已完成的成功 CI 运行；否则 fail-fast，不进入构建。这样直接给任意提交打 tag 不会出包。
+- **Why**: 之前 PR 只验证 debug/simulator/portable，真正发版才第一次验证 DMG/安装包/release iOS；且 release 只跑版本门不校验 CI 状态。构建定义抽成可复用工作流后，修一处即同时作用于 CI 与发布，避免漂移。
+- **Date**: 2026-12-22
 
 ## Android Build / Android 构建
 

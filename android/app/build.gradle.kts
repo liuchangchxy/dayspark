@@ -67,6 +67,10 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Patrol drives the shipped app through a real instrumentation test.
+        // Test-only: these settings do not add Patrol to the shipped APK.
+        testInstrumentationRunner = "pl.leancode.patrol.PatrolJUnitRunner"
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
     }
 
     // Widget row layouts are RemoteViews: the launcher inflates them in its own
@@ -74,6 +78,7 @@ android {
     // and dispatching a real touch event. Robolectric gives the JVM test suite
     // the Android view system (and the resources) to do exactly that.
     testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
         unitTests {
             isIncludeAndroidResources = true
         }
@@ -116,6 +121,9 @@ dependencies {
     // keeps the suite independent of that runtime fetch. The version must
     // match the @Config(sdk = [35]) used by WidgetRowIntentTest.
     robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    // Runs each Patrol Dart test in its own instrumentation pass with cleared
+    // app data (see testInstrumentationRunnerArguments above).
+    androidTestUtil("androidx.test:orchestrator:1.5.1")
 }
 
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")

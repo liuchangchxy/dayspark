@@ -6,7 +6,7 @@
 >
 > **维护**：新增门禁 → 加一行 + 补一次变异实证（怎么打坏的 + 红的原文）。改门禁的覆盖范围 → 更新本行。
 
-最后更新：2026-11-16 · 版本以 `pubspec.yaml` 为准
+最后更新：2026-12-22 · 版本以 `pubspec.yaml` 为准
 
 ---
 
@@ -51,6 +51,19 @@ python3 tool/guard_test_tampering.py
 > **分支保护依赖 / Branch-protection dependency**：`main` 的分支保护要求一条名为 `test` 的 required status check —— 就是上表第 4–14 条所在的那个 job 名。**job 名本身是门禁契约的一部分**：重命名 `test` 必须在同一次改动里同步更新分支保护，否则合并门会在没有任何门变红的情况下静默消失。
 > **Control Plane 已移除 / VCCP removed**（2026-11-12）：`.github/control-plane.yml`、`.github/vccp/`、`vccp-coordination-label-cleanup.yml` 及两份 VCCP 文档已从仓库删除。此前锁定 revision 见 git 历史。
 
+## 二点二、E2E 与验证层门禁（2026-12-22 接入）
+
+| # | 门禁 | 守什么 | 挂在哪 | 红过没 |
+|---|---|---|---|---|
+| 26 | `test/ui/r9/r9_golden_test.dart` + 每平台 3 张 golden（`goldens/windows/`、`goldens/linux/`） | R9 关键页面视觉回归（固定时钟与测试字体；按宿主 OS 分基线） | `flutter-test`（全量 `flutter test`） | ✅ 本地 2026-12-22 Windows 3 passed、WSL Ubuntu 24.04 Linux 3 passed；⏳ GitHub Ubuntu CI 首次运行待验证 |
+| 27 | `test/integration/runtime_invariants_test.dart` | 真实 Shelf `/health` + 本地 sync outbox 每条记录仅保留一个有效 op | `flutter-test` | ✅ 本地 2026-12-22 2 passed |
+| 28 | `test/integration/two_device_sync_test.dart` + `server/test/rrule_window_differential_test.dart` | 两设备真实同步路径；服务端 RRULE 窗口与共享 recurrence 向量一致 | `flutter-test` / `server-test` | ✅ 本地 2026-12-22 differential 5 passed；两设备用例在原全量中通过 |
+| 29 | `e2e/web/tests/smoke.spec.ts`（Playwright，5 flows） | 真实浏览器：四页导航、创建+刷新持久化、完成+撤销、搜索、外观偏好持久化；CI 以 `--no-web-resources-cdn` 构建自托管 CanvasKit | `_build-web.yml` → `build-web` job | ✅ 本地 2026-12-22 Edge 5 passed；⏳ CI Chromium 首次运行待验证 |
+| 30 | `patrol_test/day_spark_e2e_test.dart`（Android/iOS，3 flows） | 原生移动端：真实插件偏好持久化、待办创建/完成/撤销、通知权限/系统通知面板/前后台恢复（含 Android 返回栈） | `_build-android.yml` e2e job（API 35 emulator + orchestrator）；`_build-apple.yml` iOS simulator steps | ✅ 本地 2026-12-22 API 35 模拟器 Android 3 passed / 0 failed（含原生权限对话框、通知面板、Home/恢复与返回栈）；⏳ CI emulator job 与 iOS simulator 待首次运行，iOS `RunnerUITests` target 未在 Mac/Xcode 打开 |
+| 31 | `tool/test_ui.sh`（追加 `integration_test/notification_native_test.dart`） | macOS 原生应用的通知提醒验收（与既有 `app_test.dart` 流程一起跑） | `_build-apple.yml` macOS UI step | ⏳ 待首次 macOS CI 验证（2026-12-22 接入） |
+
+> **2026-12-22 E2E 注记**：`ci.yml changes` 新增 `android_e2e` / `ios_e2e` 输出。`lib/`、`assets/`、`l10n.yaml`、`patrol_test/` 与对应平台路径触发移动 E2E；`e2e/`、`web/`、`lib/` 触达 Web 构建（含 Playwright）。Android E2E 在 `_build-android.yml` 独立 `e2e` job 运行，iOS E2E 复用 `_build-apple.yml` 现有 macOS job（保持单 macOS runner 请求）。详见 [FEATURE_TEST_MATRIX.md](FEATURE_TEST_MATRIX.md)。
+
 ## 二点五、Android 签名门禁（`ci.yml` main push + `release.yml`）
 
 | # | 门禁 | 守什么 | 挂在哪 | 红过没 |
@@ -64,12 +77,17 @@ python3 tool/guard_test_tampering.py
 |---|---|---|---|
 | 18 | `version-gate`（`check_version_consistency.sh --tag`） | tag 必须等于 `v<pubspec semver>` | ✅ 同 4（同一脚本） |
 | 19 | 五平台 `--release` 构建 | release-only 缺陷（如 Web 白屏）提前暴露 | ✅ v0.25.0 → v0.25.1 实测 |
+| 23 | `release.yml` 发布源门禁（`version-gate` 内） | 发布提交必须是 `origin/main` 祖先，且该 commit 有已完成的成功 CI 运行 | ⏳ 待首次 tag/手动发布验证（2026-12-22 接入） |
+| 24 | CI `build-apple` 无签名 release 编译 + DMG，`build-windows` 安装包，`build-linux` tar | 真实发版产物形态在 PR/main CI 即验证；构建定义与 release 共用 `_build-*.yml` | ⏳ 待首次 CI 运行验证（2026-12-22 接入） |
+| 25 | PR 路径裁剪 + `ci:full` 标签 | 纯 `lib/`/`assets/` 改动跑测试 + Web（含 Playwright）+ Android/iOS Patrol；main/定时/手动/标签跑全矩阵 | ⏳ 待首次 PR/标签验证（2026-12-22 接入） |
+
+> **2026-12-22 CI 架构注记**：构建 job 改为调用 `.github/workflows/_build-*.yml` 可复用工作流；Flutter SDK 与 pub/Gradle/CocoaPods/SwiftPM 缓存集中在 `.github/actions/setup-flutter/action.yml`。PR 按改动路径裁剪：纯 `lib/`/`assets/` 改动跑 Flutter 测试 + Web 构建/Playwright + Android/iOS Patrol；`ci:full` 标签、main 推送、定时任务和手动触发跑全矩阵（含无签名 release 形态验证）。`release.yml` 的发布源门禁失败时不进入任何构建；待 main CI 通过后用 `workflow_dispatch` 指定 `release_tag` 重跑。
 
 ---
 
 ## 三点五、当前红灯
 
-无。`flutter test` 831 passed / 0 failed；Robolectric 58 passed / 0 failed / skipped=0。
+无。`flutter test` 838 passed / 0 failed；Robolectric 58 passed / 0 failed / skipped=0；Web Playwright 本地 Edge 5 passed / 0 failed；Patrol Android 本地 API 35 模拟器 3 passed / 0 failed。Patrol iOS、CI 模拟器 job 与 macOS 原生通知测试尚未在本机运行，首次 CI/macOS 结果为准。
 
 ### 已关的假红（2026-10-01）
 
@@ -93,6 +111,10 @@ python3 tool/guard_test_tampering.py
    推荐 (b)：把"必须真的检查"变成调用方显式声明的事，本地仍可 SKIP。
    **已按 (b) 修复（2026-12-10）**：`--require` 下缺 `readelf` 或缺 bundle 目录均非零退出；`ci.yml` 的 `build-linux` 改用 `--require`，`unit-test` 跑 `--selftest`。变异实证见上表 #15。
 3. **pre-commit 不跑全量测试**：`flutter test` 太慢，仍由 CI 与发布流程卡口。这是有意的取舍，不是遗漏。
+4. **Patrol 移动 E2E 的 iOS 与 CI 模拟器尚未验证**：Android 3 条流程已于 2026-12-22 在本机 API 35 `google_apis` x86_64 模拟器 3/3 通过（覆盖待办创建/完成/撤销、真实偏好插件持久化、通知权限/通知面板/Home 恢复/返回栈）。GitHub Actions 的 Android emulator job、iOS simulator steps 尚未首次运行；iOS `RunnerUITests` target 未在 Xcode 打开，因此不能声称 iOS 移动端验收通过。
+5. **Golden 基线与平台渲染**：Windows 与 Linux 的 Skia 文字栅格化存在约 0.5% 像素差异，因此基线按宿主 OS 分目录（`goldens/windows/`、`goldens/linux/`），两套均已于 2026-12-22 本地通过（Linux 在 WSL Ubuntu 24.04 运行）；GitHub Ubuntu CI 首次运行仍需确认 Linux 基线一致。其他宿主回退使用 Linux 基线，尚未在 macOS 验证。不放宽容差（当前 Flutter 版本 `matchesGoldenFile` 无容差参数）。
+6. **服务端 recurrence 差异测试边界**：仅覆盖共享向量与 `RRULE:` 前缀归一化；服务端仍未处理 `payload.exdates` 与按墙钟时区展开，属于待实现业务缺口。
+7. **E2E 覆盖边界**：Playwright 仅覆盖 Chromium/Edge 的 5 条 smoke 流程；Patrol 覆盖 3 条核心流程，不等于全部 V1 功能或真机通知定时投递验收。
 
 ## 五、待办
 

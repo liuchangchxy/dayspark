@@ -5,9 +5,17 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+  # Weekly full-matrix sweep catches runner/toolchain drift even when main is quiet.
+  schedule:
+    - cron: '0 18 * * 0'
+
+permissions:
+  contents: read
 
 # A new push to the same PR supersedes its in-flight run; main runs are never
-# cancelled so release artifacts and post-merge checks always finish.
+# cancelled so post-merge checks always finish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -23,6 +31,8 @@ jobs:
       android_unit: ${{ steps.classify.outputs.android_unit }}
       ios_build: ${{ steps.classify.outputs.ios_build }}
       web_build: ${{ steps.classify.outputs.web_build }}
+      android_e2e: ${{ steps.classify.outputs.android_e2e }}
+      ios_e2e: ${{ steps.classify.outputs.ios_e2e }}
       macos_build: ${{ steps.classify.outputs.macos_build }}
       windows_build: ${{ steps.classify.outputs.windows_build }}
       linux_build: ${{ steps.classify.outputs.linux_build }}
@@ -36,26 +46,34 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           set -euo pipefail
-          # main always runs the full matrix: it publishes signed/portable
-          # artifacts and is the post-merge gate.
+          # Full matrix: main pushes, scheduled sweeps, manual runs, and PRs
+          # carrying the ci:full label.
           all=false
-          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
-            all=true
-          fi
+          case "$EVENT_NAME" in
+            schedule|workflow_dispatch) all=true ;;
+            push)
+              if [ "$REF" = "refs/heads/main" ]; then all=true; fi ;;
+            pull_request)
+              case ",${PR_LABELS:-}," in
+                *,ci:full,*) all=true ;;
+              esac ;;
+          esac
 
           flutter_test=false
-          app=false
-          deps=false
           recurrence=false
           server=false
-          android_native=false
-          ios_native=false
-          macos_native=false
-          windows_native=false
-          linux_native=false
-          web_native=false
+          android_build=false
+          android_unit=false
+          ios_build=false
+          web_build=false
+          android_e2e=false
+          ios_e2e=false
+          macos_build=false
+          windows_build=false
+          linux_build=false
           full=false
 
           if [ "$all" = "false" ]; then
@@ -73,26 +91,35 @@ jobs:
                       ;;
                     server/*|tool/mcp_stdio_wrapper/*|tool/dayspark_cli/*)
                       server=true ;;
-                    packages/dayspark_contracts/*|packages/dayspark_recurrence/*)
-                      flutter_test=true; app=true; server=true; recurrence=true ;;
+                    packages/dayspark_contracts/*)
+                      flutter_test=true; server=true; web_build=true ;;
+                    packages/dayspark_recurrence/*)
+                      flutter_test=true; recurrence=true; web_build=true ;;
                     lib/*|assets/*|l10n.yaml)
-                      flutter_test=true; app=true ;;
+                      # Pure Dart/app changes: tests plus the fast Web release
+                      # build and real-device E2E flows. Use the ci:full label
+                      # for the full platform build matrix.
+                      flutter_test=true; web_build=true; android_e2e=true; ios_e2e=true ;;
                     pubspec.yaml|pubspec.lock)
-                      flutter_test=true; app=true; deps=true ;;
+                      flutter_test=true; full=true ;;
                     test/*|integration_test/*|test_driver/*|analysis_options.yaml)
                       flutter_test=true ;;
+                    patrol_test/*)
+                      android_e2e=true; ios_e2e=true ;;
+                    e2e/*)
+                      web_build=true ;;
                     android/*)
-                      android_native=true ;;
+                      android_build=true; android_unit=true; android_e2e=true ;;
                     ios/*)
-                      ios_native=true ;;
+                      ios_build=true; ios_e2e=true ;;
                     macos/*)
-                      macos_native=true ;;
+                      macos_build=true ;;
                     windows/*)
-                      windows_native=true ;;
+                      windows_build=true ;;
                     linux/*)
-                      linux_native=true ;;
+                      linux_build=true ;;
                     web/*)
-                      web_native=true ;;
+                      web_build=true ;;
                     *)
                       # Workflow/tool/unknown paths keep the full matrix so a
                       # change to the checks themselves is exercised end to end.
@@ -104,24 +131,25 @@ jobs:
           fi
 
           if [ "$all" = "true" ] || [ "$full" = "true" ]; then
-            flutter_test=true; app=true; recurrence=true; server=true
-            android_native=true; ios_native=true; macos_native=true
-            windows_native=true; linux_native=true; web_native=true
+            flutter_test=true; recurrence=true; server=true
+            android_build=true; android_unit=true; ios_build=true; macos_build=true
+            windows_build=true; linux_build=true; web_build=true
+            android_e2e=true; ios_e2e=true
           fi
-
-          bool_or() { [ "$1" = "true" ] || [ "$2" = "true" ] && echo true || echo false; }
 
           {
             echo "flutter=$flutter_test"
             echo "recurrence=$recurrence"
             echo "server=$server"
-            echo "android_build=$(bool_or "$app" "$android_native")"
-            echo "android_unit=$android_native"
-            echo "ios_build=$(bool_or "$ios_native" "$deps")"
-            echo "web_build=$(bool_or "$app" "$web_native")"
-            echo "macos_build=$(bool_or "$app" "$macos_native")"
-            echo "windows_build=$(bool_or "$app" "$windows_native")"
-            echo "linux_build=$(bool_or "$app" "$linux_native")"
+            echo "android_build=$android_build"
+            echo "android_unit=$android_unit"
+            echo "ios_build=$ios_build"
+            echo "web_build=$web_build"
+            echo "android_e2e=$android_e2e"
+            echo "ios_e2e=$ios_e2e"
+            echo "macos_build=$macos_build"
+            echo "windows_build=$windows_build"
+            echo "linux_build=$linux_build"
           } >> "$GITHUB_OUTPUT"
 
   lint:
@@ -154,10 +182,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - run: flutter pub get
       - name: Resolve contracts package (root analyze scans its tests)
         working-directory: packages/dayspark_contracts
@@ -187,6 +212,12 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
       - name: Recurrence package analyze + test
         working-directory: packages/dayspark_recurrence
         run: |
@@ -207,10 +238,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: subosito/flutter-action@v2
+      - uses: ./.github/actions/setup-flutter
         with:
-          flutter-version: "3.47.3"
-          cache: true
+          gradle: 'true'
       - run: flutter pub get
       - name: Provision the Android Gradle project / 生成 Gradle 工程
         run: flutter build apk --debug --config-only
@@ -230,6 +260,12 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
       - name: Contracts analyze + test
         working-directory: packages/dayspark_contracts
         run: |
@@ -256,131 +292,35 @@ jobs:
   build-web:
     needs: changes
     if: ${{ needs.changes.outputs.web_build == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - run: flutter build web --release
-      - name: Web smoke — 白屏即红 / fail if the page renders blank
-        run: dart run tool/web_smoke.dart --dir build/web --screenshot build/web-smoke.png
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: web-smoke-screenshot
-          path: build/web-smoke.png
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web-build
-          path: build/web/
+    uses: ./.github/workflows/_build-web.yml
 
   build-android:
     needs: changes
-    if: ${{ needs.changes.outputs.android_build == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # The runner image's default JDK moved to 25, which Gradle 8.14 refuses;
-      # the Android build reads JAVA_HOME, so it gets the JDK the wrapper and
-      # AGP are written for instead of whatever the image ships that week.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - name: Build installable QA APK (pull request)
-        if: github.event_name == 'pull_request'
-        run: flutter build apk --debug
-      - name: Verify QA APK signature
-        if: github.event_name == 'pull_request'
-        run: |
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
-          test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose build/app/outputs/flutter-apk/app-debug.apk
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
-        with:
-          name: android-apk-qa
-          path: build/app/outputs/flutter-apk/app-debug.apk
-      - name: Set up Android release signing (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          test -n "$ANDROID_KEYSTORE" && test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS"
-          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > android/app/release-keystore.jks
-          cat > android/app/key.properties << EOF
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyPassword=$ANDROID_KEYSTORE_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          storeFile=release-keystore.jks
-          EOF
-      - name: Build signed release APK (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: flutter build apk --release
-      - name: Verify release APK signature (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: bash tool/check_apk_signer.sh build/app/outputs/flutter-apk/app-release.apk
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+    if: ${{ needs.changes.outputs.android_build == 'true' || needs.changes.outputs.android_e2e == 'true' }}
+    uses: ./.github/workflows/_build-android.yml
+    with:
+      sign_release: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      run_e2e_tests: ${{ needs.changes.outputs.android_e2e == 'true' }}
+    secrets:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
   # One macOS runner request for both Apple builds. Requesting two
   # macos-latest jobs at once routinely leaves one queued until GitHub cancels
-  # it for runner capacity; the steps below run only the platforms this change
-  # actually needs.
+  # it for runner capacity; the reusable Apple workflow runs only the targets
+  # this change actually needs.
   build-apple:
     needs: changes
-    if: ${{ needs.changes.outputs.macos_build == 'true' || needs.changes.outputs.ios_build == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - name: Run native UI integration flows
-        if: ${{ needs.changes.outputs.macos_build == 'true' }}
-        run: tool/test_ui.sh
-      - name: Build macOS release
-        if: ${{ needs.changes.outputs.macos_build == 'true' }}
-        run: flutter build macos --release
-      - name: Verify macOS bundle signature
-        if: ${{ needs.changes.outputs.macos_build == 'true' }}
-        run: codesign --verify --deep --strict --verbose=2 build/macos/Build/Products/Release/DaySpark.app
-      - name: Package macOS QA app
-        if: ${{ needs.changes.outputs.macos_build == 'true' }}
-        run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/DaySpark.app dayspark-macos.zip
-      - uses: actions/upload-artifact@v4
-        if: ${{ needs.changes.outputs.macos_build == 'true' }}
-        with:
-          name: macos-app
-          path: dayspark-macos.zip
-      - name: Build iOS simulator app
-        if: ${{ needs.changes.outputs.ios_build == 'true' }}
-        run: flutter build ios --simulator --debug
-      - name: Package iOS Simulator app
-        if: ${{ needs.changes.outputs.ios_build == 'true' }}
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app dayspark-ios-simulator.zip
-      - uses: actions/upload-artifact@v4
-        if: ${{ needs.changes.outputs.ios_build == 'true' }}
-        with:
-          name: ios-simulator-app
-          path: dayspark-ios-simulator.zip
+    if: ${{ needs.changes.outputs.macos_build == 'true' || needs.changes.outputs.ios_build == 'true' || needs.changes.outputs.ios_e2e == 'true' }}
+    uses: ./.github/workflows/_build-apple.yml
+    with:
+      build_macos: ${{ needs.changes.outputs.macos_build == 'true' }}
+      build_ios: ${{ needs.changes.outputs.ios_build == 'true' }}
+      ios_mode: simulator-and-compile
+      run_macos_ui_tests: true
+      run_ios_e2e_tests: ${{ needs.changes.outputs.ios_e2e == 'true' }}
+      allow_macos_signing: false
 
   guard-test-tampering:
     runs-on: ubuntu-latest
@@ -405,6 +345,19 @@ jobs:
             fi
           fi
           python3 tool/guard_test_tampering.py --base "$BASE"
+
+  build-windows:
+    needs: changes
+    if: ${{ needs.changes.outputs.windows_build == 'true' }}
+    uses: ./.github/workflows/_build-windows.yml
+    with:
+      run_tests: true
+      allow_signing: false
+
+  build-linux:
+    needs: changes
+    if: ${{ needs.changes.outputs.linux_build == 'true' }}
+    uses: ./.github/workflows/_build-linux.yml
 
   test:
     if: always()
@@ -469,56 +422,3 @@ jobs:
           check build-windows "$WINDOWS_RESULT"
           check build-linux "$LINUX_RESULT"
           exit "$failed"
-
-  build-windows:
-    needs: changes
-    if: ${{ needs.changes.outputs.windows_build == 'true' }}
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: flutter pub get
-      - name: Desktop reminder regression tests (Windows) / 桌面提醒回归测试
-        run: >-
-          flutter test --no-pub
-          test/domain/providers/reminders_provider_test.dart
-          test/domain/records/reminder_acceptance_test.dart
-          test/domain/records/reminder_reconciler_test.dart
-          test/domain/records/reminder_reconciler_id_only_test.dart
-          test/infrastructure/notification_background_test.dart
-          test/infrastructure/notification_payload_test.dart
-          test/infrastructure/alarm_service_test.dart
-      - run: flutter build windows --release
-      - name: Package Windows portable build
-        shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dayspark-windows-portable.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-portable
-          path: dayspark-windows-portable.zip
-
-  build-linux:
-    needs: changes
-    if: ${{ needs.changes.outputs.linux_build == 'true' }}
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.3"
-          cache: true
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev
-      - run: flutter pub get
-      - run: flutter build linux --release
-      - run: tool/check_glibc_version.sh --require build/linux/x64/release/bundle/
-      - name: Package Linux bundle preserving executable bits
-        run: tar -C build/linux/x64/release -czf dayspark-linux.tar.gz bundle
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-build
-          path: dayspark-linux.tar.gz

@@ -1,0 +1,60 @@
+name: Build Web (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out; defaults to the caller ref.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/setup-flutter
+      - run: flutter pub get
+      - name: Build web bundle with self-hosted CanvasKit
+        run: flutter build web --release --no-web-resources-cdn
+      - name: Web smoke — 白屏即红 / fail if the page renders blank
+        run: dart run tool/web_smoke.dart --dir build/web --screenshot build/web-smoke.png
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/web/package-lock.json
+      - name: Install Web E2E dependencies
+        working-directory: e2e/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Web E2E — real browser smoke flows
+        working-directory: e2e/web
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-e2e-report
+          path: |
+            e2e/web/playwright-report
+            e2e/web/test-results
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-smoke-screenshot
+          path: build/web-smoke.png
+          if-no-files-found: ignore
+      - name: Package web build
+        run: cd build/web && zip -r "$GITHUB_WORKSPACE/dayspark-web.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: dayspark-web.zip

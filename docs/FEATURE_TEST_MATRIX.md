@@ -1,0 +1,89 @@
+# Feature test matrix / 功能测试矩阵
+
+This matrix maps DaySpark's product areas to automated layers and CI jobs, and
+records the gaps that still need a real device, platform host, or manual
+acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
+[GATES.md](GATES.md).
+
+## Layers
+
+| Layer | Entry | CI job | What it verifies | Known limits |
+| --- | --- | --- | --- | --- |
+| Unit / provider / database | `test/` (excluding integration) | `flutter-test` | Domain rules, Drift migrations, recurrence, sync, provider state, l10n and architecture guards | Runs without a real app shell or native plugins |
+| Widget / journey | `test/ui/`, `test/journeys/` | `flutter-test` | R9/R11 screens, composer, calendar, search, theme, back stack, mobile layout, dock | Uses Flutter test bindings, not native windows |
+| Golden visual regression | `test/ui/r9/r9_golden_test.dart` + `test/ui/r9/goldens/{windows,linux}/` | `flutter-test` | Three deterministic R9 screen baselines per host OS with frozen clock and bundled test fonts | Windows and Linux (Ubuntu 24.04 WSL) baselines verified locally; other hosts fall back to Linux baselines; `matchesGoldenFile` has no tolerance knob in this Flutter version |
+| Runtime invariants | `test/integration/runtime_invariants_test.dart` | `flutter-test` | Real Shelf server `/health` response + local sync outbox keeps one valid op per record across edits | Not a long-running soak or production staging monitor |
+| Two-device sync | `test/integration/two_device_sync_test.dart` | `flutter-test` | Two clients against a real server exchange records through sync | In-process test harness, not two physical devices on a lossy network |
+| Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with shared recurrence vectors | Server still ignores `payload.exdates` and wall-clock timezone differences; covered as a documented gap below |
+| Server / packages | `server/`, `packages/`, `tool/mcp_stdio_wrapper`, `tool/dayspark_cli` tests | `server-test`, `recurrence-test` | Contracts, server, recurrence, MCP wrapper and CLI regressions | — |
+| Native macOS UI | `tool/test_ui.sh` → `integration_test/app_test.dart` + `integration_test/notification_native_test.dart` | `build-apple` macOS UI step | Shipped `DaySparkApp` shell, composer, completion, search, theme persistence, back stack, mobile calendar/dock, native notification acceptance | Requires macOS host; notification acceptance is platform-specific |
+| Web real-browser E2E | `e2e/web/tests/smoke.spec.ts` (Playwright) | `build-web` | Boot + four tabs, create to-do and reload persistence, complete + undo, search, appearance persistence via real browser storage | Chromium/Edge only; canvas interactions go through Flutter semantics |
+| Mobile native E2E | `patrol_test/day_spark_e2e_test.dart` (Patrol) | `build-android` `e2e` job, `build-apple` iOS simulator steps | Android: to-do create/complete/undo, appearance preferences through real plugin, notification permission/system notification UI/home-resume state; iOS runs the same suite | Requires emulator/simulator. Android 3/3 passed locally on an API 35 x86_64 emulator on 2026-12-22; iOS `RunnerUITests` target and both CI jobs are not yet verified on a runner |
+| Test-quality guards | `tool/guard_test_tampering.py`, `tool/check_whitespace.py`, `tool/scan_hardcoded_paths.py` | `lint`, `guard-test-tampering` | Blocks assertion deletion, mixed line endings/trailing whitespace, hardcoded local paths | Not mutation testing; mutation tools are intentionally not in the core loop |
+
+## Feature matrix
+
+| Feature | Automated coverage | E2E coverage | CI trigger | Remaining gap |
+| --- | --- | --- | --- | --- |
+| To-do capture, CRUD, complete/undo, drafts | Domain/provider tests; R9 widget tests; R9 golden baseline | Patrol Android/iOS create-complete-undo; Playwright create + reload + complete/undo | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Physical-device acceptance of keyboard, IME and gesture edge cases |
+| Search across to-dos/events/tags | R9 search tests; runtime query tests | macOS integration flow; Playwright search flow | `flutter-test`; `build-apple`; `build-web` | Large-dataset performance and CJK fuzzy matching on real devices |
+| Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests; R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; `build-apple` | Native touch/mouse drag gestures and system-calendar overlay on device |
+| Recurrence, occurrences, time zones | `packages/dayspark_recurrence` tests; server differential test; R9 recurrence tests | — | `recurrence-test`; `server-test`; `flutter-test` | Server expansion still omits `payload.exdates` and wall-clock timezone handling; add before claiming server-side parity |
+| Appearance, theme style/accent/mode, l10n | Theme + l10n widget tests | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Native dark status bar/system theme switching on physical devices |
+| Notifications, reminders, permissions | Reminder/alarm unit tests; `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `build-apple`; `android_e2e` / `ios_e2e` | Actual scheduled alarm delivery and notification taps on physical Android/iOS devices |
+| Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox |
+| Migrations and platform widgets | Drift migration tests; Android Robolectric widget tests | — | `flutter-test`; `android-unit-test` | iOS/macOS widget extension acceptance |
+| Web build | `tool/web_smoke.dart` blank-screen guard | Playwright five smoke flows on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Firefox/Safari, offline/service-worker reload and file import/export |
+| Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Signed IPA, notarized DMG and store-installed artifacts remain release-only |
+| Test integrity | Whitespace, hardcoded path, version and assertion-tampering guards | — | `lint`, `guard-test-tampering` | No mutation testing in the core loop (intentional) |
+
+## Commands
+
+```bash
+# Flutter unit/widget/golden/invariant suites
+flutter test --no-pub
+
+# Server recurrence differential and server suites
+cd server && dart pub get && dart test
+
+# Web E2E (after building the release bundle with self-hosted CanvasKit)
+flutter build web --release --no-web-resources-cdn
+cd e2e/web && npm ci
+npx playwright install chromium          # CI
+npm test                                 # set PLAYWRIGHT_CHANNEL=msedge locally on Windows
+```
+
+Patrol mobile E2E:
+
+```bash
+dart pub global activate patrol_cli 4.10.0
+export PATH="$PATH:$HOME/.pub-cache/bin"
+patrol test -t patrol_test/day_spark_e2e_test.dart
+```
+
+The Android job runs on an API 35 `google_apis` x86_64 emulator with KVM and
+`androidx.test.orchestrator`; the iOS job runs on the first available iPhone
+Simulator in `_build-apple.yml`. Both jobs are gated by the `android_e2e` /
+`ios_e2e` outputs of the CI `changes` job.
+
+## Explicit gaps
+
+- Patrol's Android suite passed 3/3 locally on an API 35 `google_apis` x86_64
+  emulator on 2026-12-22 (including native permission dialog, notification
+  shade, home/resume and Android back stack). The GitHub Actions Android
+  emulator job and iOS simulator steps have not run yet. The iOS
+  `RunnerUITests` Xcode target could not be opened or run without a Mac, so
+  iOS remains unverified until a Mac or CI run confirms it.
+- Golden baselines are stored per host OS because Skia text rasterization
+  differs slightly between Windows and Linux. Both the Windows and Linux
+  (Ubuntu 24.04 under WSL) sets passed locally on 2026-12-22; the first
+  GitHub Ubuntu CI run still needs to confirm the Linux set there. Do not add
+  pixel tolerance to hide platform differences; regenerate and review the
+  affected platform's baseline instead.
+- The server RRULE differential test intentionally compares shared recurrence
+  vectors and normalization only; do not infer full server-side EXDATE/timezone
+  parity from it.
+- Playwright smoke flows run in Chromium/Edge. Safari/Firefox and real mobile
+  browsers are outside this matrix.
+- No mutation testing or external commercial QA platform is part of the core
+  loop.
