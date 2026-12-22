@@ -79,7 +79,15 @@ WindowExpansion expandRecordsInWindow(
 
     RecurrenceRule rule;
     try {
-      rule = RecurrenceRule.fromString(rawRrule);
+      // Clients persist bare RRULE values (`FREQ=...`) in event rows; the
+      // rrule package requires the iCalendar content-line form. Accept both so
+      // a synced recurring event expands on the server instead of degrading to
+      // its single anchor occurrence.
+      final raw = rawRrule.trim();
+      final contentLine = raw.toUpperCase().startsWith('RRULE:')
+          ? raw
+          : 'RRULE:$raw';
+      rule = RecurrenceRule.fromString(contentLine);
     } catch (_) {
       invalidRruleIds.add(row.id);
       if (_overlaps(start, duration, fromUtc, toUtc)) {
