@@ -306,22 +306,6 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
-  # One macOS runner request for both Apple builds. Requesting two
-  # macos-latest jobs at once routinely leaves one queued until GitHub cancels
-  # it for runner capacity; the reusable Apple workflow runs only the targets
-  # this change actually needs.
-  build-apple:
-    needs: changes
-    if: ${{ needs.changes.outputs.macos_build == 'true' || needs.changes.outputs.ios_build == 'true' || needs.changes.outputs.ios_e2e == 'true' }}
-    uses: ./.github/workflows/_build-apple.yml
-    with:
-      build_macos: ${{ needs.changes.outputs.macos_build == 'true' }}
-      build_ios: ${{ needs.changes.outputs.ios_build == 'true' }}
-      ios_mode: simulator-and-compile
-      run_macos_ui_tests: true
-      run_ios_e2e_tests: ${{ needs.changes.outputs.ios_e2e == 'true' }}
-      allow_macos_signing: false
-
   guard-test-tampering:
     runs-on: ubuntu-latest
     steps:
@@ -359,6 +343,9 @@ jobs:
     if: ${{ needs.changes.outputs.linux_build == 'true' }}
     uses: ./.github/workflows/_build-linux.yml
 
+  # Apple builds and native UI/Patrol tests run in apple.yml. They are
+  # advisory because GitHub-hosted macOS runner queue cancellations have
+  # blocked unrelated PRs; required gates stay on deterministic runners.
   test:
     if: always()
     needs:
@@ -370,7 +357,6 @@ jobs:
       - server-test
       - android-unit-test
       - build-android
-      - build-apple
       - build-web
       - build-windows
       - build-linux
@@ -386,7 +372,6 @@ jobs:
           SERVER_RESULT: ${{ needs.server-test.result }}
           ANDROID_UNIT_RESULT: ${{ needs.android-unit-test.result }}
           ANDROID_RESULT: ${{ needs.build-android.result }}
-          APPLE_RESULT: ${{ needs.build-apple.result }}
           WEB_RESULT: ${{ needs.build-web.result }}
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
           LINUX_RESULT: ${{ needs.build-linux.result }}
@@ -417,7 +402,6 @@ jobs:
           check server-test "$SERVER_RESULT"
           check android-unit-test "$ANDROID_UNIT_RESULT"
           check build-android "$ANDROID_RESULT"
-          check build-apple "$APPLE_RESULT"
           check build-web "$WEB_RESULT"
           check build-windows "$WINDOWS_RESULT"
           check build-linux "$LINUX_RESULT"

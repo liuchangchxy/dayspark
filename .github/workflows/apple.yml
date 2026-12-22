@@ -1,0 +1,47 @@
+name: Apple CI
+
+# Apple builds and native UI/Patrol tests need a GitHub-hosted macOS runner.
+# That pool is shared and queue cancellations have blocked PRs for reasons
+# unrelated to the change, so this workflow is advisory: it still runs on PRs,
+# main pushes, the weekly sweep and manual dispatch, but it is not part of the
+# required `test` check or the release gate. Local acceptance for Apple
+# changes is `bash tool/test_ui.sh` plus `patrol test` on an iOS simulator.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths-ignore:
+      - 'docs/**'
+      - 'design/**'
+      - 'research/**'
+      - '.claude/**'
+      - '.agents/**'
+      - '**/*.md'
+      - LICENSE
+      - NOTICE
+      - .gitattributes
+      - .gitignore
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-apple:
+    uses: ./.github/workflows/_build-apple.yml
+    with:
+      build_macos: true
+      build_ios: true
+      ios_mode: simulator-and-compile
+      run_macos_ui_tests: true
+      run_ios_e2e_tests: true
+      allow_macos_signing: false
