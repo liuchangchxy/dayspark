@@ -7132,6 +7132,813 @@ class TaskInstanceStatesCompanion extends UpdateCompanion<TaskInstanceState> {
   }
 }
 
+class $SystemCalendarLinksTable extends SystemCalendarLinks
+    with TableInfo<$SystemCalendarLinksTable, SystemCalendarLink> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SystemCalendarLinksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _entityTypeMeta = const VerificationMeta(
+    'entityType',
+  );
+  @override
+  late final GeneratedColumn<String> entityType = GeneratedColumn<String>(
+    'entity_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<int> entityId = GeneratedColumn<int>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _occurrenceStartMsMeta = const VerificationMeta(
+    'occurrenceStartMs',
+  );
+  @override
+  late final GeneratedColumn<int> occurrenceStartMs = GeneratedColumn<int>(
+    'occurrence_start_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _systemCalendarIdMeta = const VerificationMeta(
+    'systemCalendarId',
+  );
+  @override
+  late final GeneratedColumn<String> systemCalendarId = GeneratedColumn<String>(
+    'system_calendar_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _systemEventIdMeta = const VerificationMeta(
+    'systemEventId',
+  );
+  @override
+  late final GeneratedColumn<String> systemEventId = GeneratedColumn<String>(
+    'system_event_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _snapshotTitleMeta = const VerificationMeta(
+    'snapshotTitle',
+  );
+  @override
+  late final GeneratedColumn<String> snapshotTitle = GeneratedColumn<String>(
+    'snapshot_title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _snapshotStartMsMeta = const VerificationMeta(
+    'snapshotStartMs',
+  );
+  @override
+  late final GeneratedColumn<int> snapshotStartMs = GeneratedColumn<int>(
+    'snapshot_start_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _snapshotEndMsMeta = const VerificationMeta(
+    'snapshotEndMs',
+  );
+  @override
+  late final GeneratedColumn<int> snapshotEndMs = GeneratedColumn<int>(
+    'snapshot_end_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _snapshotAllDayMeta = const VerificationMeta(
+    'snapshotAllDay',
+  );
+  @override
+  late final GeneratedColumn<bool> snapshotAllDay = GeneratedColumn<bool>(
+    'snapshot_all_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("snapshot_all_day" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _snapshotNotesMeta = const VerificationMeta(
+    'snapshotNotes',
+  );
+  @override
+  late final GeneratedColumn<String> snapshotNotes = GeneratedColumn<String>(
+    'snapshot_notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _snapshotLocationMeta = const VerificationMeta(
+    'snapshotLocation',
+  );
+  @override
+  late final GeneratedColumn<String> snapshotLocation = GeneratedColumn<String>(
+    'snapshot_location',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastSyncedAtMeta = const VerificationMeta(
+    'lastSyncedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastSyncedAt = GeneratedColumn<int>(
+    'last_synced_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    entityType,
+    entityId,
+    occurrenceStartMs,
+    systemCalendarId,
+    systemEventId,
+    snapshotTitle,
+    snapshotStartMs,
+    snapshotEndMs,
+    snapshotAllDay,
+    snapshotNotes,
+    snapshotLocation,
+    lastSyncedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'system_calendar_links';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SystemCalendarLink> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('entity_type')) {
+      context.handle(
+        _entityTypeMeta,
+        entityType.isAcceptableOrUnknown(data['entity_type']!, _entityTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityTypeMeta);
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('occurrence_start_ms')) {
+      context.handle(
+        _occurrenceStartMsMeta,
+        occurrenceStartMs.isAcceptableOrUnknown(
+          data['occurrence_start_ms']!,
+          _occurrenceStartMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('system_calendar_id')) {
+      context.handle(
+        _systemCalendarIdMeta,
+        systemCalendarId.isAcceptableOrUnknown(
+          data['system_calendar_id']!,
+          _systemCalendarIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_systemCalendarIdMeta);
+    }
+    if (data.containsKey('system_event_id')) {
+      context.handle(
+        _systemEventIdMeta,
+        systemEventId.isAcceptableOrUnknown(
+          data['system_event_id']!,
+          _systemEventIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_systemEventIdMeta);
+    }
+    if (data.containsKey('snapshot_title')) {
+      context.handle(
+        _snapshotTitleMeta,
+        snapshotTitle.isAcceptableOrUnknown(
+          data['snapshot_title']!,
+          _snapshotTitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('snapshot_start_ms')) {
+      context.handle(
+        _snapshotStartMsMeta,
+        snapshotStartMs.isAcceptableOrUnknown(
+          data['snapshot_start_ms']!,
+          _snapshotStartMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_snapshotStartMsMeta);
+    }
+    if (data.containsKey('snapshot_end_ms')) {
+      context.handle(
+        _snapshotEndMsMeta,
+        snapshotEndMs.isAcceptableOrUnknown(
+          data['snapshot_end_ms']!,
+          _snapshotEndMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_snapshotEndMsMeta);
+    }
+    if (data.containsKey('snapshot_all_day')) {
+      context.handle(
+        _snapshotAllDayMeta,
+        snapshotAllDay.isAcceptableOrUnknown(
+          data['snapshot_all_day']!,
+          _snapshotAllDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('snapshot_notes')) {
+      context.handle(
+        _snapshotNotesMeta,
+        snapshotNotes.isAcceptableOrUnknown(
+          data['snapshot_notes']!,
+          _snapshotNotesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('snapshot_location')) {
+      context.handle(
+        _snapshotLocationMeta,
+        snapshotLocation.isAcceptableOrUnknown(
+          data['snapshot_location']!,
+          _snapshotLocationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_synced_at')) {
+      context.handle(
+        _lastSyncedAtMeta,
+        lastSyncedAt.isAcceptableOrUnknown(
+          data['last_synced_at']!,
+          _lastSyncedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastSyncedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {entityType, entityId, occurrenceStartMs},
+  ];
+  @override
+  SystemCalendarLink map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SystemCalendarLink(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      entityType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_type'],
+      )!,
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      occurrenceStartMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}occurrence_start_ms'],
+      )!,
+      systemCalendarId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}system_calendar_id'],
+      )!,
+      systemEventId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}system_event_id'],
+      )!,
+      snapshotTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}snapshot_title'],
+      )!,
+      snapshotStartMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}snapshot_start_ms'],
+      )!,
+      snapshotEndMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}snapshot_end_ms'],
+      )!,
+      snapshotAllDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}snapshot_all_day'],
+      )!,
+      snapshotNotes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}snapshot_notes'],
+      ),
+      snapshotLocation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}snapshot_location'],
+      ),
+      lastSyncedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_synced_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SystemCalendarLinksTable createAlias(String alias) {
+    return $SystemCalendarLinksTable(attachedDatabase, alias);
+  }
+}
+
+class SystemCalendarLink extends DataClass
+    implements Insertable<SystemCalendarLink> {
+  final int id;
+
+  /// `event` or `allocation`.
+  final String entityType;
+  final int entityId;
+
+  /// Occurrence start (UTC ms) for expanded recurring event instances; 0 for
+  /// plain events and allocations.
+  final int occurrenceStartMs;
+  final String systemCalendarId;
+  final String systemEventId;
+  final String snapshotTitle;
+  final int snapshotStartMs;
+  final int snapshotEndMs;
+  final bool snapshotAllDay;
+  final String? snapshotNotes;
+  final String? snapshotLocation;
+  final int lastSyncedAt;
+  const SystemCalendarLink({
+    required this.id,
+    required this.entityType,
+    required this.entityId,
+    required this.occurrenceStartMs,
+    required this.systemCalendarId,
+    required this.systemEventId,
+    required this.snapshotTitle,
+    required this.snapshotStartMs,
+    required this.snapshotEndMs,
+    required this.snapshotAllDay,
+    this.snapshotNotes,
+    this.snapshotLocation,
+    required this.lastSyncedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['entity_type'] = Variable<String>(entityType);
+    map['entity_id'] = Variable<int>(entityId);
+    map['occurrence_start_ms'] = Variable<int>(occurrenceStartMs);
+    map['system_calendar_id'] = Variable<String>(systemCalendarId);
+    map['system_event_id'] = Variable<String>(systemEventId);
+    map['snapshot_title'] = Variable<String>(snapshotTitle);
+    map['snapshot_start_ms'] = Variable<int>(snapshotStartMs);
+    map['snapshot_end_ms'] = Variable<int>(snapshotEndMs);
+    map['snapshot_all_day'] = Variable<bool>(snapshotAllDay);
+    if (!nullToAbsent || snapshotNotes != null) {
+      map['snapshot_notes'] = Variable<String>(snapshotNotes);
+    }
+    if (!nullToAbsent || snapshotLocation != null) {
+      map['snapshot_location'] = Variable<String>(snapshotLocation);
+    }
+    map['last_synced_at'] = Variable<int>(lastSyncedAt);
+    return map;
+  }
+
+  SystemCalendarLinksCompanion toCompanion(bool nullToAbsent) {
+    return SystemCalendarLinksCompanion(
+      id: Value(id),
+      entityType: Value(entityType),
+      entityId: Value(entityId),
+      occurrenceStartMs: Value(occurrenceStartMs),
+      systemCalendarId: Value(systemCalendarId),
+      systemEventId: Value(systemEventId),
+      snapshotTitle: Value(snapshotTitle),
+      snapshotStartMs: Value(snapshotStartMs),
+      snapshotEndMs: Value(snapshotEndMs),
+      snapshotAllDay: Value(snapshotAllDay),
+      snapshotNotes: snapshotNotes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(snapshotNotes),
+      snapshotLocation: snapshotLocation == null && nullToAbsent
+          ? const Value.absent()
+          : Value(snapshotLocation),
+      lastSyncedAt: Value(lastSyncedAt),
+    );
+  }
+
+  factory SystemCalendarLink.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SystemCalendarLink(
+      id: serializer.fromJson<int>(json['id']),
+      entityType: serializer.fromJson<String>(json['entityType']),
+      entityId: serializer.fromJson<int>(json['entityId']),
+      occurrenceStartMs: serializer.fromJson<int>(json['occurrenceStartMs']),
+      systemCalendarId: serializer.fromJson<String>(json['systemCalendarId']),
+      systemEventId: serializer.fromJson<String>(json['systemEventId']),
+      snapshotTitle: serializer.fromJson<String>(json['snapshotTitle']),
+      snapshotStartMs: serializer.fromJson<int>(json['snapshotStartMs']),
+      snapshotEndMs: serializer.fromJson<int>(json['snapshotEndMs']),
+      snapshotAllDay: serializer.fromJson<bool>(json['snapshotAllDay']),
+      snapshotNotes: serializer.fromJson<String?>(json['snapshotNotes']),
+      snapshotLocation: serializer.fromJson<String?>(json['snapshotLocation']),
+      lastSyncedAt: serializer.fromJson<int>(json['lastSyncedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'entityType': serializer.toJson<String>(entityType),
+      'entityId': serializer.toJson<int>(entityId),
+      'occurrenceStartMs': serializer.toJson<int>(occurrenceStartMs),
+      'systemCalendarId': serializer.toJson<String>(systemCalendarId),
+      'systemEventId': serializer.toJson<String>(systemEventId),
+      'snapshotTitle': serializer.toJson<String>(snapshotTitle),
+      'snapshotStartMs': serializer.toJson<int>(snapshotStartMs),
+      'snapshotEndMs': serializer.toJson<int>(snapshotEndMs),
+      'snapshotAllDay': serializer.toJson<bool>(snapshotAllDay),
+      'snapshotNotes': serializer.toJson<String?>(snapshotNotes),
+      'snapshotLocation': serializer.toJson<String?>(snapshotLocation),
+      'lastSyncedAt': serializer.toJson<int>(lastSyncedAt),
+    };
+  }
+
+  SystemCalendarLink copyWith({
+    int? id,
+    String? entityType,
+    int? entityId,
+    int? occurrenceStartMs,
+    String? systemCalendarId,
+    String? systemEventId,
+    String? snapshotTitle,
+    int? snapshotStartMs,
+    int? snapshotEndMs,
+    bool? snapshotAllDay,
+    Value<String?> snapshotNotes = const Value.absent(),
+    Value<String?> snapshotLocation = const Value.absent(),
+    int? lastSyncedAt,
+  }) => SystemCalendarLink(
+    id: id ?? this.id,
+    entityType: entityType ?? this.entityType,
+    entityId: entityId ?? this.entityId,
+    occurrenceStartMs: occurrenceStartMs ?? this.occurrenceStartMs,
+    systemCalendarId: systemCalendarId ?? this.systemCalendarId,
+    systemEventId: systemEventId ?? this.systemEventId,
+    snapshotTitle: snapshotTitle ?? this.snapshotTitle,
+    snapshotStartMs: snapshotStartMs ?? this.snapshotStartMs,
+    snapshotEndMs: snapshotEndMs ?? this.snapshotEndMs,
+    snapshotAllDay: snapshotAllDay ?? this.snapshotAllDay,
+    snapshotNotes: snapshotNotes.present
+        ? snapshotNotes.value
+        : this.snapshotNotes,
+    snapshotLocation: snapshotLocation.present
+        ? snapshotLocation.value
+        : this.snapshotLocation,
+    lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+  );
+  SystemCalendarLink copyWithCompanion(SystemCalendarLinksCompanion data) {
+    return SystemCalendarLink(
+      id: data.id.present ? data.id.value : this.id,
+      entityType: data.entityType.present
+          ? data.entityType.value
+          : this.entityType,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      occurrenceStartMs: data.occurrenceStartMs.present
+          ? data.occurrenceStartMs.value
+          : this.occurrenceStartMs,
+      systemCalendarId: data.systemCalendarId.present
+          ? data.systemCalendarId.value
+          : this.systemCalendarId,
+      systemEventId: data.systemEventId.present
+          ? data.systemEventId.value
+          : this.systemEventId,
+      snapshotTitle: data.snapshotTitle.present
+          ? data.snapshotTitle.value
+          : this.snapshotTitle,
+      snapshotStartMs: data.snapshotStartMs.present
+          ? data.snapshotStartMs.value
+          : this.snapshotStartMs,
+      snapshotEndMs: data.snapshotEndMs.present
+          ? data.snapshotEndMs.value
+          : this.snapshotEndMs,
+      snapshotAllDay: data.snapshotAllDay.present
+          ? data.snapshotAllDay.value
+          : this.snapshotAllDay,
+      snapshotNotes: data.snapshotNotes.present
+          ? data.snapshotNotes.value
+          : this.snapshotNotes,
+      snapshotLocation: data.snapshotLocation.present
+          ? data.snapshotLocation.value
+          : this.snapshotLocation,
+      lastSyncedAt: data.lastSyncedAt.present
+          ? data.lastSyncedAt.value
+          : this.lastSyncedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SystemCalendarLink(')
+          ..write('id: $id, ')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('occurrenceStartMs: $occurrenceStartMs, ')
+          ..write('systemCalendarId: $systemCalendarId, ')
+          ..write('systemEventId: $systemEventId, ')
+          ..write('snapshotTitle: $snapshotTitle, ')
+          ..write('snapshotStartMs: $snapshotStartMs, ')
+          ..write('snapshotEndMs: $snapshotEndMs, ')
+          ..write('snapshotAllDay: $snapshotAllDay, ')
+          ..write('snapshotNotes: $snapshotNotes, ')
+          ..write('snapshotLocation: $snapshotLocation, ')
+          ..write('lastSyncedAt: $lastSyncedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    entityType,
+    entityId,
+    occurrenceStartMs,
+    systemCalendarId,
+    systemEventId,
+    snapshotTitle,
+    snapshotStartMs,
+    snapshotEndMs,
+    snapshotAllDay,
+    snapshotNotes,
+    snapshotLocation,
+    lastSyncedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SystemCalendarLink &&
+          other.id == this.id &&
+          other.entityType == this.entityType &&
+          other.entityId == this.entityId &&
+          other.occurrenceStartMs == this.occurrenceStartMs &&
+          other.systemCalendarId == this.systemCalendarId &&
+          other.systemEventId == this.systemEventId &&
+          other.snapshotTitle == this.snapshotTitle &&
+          other.snapshotStartMs == this.snapshotStartMs &&
+          other.snapshotEndMs == this.snapshotEndMs &&
+          other.snapshotAllDay == this.snapshotAllDay &&
+          other.snapshotNotes == this.snapshotNotes &&
+          other.snapshotLocation == this.snapshotLocation &&
+          other.lastSyncedAt == this.lastSyncedAt);
+}
+
+class SystemCalendarLinksCompanion extends UpdateCompanion<SystemCalendarLink> {
+  final Value<int> id;
+  final Value<String> entityType;
+  final Value<int> entityId;
+  final Value<int> occurrenceStartMs;
+  final Value<String> systemCalendarId;
+  final Value<String> systemEventId;
+  final Value<String> snapshotTitle;
+  final Value<int> snapshotStartMs;
+  final Value<int> snapshotEndMs;
+  final Value<bool> snapshotAllDay;
+  final Value<String?> snapshotNotes;
+  final Value<String?> snapshotLocation;
+  final Value<int> lastSyncedAt;
+  const SystemCalendarLinksCompanion({
+    this.id = const Value.absent(),
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.occurrenceStartMs = const Value.absent(),
+    this.systemCalendarId = const Value.absent(),
+    this.systemEventId = const Value.absent(),
+    this.snapshotTitle = const Value.absent(),
+    this.snapshotStartMs = const Value.absent(),
+    this.snapshotEndMs = const Value.absent(),
+    this.snapshotAllDay = const Value.absent(),
+    this.snapshotNotes = const Value.absent(),
+    this.snapshotLocation = const Value.absent(),
+    this.lastSyncedAt = const Value.absent(),
+  });
+  SystemCalendarLinksCompanion.insert({
+    this.id = const Value.absent(),
+    required String entityType,
+    required int entityId,
+    this.occurrenceStartMs = const Value.absent(),
+    required String systemCalendarId,
+    required String systemEventId,
+    this.snapshotTitle = const Value.absent(),
+    required int snapshotStartMs,
+    required int snapshotEndMs,
+    this.snapshotAllDay = const Value.absent(),
+    this.snapshotNotes = const Value.absent(),
+    this.snapshotLocation = const Value.absent(),
+    required int lastSyncedAt,
+  }) : entityType = Value(entityType),
+       entityId = Value(entityId),
+       systemCalendarId = Value(systemCalendarId),
+       systemEventId = Value(systemEventId),
+       snapshotStartMs = Value(snapshotStartMs),
+       snapshotEndMs = Value(snapshotEndMs),
+       lastSyncedAt = Value(lastSyncedAt);
+  static Insertable<SystemCalendarLink> custom({
+    Expression<int>? id,
+    Expression<String>? entityType,
+    Expression<int>? entityId,
+    Expression<int>? occurrenceStartMs,
+    Expression<String>? systemCalendarId,
+    Expression<String>? systemEventId,
+    Expression<String>? snapshotTitle,
+    Expression<int>? snapshotStartMs,
+    Expression<int>? snapshotEndMs,
+    Expression<bool>? snapshotAllDay,
+    Expression<String>? snapshotNotes,
+    Expression<String>? snapshotLocation,
+    Expression<int>? lastSyncedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (entityType != null) 'entity_type': entityType,
+      if (entityId != null) 'entity_id': entityId,
+      if (occurrenceStartMs != null) 'occurrence_start_ms': occurrenceStartMs,
+      if (systemCalendarId != null) 'system_calendar_id': systemCalendarId,
+      if (systemEventId != null) 'system_event_id': systemEventId,
+      if (snapshotTitle != null) 'snapshot_title': snapshotTitle,
+      if (snapshotStartMs != null) 'snapshot_start_ms': snapshotStartMs,
+      if (snapshotEndMs != null) 'snapshot_end_ms': snapshotEndMs,
+      if (snapshotAllDay != null) 'snapshot_all_day': snapshotAllDay,
+      if (snapshotNotes != null) 'snapshot_notes': snapshotNotes,
+      if (snapshotLocation != null) 'snapshot_location': snapshotLocation,
+      if (lastSyncedAt != null) 'last_synced_at': lastSyncedAt,
+    });
+  }
+
+  SystemCalendarLinksCompanion copyWith({
+    Value<int>? id,
+    Value<String>? entityType,
+    Value<int>? entityId,
+    Value<int>? occurrenceStartMs,
+    Value<String>? systemCalendarId,
+    Value<String>? systemEventId,
+    Value<String>? snapshotTitle,
+    Value<int>? snapshotStartMs,
+    Value<int>? snapshotEndMs,
+    Value<bool>? snapshotAllDay,
+    Value<String?>? snapshotNotes,
+    Value<String?>? snapshotLocation,
+    Value<int>? lastSyncedAt,
+  }) {
+    return SystemCalendarLinksCompanion(
+      id: id ?? this.id,
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      occurrenceStartMs: occurrenceStartMs ?? this.occurrenceStartMs,
+      systemCalendarId: systemCalendarId ?? this.systemCalendarId,
+      systemEventId: systemEventId ?? this.systemEventId,
+      snapshotTitle: snapshotTitle ?? this.snapshotTitle,
+      snapshotStartMs: snapshotStartMs ?? this.snapshotStartMs,
+      snapshotEndMs: snapshotEndMs ?? this.snapshotEndMs,
+      snapshotAllDay: snapshotAllDay ?? this.snapshotAllDay,
+      snapshotNotes: snapshotNotes ?? this.snapshotNotes,
+      snapshotLocation: snapshotLocation ?? this.snapshotLocation,
+      lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (entityType.present) {
+      map['entity_type'] = Variable<String>(entityType.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<int>(entityId.value);
+    }
+    if (occurrenceStartMs.present) {
+      map['occurrence_start_ms'] = Variable<int>(occurrenceStartMs.value);
+    }
+    if (systemCalendarId.present) {
+      map['system_calendar_id'] = Variable<String>(systemCalendarId.value);
+    }
+    if (systemEventId.present) {
+      map['system_event_id'] = Variable<String>(systemEventId.value);
+    }
+    if (snapshotTitle.present) {
+      map['snapshot_title'] = Variable<String>(snapshotTitle.value);
+    }
+    if (snapshotStartMs.present) {
+      map['snapshot_start_ms'] = Variable<int>(snapshotStartMs.value);
+    }
+    if (snapshotEndMs.present) {
+      map['snapshot_end_ms'] = Variable<int>(snapshotEndMs.value);
+    }
+    if (snapshotAllDay.present) {
+      map['snapshot_all_day'] = Variable<bool>(snapshotAllDay.value);
+    }
+    if (snapshotNotes.present) {
+      map['snapshot_notes'] = Variable<String>(snapshotNotes.value);
+    }
+    if (snapshotLocation.present) {
+      map['snapshot_location'] = Variable<String>(snapshotLocation.value);
+    }
+    if (lastSyncedAt.present) {
+      map['last_synced_at'] = Variable<int>(lastSyncedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SystemCalendarLinksCompanion(')
+          ..write('id: $id, ')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('occurrenceStartMs: $occurrenceStartMs, ')
+          ..write('systemCalendarId: $systemCalendarId, ')
+          ..write('systemEventId: $systemEventId, ')
+          ..write('snapshotTitle: $snapshotTitle, ')
+          ..write('snapshotStartMs: $snapshotStartMs, ')
+          ..write('snapshotEndMs: $snapshotEndMs, ')
+          ..write('snapshotAllDay: $snapshotAllDay, ')
+          ..write('snapshotNotes: $snapshotNotes, ')
+          ..write('snapshotLocation: $snapshotLocation, ')
+          ..write('lastSyncedAt: $lastSyncedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -7149,6 +7956,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $TaskInstanceStatesTable taskInstanceStates =
       $TaskInstanceStatesTable(this);
+  late final $SystemCalendarLinksTable systemCalendarLinks =
+      $SystemCalendarLinksTable(this);
   late final Index taskAllocationsTodoId = Index(
     'task_allocations_todo_id',
     'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
@@ -7164,6 +7973,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index taskAllocationsTimeRange = Index(
     'task_allocations_time_range',
     'CREATE INDEX task_allocations_time_range ON task_allocations (start_at, end_at)',
+  );
+  late final Index systemCalendarLinksSystemEventId = Index(
+    'system_calendar_links_system_event_id',
+    'CREATE INDEX system_calendar_links_system_event_id ON system_calendar_links (system_event_id)',
   );
   late final CalendarsDao calendarsDao = CalendarsDao(this as AppDatabase);
   late final EventsDao eventsDao = EventsDao(this as AppDatabase);
@@ -7184,10 +7997,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     syncOutbox,
     taskAllocations,
     taskInstanceStates,
+    systemCalendarLinks,
     taskAllocationsTodoId,
     taskAllocationsTodoSyncId,
     taskAllocationsSyncId,
     taskAllocationsTimeRange,
+    systemCalendarLinksSystemEventId,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -11997,6 +12812,390 @@ typedef $$TaskInstanceStatesTableProcessedTableManager =
       TaskInstanceState,
       PrefetchHooks Function()
     >;
+typedef $$SystemCalendarLinksTableCreateCompanionBuilder =
+    SystemCalendarLinksCompanion Function({
+      Value<int> id,
+      required String entityType,
+      required int entityId,
+      Value<int> occurrenceStartMs,
+      required String systemCalendarId,
+      required String systemEventId,
+      Value<String> snapshotTitle,
+      required int snapshotStartMs,
+      required int snapshotEndMs,
+      Value<bool> snapshotAllDay,
+      Value<String?> snapshotNotes,
+      Value<String?> snapshotLocation,
+      required int lastSyncedAt,
+    });
+typedef $$SystemCalendarLinksTableUpdateCompanionBuilder =
+    SystemCalendarLinksCompanion Function({
+      Value<int> id,
+      Value<String> entityType,
+      Value<int> entityId,
+      Value<int> occurrenceStartMs,
+      Value<String> systemCalendarId,
+      Value<String> systemEventId,
+      Value<String> snapshotTitle,
+      Value<int> snapshotStartMs,
+      Value<int> snapshotEndMs,
+      Value<bool> snapshotAllDay,
+      Value<String?> snapshotNotes,
+      Value<String?> snapshotLocation,
+      Value<int> lastSyncedAt,
+    });
+
+class $$SystemCalendarLinksTableFilterComposer
+    extends Composer<_$AppDatabase, $SystemCalendarLinksTable> {
+  $$SystemCalendarLinksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get occurrenceStartMs => $composableBuilder(
+    column: $table.occurrenceStartMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get systemCalendarId => $composableBuilder(
+    column: $table.systemCalendarId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get systemEventId => $composableBuilder(
+    column: $table.systemEventId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get snapshotTitle => $composableBuilder(
+    column: $table.snapshotTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get snapshotStartMs => $composableBuilder(
+    column: $table.snapshotStartMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get snapshotEndMs => $composableBuilder(
+    column: $table.snapshotEndMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get snapshotAllDay => $composableBuilder(
+    column: $table.snapshotAllDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get snapshotNotes => $composableBuilder(
+    column: $table.snapshotNotes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get snapshotLocation => $composableBuilder(
+    column: $table.snapshotLocation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SystemCalendarLinksTableOrderingComposer
+    extends Composer<_$AppDatabase, $SystemCalendarLinksTable> {
+  $$SystemCalendarLinksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get occurrenceStartMs => $composableBuilder(
+    column: $table.occurrenceStartMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get systemCalendarId => $composableBuilder(
+    column: $table.systemCalendarId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get systemEventId => $composableBuilder(
+    column: $table.systemEventId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get snapshotTitle => $composableBuilder(
+    column: $table.snapshotTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get snapshotStartMs => $composableBuilder(
+    column: $table.snapshotStartMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get snapshotEndMs => $composableBuilder(
+    column: $table.snapshotEndMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get snapshotAllDay => $composableBuilder(
+    column: $table.snapshotAllDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get snapshotNotes => $composableBuilder(
+    column: $table.snapshotNotes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get snapshotLocation => $composableBuilder(
+    column: $table.snapshotLocation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SystemCalendarLinksTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SystemCalendarLinksTable> {
+  $$SystemCalendarLinksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<int> get occurrenceStartMs => $composableBuilder(
+    column: $table.occurrenceStartMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get systemCalendarId => $composableBuilder(
+    column: $table.systemCalendarId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get systemEventId => $composableBuilder(
+    column: $table.systemEventId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get snapshotTitle => $composableBuilder(
+    column: $table.snapshotTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get snapshotStartMs => $composableBuilder(
+    column: $table.snapshotStartMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get snapshotEndMs => $composableBuilder(
+    column: $table.snapshotEndMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get snapshotAllDay => $composableBuilder(
+    column: $table.snapshotAllDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get snapshotNotes => $composableBuilder(
+    column: $table.snapshotNotes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get snapshotLocation => $composableBuilder(
+    column: $table.snapshotLocation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$SystemCalendarLinksTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SystemCalendarLinksTable,
+          SystemCalendarLink,
+          $$SystemCalendarLinksTableFilterComposer,
+          $$SystemCalendarLinksTableOrderingComposer,
+          $$SystemCalendarLinksTableAnnotationComposer,
+          $$SystemCalendarLinksTableCreateCompanionBuilder,
+          $$SystemCalendarLinksTableUpdateCompanionBuilder,
+          (
+            SystemCalendarLink,
+            BaseReferences<
+              _$AppDatabase,
+              $SystemCalendarLinksTable,
+              SystemCalendarLink
+            >,
+          ),
+          SystemCalendarLink,
+          PrefetchHooks Function()
+        > {
+  $$SystemCalendarLinksTableTableManager(
+    _$AppDatabase db,
+    $SystemCalendarLinksTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SystemCalendarLinksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SystemCalendarLinksTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SystemCalendarLinksTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> entityType = const Value.absent(),
+                Value<int> entityId = const Value.absent(),
+                Value<int> occurrenceStartMs = const Value.absent(),
+                Value<String> systemCalendarId = const Value.absent(),
+                Value<String> systemEventId = const Value.absent(),
+                Value<String> snapshotTitle = const Value.absent(),
+                Value<int> snapshotStartMs = const Value.absent(),
+                Value<int> snapshotEndMs = const Value.absent(),
+                Value<bool> snapshotAllDay = const Value.absent(),
+                Value<String?> snapshotNotes = const Value.absent(),
+                Value<String?> snapshotLocation = const Value.absent(),
+                Value<int> lastSyncedAt = const Value.absent(),
+              }) => SystemCalendarLinksCompanion(
+                id: id,
+                entityType: entityType,
+                entityId: entityId,
+                occurrenceStartMs: occurrenceStartMs,
+                systemCalendarId: systemCalendarId,
+                systemEventId: systemEventId,
+                snapshotTitle: snapshotTitle,
+                snapshotStartMs: snapshotStartMs,
+                snapshotEndMs: snapshotEndMs,
+                snapshotAllDay: snapshotAllDay,
+                snapshotNotes: snapshotNotes,
+                snapshotLocation: snapshotLocation,
+                lastSyncedAt: lastSyncedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String entityType,
+                required int entityId,
+                Value<int> occurrenceStartMs = const Value.absent(),
+                required String systemCalendarId,
+                required String systemEventId,
+                Value<String> snapshotTitle = const Value.absent(),
+                required int snapshotStartMs,
+                required int snapshotEndMs,
+                Value<bool> snapshotAllDay = const Value.absent(),
+                Value<String?> snapshotNotes = const Value.absent(),
+                Value<String?> snapshotLocation = const Value.absent(),
+                required int lastSyncedAt,
+              }) => SystemCalendarLinksCompanion.insert(
+                id: id,
+                entityType: entityType,
+                entityId: entityId,
+                occurrenceStartMs: occurrenceStartMs,
+                systemCalendarId: systemCalendarId,
+                systemEventId: systemEventId,
+                snapshotTitle: snapshotTitle,
+                snapshotStartMs: snapshotStartMs,
+                snapshotEndMs: snapshotEndMs,
+                snapshotAllDay: snapshotAllDay,
+                snapshotNotes: snapshotNotes,
+                snapshotLocation: snapshotLocation,
+                lastSyncedAt: lastSyncedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SystemCalendarLinksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SystemCalendarLinksTable,
+      SystemCalendarLink,
+      $$SystemCalendarLinksTableFilterComposer,
+      $$SystemCalendarLinksTableOrderingComposer,
+      $$SystemCalendarLinksTableAnnotationComposer,
+      $$SystemCalendarLinksTableCreateCompanionBuilder,
+      $$SystemCalendarLinksTableUpdateCompanionBuilder,
+      (
+        SystemCalendarLink,
+        BaseReferences<
+          _$AppDatabase,
+          $SystemCalendarLinksTable,
+          SystemCalendarLink
+        >,
+      ),
+      SystemCalendarLink,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -12022,4 +13221,6 @@ class $AppDatabaseManager {
       $$TaskAllocationsTableTableManager(_db, _db.taskAllocations);
   $$TaskInstanceStatesTableTableManager get taskInstanceStates =>
       $$TaskInstanceStatesTableTableManager(_db, _db.taskInstanceStates);
+  $$SystemCalendarLinksTableTableManager get systemCalendarLinks =>
+      $$SystemCalendarLinksTableTableManager(_db, _db.systemCalendarLinks);
 }

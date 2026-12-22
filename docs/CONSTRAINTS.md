@@ -157,6 +157,13 @@
 - 原生通道只读；外部日程不写数据库、outbox、同步，也不得修改用户原有系统日历。Android 权限只申请 `READ_CALENDAR`；iOS 使用 EventKit 只读授权并补充 `NSCalendarsFullAccessUsageDescription` / `NSCalendarsUsageDescription`。
 - 本机 Windows 无法运行 Android/iOS 真机验收；Android Kotlin 编译以 `flutter build apk`/CI `build-android` 为准，iOS 以 macOS CI 构建为准。权限弹窗与真实系统日历数据仍需真机复验。
 
+### 系统日历双向同步约束（2026-12-22，R11）
+
+- 本条修订上一条 R10 只读约束：用户个人/外部系统日历仍只读，只有 DaySpark 在系统日历里创建的专用本地日历可写。Android 增加 `WRITE_CALENDAR` 运行时权限（与 `READ_CALENDAR` 一起申请）；iOS 使用 EventKit 全权限。原“原生通道不得提供写入入口”修订为“写入入口只允许作用于专用 DaySpark 日历”。
+- 写入目标必须是专用 DaySpark 日历，禁止写入个人日历或第三方同步日历；映射与上次同步快照只存本地数据库，不进入 outbox、云同步、备份。外部事件不落库。
+- 主日历显示系统事件时，专用 DaySpark 日历中已映射事件不得重复显示；系统事件只读，点击给只读详情与“在系统日历中打开”。
+- 回写规则默认 `source_of_truth`（以系统为准），冲突判定以上次同步快照为基准；关闭同步保留系统副本和映射；失败逐条记录并可重试。
+
 ### Alarm ID 用偏移量避免冲突
 - Event alarm: id + 500000
 - Todo alarm: id + 600000

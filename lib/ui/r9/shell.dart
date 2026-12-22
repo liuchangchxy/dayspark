@@ -14,6 +14,7 @@ import '../../domain/providers/feature_flags_provider.dart';
 import '../../domain/providers/locale_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
 import '../../domain/providers/sync_client_provider.dart';
+import '../../domain/providers/system_calendar_provider.dart';
 import '../../domain/providers/theme_provider.dart';
 import '../../domain/providers/todos_provider.dart';
 import '../../domain/records/todo_occurrence.dart';
@@ -386,6 +387,18 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         final messenger = ScaffoldMessenger.maybeOf(context);
         messenger?.clearSnackBars();
         messenger?.removeCurrentSnackBar();
+      }
+    });
+    ref.listen<R9Workspace>(r9WorkspaceProvider, (previous, next) {
+      final wasCalendar =
+          previous?.overlay == R9Overlay.none &&
+          previous?.view == R9View.calendar;
+      final isCalendar =
+          next.overlay == R9Overlay.none && next.view == R9View.calendar;
+      if (!wasCalendar && isCalendar) {
+        // Page visible: refresh the system overlay and pull system-side edits.
+        ref.read(systemCalendarSyncRuntimeProvider).requestSync();
+        ref.invalidate(systemCalendarOverlayRevisionProvider);
       }
     });
     R9Locale.code = Localizations.localeOf(context).languageCode;

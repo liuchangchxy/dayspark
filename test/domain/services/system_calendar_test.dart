@@ -61,6 +61,7 @@ void main() {
   final events = [
     ExternalCalendarEvent(
       id: 'e1',
+      eventId: 'e1',
       calendarId: 'c1',
       title: 'Standup',
       start: today.add(const Duration(hours: 10)),
@@ -69,6 +70,7 @@ void main() {
     ),
     ExternalCalendarEvent(
       id: 'e2',
+      eventId: 'e2',
       calendarId: 'c2',
       title: 'Dinner',
       start: today.add(const Duration(hours: 19)),

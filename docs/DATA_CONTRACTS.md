@@ -38,6 +38,15 @@
 - 系统日历事件由 Android CalendarContract / iOS EventKit 只读实时读取；不建立外部事件缓存表，不进入 outbox、数据库或云同步。逐日历开关（`system_calendar_disabled_ids`）只存本地偏好，跨设备不共享。
 - 原生通道 `com.dayspark.app/system_calendar` 只暴露只读方法 `status` / `requestAccess` / `listCalendars` / `listEvents`，不得提供写入、修改或删除系统日历的入口。调度 busy 计算可合并已启用外部事件，但不把外部事件写成 DaySpark 记录。
 
+### 系统日历双向同步（R11，2026-12-22）
+
+- 本小节按 R9.1_SPEC §27.4 修订上一小节：非 DaySpark 的外部日历仍只读实时读取，不缓存、不写库、不进入 outbox 或云同步，逐日历开关仍为本地偏好 `system_calendar_disabled_ids`。原生通道新增写入、修改、删除方法只允许作用于 DaySpark 专用本地日历（名称 DaySpark，id 存本地偏好）。
+- 同步对象为 DaySpark Event 与有效 TaskAllocation。TaskAllocation 写入系统日历时标题带「待办：」/「Todo: 」前缀并在备注写来源行，回写时据此识别并还原标题。提醒不写入系统事件。
+- 同步映射与上次同步快照保存在本地数据库（新 Drift 表，具体列在实现迁移时定义）：每条映射至少含 DaySpark 身份（Event id/syncId 或 Allocation id/occurrence）、`system_calendar_id`、`system_event_id`、快照（标题、起止、全天、备注、地点）与 `last_synced_at`。映射与快照不进入 outbox、云同步或备份；外部事件不写入该表。
+- 本地偏好：`system_calendar_sync_enabled`（开关，默认关闭）、`system_calendar_sync_mode`（`source_of_truth` 默认 / `write_only` / `ask_on_conflict`）、`system_calendar_id`（专用日历 id），均不跨设备共享。
+- 重复事项统一展开为未来 90 天内最多 60 个单次实例逐条写入并映射（不写系统 RRULE），实例级回写不改系列规则。
+- 系统端修改或删除回写到 DaySpark 时走既有领域写入器（EventWriter / TaskAllocationWriter）与 outbox，保持同步、回收站与 Undo 语义；失败逐条记录并可重试。
+
 ## 提醒投递与系统通知
 
 - 提醒的领域规则是「相对父记录参考时间的提前/延后量」：`trigger = 父参考时间 − offset`。提醒行保存这条显式规则（`offsetSeconds`）与它此刻的绝对投影；父行改期、提醒改写与跨设备同步三者的到达顺序不得改变最终时刻。只有没有显式规则的历史行才按当前父/提醒二元组推断。

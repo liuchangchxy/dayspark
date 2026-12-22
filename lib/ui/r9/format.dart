@@ -33,6 +33,10 @@ String r9WeekdayShort(DateTime day) => r9DateWeekdayShort(day);
 
 String r9MonthLabel(DateTime day) => r9DateMonthLabel(day);
 
+String r9MonthShort(DateTime day) => r9DateMonthShort(day);
+
+String r9YearLabel(int year) => r9DateYearLabel(year);
+
 String r9Clock(DateTime value) => '${r9Two(value.hour)}:${r9Two(value.minute)}';
 
 String r9MinClock(int minutes) {

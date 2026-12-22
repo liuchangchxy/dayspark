@@ -128,8 +128,13 @@ class _MonthGrid extends StatefulWidget {
   State<_MonthGrid> createState() => _MonthGridState();
 }
 
+enum _MonthGridPanel { days, months, years }
+
 class _MonthGridState extends State<_MonthGrid> {
   late DateTime _month = r9StartOfMonth(widget.month);
+  _MonthGridPanel _panel = _MonthGridPanel.days;
+  int _pickYear = 0;
+  int _yearPageStart = 0;
 
   @override
   void didUpdateWidget(covariant _MonthGrid oldWidget) {
@@ -144,79 +149,290 @@ class _MonthGridState extends State<_MonthGrid> {
     widget.onMonthChanged?.call(_month);
   }
 
+  void _openYears() {
+    setState(() {
+      _pickYear = _month.year;
+      _yearPageStart = _month.year - (_month.year % 12);
+      _panel = _MonthGridPanel.years;
+    });
+  }
+
+  void _openMonths(int year) {
+    setState(() {
+      _pickYear = year;
+      _panel = _MonthGridPanel.months;
+    });
+  }
+
+  void _chooseMonth(int month) {
+    setState(() {
+      _month = DateTime(_pickYear, month);
+      _panel = _MonthGridPanel.days;
+    });
+    widget.onMonthChanged?.call(_month);
+  }
+
+  void _back() {
+    if (_panel == _MonthGridPanel.days) return;
+    setState(() {
+      _panel = _panel == _MonthGridPanel.months
+          ? _MonthGridPanel.years
+          : _MonthGridPanel.days;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
+    return PopScope(
+      canPop: _panel == _MonthGridPanel.days,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _back();
+      },
+      child: switch (_panel) {
+        _MonthGridPanel.days => _buildDays(context, ds),
+        _MonthGridPanel.months => _buildMonths(context, ds),
+        _MonthGridPanel.years => _buildYears(context, ds),
+      },
+    );
+  }
+
+  Widget _panelHeader(
+    BuildContext context,
+    String label, {
+    required VoidCallback onPrevious,
+    required VoidCallback onNext,
+    required String previousTooltip,
+    required String nextTooltip,
+    VoidCallback? onTitleTap,
+  }) {
+    final ds = context.r9;
+    final title = Text(
+      label,
+      style: R9Type.rowTitle.copyWith(
+        fontWeight: FontWeight.w600,
+        color: ds.ink,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          R9IconButton(
+            icon: Icons.chevron_left,
+            iconSize: 17,
+            tooltip: previousTooltip,
+            onPressed: onPrevious,
+          ),
+          Expanded(
+            child: Center(
+              child: onTitleTap == null
+                  ? title
+                  : InkWell(
+                      onTap: onTitleTap,
+                      borderRadius: BorderRadius.circular(R9Size.r3),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            title,
+                            const SizedBox(width: 4),
+                            Icon(Icons.expand_more, size: 14, color: ds.muted),
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+          R9IconButton(
+            icon: Icons.chevron_right,
+            iconSize: 17,
+            tooltip: nextTooltip,
+            onPressed: onNext,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDays(BuildContext context, DsColors ds) {
     final today = r9Day(DateTime.now());
     final grid = r9MonthGrid(_month);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              R9IconButton(
-                icon: Icons.chevron_left,
-                iconSize: 17,
-                tooltip: r9s.previousMonth,
-                onPressed: () => _step(-1),
-              ),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    r9MonthLabel(_month),
-                    style: R9Type.rowTitle.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: ds.ink,
-                    ),
-                  ),
-                ),
-              ),
-              R9IconButton(
-                icon: Icons.chevron_right,
-                iconSize: 17,
-                tooltip: r9s.nextMonth,
-                onPressed: () => _step(1),
-              ),
-            ],
-          ),
+        _panelHeader(
+          context,
+          r9MonthLabel(_month),
+          onPrevious: () => _step(-1),
+          onNext: () => _step(1),
+          previousTooltip: r9s.previousMonth,
+          nextTooltip: r9s.nextMonth,
+          onTitleTap: _openYears,
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              for (var i = 0; i < 7; i++)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      r9WeekdayNarrow(DateTime(2024, 1, 1 + i)),
-                      style: R9Type.micro.copyWith(color: ds.faint),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 2),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+        R9HorizontalSwipe(
+          onPrevious: () => _step(-1),
+          onNext: () => _step(1),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (var row = 0; row < 6; row++)
-                Row(
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
                   children: [
-                    for (var col = 0; col < 7; col++)
+                    for (var i = 0; i < 7; i++)
                       Expanded(
-                        child: _cell(context, grid[row * 7 + col], today, ds),
+                        child: Center(
+                          child: Text(
+                            r9WeekdayNarrow(DateTime(2024, 1, 1 + i)),
+                            style: R9Type.micro.copyWith(color: ds.faint),
+                          ),
+                        ),
                       ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(
+                  children: [
+                    for (var row = 0; row < 6; row++)
+                      Row(
+                        children: [
+                          for (var col = 0; col < 7; col++)
+                            Expanded(
+                              child: _cell(
+                                context,
+                                grid[row * 7 + col],
+                                today,
+                                ds,
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
         const SizedBox(height: 8),
       ],
+    );
+  }
+
+  Widget _buildYears(BuildContext context, DsColors ds) {
+    final first = _yearPageStart;
+    final last = first + 11;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _panelHeader(
+          context,
+          '$first – $last',
+          onPrevious: () => setState(() => _yearPageStart -= 12),
+          onNext: () => setState(() => _yearPageStart += 12),
+          previousTooltip: r9s.previousYear,
+          nextTooltip: r9s.nextYear,
+        ),
+        for (var row = 0; row < 4; row++)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                for (var col = 0; col < 3; col++)
+                  Expanded(
+                    child: _panelCell(
+                      context,
+                      ds,
+                      '${first + row * 3 + col}',
+                      selected: first + row * 3 + col == _month.year,
+                      onTap: () => _openMonths(first + row * 3 + col),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _buildMonths(BuildContext context, DsColors ds) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _panelHeader(
+          context,
+          r9YearLabel(_pickYear),
+          onPrevious: () => setState(() => _pickYear -= 1),
+          onNext: () => setState(() => _pickYear += 1),
+          previousTooltip: r9s.previousYear,
+          nextTooltip: r9s.nextYear,
+          onTitleTap: () {
+            setState(() {
+              _yearPageStart = _pickYear - (_pickYear % 12);
+              _panel = _MonthGridPanel.years;
+            });
+          },
+        ),
+        for (var row = 0; row < 4; row++)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                for (var col = 0; col < 3; col++)
+                  Expanded(
+                    child: _panelCell(
+                      context,
+                      ds,
+                      r9MonthShort(DateTime(2000, row * 3 + col + 1)),
+                      selected:
+                          _pickYear == _month.year &&
+                          row * 3 + col + 1 == _month.month,
+                      onTap: () => _chooseMonth(row * 3 + col + 1),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _panelCell(
+    BuildContext context,
+    DsColors ds,
+    String label, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        height: 40,
+        margin: const EdgeInsets.all(1),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? ds.ink : Colors.transparent,
+          borderRadius: BorderRadius.circular(R9Size.r3),
+        ),
+        child: Text(
+          label,
+          style: R9Type.fieldValue.copyWith(
+            color: selected ? ds.bg : ds.ink2,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
     );
   }
 

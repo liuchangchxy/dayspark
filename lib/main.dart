@@ -16,6 +16,7 @@ import 'core/utils/platform_scroll_behavior.dart';
 import 'domain/providers/home_widget_provider.dart';
 import 'domain/providers/database_provider.dart';
 import 'domain/providers/record_bus_provider.dart';
+import 'domain/providers/system_calendar_provider.dart';
 import 'domain/providers/sync_client_provider.dart'
     show deviceRegistrationProvider, syncRuntimeProvider;
 import 'domain/providers/theme_provider.dart'
@@ -100,6 +101,10 @@ class DaySparkApp extends ConsumerWidget {
     // Same lifetime, same driver: the record bus reconciles reminder
     // notifications against each committed write (cold-start sweep included).
     ref.read(reminderReconcilerProvider);
+    // System calendar two-way sync rides the same lifetime: local record
+    // changes debounce-push into the dedicated system calendar and app resume
+    // pulls system-side edits back.
+    ref.read(systemCalendarSyncRuntimeProvider);
     // Sync engine (outbox drain + SSE + connectivity triggers); no-op
     // until a server base URL and tokens are configured.
     ref.read(syncRuntimeProvider);

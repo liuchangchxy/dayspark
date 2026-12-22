@@ -46,6 +46,23 @@ class R9CalendarStrings {
   String calendarCount(int visible, int total) =>
       _t('日历 $visible/$total', 'Calendars $visible/$total');
 
+  String get daySparkCalendars => _t('DaySpark 日历', 'DaySpark calendars');
+  String get systemCalendarsGroup => _t('系统日历', 'System calendars');
+  String get noSystemCalendars =>
+      _t('没有可显示的系统日历', 'No system calendars available');
+  String get systemEventReadOnly =>
+      _t('系统日历事件', 'System calendar event');
+  String get readOnly => _t('只读', 'Read-only');
+  String get untitledEvent => _t('未命名日程', 'Untitled event');
+  String get detailCalendar => _t('所属日历', 'Calendar');
+  String get detailLocation => _t('地点', 'Location');
+  String get detailNotes => _t('备注', 'Notes');
+  String get openInSystemCalendar =>
+      _t('在系统日历中打开', 'Open in system calendar');
+  String get openSystemCalendarFailed =>
+      _t('无法打开系统日历', 'Could not open the system calendar');
+  String get close => _t('关闭', 'Close');
+
   String get dayView => _t('日视图', 'Day view');
   String get allDay => _t('全天', 'All day');
   String get plan => _t('计划', 'Plan');
@@ -148,7 +165,7 @@ class R9CalendarStrings {
 
   // mobile.js `mobileDay`: blank hours are real actions on the phone too.
   String get blankSlots => _t('空白时段', 'Blank hours');
-  String get blankSlotsHint => _t('点一小时新建', 'Tap an hour to create');
+  String get blankSlotsHint => _t('点空白时段新建', 'Tap a blank hour to create');
 
   // core.js `U.md` / `DS.monthLabel`: Chinese dates keep the spaces around the
   // units ("12 月 7 日", "2026 年 12 月"), exactly like the rest of R9.1.

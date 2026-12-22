@@ -1050,7 +1050,12 @@ class R9MobilePageHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Flexible(
+          // The title owns all free width so the weekday and actions hug the
+          // right edge at the same position on every page, regardless of how
+          // long the title is. A Flexible title beside a Spacer splits the
+          // free width in half and pushed short titles' search button to the
+          // middle of the header.
+          Expanded(
             child: Text(
               title,
               maxLines: 1,
@@ -1063,10 +1068,8 @@ class R9MobilePageHeader extends StatelessWidget {
               ),
             ),
           ),
-          const Spacer(),
           // mobile.js `top()`: the weekday sits at the far end of the band,
-          // just before the action button — h1 flexes, so the label floats
-          // right rather than hugging the date.
+          // just before the action button.
           if (contextLabel != null) ...[
             Text(
               contextLabel!,
@@ -1203,4 +1206,114 @@ Future<T?> showR9Sheet<T>(
       child: Builder(builder: builder),
     ),
   );
+}
+
+/// Mobile horizontal pager for Calendar Month / Week / Day.
+///
+/// The child follows the finger a little while dragging; releasing past the
+/// distance or velocity threshold slides it out and then calls [onPrevious]
+/// (right swipe) or [onNext] (left swipe). Short drags snap back and do
+/// nothing, so vertical scrolling and taps inside the child keep working.
+class R9HorizontalSwipe extends StatefulWidget {
+  const R9HorizontalSwipe({
+    super.key,
+    required this.child,
+    required this.onPrevious,
+    required this.onNext,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+  final bool enabled;
+
+  @override
+  State<R9HorizontalSwipe> createState() => _R9HorizontalSwipeState();
+}
+
+class _R9HorizontalSwipeState extends State<R9HorizontalSwipe>
+    with SingleTickerProviderStateMixin {
+  static const double _commitDistance = 56;
+  static const double _commitVelocity = 320;
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 140),
+  );
+  double _dx = 0;
+  double _from = 0;
+  double _to = 0;
+  VoidCallback? _then;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      final t = Curves.easeOut.transform(_controller.value);
+      setState(() => _dx = _from + (_to - _from) * t);
+    });
+    _controller.addStatusListener((status) {
+      if (status != AnimationStatus.completed) return;
+      final then = _then;
+      _then = null;
+      if (then != null) {
+        setState(() => _dx = 0);
+        then();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double get _width => context.size?.width ?? 360;
+
+  void _settle(double to, {VoidCallback? then}) {
+    if (!mounted) return;
+    _from = _dx;
+    _to = to;
+    _then = then;
+    _controller.forward(from: 0);
+  }
+
+  void _onEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final width = _width;
+    final goNext = velocity < -_commitVelocity || _dx < -_commitDistance;
+    final goPrevious =
+        velocity > _commitVelocity || _dx > _commitDistance;
+    if (goNext && !goPrevious) {
+      _settle(-width * 0.32, then: widget.onNext);
+    } else if (goPrevious && !goNext) {
+      _settle(width * 0.32, then: widget.onPrevious);
+    } else if (_dx != 0) {
+      _settle(0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: widget.enabled
+          ? (_) {
+              if (_controller.isAnimating) _controller.stop();
+            }
+          : null,
+      onHorizontalDragUpdate: widget.enabled
+          ? (details) {
+              final limit = _width * 0.6;
+              setState(() {
+                _dx = (_dx + (details.primaryDelta ?? 0)).clamp(-limit, limit);
+              });
+            }
+          : null,
+      onHorizontalDragEnd: widget.enabled ? _onEnd : null,
+      child: Transform.translate(offset: Offset(_dx, 0), child: widget.child),
+    );
+  }
 }

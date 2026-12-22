@@ -33,6 +33,20 @@ class CalendaEventAdapter {
   /// [expandRecurringEvents]; holds the occurrence's own start.
   final DateTime? occurrenceStart;
 
+  /// True for a live, read-only event from the platform system calendar.
+  /// External events never open the DaySpark editor and cannot be dragged,
+  /// resized or deleted.
+  final bool isExternal;
+
+  /// System event identifier used by the platform bridge and mapping table.
+  final String? externalEventId;
+
+  /// System calendar identifier (string) an external event belongs to.
+  final String? externalCalendarId;
+
+  /// Display name of the external system calendar.
+  final String? externalCalendarName;
+
   CalendaEventAdapter({
     required this.drifId,
     required this.calendarId,
@@ -47,6 +61,10 @@ class CalendaEventAdapter {
     this.color,
     this.isAllDay = false,
     this.rrule,
+    this.isExternal = false,
+    this.externalEventId,
+    this.externalCalendarId,
+    this.externalCalendarName,
   }) : seriesStart = seriesStart ?? start,
        seriesEnd = seriesEnd ?? end;
 
@@ -115,6 +133,10 @@ class CalendaEventAdapter {
       color: identical(color, _unset) ? this.color : color as Color?,
       isAllDay: isAllDay ?? this.isAllDay,
       rrule: identical(rrule, _unset) ? this.rrule : rrule as String?,
+      isExternal: isExternal,
+      externalEventId: externalEventId,
+      externalCalendarId: externalCalendarId,
+      externalCalendarName: externalCalendarName,
     );
   }
 

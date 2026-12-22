@@ -11,6 +11,7 @@ import 'tables/reminders_table.dart';
 import 'tables/sync_outbox_table.dart';
 import 'tables/task_allocations_table.dart';
 import 'tables/task_instance_states_table.dart';
+import 'tables/system_calendar_links_table.dart';
 
 import 'daos/calendars_dao.dart';
 import 'daos/events_dao.dart';
@@ -87,6 +88,7 @@ String _quoteIdentifier(String name) => '"${name.replaceAll('"', '""')}"';
     SyncOutbox,
     TaskAllocations,
     TaskInstanceStates,
+    SystemCalendarLinks,
   ],
   daos: [CalendarsDao, EventsDao, TodosDao],
 )
@@ -102,7 +104,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -322,6 +324,16 @@ class AppDatabase extends _$AppDatabase {
       // R9.1 §13.8: estimated effort in minutes. Existing rows stay NULL
       // (not estimated) — nothing invents an estimate for old todos.
       await _addColumnIfMissing(m, todos, todos.effortMinutes);
+    }
+    if (from < 22) {
+      // R11: local-only mapping between DaySpark records and the events
+      // mirrored into the dedicated “DaySpark” system calendar. Additive;
+      // every existing row keeps its data.
+      await m.createTable(systemCalendarLinks);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS system_calendar_links_system_event_id '
+        'ON system_calendar_links (system_event_id)',
+      );
     }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {

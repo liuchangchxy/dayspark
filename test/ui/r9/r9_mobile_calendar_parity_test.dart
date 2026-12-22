@@ -59,8 +59,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // mobile.js prints one `.m-day-head`, not a strip plus a second grid head.
-    // Two 今天 remain: the dock tab and the week strip's selected day.
-    expect(find.text('今天'), findsNWidgets(2));
+    // Three 今天: the dock tab, the week strip's selected day, and the header's
+    // “回到今天” text action (R11 replaced the calendar-shaped icon).
+    expect(find.text('今天'), findsNWidgets(3));
     expect(find.text('打开待安排'), findsOneWidget);
     expect(tester.takeException(), isNull);
 

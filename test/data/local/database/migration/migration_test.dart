@@ -1040,7 +1040,7 @@ class _V9ProbeDatabase extends AppDatabase {
 
 void main() {
   group('Database migration', () {
-    test('v1 → v21 full migration preserves data integrity', () async {
+    test('v1 → v22 full migration preserves data integrity', () async {
       final file = _createV1Database();
       try {
         await _runAndVerify(file);
@@ -1050,13 +1050,13 @@ void main() {
     });
 
     test(
-      'v11 → v21 marks legacy recurrence without inferring timezone or inventing instance state',
+      'v11 → v22 marks legacy recurrence without inferring timezone or inventing instance state',
       () async {
         final file = _createV11Database();
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 21);
+            expect(db.schemaVersion, 22);
             final todos = await (db.select(
               db.todos,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1123,7 +1123,7 @@ void main() {
     test('fresh database at v21 initializes correctly', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       try {
-        expect(db.schemaVersion, 21);
+        expect(db.schemaVersion, 22);
         expect(db.migration.onCreate, isNotNull);
         expect(db.migration.onUpgrade, isNotNull);
 
@@ -1228,7 +1228,7 @@ void main() {
             await db.close();
           }
 
-          expect(_userVersion(file), 21);
+          expect(_userVersion(file), 22);
           expect(_allocationFingerprints(file), allocationsBefore);
         } finally {
           if (await file.exists()) await file.delete();
@@ -1244,7 +1244,7 @@ void main() {
         final firstDump = _dump(file);
         await _openAndClose(file);
         expect(_dump(file), firstDump);
-        expect(_userVersion(file), 21);
+        expect(_userVersion(file), 22);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1262,7 +1262,7 @@ void main() {
           for (final marker in [9, 12]) {
             _setUserVersion(file, marker);
             await _openAndClose(file);
-            expect(_userVersion(file), 21);
+            expect(_userVersion(file), 22);
             expect(_dump(file), before);
           }
         } finally {
@@ -1288,7 +1288,7 @@ void main() {
           await db.close();
         }
 
-        expect(_userVersion(file), 21);
+        expect(_userVersion(file), 22);
         expect(_dump(file), before);
       } finally {
         if (await file.exists()) await file.delete();
@@ -1300,7 +1300,7 @@ void main() {
       try {
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 21);
+          expect(db.schemaVersion, 22);
           final todos = await (db.select(
             db.todos,
           )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1318,7 +1318,7 @@ void main() {
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 21);
+        expect(_userVersion(file), 22);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1331,7 +1331,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 21);
+            expect(db.schemaVersion, 22);
             final allocations = await (db.select(
               db.taskAllocations,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1345,7 +1345,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 21);
+          expect(_userVersion(file), 22);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1361,7 +1361,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 21);
+            expect(db.schemaVersion, 22);
             final allocations = await db.select(db.taskAllocations).get();
             expect(allocations, hasLength(1));
             final allocation = allocations.single;
@@ -1388,7 +1388,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 21);
+          expect(_userVersion(file), 22);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1428,7 +1428,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 21);
+          expect(_userVersion(file), 22);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1550,7 +1550,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 21);
+          expect(_userVersion(file), 22);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1576,14 +1576,14 @@ void main() {
         final summariesBefore = _todoSummaries(file);
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 21);
+          expect(db.schemaVersion, 22);
           final todos = await db.select(db.todos).get();
           expect(todos, hasLength(6));
           expect(todos.every((row) => row.effortMinutes == null), isTrue);
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 21);
+        expect(_userVersion(file), 22);
         expect(_todoSummaries(file), summariesBefore);
       } finally {
         if (await file.exists()) await file.delete();
