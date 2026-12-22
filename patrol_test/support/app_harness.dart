@@ -42,9 +42,11 @@ Future<AppDatabase> launchDaySpark(PatrolIntegrationTester $) async {
 
   // The shipped app asks for notification permission from
   // NotificationService.init(). Grant it through the real system dialog on
-  // first launch; later runs may already have the permission.
+  // first launch; later runs may already have the permission. Slow CI
+  // emulators can take more than four seconds to show the native dialog after
+  // the Flutter frame settles, so wait long enough to see it before giving up.
   if (await $.platform.mobile.isPermissionDialogVisible(
-    timeout: const Duration(seconds: 4),
+    timeout: const Duration(seconds: 15),
   )) {
     await $.platform.mobile.grantPermissionWhenInUse();
     await $.pumpAndSettle();
