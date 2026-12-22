@@ -1,0 +1,7 @@
+// The UI test bundle must not inherit Pods-Runner.xcconfig: that config passes
+// `-framework <pod>` for the app's CocoaPods plugins (alarm, flutter_fgbg,
+// flutter_secure_storage), which the test runner cannot load from the app's
+// Frameworks directory at runtime. Generated.xcconfig keeps FLUTTER_ROOT for
+// the xcode_backend script phases; the patrol module still comes through the
+// FlutterGeneratedPluginSwiftPackage product dependency.
+#include "Generated.xcconfig"
