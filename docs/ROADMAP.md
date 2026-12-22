@@ -14,7 +14,7 @@
 - 第四批（2026-12-22，代码与测试完成，待真机/桌面视觉验收）：补齐用户 9 项清单（§27.6）——主题风格整套配色（暖纸/雾蓝/松绿/暮紫，浅深色完整 token）、Toast 改表面+正文色非反相样式、手机底部导航长按拖拽排序并持久化、页内跨页跳转返回栈（Android 返回/桌面 Esc 回来源页，直接切标签清栈）、提醒与闹钟入口（“通知与闹钟”“添加提醒”“提醒 · 系统闹钟”与说明）、手机 Today 隐藏 0 计数空分组、清理“今天的时间/应用到应用/相对锚点/打开 Planning/带 Apply 的时段编辑器”等文案。`dart analyze .`、`python tool/check_whitespace.py`、`flutter test --no-pub`（833 项）通过。
 - 第一批（代码与测试完成，待提交/真机验收）：手机三视图左右滑动翻页、日期选择器年月快选与滑动切月、去掉“远跳”标题、Calendar 搜索入口、头部“今天”文字按钮、日视图空白时段文案、手机头部搜索按钮对齐。
 - 第二批（代码与测试完成，待提交/真机验收）：主日历只读叠加系统日历事件、筛选分组、系统事件只读详情与“在系统日历中打开”、已映射专用日历事件不重复显示。
-- 第三批（代码与测试完成，待提交/原生编译与真机验收）：Android `WRITE_CALENDAR`、专用本地 DaySpark 系统日历、Drift schema v22 `system_calendar_links` 迁移与测试、三种回写规则与冲突解决、待办安排写入、重复事项 90 天/60 实例展开、清理专用日历；Android/iOS 原生新通道尚未在本机编译，iOS 需 macOS 验证。
+- 第三批（代码与测试完成，原生编译已验证，待真机验收）：Android `WRITE_CALENDAR`、专用本地 DaySpark 系统日历、Drift schema v22 `system_calendar_links` 迁移与测试、三种回写规则与冲突解决、待办安排写入、重复事项 90 天/60 实例展开、清理专用日历。Android `flutter build apk --debug --no-pub` 与 `:app:compileDebugKotlin` 通过；iOS 在 MacBook Pro（Xcode 27.2，Flutter 3.47.3）以提交 `f3af76dc` 执行 `flutter build ios --release --no-codesign` 通过（exit 0，8m59s，Runner.app 31.8 MB，`com.dayspark.app/system_calendar` 与 `EKEventStore` 符号已编译进 arm64 Runner）；真机权限、读写回环与提醒投递仍需真实设备验收。
 
 ### 当前版本状态（2026-12-22）
 
