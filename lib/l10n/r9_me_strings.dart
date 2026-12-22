@@ -23,13 +23,13 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryStats => tr('统计与复盘', 'Review & stats');
   String get meStatsValue => tr('完成率与趋势', 'Rate & trends');
   String get meEntrySystemCalendar => tr('系统日历', 'System calendars');
-  String get meSystemCalendarValue => tr('只读', 'Read-only');
+  String get meSystemCalendarValue => tr('叠加与同步', 'Overlay & sync');
   String get meEntryCalendar => tr('日历', 'Calendars');
   String get meEntryTags => tr('标签', 'Tags');
   String get meEntryTrash => tr('回收站', 'Trash');
   String get meEntryAppearance => tr('外观', 'Appearance');
   String get meEntryTodo => tr('待办', 'Todos');
-  String get meEntryNotify => tr('通知', 'Notifications');
+  String get meEntryNotify => tr('通知与闹钟', 'Notifications & alarm');
   String get meEntryData => tr('数据', 'Data');
   String get meEntryAbout => tr('关于', 'About');
 
@@ -40,7 +40,7 @@ extension R9MeStrings on R9SettingsStrings {
   String meItems(int count) => tr('$count 项', '$count');
   String get meShowDone => tr('显示已完成', 'Completed shown');
   String get meHideDone => tr('隐藏已完成', 'Completed hidden');
-  String get meNotifyLabel => tr('浏览器通知', 'Browser notifications');
+  String get meNotifyLabel => tr('提醒 · 系统闹钟', 'Reminders · system alarm');
   String get meDataLabel => tr('ICS · 备份', 'ICS · Backup');
   String get meAboutLabel => tr('R9.1', 'R9.1');
   String get meHubNote => tr(

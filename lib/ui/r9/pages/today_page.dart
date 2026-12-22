@@ -417,6 +417,31 @@ class TodayPage extends ConsumerWidget {
       );
     }
 
+    final openCalendarButton = TextButton(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: () {
+        // mobile.js `data-mgo-cal`: Calendar · Day, browsed on today. The
+        // jump records Today as the origin so system back returns here.
+        ref.read(r9WorkspaceProvider.notifier)
+          ..setBrowseDate(today)
+          ..pushView(R9View.calendar);
+        ref
+            .read(calendarViewModeProvider.notifier)
+            .setViewMode(CalendarViewMode.day);
+      },
+      child: Text(
+        r9s.openCalendar,
+        style: R9Type.meta.copyWith(
+          color: ds.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+
     // mobile.js `.m-top`: the phone pins a 56px header (date · weekday ·
     // search) above the scroll; the rows travel underneath it.
     return Column(
@@ -503,25 +528,32 @@ class TodayPage extends ConsumerWidget {
                     ],
                   ),
                 ),
-              section(
-                'due',
-                r9s.dueToday,
-                due.length +
-                    instances.length -
-                    overdueInstances.length +
-                    pinned('today').length,
-                [
-                  ...pinned('today').map(pinnedRow),
-                  ..._todayDueMobileRows(
-                    context,
-                    ref,
-                    today,
-                    due,
-                    calendars,
-                    allocationMap,
-                  ),
-                ],
-              ),
+              // Empty groups show no heading: a "0" beside a group name is
+              // noise, not information.
+              if (due.length +
+                      instances.length -
+                      overdueInstances.length +
+                      pinned('today').length >
+                  0)
+                section(
+                  'due',
+                  r9s.dueToday,
+                  due.length +
+                      instances.length -
+                      overdueInstances.length +
+                      pinned('today').length,
+                  [
+                    ...pinned('today').map(pinnedRow),
+                    ..._todayDueMobileRows(
+                      context,
+                      ref,
+                      today,
+                      due,
+                      calendars,
+                      allocationMap,
+                    ),
+                  ],
+                ),
               if (missed.isNotEmpty)
                 section(
                   'missed',
@@ -613,24 +645,14 @@ class TodayPage extends ConsumerWidget {
                 ),
               ],
               // mobile.js: the timeline is its own section with a count and an
-              // "打开日历" action that lands on Calendar · Day for today.
-              section(
-                'time',
-                r9s.todayTimeline,
-                items.length,
-                [
-                  if (items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        r9s.noTimelineToday,
-                        style: R9Type.body.copyWith(
-                          fontSize: 12,
-                          color: ds.muted,
-                        ),
-                      ),
-                    )
-                  else
+              // "打开日历" action that lands on Calendar · Day for today. An
+              // empty timeline shows only the hint and the action — no "0".
+              if (items.isNotEmpty)
+                section(
+                  'time',
+                  r9s.todayTimeline,
+                  items.length,
+                  [
                     ..._timeline(
                       context,
                       ref,
@@ -640,32 +662,28 @@ class TodayPage extends ConsumerWidget {
                       now,
                       calendars,
                     ),
-                ],
-                openByDefault: true,
-                trailing: TextButton(
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(0, 34),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () {
-                    // mobile.js `data-mgo-cal`: Calendar · Day, browsed on today.
-                    ref.read(r9WorkspaceProvider.notifier)
-                      ..setBrowseDate(today)
-                      ..setView(R9View.calendar);
-                    ref
-                        .read(calendarViewModeProvider.notifier)
-                        .setViewMode(CalendarViewMode.day);
-                  },
-                  child: Text(
-                    r9s.openCalendar,
-                    style: R9Type.meta.copyWith(
-                      color: ds.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  ],
+                  openByDefault: true,
+                  trailing: openCalendarButton,
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          r9s.noTimelineToday,
+                          style: R9Type.body.copyWith(
+                            fontSize: 12,
+                            color: ds.muted,
+                          ),
+                        ),
+                      ),
+                      openCalendarButton,
+                    ],
                   ),
                 ),
-              ),
               if (showDone && done.isNotEmpty)
                 section(
                   'done',
@@ -1212,7 +1230,7 @@ class TodayPage extends ConsumerWidget {
     return InkWell(
       onTap: () {
         ref.read(r9WorkspaceProvider.notifier)
-          ..setView(R9View.todo)
+          ..pushView(R9View.todo)
           ..setTodoMode(R9TodoMode.unscheduled);
       },
       borderRadius: BorderRadius.circular(R9Size.r4),

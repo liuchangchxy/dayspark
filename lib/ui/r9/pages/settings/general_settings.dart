@@ -24,6 +24,7 @@ class R9GeneralSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = context.r9s;
     final mode = ref.watch(themeModeProvider);
+    final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final locale = ref.watch(localeProvider);
     final startup = ref.watch(defaultTabProvider);
@@ -78,6 +79,13 @@ class R9GeneralSettings extends ConsumerWidget {
               overview: true,
               label: s.theme,
               value: themeLabel,
+              icon: Icons.chevron_right,
+              onTap: () => onJump(R9SettingsSection.appearance),
+            ),
+            R9Field(
+              overview: true,
+              label: s.style,
+              value: s.styleName(style.zhName, style.enName),
               icon: Icons.chevron_right,
               onTap: () => onJump(R9SettingsSection.appearance),
             ),

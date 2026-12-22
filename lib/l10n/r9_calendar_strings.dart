@@ -151,15 +151,15 @@ class R9CalendarStrings {
       _t('没有匹配「$query」的待安排项。', 'Nothing to schedule matches “$query”.');
   String planningArrange(String title) => _t('安排 $title', 'Schedule $title');
   String get planningNote => _t(
-    '点 ＋ 打开带 Apply 的时段编辑器，为待办创建计划执行。',
-    'Tap ＋ to open the slot editor and plan time for the to-do.',
+    '点 ＋ 新建时段，为待办安排计划时间。',
+    'Tap ＋ to create a slot and plan time for the to-do.',
   );
 
   /// Phone month/week footer: `mobile.js` `.m-weak` — “打开待安排 · N 项”.
   String get planningOpenBar => _t('打开待安排', 'Open to schedule');
   String get planningPickOne =>
       _t('从待安排里挑一件', 'Pick one from the unscheduled list');
-  String get planningOpenLink => _t('打开 Planning', 'Open Planning');
+  String get planningOpenLink => _t('打开待安排', 'Open to schedule');
   String planningOpenCount(int count) =>
       _t('$count 项', count == 1 ? '1 item' : '$count items');
 

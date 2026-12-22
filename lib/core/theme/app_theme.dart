@@ -11,11 +11,11 @@ import 'package:dayspark/core/theme/app_typography.dart';
 /// inherits paper, ink, one accent, 8px controls and 12px overlays.
 @immutable
 abstract final class AppTheme {
-  static ThemeData light({Color? accent}) =>
-      _buildTheme(DsColors.light, accent);
+  static ThemeData light({Color? accent, DsColors? palette}) =>
+      _buildTheme(palette ?? DsColors.light, accent);
 
-  static ThemeData dark({Color? accent}) =>
-      _buildTheme(DsColors.dark, accent);
+  static ThemeData dark({Color? accent, DsColors? palette}) =>
+      _buildTheme(palette ?? DsColors.dark, accent);
 
   static ThemeData _buildTheme(DsColors base, Color? accentOverride) {
     // The default accent is already the token pair; re-deriving its soft and
@@ -248,14 +248,20 @@ abstract final class AppTheme {
         ),
         textStyle: AppTypography.body.copyWith(color: ds.ink),
       ),
+      // Floating toast: surface ground and ink copy, with a hairline border
+      // and soft shadow so it reads as a card in both modes. Inverting ink/bg
+      // produced a glaring black (or white) slab over every background.
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: ds.ink,
-        contentTextStyle: AppTypography.caption.copyWith(color: ds.bg),
+        backgroundColor: ds.surface,
+        contentTextStyle: AppTypography.caption.copyWith(color: ds.ink),
+        actionTextColor: ds.primary,
+        closeIconColor: ds.ink2,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadii.lg),
+          side: BorderSide(color: ds.line),
         ),
-        elevation: 0,
+        elevation: 4,
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(

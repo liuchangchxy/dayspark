@@ -158,7 +158,7 @@ class R9Strings {
 
   /// Phone Today's timeline section (mobile.js `今天的时间`), with its own
   /// "打开日历" action that switches to Calendar · Day.
-  String get todayTimeline => zh ? '今天的时间' : "Today's timeline";
+  String get todayTimeline => zh ? '今天日程' : "Today's schedule";
   String get openCalendar => zh ? '打开日历' : 'Open calendar';
 
   /// mobile.js prints a one-line hint when today's timeline is empty, not the
@@ -266,7 +266,7 @@ class R9Strings {
   String get setLocation => zh ? '地点' : 'Place';
   String get setTags => zh ? '标签' : 'Tags';
   String tagCount(int count) => zh ? '$count 个标签' : '$count tags';
-  String get setReminders => zh ? '提醒' : 'Reminders';
+  String get setReminders => zh ? '添加提醒' : 'Add reminder';
   String reminderCount(int count) => zh ? '$count 条提醒' : '$count reminders';
   String get setAttachments => zh ? '附件' : 'Attachments';
   String attachmentCount(int count) => zh ? '$count 个附件' : '$count attachments';

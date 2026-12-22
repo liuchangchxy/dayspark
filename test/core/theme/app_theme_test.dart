@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:dayspark/core/theme/app_theme.dart';
 import 'package:dayspark/core/theme/app_typography.dart';
+import 'package:dayspark/domain/providers/theme_provider.dart';
 
 void main() {
   group('AppTheme', () {
@@ -53,6 +54,59 @@ void main() {
     test('semantic extension is present on both themes', () {
       expect(AppTheme.light().extension<AppSemanticColors>(), isNotNull);
       expect(AppTheme.dark().extension<AppSemanticColors>(), isNotNull);
+    });
+
+    test('toast uses surface and ink in both modes, never inverted', () {
+      final light = AppTheme.light().snackBarTheme;
+      expect(light.backgroundColor, AppColors.lightSurface);
+      expect(
+        light.contentTextStyle?.color,
+        AppColors.lightTextPrimary,
+      );
+      final lightShape = light.shape as RoundedRectangleBorder;
+      expect(
+        lightShape.side.color,
+        AppColors.lightSeparator,
+      );
+      expect(light.actionTextColor, AppColors.lightAccent);
+
+      final dark = AppTheme.dark().snackBarTheme;
+      expect(dark.backgroundColor, AppColors.darkSurface);
+      expect(dark.contentTextStyle?.color, AppColors.darkTextPrimary);
+      expect(
+        (dark.shape as RoundedRectangleBorder).side.color,
+        AppColors.darkSeparator,
+      );
+      expect(dark.actionTextColor, AppColors.darkAccent);
+    });
+
+    test('theme styles change the whole palette, not only the accent', () {
+      expect(AppThemeStyle.values.length, greaterThanOrEqualTo(4));
+      for (final style in AppThemeStyle.values) {
+        final light = style.palette(Brightness.light);
+        final dark = style.palette(Brightness.dark);
+        expect(light.brightness, Brightness.light);
+        expect(dark.brightness, Brightness.dark);
+        // Dark surfaces stay darker than their text in every style.
+        expect(dark.bg.computeLuminance(), lessThan(dark.ink.computeLuminance()));
+        expect(light.bg.computeLuminance(), greaterThan(light.ink.computeLuminance()));
+      }
+      final mist = AppThemeStyle.mist.palette(Brightness.light);
+      expect(mist.bg, isNot(DsColors.light.bg));
+      expect(mist.ink, isNot(DsColors.light.ink));
+      expect(mist.line, isNot(DsColors.light.line));
+      final sageDark = AppThemeStyle.sage.palette(Brightness.dark);
+      expect(sageDark.surface, isNot(DsColors.dark.surface));
+      expect(sageDark.ink, isNot(DsColors.dark.ink));
+
+      final themed = AppTheme.light(
+        palette: mist,
+        accent: AppAccent.blue.light,
+      );
+      expect(themed.colorScheme.surface, mist.surface);
+      expect(themed.colorScheme.primary, AppAccent.blue.light);
+      expect(themed.colorScheme.error, mist.danger);
+      expect(themed.scaffoldBackgroundColor, mist.bg);
     });
   });
 }

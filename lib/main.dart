@@ -20,7 +20,7 @@ import 'domain/providers/system_calendar_provider.dart';
 import 'domain/providers/sync_client_provider.dart'
     show deviceRegistrationProvider, syncRuntimeProvider;
 import 'domain/providers/theme_provider.dart'
-    show themeModeProvider, themeColorProvider;
+    show themeModeProvider, themeStyleProvider, themeColorProvider;
 import 'domain/providers/locale_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
 import 'infrastructure/platform/home_widget_interactivity.dart';
@@ -113,6 +113,7 @@ class DaySparkApp extends ConsumerWidget {
     // installs that signed in before this feature existed.
     ref.watch(deviceRegistrationProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final locale = ref.watch(localeProvider);
     return ScrollConfiguration(
@@ -123,8 +124,14 @@ class DaySparkApp extends ConsumerWidget {
       child: MaterialApp.router(
         title: 'DaySpark',
         debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(accent: accent.light),
-        darkTheme: AppTheme.dark(accent: accent.dark),
+        theme: AppTheme.light(
+          accent: accent.light,
+          palette: style.palette(Brightness.light),
+        ),
+        darkTheme: AppTheme.dark(
+          accent: accent.dark,
+          palette: style.palette(Brightness.dark),
+        ),
         themeMode: themeMode,
         locale: locale,
         localizationsDelegates: const [

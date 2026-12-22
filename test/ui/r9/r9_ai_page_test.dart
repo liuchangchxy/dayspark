@@ -49,7 +49,7 @@ void main() {
     );
     expect(title.controller?.text, 'Write the paper');
 
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
     final todos = await db.select(db.todos).get();
@@ -72,7 +72,7 @@ void main() {
 
     await openAi(tester);
     await generate(tester, 'Write the paper tomorrow at 3pm');
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
     expect(await db.select(db.todos).get(), hasLength(1));
 
@@ -101,7 +101,7 @@ void main() {
 
     await openAi(tester);
     await generate(tester, 'Write the paper tomorrow at 3pm');
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
     final todo = (await db.select(db.todos).get()).single;
@@ -163,7 +163,7 @@ void main() {
     await generate(tester, 'Deep work');
 
     expect(find.text('Review proposal'), findsOneWidget);
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
     final allocations = await db.select(db.taskAllocations).get();
@@ -214,7 +214,7 @@ void main() {
             endDt: DateTime(2030, 1, 7, 11),
           ),
         );
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
     expect(await db.select(db.taskAllocations).get(), isEmpty);
@@ -234,7 +234,7 @@ void main() {
     final title = find.widgetWithText(TextField, 'Write the paper');
     await tester.enterText(title, '');
     await tester.pump();
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
     expect(find.text('Review proposal'), findsOneWidget);
