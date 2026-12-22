@@ -10,6 +10,16 @@ import 'support/app_harness.dart';
 /// Mobile E2E for the flows a widget test cannot finish: real SQLite, real
 /// plugin channels, the system permission dialog, and native background /
 /// resume. Runs on an Android emulator or iOS simulator through `patrol test`.
+/// CI emulators render software-only frames and can stall close to the 10s
+/// default finder timeout (one observed `tap` took 9.9s), so visible/resume
+/// waits get headroom without changing what is asserted.
+const _testerConfig = PatrolTesterConfig(
+  printLogs: true,
+  existsTimeout: Duration(seconds: 30),
+  visibleTimeout: Duration(seconds: 30),
+  settleTimeout: Duration(seconds: 30),
+);
+
 void main() {
   patrolTest('creates, completes and undoes a to-do through the shipped UI', (
     $,
@@ -40,7 +50,7 @@ void main() {
       rows.where((row) => row.summary == 'Native E2E task').single.status,
       'NEEDS-ACTION',
     );
-  });
+  }, config: _testerConfig);
 
   patrolTest('appearance choices persist through the real preferences plugin', (
     $,
@@ -59,7 +69,7 @@ void main() {
     expect(prefs.getString('theme_style'), 'mist');
     expect(prefs.getString('theme_color'), 'blue');
     expect(prefs.getString('theme_mode'), 'dark');
-  });
+  }, config: _testerConfig);
 
   patrolTest('notification permission, system UI and resume reflect real state', (
     $,
@@ -87,5 +97,5 @@ void main() {
       await $.platform.android.pressBack();
       await $('Appearance').waitUntilVisible();
     }
-  });
+  }, config: _testerConfig);
 }
