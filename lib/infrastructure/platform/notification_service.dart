@@ -107,9 +107,13 @@ class NotificationService implements NotificationGateway {
       '@mipmap/ic_launcher',
     );
     final iosSettings = DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
+      // Permission is requested after initialize completes. Passing true here
+      // makes the plugin await the system prompt inside initialize(), which
+      // blocks scheduling and pending-list queries while the prompt is open
+      // (and can hang forever when no user can answer, such as CI).
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
       // §20.1: Open / Mark Complete / Snooze on iOS and macOS too, not only
       // Android. The identifiers match the action handler below.
       notificationCategories: <DarwinNotificationCategory>[
@@ -204,6 +208,19 @@ class NotificationService implements NotificationGateway {
     }
 
     _initialized = true;
+    // Keep the startup permission prompt on Apple platforms without letting
+    // an unanswered system dialog block the service.
+    if (isIOS || isMacOS) {
+      unawaited(_requestDarwinPermissionOnInit());
+    }
+  }
+
+  Future<void> _requestDarwinPermissionOnInit() async {
+    try {
+      await requestPermission();
+    } catch (error) {
+      debugPrint('notification: permission request failed: $error');
+    }
   }
 
   NotificationResponse? _pendingLaunch;

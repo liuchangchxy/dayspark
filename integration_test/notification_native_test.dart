@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -14,6 +16,16 @@ import 'package:dayspark/infrastructure/platform/notification_service.dart';
 ///
 /// It deliberately does not assert *delivery* (a banner appearing), which needs
 /// a human in front of the screen; the evidence document records that limit.
+
+/// Fails fast with the step name when a native platform channel never replies,
+/// instead of burning the whole test timeout without a diagnosis.
+Future<T> _step<T>(String label, Future<T> Function() action) =>
+    action().timeout(
+      const Duration(seconds: 45),
+      onTimeout: () =>
+          throw TimeoutException('notification step timed out: $label'),
+    );
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -21,7 +33,7 @@ void main() {
     'the native plugin holds, reports and cancels a scheduled reminder slot',
     (tester) async {
       final service = NotificationService();
-      await service.init();
+      await _step('init', service.init);
       expect(
         service.supportsScheduling,
         isTrue,
@@ -32,30 +44,39 @@ void main() {
       // A far-future slot so no banner fires during the run.
       final fireAt = DateTime.now().add(const Duration(days: 30));
       const id = 990001;
-      await service.cancel(id);
+      await _step('initial cancel', () => service.cancel(id));
       expect(
-        (await service.pendingNotifications()).where((p) => p.id == id),
+        (await _step(
+          'initial pending',
+          service.pendingNotifications,
+        )).where((p) => p.id == id),
         isEmpty,
         reason: 'start from a clean slot',
       );
 
-      await service.scheduleNotification(
-        ScheduledNotification(
-          id: id,
-          fireAt: fireAt,
-          title: 'DaySpark native check',
-          body: 'scheduled through the real plugin',
-          payload: NotificationPayload(
-            parentType: 'todo',
-            parentId: 1,
-            reminderId: 1,
-            kind: NotificationKind.series,
+      await _step(
+        'first schedule',
+        () => service.scheduleNotification(
+          ScheduledNotification(
+            id: id,
             fireAt: fireAt,
+            title: 'DaySpark native check',
+            body: 'scheduled through the real plugin',
+            payload: NotificationPayload(
+              parentType: 'todo',
+              parentId: 1,
+              reminderId: 1,
+              kind: NotificationKind.series,
+              fireAt: fireAt,
+            ),
           ),
         ),
       );
 
-      final pending = await service.pendingNotifications();
+      final pending = await _step(
+        'first pending',
+        service.pendingNotifications,
+      );
       final mine = pending.where((p) => p.id == id).toList();
       expect(
         mine,
@@ -65,33 +86,40 @@ void main() {
       expect(mine.single.payload?.reminderId, 1);
       expect(mine.single.payload?.kind, NotificationKind.series);
 
-      await service.scheduleNotification(
-        ScheduledNotification(
-          id: id,
-          fireAt: fireAt.add(const Duration(hours: 1)),
-          title: 'DaySpark native check (replaced)',
-          body: 'same slot, new instant',
-          payload: NotificationPayload(
-            parentType: 'todo',
-            parentId: 1,
-            reminderId: 1,
-            kind: NotificationKind.series,
+      await _step(
+        'replacement schedule',
+        () => service.scheduleNotification(
+          ScheduledNotification(
+            id: id,
             fireAt: fireAt.add(const Duration(hours: 1)),
+            title: 'DaySpark native check (replaced)',
+            body: 'same slot, new instant',
+            payload: NotificationPayload(
+              parentType: 'todo',
+              parentId: 1,
+              reminderId: 1,
+              kind: NotificationKind.series,
+              fireAt: fireAt.add(const Duration(hours: 1)),
+            ),
           ),
         ),
       );
-      final replaced = (await service.pendingNotifications())
-          .where((p) => p.id == id)
-          .toList();
+      final replaced = (await _step(
+        'replacement pending',
+        service.pendingNotifications,
+      )).where((p) => p.id == id).toList();
       expect(
         replaced,
         hasLength(1),
         reason: 're-scheduling one slot must replace it, not duplicate it',
       );
 
-      await service.cancel(id);
+      await _step('final cancel', () => service.cancel(id));
       expect(
-        (await service.pendingNotifications()).where((p) => p.id == id),
+        (await _step(
+          'final pending',
+          service.pendingNotifications,
+        )).where((p) => p.id == id),
         isEmpty,
         reason: 'cancel must remove the slot from the platform pending list',
       );
@@ -103,7 +131,7 @@ void main() {
     'a background Snooze action reaches the real plugin on its own slot',
     (tester) async {
       final service = NotificationService();
-      await service.init();
+      await _step('snooze init', service.init);
       expect(service.supportsScheduling, isTrue);
 
       const reminderId = 991234;
