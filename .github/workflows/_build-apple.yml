@@ -285,4 +285,4 @@ jobs:
         if: ${{ inputs.run_ios_e2e_tests }}
         run: |
           export PATH="$PATH:$HOME/.pub-cache/bin"
-          patrol test -d "$IOS_SIMULATOR_UDID" -t patrol_test/day_spark_e2e_test.dart --no-label
+          patrol test -d "$IOS_SIMULATOR_UDID" -t patrol_test/day_spark_e2e_test.dart --no-label --verbose
