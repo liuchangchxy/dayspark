@@ -10,8 +10,12 @@ const textScalePrefKey = 'text_scale';
 
 /// The accent saved by the settings page, for painters with no widget tree to
 /// read `themeColorProvider` from — the home-widget snapshot is the one caller.
-AppAccent readStoredAccent(SharedPreferences prefs) =>
-    AppAccent.fromId(prefs.getString(_keyThemeColor));
+AppAccent readStoredAccent(SharedPreferences prefs) {
+  final raw = prefs.get(_keyThemeColor);
+  if (raw is String) return AppAccent.fromId(raw);
+  if (raw is int) return AppAccent.fromLegacyColor(raw);
+  return AppAccent.terracotta;
+}
 
 /// The locked accent presets (DESIGN 主题色条款).
 ///
@@ -172,17 +176,15 @@ class ThemeColorNotifier extends StateNotifier<AppAccent> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_keyThemeColor);
-    if (saved != null) {
-      if (mounted) state = AppAccent.fromId(saved);
+    final raw = prefs.get(_keyThemeColor);
+    if (raw is String) {
+      if (mounted) state = AppAccent.fromId(raw);
       return;
     }
-    final legacy = prefs.getInt(_keyThemeColor);
-    if (legacy != null) {
-      final migrated = AppAccent.fromLegacyColor(legacy);
+    if (raw is int) {
+      final migrated = AppAccent.fromLegacyColor(raw);
       if (mounted) state = migrated;
       await prefs.setString(_keyThemeColor, migrated.id);
-      await prefs.remove(_keyThemeColor);
       return;
     }
     // A saved style without a saved accent (first run after choosing a style

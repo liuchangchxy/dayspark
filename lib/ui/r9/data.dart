@@ -144,20 +144,6 @@ bool r9TodoOverdue(Todo todo, DateTime today) {
   return r9DueOverdue(due, today, hasTime: r9TodoHasTime(todo));
 }
 
-bool r9TodoDueToday(Todo todo, DateTime today) {
-  final due = todo.dueDate;
-  return due != null &&
-      !r9TodoDone(todo) &&
-      !r9TodoCancelled(todo) &&
-      r9SameDay(due, today);
-}
-
-String r9DeadlineLabel(Todo todo, DateTime today) {
-  final due = todo.dueDate;
-  if (due == null) return r9s.noDue;
-  return r9DeadlineLabelFor(due, today, hasTime: r9TodoHasTime(todo));
-}
-
 /// The same label, given a concrete deadline. A recurring instance passes its
 /// own nominal date/time rather than the series' historical anchor.
 String r9DeadlineLabelFor(
@@ -200,11 +186,6 @@ TodoOccurrence? r9OccurrenceOn(Todo todo, DateTime day) {
   }
 }
 
-DateTime? r9OccurrenceTime(TodoOccurrence occurrence) {
-  final instant = occurrence.resolvedStartInstant;
-  return instant?.toLocal();
-}
-
 /// The instance's own deadline, never the series anchor. A DATE occurrence
 /// has a civil day; a DATE-TIME occurrence has its nominal wall clock.
 DateTime? r9OccurrenceDue(TodoOccurrence occurrence) {
@@ -234,20 +215,8 @@ bool r9OccurrenceHasTime(TodoOccurrence occurrence) =>
 /// The sparse instance-state key every surface must use. Today, Calendar,
 /// Todo and the planning rail previously each rebuilt this string (or forgot
 /// to), which is how a skipped instance stayed "pending" on some pages.
-String r9OccurrenceStateKey(String? todoSyncId, String occurrenceId) =>
-    '${todoSyncId ?? ''}:$occurrenceId';
-
 String r9TodoOccurrenceKey(Todo todo, String occurrenceId) =>
-    r9OccurrenceStateKey(todo.syncId, occurrenceId);
-
-TaskInstanceState? r9InstanceStateFor(
-  Map<String, TaskInstanceState> states,
-  Todo todo,
-  String? occurrenceId,
-) {
-  if (occurrenceId == null) return null;
-  return states[r9TodoOccurrenceKey(todo, occurrenceId)];
-}
+    '${todo.syncId ?? ''}:$occurrenceId';
 
 bool r9InstanceCompleted(TaskInstanceState? state) =>
     state?.status == 'completed';
@@ -320,62 +289,3 @@ DateTime? r9PlannedAtFromMap(
   occurrenceId: occurrenceId,
   recurring: r9TodoRecurring(todo),
 );
-
-R9DaySummary r9SummariseDay({
-  required DateTime day,
-  required List<CalendaEventAdapter> events,
-  required List<TaskAllocationCalendarItem> allocations,
-  required List<Todo> todos,
-  required Set<int> hiddenCalendars,
-}) {
-  final dayStart = r9Day(day);
-  final dayEnd = r9AddDays(dayStart, 1);
-  final visibleEvents = events
-      .where(
-        (event) =>
-            !hiddenCalendars.contains(event.calendarId) &&
-            event.start.isBefore(dayEnd) &&
-            event.end.isAfter(dayStart),
-      )
-      .toList();
-  final visibleAllocations = allocations
-      .where(
-        (item) =>
-            !hiddenCalendars.contains(item.todo.calendarId) &&
-            item.allocation.startAt.toLocal().isBefore(dayEnd) &&
-            item.allocation.endAt.toLocal().isAfter(dayStart),
-      )
-      .toList();
-  final dues = todos
-      .where(
-        (todo) =>
-            !hiddenCalendars.contains(todo.calendarId) &&
-            todo.deletedAt == null &&
-            todo.parentId == null &&
-            !r9TodoDone(todo) &&
-            !r9TodoCancelled(todo) &&
-            todo.dueDate != null &&
-            r9SameDay(todo.dueDate!, day),
-      )
-      .toList();
-  return R9DaySummary(
-    events: visibleEvents,
-    allocations: visibleAllocations,
-    dues: dues,
-  );
-}
-
-class R9DaySummary {
-  const R9DaySummary({
-    required this.events,
-    required this.allocations,
-    required this.dues,
-  });
-
-  final List<CalendaEventAdapter> events;
-  final List<TaskAllocationCalendarItem> allocations;
-  final List<Todo> dues;
-
-  bool get isEmpty => events.isEmpty && allocations.isEmpty && dues.isEmpty;
-  int get markerCount => events.length + allocations.length + dues.length;
-}

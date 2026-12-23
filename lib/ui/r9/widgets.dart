@@ -25,7 +25,6 @@ class R9TodoRow extends ConsumerWidget {
     required this.calendars,
     this.occurrenceId,
     this.done,
-    this.extraMeta,
     this.plannedAt,
     this.missedCount,
     this.completedAt,
@@ -33,7 +32,6 @@ class R9TodoRow extends ConsumerWidget {
     this.occurrenceHasTime,
     this.neutral = false,
     this.compact = false,
-    this.showCalendar,
     this.showDue,
     this.onToggle,
     this.onOpen,
@@ -47,7 +45,6 @@ class R9TodoRow extends ConsumerWidget {
   final Map<int, Calendar> calendars;
   final String? occurrenceId;
   final bool? done;
-  final String? extraMeta;
 
   /// The plan this row's occurrence is actually placed at, printed as
   /// `已安排 3/4 09:00` — an instance shows ITS plan, never the series' first.
@@ -67,9 +64,7 @@ class R9TodoRow extends ConsumerWidget {
   final bool neutral;
   final bool compact;
 
-  /// Null means "follow the user's list preference" (Settings · 待办). An
-  /// explicit value wins, because a done row never prints a deadline.
-  final bool? showCalendar;
+  /// Null means "follow the user's list preference" (Settings · 待办).
   final bool? showDue;
   final VoidCallback? onToggle;
   final VoidCallback? onOpen;
@@ -86,8 +81,7 @@ class R9TodoRow extends ConsumerWidget {
     final ds = context.r9;
     final isDone = done ?? r9TodoDone(todo);
     final calColor = r9CalendarColor(calendars, todo.calendarId, context);
-    final showCalendarName =
-        showCalendar ?? ref.watch(todoShowCalendarProvider);
+    final showCalendarName = ref.watch(todoShowCalendarProvider);
     final showDueDate = showDue ?? ref.watch(todoShowDueProvider);
     // §13.5.3: how close a bounded series is to its end. Display only.
     final endInfo = r9TodoRecurring(todo)
@@ -118,7 +112,6 @@ class R9TodoRow extends ConsumerWidget {
             : endInfo.isLast
             ? r9s.seriesLastOne
             : r9s.seriesRemaining(endInfo.remaining),
-      if (extraMeta != null && extraMeta!.isNotEmpty) extraMeta!,
     ];
     final dueValue = occurrenceDue ?? todo.dueDate;
     final dueHasTime = occurrenceDue != null
@@ -313,13 +306,11 @@ class R9EventBlock extends StatelessWidget {
     required this.event,
     required this.calendars,
     this.onTap,
-    this.compact = false,
   });
 
   final CalendaEventAdapter event;
   final Map<int, Calendar> calendars;
   final VoidCallback? onTap;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {

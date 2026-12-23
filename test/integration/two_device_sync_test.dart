@@ -709,7 +709,7 @@ void main() {
   );
 
   test(
-    'R4 real sync path covers series edits, confirmations, and removal',
+    'R4 real sync path covers series edits and removal',
     () async {
       RecurrenceSpec spec(String zone, String rule) => RecurrenceSpec.parse(
         anchor: RecurrenceAnchor(
@@ -731,30 +731,6 @@ void main() {
       ) async => (await (db.select(
         db.taskAllocations,
       )..where((row) => row.syncId.equals(syncId))).getSingle());
-
-      Future<int> createLegacy(String summary) =>
-          RecordScope.run(a.db, (tx) async {
-            final id = await a.db
-                .into(a.db.todos)
-                .insert(
-                  TodosCompanion.insert(
-                    calendarId: a.calendarId,
-                    summary: summary,
-                    startDate: Value(DateTime.utc(2035, 5, 1, 9)),
-                    rrule: const Value('FREQ=WEEKLY;COUNT=4'),
-                    recurrenceLegacyState: const Value('unknownLegacy'),
-                    recurrenceEvidence: Value(
-                      const LegacyRecurrenceEvidence(
-                        source: 'ics',
-                        timeSemantic: 'floating',
-                      ).encode(),
-                    ),
-                  ),
-                );
-            await SyncOutbox.enqueueUpsert(a.db, RecordType.todo, id);
-            tx.applied(RecordType.todo, id);
-            return id;
-          });
 
       final initialSpec = spec('Asia/Shanghai', 'FREQ=WEEKLY;COUNT=4');
       final seriesId = await RecordScope.run(
@@ -904,103 +880,6 @@ void main() {
       expect(unchangedSecondB.startAt, secondAllocationA.startAt);
       expect(unchangedSecondB.endAt, secondAllocationA.endAt);
       expect(unchangedSecondB.occurrenceId, tokyoSecondId);
-
-      final legacyId = await createLegacy('Confirmed from A');
-      await _round(a);
-      final legacyA = await (a.db.select(
-        a.db.todos,
-      )..where((row) => row.id.equals(legacyId))).getSingle();
-      await _round(b);
-      final legacyB = await todoBySyncId(b.db, legacyA.syncId!);
-      expect(legacyB.recurrenceLegacyState, 'unknownLegacy');
-      final syncedEvidence = LegacyRecurrenceEvidence.decode(
-        legacyB.recurrenceEvidence,
-      );
-      expect(syncedEvidence?.source, 'sync');
-      await RecordScope.run(
-        a.db,
-        (tx) => TodoWriter.confirmLegacyRecurrence(
-          a.db,
-          tx,
-          todoId: legacyA.id,
-          chosenTimeZone: 'Asia/Tokyo',
-          interpretation: RecurrenceAnchor(
-            source: RecurrenceAnchorSource.start,
-            value: LocalDateTime(2035, 5, 1, 9, 0, 0),
-          ),
-          validatedRRule: legacyA.rrule!,
-        ),
-      );
-      await _round(a);
-      await _round(b);
-      final confirmedA = await todoBySyncId(a.db, legacyA.syncId!);
-      final confirmedB = await todoBySyncId(b.db, legacyA.syncId!);
-      final confirmedSpecA = TodoRecurrence.fromTodo(confirmedA).spec!;
-      final confirmedSpecB = TodoRecurrence.fromTodo(confirmedB).spec!;
-      expect(confirmedSpecA.timeZone, 'Asia/Tokyo');
-      expect(confirmedSpecA.timeZone, confirmedSpecB.timeZone);
-      expect(confirmedSpecA.rule.canonical, confirmedSpecB.rule.canonical);
-      final recurrenceWindow = InstantWindow(
-        startInclusive: DateTime.utc(2035, 5, 1),
-        endExclusive: DateTime.utc(2035, 7, 1),
-      );
-      expect(
-        const RecurrenceEngine()
-            .expand(confirmedSpecA, window: recurrenceWindow, limit: 10)
-            .map((row) => row.occurrenceId.value),
-        const RecurrenceEngine()
-            .expand(confirmedSpecB, window: recurrenceWindow, limit: 10)
-            .map((row) => row.occurrenceId.value),
-      );
-
-      final conflictId = await createLegacy('Concurrent confirmations');
-      await _round(a);
-      final conflictA = await (a.db.select(
-        a.db.todos,
-      )..where((row) => row.id.equals(conflictId))).getSingle();
-      await _round(b);
-      final conflictB = await todoBySyncId(b.db, conflictA.syncId!);
-      await RecordScope.run(
-        a.db,
-        (tx) => TodoWriter.confirmLegacyRecurrence(
-          a.db,
-          tx,
-          todoId: conflictA.id,
-          chosenTimeZone: 'America/New_York',
-          interpretation: RecurrenceAnchor(
-            source: RecurrenceAnchorSource.start,
-            value: LocalDateTime(2035, 5, 1, 9, 0, 0),
-          ),
-          validatedRRule: conflictA.rrule!,
-        ),
-      );
-      await RecordScope.run(
-        b.db,
-        (tx) => TodoWriter.confirmLegacyRecurrence(
-          b.db,
-          tx,
-          todoId: conflictB.id,
-          chosenTimeZone: 'Asia/Tokyo',
-          interpretation: RecurrenceAnchor(
-            source: RecurrenceAnchorSource.start,
-            value: LocalDateTime(2035, 5, 1, 9, 0, 0),
-          ),
-          validatedRRule: conflictB.rrule!,
-        ),
-      );
-      await _round(a);
-      await _round(b);
-      await _round(a);
-      final conflictFinalA = await todoBySyncId(a.db, conflictA.syncId!);
-      final conflictFinalB = await todoBySyncId(b.db, conflictA.syncId!);
-      final conflictSpecA = TodoRecurrence.fromTodo(conflictFinalA).spec!;
-      final conflictSpecB = TodoRecurrence.fromTodo(conflictFinalB).spec!;
-      expect(conflictSpecA.timeZone, conflictSpecB.timeZone);
-      expect(conflictSpecA.rule.canonical, conflictSpecB.rule.canonical);
-      expect(
-        conflictFinalA.recurrenceRevision,
-        conflictFinalB.recurrenceRevision,
-      );
 
       final removeSpec = spec('Asia/Shanghai', 'FREQ=WEEKLY;COUNT=3');
       final removeId = await RecordScope.run(

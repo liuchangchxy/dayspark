@@ -22,18 +22,6 @@ class R9Shadows {
   ];
 }
 
-class R9Icon extends StatelessWidget {
-  const R9Icon(this.icon, {super.key, this.size = 14, this.color});
-
-  final IconData icon;
-  final double size;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) =>
-      Icon(icon, size: size, color: color ?? context.r9.muted, shadows: null);
-}
-
 class R9IconButton extends StatelessWidget {
   const R9IconButton({
     super.key,
@@ -233,7 +221,6 @@ class R9Chip extends StatelessWidget {
     this.onTap,
     this.onRemove,
     this.selected = false,
-    this.soft = false,
     this.tone,
     this.icon,
     this.leading,
@@ -244,7 +231,6 @@ class R9Chip extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onRemove;
   final bool selected;
-  final bool soft;
   final R9ChipTone? tone;
   final IconData? icon;
   final Widget? leading;
@@ -260,7 +246,6 @@ class R9Chip extends StatelessWidget {
       R9ChipTone.warn => (ds.warnSoft, ds.warn, Colors.transparent),
       R9ChipTone.danger => (ds.dangerSoft, ds.danger, Colors.transparent),
       null when selected => (ds.ink, ds.bg, ds.ink),
-      null when soft => (ds.surface2, ds.ink2, ds.surface2),
       _ => (ds.surface, ds.ink2, ds.line),
     };
     final content = Container(
@@ -1144,20 +1129,10 @@ class R9EmptyState extends StatelessWidget {
 
 /// Shared surface chrome: the prototype's 10px overlay with a 48px shadow.
 class R9Surface extends StatelessWidget {
-  const R9Surface({
-    super.key,
-    required this.child,
-    this.radius = R9Size.r6,
-    this.padding,
-    this.border = true,
-    this.elevated = false,
-  });
+  const R9Surface({super.key, required this.child, this.padding});
 
   final Widget child;
-  final double radius;
   final EdgeInsetsGeometry? padding;
-  final bool border;
-  final bool elevated;
 
   @override
   Widget build(BuildContext context) {
@@ -1166,9 +1141,8 @@ class R9Surface extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(radius),
-        border: border ? Border.all(color: ds.line) : null,
-        boxShadow: elevated ? R9Shadows.two(context) : null,
+        borderRadius: BorderRadius.circular(R9Size.r6),
+        border: Border.all(color: ds.line),
       ),
       child: child,
     );
@@ -1230,114 +1204,4 @@ Future<T?> showR9Sheet<T>(
       child: Builder(builder: builder),
     ),
   );
-}
-
-/// Mobile horizontal pager for Calendar Month / Week / Day.
-///
-/// The child follows the finger a little while dragging; releasing past the
-/// distance or velocity threshold slides it out and then calls [onPrevious]
-/// (right swipe) or [onNext] (left swipe). Short drags snap back and do
-/// nothing, so vertical scrolling and taps inside the child keep working.
-class R9HorizontalSwipe extends StatefulWidget {
-  const R9HorizontalSwipe({
-    super.key,
-    required this.child,
-    required this.onPrevious,
-    required this.onNext,
-    this.enabled = true,
-  });
-
-  final Widget child;
-  final VoidCallback onPrevious;
-  final VoidCallback onNext;
-  final bool enabled;
-
-  @override
-  State<R9HorizontalSwipe> createState() => _R9HorizontalSwipeState();
-}
-
-class _R9HorizontalSwipeState extends State<R9HorizontalSwipe>
-    with SingleTickerProviderStateMixin {
-  static const double _commitDistance = 56;
-  static const double _commitVelocity = 320;
-
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 140),
-  );
-  double _dx = 0;
-  double _from = 0;
-  double _to = 0;
-  VoidCallback? _then;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(() {
-      final t = Curves.easeOut.transform(_controller.value);
-      setState(() => _dx = _from + (_to - _from) * t);
-    });
-    _controller.addStatusListener((status) {
-      if (status != AnimationStatus.completed) return;
-      final then = _then;
-      _then = null;
-      if (then != null) {
-        setState(() => _dx = 0);
-        then();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  double get _width => context.size?.width ?? 360;
-
-  void _settle(double to, {VoidCallback? then}) {
-    if (!mounted) return;
-    _from = _dx;
-    _to = to;
-    _then = then;
-    _controller.forward(from: 0);
-  }
-
-  void _onEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    final width = _width;
-    final goNext = velocity < -_commitVelocity || _dx < -_commitDistance;
-    final goPrevious =
-        velocity > _commitVelocity || _dx > _commitDistance;
-    if (goNext && !goPrevious) {
-      _settle(-width * 0.32, then: widget.onNext);
-    } else if (goPrevious && !goNext) {
-      _settle(width * 0.32, then: widget.onPrevious);
-    } else if (_dx != 0) {
-      _settle(0);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: widget.enabled
-          ? (_) {
-              if (_controller.isAnimating) _controller.stop();
-            }
-          : null,
-      onHorizontalDragUpdate: widget.enabled
-          ? (details) {
-              final limit = _width * 0.6;
-              setState(() {
-                _dx = (_dx + (details.primaryDelta ?? 0)).clamp(-limit, limit);
-              });
-            }
-          : null,
-      onHorizontalDragEnd: widget.enabled ? _onEnd : null,
-      child: Transform.translate(offset: Offset(_dx, 0), child: widget.child),
-    );
-  }
 }

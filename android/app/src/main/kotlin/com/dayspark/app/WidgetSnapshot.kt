@@ -281,8 +281,6 @@ data class WidgetSnapshot(val json: JSONObject) {
     return ThemeBlock(dark = o.optBoolean("dark", false), colors = parsed)
   }
 
-  fun color(key: String, fallback: Int): Int = theme()?.colors?.get(key) ?: fallback
-
   data class UiStrings(
     val locale: String,
     val today: String,

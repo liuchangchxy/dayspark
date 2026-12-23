@@ -1,3 +1,4 @@
+import 'package:dayspark/l10n/r9_date_strings.dart';
 import 'package:dayspark/l10n/r9_editor_strings.dart';
 import 'package:dayspark/l10n/r9_locale.dart';
 import 'package:dayspark/l10n/r9_strings.dart';
@@ -23,7 +24,7 @@ void main() {
     R9Locale.code = 'zh';
     final day = DateTime(2026, 12, 6);
     expect(r9Md(day), '12 月 6 日');
-    expect(r9Ymd(day), '2026 年 12 月 6 日');
+    expect(r9DateYmd(day), '2026 年 12 月 6 日');
     expect(r9WeekdayShort(day), '周日');
     expect(r9MonthLabel(day), '2026 年 12 月');
     expect(r9RelativeDay(DateTime(2026, 12, 7), day), '明天');
@@ -38,7 +39,7 @@ void main() {
 
     R9Locale.code = 'en';
     expect(r9Md(day), 'Dec 6');
-    expect(r9Ymd(day), 'Dec 6, 2026');
+    expect(r9DateYmd(day), 'Dec 6, 2026');
     expect(r9WeekdayShort(day), 'Sun');
     expect(r9MonthLabel(day), 'December 2026');
     expect(r9RelativeDay(DateTime(2026, 12, 7), day), 'Tomorrow');

@@ -19,9 +19,6 @@ const Map<String, String> _allowlist = {
       '开发者断言消息（ArgumentError），面向维护者不面向用户',
   'lib/domain/providers/theme_provider.dart':
       'AppAccent 自带 zhName/enName 双名、由 nameFor(locale) 选取——已是封闭类型双语，不经字典',
-  'lib/core/l10n/locale_aware_rrule_delegate.dart':
-      'rrule_generator 的 RRuleTextDelegate 只收裸字符串（第三方接口限制），'
-          '故中英两套在此内联并由 _isChinese 选取——见 docs/CONSTRAINTS.md',
   'lib/domain/utils/r9_nlp.dart':
       '自然语言解析器的输入语法：中文词元是「用户可能输入什么」的识别表'
           '（明天/下午/周几/中文数字），不是面向用户的输出文案；'

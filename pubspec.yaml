@@ -14,7 +14,6 @@ dependencies:
 
   # State management
   flutter_riverpod: ^2.6.1
-  cupertino_icons: ^1.0.8
 
   # Routing
   go_router: ^14.8.1
@@ -33,12 +32,8 @@ dependencies:
   # Calendar UI
   intl: ^0.20.0
 
-  # Solar terms + statutory holiday / makeup-workday data (pure Dart)
-  lunar: ^1.7.8
-
   # Recurring events (RRULE RFC 5545)
   rrule: ^0.2.18
-  rrule_generator: ^0.9.8
 
   # File picker
   file_picker: ^9.2.1
@@ -71,8 +66,6 @@ dependencies:
 
   # Alarm
   alarm: ^5.1.5
-  # pinned minor: pre-1.0 breaking changes land in minors — do not cross minor without reading migration guide
-  kalender: ^0.17.0
   flutter_timezone: ^5.1.0
 
   # Sync protocol contracts (shared with server)
@@ -98,7 +91,6 @@ dev_dependencies:
   drift_dev: ^2.24.0
 
   # Testing
-  crypto: ^3.0.7
   mocktail: ^1.0.4
   # Native mobile E2E (permissions, notifications, system UI). Test-only.
   patrol: ^4.12.0

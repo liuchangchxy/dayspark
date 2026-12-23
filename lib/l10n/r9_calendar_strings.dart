@@ -26,7 +26,6 @@ class R9CalendarStrings {
   String get today => _t('今天', 'Today');
   String get previous => _t('上一页', 'Previous');
   String get next => _t('下一页', 'Next');
-  String get pickDate => _t('选择日期', 'Select date');
   String get retry => _t('重试', 'Retry');
   String get loadFailed =>
       _t('日历数据加载失败，请重试', 'Calendar data could not be loaded. Please retry.');
@@ -79,8 +78,6 @@ class R9CalendarStrings {
     'Events, planned work, and deadlines appear here in time order.',
   );
 
-  String itemCount(int count) =>
-      _t('$count 项', count == 1 ? '1 item' : '$count items');
   String moreCount(int count) => '+$count';
 
   String get newEvent => _t('新建日程', 'New event');
@@ -96,21 +93,14 @@ class R9CalendarStrings {
       _t('从待安排里选一件', 'Choose one from the unscheduled list');
   String get pickExistingTitle => _t('挑选已有待办', 'Pick an existing to-do');
   String get pickExistingEmpty => _t('没有可安排的待办。', 'Nothing to schedule.');
-  String get pickExistingSearchHint => _t('搜索', 'Search');
   String get movedUndo => _t('计划已移动', 'Plan moved');
-  String get eventMovedUndo => _t('日程已移动', 'Event moved');
   String get undo => _t('撤销', 'Undo');
-  String get undoBlocked => _t(
-    '撤销没有执行：之后又被修改，当前状态保持不变。',
-    'Undo skipped: it was changed again since. Nothing changed.',
-  );
   String movedEventTo(String date, String clock) =>
       _t('已移动「日程」到 $date $clock', 'Moved the event to $date $clock');
   String arranged(String date, String start, String end) =>
       _t('已安排 $date $start–$end', 'Scheduled $date $start–$end');
   String get addEventOrTodo => _t('添加日程或待办', 'Add an event or todo');
   String get add => _t('新建', 'Add');
-  String get shortcutN => 'N';
 
   String get dragTailBlocked => _t(
     '跨日计划的后半段不能单独拖动。',
@@ -131,11 +121,7 @@ class R9CalendarStrings {
     'The end must be at least 15 minutes after the start.',
   );
   String get moved => _t('已移动', 'Moved');
-  String get backToNow => _t('回到现在', 'Back to now');
-
-  // ── 待安排 planning rail ──────────────────────────────────────────────────
   String get planning => _t('待安排', 'To schedule');
-  String get planningSearch => _t('搜索待安排', 'Search to schedule');
   String get planningSearchHint => _t('标题', 'Title');
   String get planningClose => _t('收起待安排', 'Hide to schedule');
   String get planningGroupOverdue => _t('逾期未安排', 'Overdue, unscheduled');
@@ -217,29 +203,6 @@ class R9CalendarStrings {
   String timeRangeMinutes(int start, int end) =>
       '${clockMinutes(start)}–${clockMinutes(end)}';
 
-  String relativeDay(DateTime date, DateTime today) {
-    final diff = _day(date).difference(_day(today)).inDays;
-    if (diff == 0) return _t('今天', 'Today');
-    if (diff == 1) return _t('明天', 'Tomorrow');
-    if (diff == 2) return _t('后天', 'In 2 days');
-    if (diff == -1) return _t('昨天', 'Yesterday');
-    if (diff == -2) return _t('前天', '2 days ago');
-    if (diff > 2 && diff < 7) return weekdayShort(date);
-    if (diff < -2 && diff > -7) return weekdayShort(date);
-    if (diff >= 7 && diff < 14) {
-      return _t('下${weekdayShort(date)}', 'Next ${weekdayShort(date)}');
-    }
-    if (diff <= -7 && diff > -14) {
-      return _t('上${weekdayShort(date)}', 'Last ${weekdayShort(date)}');
-    }
-    return monthDay(date);
-  }
-
-  String deadlineText(DateTime due, bool hasTime, DateTime today) {
-    final day = relativeDay(due, today);
-    return hasTime ? '$day ${clock(due)}' : day;
-  }
-
   String overdueDays(int days) => _t('逾期 $days 天', '$days days overdue');
 
   /// calendar.js `planSide`: an unscheduled row's meta reads
@@ -248,7 +211,4 @@ class R9CalendarStrings {
   String planningDue(String date) => _t('$date 截止', 'Due $date');
 
   static String _two(int value) => value.toString().padLeft(2, '0');
-
-  static DateTime _day(DateTime value) =>
-      DateTime(value.year, value.month, value.day);
 }

@@ -258,7 +258,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
 
     final draft = ref.read(r9ComposerProvider);
     var effectiveSeed = seed;
-    if (draft != null && draft.hasContent && !draft.isEditing) {
+    if (draft != null && draft.hasContent) {
       // S36: creating from Search is an explicit new object; a live draft of
       // another kind goes through the same keep/discard confirmation as every
       // other entry instead of being silently replaced.

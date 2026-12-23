@@ -194,7 +194,6 @@ abstract final class R9Type {
 abstract final class R9Size {
   static const double desktopBreakpoint = 1000;
   static const double narrowDesktop = 1180;
-  static const double wideDesktop = 1440;
 
   static const double topBarHeight = 54;
   static const double rowMinHeight = 62;
@@ -211,9 +210,6 @@ abstract final class R9Size {
   static const double composerBarHeight = 42;
   static const double dockHeight = 64;
   static const double detailPaneWidth = 400;
-  static const double detailPaneWide = 420;
-  static const double pageGutter = 30;
-  static const double pageGutterMobile = 20;
 
   static const double r1 = 3;
   static const double r2 = 5;
@@ -226,10 +222,7 @@ abstract final class R9Size {
 
 abstract final class R9Motion {
   static const Duration fast = Duration(milliseconds: 140);
-  static const Duration base = Duration(milliseconds: 200);
-  static const Duration slow = Duration(milliseconds: 300);
   static const Curve enter = Curves.easeOutCubic;
-  static const Curve exit = Curves.easeInCubic;
 
   /// Collapses an animation duration to zero when the platform asks for
   /// reduced motion.
@@ -254,11 +247,6 @@ extension R9Context on BuildContext {
     return width >= R9Size.desktopBreakpoint && width < R9Size.narrowDesktop;
   }
 
-  /// The prototype's `xwide` band (≥1440): the only width where the detail
-  /// pane can sit beside the calendar while the planning rail stays open.
-  bool get r9XWideDesktop =>
-      MediaQuery.sizeOf(this).width >= R9Size.wideDesktop;
-
   bool get r9Dark => Theme.of(this).brightness == Brightness.dark;
 }
 
@@ -268,7 +256,6 @@ extension R9Context on BuildContext {
 extension R9DsColors on DsColors {
   Color get muted => ink3;
   Color get ok => success;
-  Color get accent => primary;
 }
 
 /// One glyph per product concept.

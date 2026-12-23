@@ -139,8 +139,6 @@ class R9ComposerDraft {
     this.manualPlan = false,
     this.manualEventTime = false,
     this.manualCalendar = false,
-    this.editTodoId,
-    this.editEventId,
   });
 
   final R9ComposerKind kind;
@@ -177,11 +175,7 @@ class R9ComposerDraft {
   final bool manualEventTime;
   final bool manualCalendar;
 
-  final int? editTodoId;
-  final int? editEventId;
-
   bool get isTodo => kind == R9ComposerKind.todo;
-  bool get isEditing => editTodoId != null || editEventId != null;
 
   /// Any real edit counts — including a calendar, all-day or time change — so
   /// the bar can show a draft dot and closing never silently throws work away.
@@ -196,7 +190,6 @@ class R9ComposerDraft {
       priority > 0 ||
       repeatRule != null ||
       location.trim().isNotEmpty ||
-      isEditing ||
       manualCalendar ||
       manualEventTime;
 
@@ -229,8 +222,6 @@ class R9ComposerDraft {
     bool? manualPlan,
     bool? manualEventTime,
     bool? manualCalendar,
-    Object? editTodoId = _unset,
-    Object? editEventId = _unset,
   }) {
     return R9ComposerDraft(
       kind: kind ?? this.kind,
@@ -271,12 +262,6 @@ class R9ComposerDraft {
       manualPlan: manualPlan ?? this.manualPlan,
       manualEventTime: manualEventTime ?? this.manualEventTime,
       manualCalendar: manualCalendar ?? this.manualCalendar,
-      editTodoId: identical(editTodoId, _unset)
-          ? this.editTodoId
-          : editTodoId as int?,
-      editEventId: identical(editEventId, _unset)
-          ? this.editEventId
-          : editEventId as int?,
     );
   }
 }

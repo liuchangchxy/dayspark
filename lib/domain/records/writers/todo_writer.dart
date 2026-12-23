@@ -131,45 +131,6 @@ final class TodoWriter {
     return id;
   }
 
-  static Future<void> confirmLegacyRecurrence(
-    AppDatabase db,
-    RecordScope tx, {
-    required int todoId,
-    required String chosenTimeZone,
-    required RecurrenceAnchor interpretation,
-    required String validatedRRule,
-  }) async {
-    final todo = await _row(db, todoId);
-    if (todo == null ||
-        todo.rrule == null ||
-        TodoRecurrence.fromTodo(todo).legacyState !=
-            TodoRecurrenceLegacyState.unknownLegacy) {
-      throw StateError('Todo is not an unknownLegacy recurring Todo.');
-    }
-    final spec = RecurrenceSpec.parse(
-      anchor: interpretation,
-      timeZone: chosenTimeZone,
-      rrule: validatedRRule,
-    );
-    final canonicalSpec = RecurrenceSpec.parse(
-      anchor: interpretation,
-      timeZone: chosenTimeZone,
-      rrule: todo.rrule!,
-    );
-    if (canonicalSpec.rule.canonical != spec.rule.canonical) {
-      throw StateError('Confirmed RRULE must match the legacy Todo RRULE.');
-    }
-    final recurrence = TodoRecurrence.known(
-      spec,
-      revision: todo.recurrenceRevision + 1,
-    );
-    await (db.update(
-      db.todos,
-    )..where((row) => row.id.equals(todoId))).write(recurrence.toCompanion());
-    await SyncOutbox.enqueueUpsert(db, RecordType.todo, todoId);
-    tx.applied(RecordType.todo, todoId, previousReference: todo.dueDate);
-  }
-
   static TodosCompanion _withRecurrence(
     TodosCompanion data,
     RecurrenceSpec? spec, {
@@ -612,29 +573,6 @@ final class TodoWriter {
         reminderIds: reminderIds[id] ?? const <int>[],
       );
     }
-  }
-
-  // reorder / setParent 只改 sortOrder / parentId，不动任何派生态：
-  // 事务仍走 RecordScope，但登记为空（空批被 publish 丢弃）。
-  static Future<void> reorder(
-    AppDatabase db,
-    RecordScope tx,
-    List<int> ids,
-  ) async {
-    await db.todosDao.updateSortOrders(ids);
-    for (final id in ids) {
-      await SyncOutbox.enqueueUpsert(db, RecordType.todo, id);
-    }
-  }
-
-  static Future<void> setParent(
-    AppDatabase db,
-    RecordScope tx,
-    int todoId,
-    int? parentId,
-  ) async {
-    await db.todosDao.setParent(todoId, parentId);
-    await SyncOutbox.enqueueUpsert(db, RecordType.todo, todoId);
   }
 
   static Future<void> clearSyncState(AppDatabase db, RecordScope tx) async {

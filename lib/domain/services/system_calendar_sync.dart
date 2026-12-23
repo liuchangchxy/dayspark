@@ -1251,10 +1251,4 @@ class SystemCalendarSyncEngine {
     _emit();
     return true;
   });
-
-  /// Local entry count helper for tests and diagnostics.
-  Future<int> localEntryCountForTest() async {
-    final state = await _loadLocalState(_clock(), _readConfig());
-    return state.entries.values.fold<int>(0, (sum, list) => sum + list.length);
-  }
 }

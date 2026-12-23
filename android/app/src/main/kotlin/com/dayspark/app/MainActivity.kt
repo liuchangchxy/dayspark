@@ -282,11 +282,6 @@ class MainActivity : FlutterActivity() {
     return null
   }
 
-  private fun isDaySparkCalendar(calendarId: String): Boolean {
-    val calendar = readCalendarById(calendarId) ?: return false
-    return calendar["local"] == true && calendar["name"] == DEDICATED_NAME
-  }
-
   private fun isDaySparkCalendarByNameAndAccount(calendarId: String): Boolean {
     val id = calendarId.toLongOrNull() ?: return false
     contentResolver.query(

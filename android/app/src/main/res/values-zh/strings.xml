@@ -8,7 +8,6 @@
     <string name="widget_calendar_description">查看本月任意一天的安排</string>
     <string name="widget_open_app">打开 DaySpark</string>
     <string name="widget_no_plans">今天没有安排</string>
-    <string name="widget_all_plans_done">今天的安排都完成了</string>
     <string name="widget_no_todos">没有待办</string>
     <string name="widget_all_todos_done">今天的待办都完成了</string>
     <string name="widget_add_todo">+ 待办</string>
@@ -17,7 +16,6 @@
     <string name="widget_inbox">收件箱</string>
     <string name="widget_all">全部</string>
     <string name="widget_overdue">逾期</string>
-    <string name="widget_open">打开 DaySpark</string>
     <string name="widget_more_count">还有 %1$d 项</string>
     <string name="widget_completed_count">已完成 %1$d</string>
     <string name="widget_open_to_update">打开 DaySpark 以更新</string>

@@ -63,13 +63,6 @@ final class LegacyRecurrenceEvidence {
   }
 }
 
-extension TodoRecurrenceLegacyStateWire on TodoRecurrenceLegacyState {
-  String get wireName => switch (this) {
-    TodoRecurrenceLegacyState.knownZoned => 'knownZoned',
-    TodoRecurrenceLegacyState.unknownLegacy => 'unknownLegacy',
-  };
-}
-
 final class TodoRecurrence {
   TodoRecurrence._({
     required this.spec,
@@ -181,7 +174,7 @@ final class TodoRecurrence {
     recurrenceAnchorValue: Value(spec?.anchor.value.canonical),
     recurrenceTimeZone: Value(spec?.timeZone),
     recurrenceRule: Value(spec?.rule.canonical),
-    recurrenceLegacyState: Value(legacyState?.wireName),
+    recurrenceLegacyState: Value(legacyState?.name),
     recurrenceRevision: Value(revision),
   );
 
@@ -201,7 +194,7 @@ final class TodoRecurrence {
             'rrule': spec!.rule.canonical,
           },
     'recurrenceRevision': revision,
-    'recurrenceLegacyState': legacyState?.wireName,
+    'recurrenceLegacyState': legacyState?.name,
   };
 
   static TodoRecurrence fromWire(Map<String, dynamic> json) {
@@ -270,37 +263,6 @@ void _validateKnownZone(String value) {
   } on tz.LocationNotFoundException {
     throw FormatException('Unknown IANA timezone: $value.');
   }
-}
-
-RecurrenceSpec? recurrenceFromTodoFields({
-  required DateTime? startDate,
-  required DateTime? dueDate,
-  required String? rrule,
-}) {
-  if (rrule == null) return null;
-  final value = startDate ?? dueDate;
-  if (value == null) {
-    throw StateError('Recurring Todo requires startDate or dueDate.');
-  }
-  final local = value.toLocal();
-  final rule = rrule.startsWith('RRULE:') ? rrule.substring(6) : rrule;
-  return RecurrenceSpec.parse(
-    anchor: RecurrenceAnchor(
-      source: startDate == null
-          ? RecurrenceAnchorSource.due
-          : RecurrenceAnchorSource.start,
-      value: LocalDateTime(
-        local.year,
-        local.month,
-        local.day,
-        local.hour,
-        local.minute,
-        local.second,
-      ),
-    ),
-    timeZone: tz.local.name,
-    rrule: rule,
-  );
 }
 
 LocalDate _parseDate(Object? raw) {

@@ -193,24 +193,6 @@ class AlarmService {
     }
   }
 
-  static Future<void> cancelAlarm(int id, {String? type}) async {
-    if (!_supported) return;
-    await init();
-    if (!_initialized) return;
-    await _toggleTail;
-    if (type != null) {
-      final alarmId = type == 'event' ? id + 500000 : id + 600000;
-      await backend.stop(alarmId);
-      _known.remove(alarmId);
-    } else {
-      await backend.stop(id + 500000);
-      await backend.stop(id + 600000);
-      _known
-        ..remove(id + 500000)
-        ..remove(id + 600000);
-    }
-  }
-
   /// Converges the plugin's alarms to [desired] by id.
   ///
   /// Returns true when alarms currently own reminder delivery (the switch is

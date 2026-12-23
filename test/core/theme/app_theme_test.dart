@@ -51,11 +51,6 @@ void main() {
       expect(theme.colorScheme.surface, AppColors.lightSurface);
     });
 
-    test('semantic extension is present on both themes', () {
-      expect(AppTheme.light().extension<AppSemanticColors>(), isNotNull);
-      expect(AppTheme.dark().extension<AppSemanticColors>(), isNotNull);
-    });
-
     test('toast uses surface and ink in both modes, never inverted', () {
       final light = AppTheme.light().snackBarTheme;
       expect(light.backgroundColor, AppColors.lightSurface);

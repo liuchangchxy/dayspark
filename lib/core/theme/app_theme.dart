@@ -73,7 +73,7 @@ abstract final class AppTheme {
       textTheme: textTheme,
       fontFamilyFallback: AppTypography.fallback,
       splashFactory: InkSparkle.splashFactory,
-      extensions: [ds, AppSemanticColors.fromDs(ds)],
+      extensions: [ds],
       cardTheme: CardThemeData(
         color: ds.surface,
         surfaceTintColor: Colors.transparent,
@@ -334,93 +334,8 @@ class _ReduceMotionPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// Legacy token slots Material's [ColorScheme] has no home for. Populated from
-/// [DsColors] so a call site written before the rewrite keeps matching the new
-/// palette.
-@immutable
-class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
-  const AppSemanticColors({
-    required this.textSecondary,
-    required this.textTertiary,
-    required this.separator,
-    required this.separatorSoft,
-    required this.surfaceSecondary,
-    required this.accentHover,
-    required this.success,
-    required this.warning,
-  });
-
-  factory AppSemanticColors.fromDs(DsColors ds) => AppSemanticColors(
-    textSecondary: ds.ink2,
-    textTertiary: ds.ink3,
-    separator: ds.line,
-    separatorSoft: ds.lineSoft,
-    surfaceSecondary: ds.surface2,
-    accentHover: ds.primaryHover,
-    success: ds.success,
-    warning: ds.warn,
-  );
-
-  final Color textSecondary;
-  final Color textTertiary;
-  final Color separator;
-  final Color separatorSoft;
-  final Color surfaceSecondary;
-  final Color accentHover;
-  final Color success;
-  final Color warning;
-
-  @override
-  AppSemanticColors copyWith({
-    Color? textSecondary,
-    Color? textTertiary,
-    Color? separator,
-    Color? separatorSoft,
-    Color? surfaceSecondary,
-    Color? accentHover,
-    Color? success,
-    Color? warning,
-  }) {
-    return AppSemanticColors(
-      textSecondary: textSecondary ?? this.textSecondary,
-      textTertiary: textTertiary ?? this.textTertiary,
-      separator: separator ?? this.separator,
-      separatorSoft: separatorSoft ?? this.separatorSoft,
-      surfaceSecondary: surfaceSecondary ?? this.surfaceSecondary,
-      accentHover: accentHover ?? this.accentHover,
-      success: success ?? this.success,
-      warning: warning ?? this.warning,
-    );
-  }
-
-  @override
-  AppSemanticColors lerp(AppSemanticColors? other, double t) {
-    if (other == null) return this;
-    return AppSemanticColors(
-      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
-      textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,
-      separator: Color.lerp(separator, other.separator, t)!,
-      separatorSoft: Color.lerp(separatorSoft, other.separatorSoft, t)!,
-      surfaceSecondary: Color.lerp(
-        surfaceSecondary,
-        other.surfaceSecondary,
-        t,
-      )!,
-      accentHover: Color.lerp(accentHover, other.accentHover, t)!,
-      success: Color.lerp(success, other.success, t)!,
-      warning: Color.lerp(warning, other.warning, t)!,
-    );
-  }
-}
-
 extension AppThemeContext on BuildContext {
   /// The v030 token set. Falls back to the light palette under a bare
   /// MaterialApp (widget tests, embedded previews).
   DsColors get ds => Theme.of(this).extension<DsColors>() ?? DsColors.light;
-
-  AppSemanticColors get semantic {
-    final installed = Theme.of(this).extension<AppSemanticColors>();
-    if (installed != null) return installed;
-    return AppSemanticColors.fromDs(ds);
-  }
 }

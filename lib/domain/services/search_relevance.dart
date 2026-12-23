@@ -63,18 +63,3 @@ int searchTierOf({
   }
   return SearchTier.none;
 }
-
-/// True when a naive "did this row match the query" test would accept it —
-/// the same fields the DAOs search, used by widgets that highlight a hit.
-bool searchMatches({
-  required String title,
-  required String? notes,
-  required String? location,
-  required String query,
-}) {
-  final needle = query.trim().toLowerCase();
-  if (needle.isEmpty) return false;
-  return title.toLowerCase().contains(needle) ||
-      (notes?.toLowerCase().contains(needle) ?? false) ||
-      (location?.toLowerCase().contains(needle) ?? false);
-}

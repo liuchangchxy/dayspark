@@ -15,10 +15,6 @@ class CalendarsDao extends DatabaseAccessor<AppDatabase>
     )..orderBy([(t) => OrderingTerm.asc(t.sortOrder)])).watch();
   }
 
-  Future<void> upsert(Calendar entry) {
-    return into(calendars).insertOnConflictUpdate(entry);
-  }
-
   Future<int> insertCalendar(CalendarsCompanion entry) {
     return into(calendars).insert(entry);
   }

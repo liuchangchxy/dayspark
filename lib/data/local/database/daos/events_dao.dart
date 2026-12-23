@@ -52,10 +52,6 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
         .get();
   }
 
-  Future<void> upsert(Event entry) {
-    return into(events).insertOnConflictUpdate(entry);
-  }
-
   /// §14.2/§14.3: event title, notes, location, tag name and calendar name
   /// all match; relevance runs exact title → prefix → contains → tag/calendar
   /// → location → notes, then the nearest start within a tier.

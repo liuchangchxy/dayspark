@@ -8,20 +8,6 @@ import 'package:dayspark_contracts/dayspark_contracts.dart';
 final class ReminderWriter {
   const ReminderWriter._();
 
-  // 派生文物化：只把重排器算出的触发时刻写回行内值，不建行、不删行、不动父行。
-  // tx 有意不登记——这条写不改变领域事实（reminder 行的生命周期仍归写入路径），
-  // 登记会在总线上转一圈回到重排器自己；空批会被 publish 直接丢弃。
-  static Future<void> materializeTrigger(
-    AppDatabase db,
-    RecordScope tx,
-    int id,
-    DateTime triggerTime,
-  ) async {
-    await (db.update(db.reminders)..where((t) => t.id.equals(id))).write(
-      RemindersCompanion(triggerTime: Value(triggerTime)),
-    );
-  }
-
   // 父行参考时间变了：把挂在这个父上的提醒行按同一 Δ 平移一次。
   //
   // 提醒的语义是「相对父记录时间提前/延后多少」，行内值只是它此刻的绝对投影。

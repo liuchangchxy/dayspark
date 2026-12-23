@@ -9,18 +9,6 @@ enum CalendarViewMode { day, week, month }
 
 const _keyCalendarViewMode = 'calendar_view_mode';
 
-/// The instant the calendar draws its now-line at. Widget tests pin it so a
-/// capture never depends on the machine's clock.
-final calendarNowProvider = Provider<DateTime Function()>((ref) => DateTime.now);
-
-// Date the calendar is currently showing (day view day / week-view week start
-// / displayed month anchor). Task 4's FAB must create events on this date
-// instead of DateTime.now().
-final viewedDateProvider = StateProvider<DateTime>((ref) {
-  final now = DateTime.now();
-  return DateTime(now.year, now.month, now.day);
-});
-
 /// §9.5 — which calendars the Calendar *browse* draws.
 ///
 /// Visibility only: the set changes nothing about ownership, about what a new

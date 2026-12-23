@@ -20,9 +20,7 @@ final class R9EditorStrings {
 
   // ── Shared vocabulary ───────────────────────────────────────────────────
   String get todo => zh ? '待办' : 'To-do';
-  String get todoPlural => zh ? '待办' : 'To-dos';
   String get event => zh ? '日程' : 'Event';
-  String get eventPlural => zh ? '日程' : 'Events';
   String get calendar => zh ? '日历' : 'Calendar';
   String get close => zh ? '关闭' : 'Close';
   String get back => zh ? '返回' : 'Back';
@@ -79,20 +77,6 @@ final class R9EditorStrings {
     'Nov',
     'Dec',
   ];
-  static const List<String> _monthsLongEn = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
   static const List<String> _weekdaysEn = [
     'Sun',
     'Mon',
@@ -145,10 +129,6 @@ final class R9EditorStrings {
       ? '${value.year} 年 ${value.month} 月 ${value.day} 日'
       : '${_monthsEn[value.month - 1]} ${value.day}, ${value.year}';
 
-  String monthTitle(DateTime value) => zh
-      ? '${value.year} 年 ${value.month} 月'
-      : '${_monthsLongEn[value.month - 1]} ${value.year}';
-
   String weekday(DateTime value) {
     final index = value.weekday % 7;
     return zh ? _weekdaysZh[index] : _weekdaysEn[index];
@@ -178,15 +158,6 @@ final class R9EditorStrings {
       return zh ? '下${weekday(value)}' : 'Next ${weekday(value)}';
     }
     return monthDay(value);
-  }
-
-  String relativeDateTime(DateTime value, DateTime today) =>
-      '${relative(value, today)} ${clock(value)}';
-
-  String deadlineLabel(DateTime? due, bool hasTime, DateTime today) {
-    if (due == null) return noDue;
-    final day = relative(due, today);
-    return hasTime ? '$day ${clock(due)}' : day;
   }
 
   String get dateOnly => zh ? '仅日期' : 'Date only';
@@ -246,7 +217,6 @@ final class R9EditorStrings {
   String get start => zh ? '开始' : 'Start';
   String get end => zh ? '结束' : 'End';
   String get time => zh ? '时间' : 'Time';
-  String get durationLabel => zh ? '时长' : 'Duration';
 
   String duration(DateTime start, DateTime end) {
     final minutes = end.difference(start).inMinutes;
@@ -306,31 +276,11 @@ final class R9EditorStrings {
   String get statusCompleted => zh ? '已完成' : 'Completed';
   String get statusCancelled => zh ? '已取消' : 'Cancelled';
 
-  String statusLabel(String status) {
-    switch (status) {
-      case 'COMPLETED':
-        return statusCompleted;
-      case 'CANCELLED':
-        return statusCancelled;
-      case 'IN-PROCESS':
-        return statusInProcess;
-      default:
-        return statusNeedsAction;
-    }
-  }
-
   String get priority => zh ? '优先级' : 'Priority';
   String get priorityNone => zh ? '无' : 'None';
   String get priorityLow => zh ? '低' : 'Low';
   String get priorityMedium => zh ? '中' : 'Medium';
   String get priorityHigh => zh ? '高' : 'High';
-
-  String priorityLabel(int priority) => switch (priority) {
-    3 => priorityHigh,
-    2 => priorityMedium,
-    1 => priorityLow,
-    _ => priorityNone,
-  };
 
   String get repeat => zh ? '重复' : 'Repeat';
   String get repeatNever => zh ? '不重复' : 'Does not repeat';
@@ -553,14 +503,10 @@ final class R9EditorStrings {
   String seriesFieldLockedFor(String field) => zh
       ? '$field属于整个系列；请切到系列设置修改'
       : '$field belongs to the whole series; change it in the series settings';
-  String get repeatingSeries => zh ? '重复系列' : 'Repeating series';
   String get viewSeries => zh ? '切到系列' : 'View series';
-  String occurrenceBadge(String day) =>
-      zh ? '本次 · $day' : 'This occurrence · $day';
 
   /// The compact `.dp-head .badge.series` form: `本次 · 12/6`.
   String occurrenceBadgeShort(String day) => zh ? '本次 · $day' : 'This · $day';
-  String get seriesBadge => repeatingSeries;
   String get completedBadge => zh ? '已完成' : 'Done';
   String get skippedBadge => zh ? '已跳过' : 'Skipped';
   String get cancelledBadge => zh ? '已取消' : 'Cancelled';
@@ -640,9 +586,6 @@ final class R9EditorStrings {
 
   String get due => zh ? '截止' : 'Due';
   String get planExecution => zh ? '计划执行' : 'Planned execution';
-  String get plannedSegments => zh ? '段计划' : 'planned blocks';
-  String planCount(int count) =>
-      zh ? '$count 段计划' : '$count planned block${count == 1 ? '' : 's'}';
   String get unscheduled => zh ? '未安排' : 'Not scheduled';
   String get addPlan => zh ? '安排时间' : 'Schedule time';
   String get cancelPlan => zh ? '取消这段计划' : 'Cancel this block';
@@ -682,7 +625,6 @@ final class R9EditorStrings {
   String reminderCount(int count) => zh ? '$count 条提醒' : '$count reminder(s)';
   String get tags => zh ? '标签' : 'Tags';
   String get notes => zh ? '备注' : 'Notes';
-  String get noNotes => zh ? '还没有备注。' : 'No notes yet.';
   String get noTags => zh ? '没有标签。' : 'No tags.';
   String get noReminders => zh ? '还没有提醒，点此添加。' : 'No reminders yet — tap to add.';
   String get attachments => zh ? '附件' : 'Attachments';
@@ -692,8 +634,6 @@ final class R9EditorStrings {
   String get subtaskHint => zh ? '子任务标题' : 'Subtask title';
   String get noSubtasks => zh ? '还没有子任务。' : 'No subtasks yet.';
   String get removeSubtask => zh ? '删除子任务' : 'Delete subtask';
-  String subtaskProgress(int done, int total) =>
-      zh ? '$done/$total 已完成' : '$done/$total done';
   String subtaskAdded(String title) =>
       zh ? '已添加子任务「$title」' : 'Added subtask “$title”';
   String subtaskRemoved(String title) =>
@@ -735,8 +675,6 @@ final class R9EditorStrings {
   String get timeSection => zh ? '时间' : 'Time';
   String get createdAt => zh ? '创建于' : 'Created';
   String get updatedAt => zh ? '更新于' : 'Updated';
-  String get editTodo => zh ? '编辑待办' : 'Edit to-do';
-  String get editEvent => zh ? '编辑日程' : 'Edit event';
   String get changeTime => zh ? '改时间' : 'Change time';
   String get editTitle => zh ? '编辑标题' : 'Edit title';
   String get editNotes => zh ? '编辑备注' : 'Edit notes';
@@ -750,12 +688,6 @@ final class R9EditorStrings {
   String get skipThisOccurrence => zh ? '跳过本次' : 'Skip this occurrence';
   String skippedThisOccurrence(String summary) =>
       zh ? '已跳过本次：$summary' : 'Skipped this instance: $summary';
-  String get deleteSeriesBody => zh
-      ? '整个重复系列会移到回收站，所有日期都不再显示。'
-      : 'The whole repeating series moves to Trash; every occurrence disappears.';
-  String deleteOccurrenceBody(String day) => zh
-      ? '只删除 $day 这一次，其他日期保留。'
-      : 'Only $day is removed; the other dates stay.';
   String get movedToTrash => zh ? '已移到回收站' : 'Moved to trash';
   String movedToTrashNamed(String name) =>
       zh ? '已移到回收站：$name' : 'Moved to trash: $name';
@@ -793,9 +725,6 @@ final class R9EditorStrings {
   String get eventSeriesNote => zh
       ? '正在编辑整个系列：时间、地点和重复规则的修改会应用到每一次。'
       : 'Editing the whole series: changes to time, location and the repeat rule apply to every occurrence.';
-  String get todoSeriesNote => zh
-      ? '正在编辑整个系列：标题、截止和重复规则会应用到每一次。'
-      : 'Editing the whole series: title, due date and the repeat rule apply to every occurrence.';
   String get completionFailed =>
       zh ? '完成状态没有写入，请重试' : 'Completion could not be saved. Retry.';
   String get selectOccurrence => zh ? '选择哪一次？' : 'Which occurrence?';
@@ -896,7 +825,6 @@ final class R9EditorStrings {
   /// detail.js event note link on the series entry: `回到本次`.
   String get backToOccurrence => zh ? '回到本次' : 'Back to this date';
   String get tagRemoved => zh ? '已移除标签' : 'Tag removed';
-  String get reminderRemoved => zh ? '已移除提醒' : 'Reminder removed';
   String get attachmentRemoved => zh ? '已移除附件' : 'Attachment removed';
   String get actionFailed =>
       zh ? '操作没有完成，请重试' : 'That did not complete. Retry.';
@@ -915,14 +843,12 @@ final class R9EditorStrings {
       zh ? '结束需要晚于开始' : 'The end must be after the start';
   String get recurrenceNeedsDate =>
       zh ? '设置重复前需要先有截止日期' : 'Set a due date before adding a repeat rule';
-  String get calendarRequired => zh ? '请选择日历' : 'Choose a calendar';
   String get noCalendar => zh ? '还没有可用的日历' : 'No calendar is available';
   String get saveFailed => zh ? '保存失败，请重试' : 'Save failed. Retry.';
   String get associationsFailed => zh
       ? '已有的标签、提醒或附件读取失败'
       : 'Existing tags, reminders or attachments could not be loaded';
   String get repeatEditorTitle => zh ? '重复' : 'Repeat';
-  String get repeatFrequency => zh ? '重复方式' : 'Repeats';
   String get repeatEvery => zh ? '每' : 'Every';
   String get repeatUnitDay => zh ? '天一次' : 'day(s)';
   String get repeatUnitWeek => zh ? '周一次' : 'week(s)';
@@ -935,9 +861,6 @@ final class R9EditorStrings {
   String get repeatEndAfter => zh ? '指定次数' : 'After a number';
   String get repeatEndDate => zh ? '结束日期' : 'End date';
   String get repeatEndCount => zh ? '次数' : 'Times';
-  String repeatUntilLabel(DateTime date) =>
-      zh ? '至 ${monthDay(date)}' : 'Until ${monthDay(date)}';
-  String repeatCountLabel(int count) => zh ? '共 $count 次' : '$count times';
   String get invalidInterval => zh
       ? '重复间隔需要 1–30 的正整数'
       : 'The interval must be a whole number from 1 to 30';
@@ -947,9 +870,6 @@ final class R9EditorStrings {
   String untilBeforeStart(String date) => zh
       ? '结束日期不能早于系列开始 $date'
       : 'The end date cannot be before the series starts ($date)';
-  String get noOccurrencesForRule => zh
-      ? '按当前规则没有实际实例；请调整重复方式或结束日期'
-      : 'This rule produces no occurrences; adjust the pattern or end date';
   String get reminderEditorTitle => zh ? '提醒' : 'Reminders';
   String get reminderExisting => zh ? '已有提醒' : 'Current reminders';
   String get reminderAdd => zh ? '添加提醒' : 'Add reminder';
@@ -960,44 +880,24 @@ final class R9EditorStrings {
       zh ? '提前 $value 小时' : '${value}h before';
   String reminderBeforeDays(int value) =>
       zh ? '提前 $value 天' : '$value day(s) before';
-  String get reminderCustom => zh ? '自定义时间' : 'Custom time';
   String get reminderAbsolute => zh ? '绝对时间' : 'Absolute time';
   String reminderAt(String date, String clock) =>
       zh ? '$date $clock' : '$date at $clock';
   String get reminderNoAnchor => zh
       ? '这个对象没有定时截止或开始时间，只提供绝对提醒。'
       : 'This object has no timed anchor, so only absolute reminders are offered.';
-  String get reminderAnchorLabel => zh ? '相对于' : 'Relative to';
   String get tagEditorTitle => zh ? '标签' : 'Tags';
   String get tagSearchHint => zh ? '搜索或新建标签' : 'Search or create a tag';
-  String get createTag => zh ? '新建' : 'Create';
   String createTagNamed(String name) => zh ? '新建「$name」' : 'Create “$name”';
   String get selectedTags => zh ? '已选择' : 'Selected';
   String get availableTags => zh ? '可用标签' : 'Available';
   String get calendarPickerTitle => zh ? '选择日历' : 'Choose calendar';
   String get defaultCalendar => zh ? '默认' : 'Default';
-  String get attachmentPickerTitle => zh ? '附件' : 'Attachments';
   String get addFile => zh ? '添加文件' : 'Add file';
   String get filePickFailed => zh ? '文件没有添加成功' : 'The file could not be added';
-  String get removeFile => zh ? '移除文件' : 'Remove file';
-  String get createdMeta => zh ? '创建' : 'Created';
-  String get updatedMeta => zh ? '更新' : 'Updated';
   String metaLine(String created, String updated) =>
       zh ? '创建 $created · 更新 $updated' : 'Created $created · Updated $updated';
-  String get eventNameLabel => zh ? '日程' : 'Event';
-  String get todoNameLabel => zh ? '待办' : 'To-do';
   String get statusSection => zh ? '状态' : 'Status';
-  String get applyChanges => zh ? '保存' : 'Save';
-  String get discard => zh ? '取消' : 'Cancel';
-
-  // ── Occurrence picker ───────────────────────────────────────────────────
-  String get earlierThirtyDays => zh ? '更早 30 天' : 'Earlier 30 days';
-  String get newerOccurrences => zh ? '较近的实例' : 'Newer occurrences';
-  String get occurrenceWindowHint => zh
-      ? '显示最近 30 天与未来 90 天的实例。'
-      : 'Showing the last 30 days and the next 90 days.';
-  String get selectedOccurrenceDone =>
-      zh ? '这一次已完成' : 'This occurrence is done';
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 

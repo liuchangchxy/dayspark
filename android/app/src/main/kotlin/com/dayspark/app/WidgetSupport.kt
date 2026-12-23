@@ -384,8 +384,6 @@ internal object WidgetSupport {
     return WidgetSnapshot.parseHexColor(hex) ?: fallback
   }
 
-  fun dayColor(hex: String?, fallback: Int): Int = parseColor(hex, fallback)
-
   fun isoDate(date: Date): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
 
@@ -402,8 +400,6 @@ internal object WidgetSupport {
     }.getOrNull() ?: return iso
     return SimpleDateFormat("MMM d EEE", Locale.getDefault()).format(parsed)
   }
-
-  fun isLocalToday(iso: String): Boolean = iso == isoDate(Date())
 
   // A todo row's minimum is 48dp, but its lines (and the tag dots) grow with
   // the font scale, and how far they grow depends on the script: on a real
@@ -524,8 +520,4 @@ internal object WidgetSupport {
   }
 
   fun todayIso(context: Context): String = isoDate(Date())
-
-  fun setVisible(views: RemoteViews, viewId: Int, visible: Boolean) {
-    views.setViewVisibility(viewId, if (visible) View.VISIBLE else View.GONE)
-  }
 }

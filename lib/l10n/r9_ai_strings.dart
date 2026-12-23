@@ -8,9 +8,6 @@ extension R9AiStrings on R9Strings {
   String get aiLocalTitle => zh ? 'AI 助手' : 'AI assistant';
   String get aiModeProposal => zh ? '提案' : 'Proposals';
   String get aiModeChat => zh ? '对话' : 'Chat';
-  String get aiChatIntro => zh
-      ? '与已配置的远端模型对话。对话不写数据；要写入事项，请用「提案」。'
-      : 'Talk to the configured remote model. Chat never writes data — use Proposals to create items.';
   String get aiChatEmpty => zh ? '还没有对话' : 'No conversation yet';
   String get aiChatEmptyBody => zh
       ? '问日程、让它帮你拆解任务，或直接描述你今天的安排。'
@@ -45,17 +42,6 @@ extension R9AiStrings on R9Strings {
   String get aiGenerate => zh ? '生成提案' : 'Generate proposal';
   String get aiConfig => zh ? '配置' : 'Configure';
   String get aiConfigTitle => zh ? '模型配置' : 'Model settings';
-  String get aiProvider => zh ? '提供方' : 'Provider';
-  String get aiBaseUrl => zh ? 'Base URL' : 'Base URL';
-  String get aiApiKey => zh ? 'API Key' : 'API Key';
-  String get aiApiKeyHint => zh
-      ? '保存在系统安全存储中，只用于你配置的端点'
-      : 'Stored in the system keychain, sent only to the endpoint you configure';
-  String get aiDetect => zh ? '检测模型' : 'Test model';
-  String get aiDetectToast => zh
-      ? '配置和对话已接入真实远端模型；本地提案解析始终可用。'
-      : 'Configuration and chat use a real remote model; local proposal parsing always works.';
-  String get aiSaveConfig => zh ? '保存配置' : 'Save settings';
   String get aiHistory => zh ? '提案记录' : 'Proposal history';
   String get aiNoProposals => zh ? '还没有提案' : 'No proposals yet';
   String get aiNoProposalsBody => zh
@@ -82,16 +68,12 @@ extension R9AiStrings on R9Strings {
   String get aiFieldReminder => zh ? '提醒' : 'Reminder';
   String get aiFieldTime => zh ? '时间' : 'Time';
   String get aiFieldTarget => zh ? '目标' : 'Target';
-  String get aiNoDate => zh ? '无日期' : 'No date';
   String get aiReminderNone => zh ? '无' : 'None';
   String aiReminderMinutes(int minutes) =>
       zh ? '提前 $minutes 分钟' : '$minutes min before';
   String get aiTitleEmpty => zh
       ? '标题不能为空；请填写标题，或点右侧 × 去掉这一项。'
       : 'A title is required — fill it in, or remove the item with ×.';
-  String get aiTimeInvalid => zh
-      ? '时间需要包含日期和具体时刻，例如「2026-12-10 15:00」或「明天 15:00」。'
-      : 'A time needs a date and a clock, e.g. “2026-12-10 15:00” or “tomorrow 15:00”.';
   String get aiTimeNeedsClock => zh
       ? '定时日程的开始需要具体时刻；只有全天日程可以只写日期。'
       : 'A timed event needs a clock on the start; only an all-day event may carry a date alone.';

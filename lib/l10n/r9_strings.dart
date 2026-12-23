@@ -94,15 +94,7 @@ class R9Strings {
   String get toggleTheme => zh ? '切换深浅主题' : 'Toggle light / dark';
   String get aiAssistant => zh ? 'AI 助手' : 'AI assistant';
   String get accountAndSync => zh ? '账号与同步' : 'Account & sync';
-  String get aboutDaySpark => zh ? '关于 DaySpark' : 'About DaySpark';
-  String get versionLine =>
-      zh ? 'DaySpark R9.1 · Flutter 重建' : 'DaySpark R9.1 · Flutter rebuild';
-
-  // ── Formatting and relative time ────────────────────────────────────────
   String minutes(int value) => zh ? '$value 分钟' : '$value min';
-  String hours(int value) => zh ? '$value 小时' : '${value}h';
-  String hoursMinutes(int hours, int minutes) =>
-      zh ? '$hours 小时 $minutes 分钟' : '${hours}h ${minutes}m';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
   String rolloverTitle(int count) => zh
       ? '有 $count 项昨日未完成'
@@ -121,12 +113,9 @@ class R9Strings {
   String get untitled => zh ? '未命名待办' : 'Untitled to-do';
   String get rolloverFailed =>
       zh ? '移动失败，请重试' : 'Could not move; try again';
-  String nextWeekday(String weekday) => zh ? '下$weekday' : 'Next $weekday';
-  String missedOn(String day) => zh ? '遗漏 $day' : 'Missed $day';
   String nowAt(String clock) => zh ? '现在 $clock' : 'Now $clock';
   String openItems(int count) => zh ? '$count 项未完成' : '$count open';
   String dueOn(String date) => zh ? '$date 截止' : 'Due $date';
-  String countItems(int count) => zh ? '$count 项' : '$count items';
   String moreItems(int count) => zh ? '还有 $count 项' : '$count more';
 
   // ── Today ────────────────────────────────────────────────────────────────
@@ -143,9 +132,6 @@ class R9Strings {
       zh ? '空白也是今天的一部分。' : 'Blank space is part of today.';
   String get missedRecurring => zh ? '遗漏的重复待办' : 'Missed repeats';
   String get nothingPlanned => zh ? '今天还没有安排' : 'Nothing planned yet';
-  String get todayEmptyBody => zh
-      ? '日程、计划执行和截止会按时间出现在这里。'
-      : 'Events, plans and deadlines appear here in time order.';
   String get todayEmptyBodyWide => zh
       ? '日程、计划执行和截止会按时间出现在这里。从左栏挑一件安排，或直接在下方创建。'
       : 'Events, plans and deadlines appear here in time order. Pick one from the left, or create something below.';
@@ -228,11 +214,6 @@ class R9Strings {
   String missedTimesMobile(int count) => zh ? '遗漏 $count 次' : 'Missed $count';
   String get chooseOccurrenceToComplete =>
       zh ? '选择要完成的实例' : 'Choose which occurrence to complete';
-  String get doneWhichOccurrence => zh ? '完成哪一次？' : 'Which occurrence is done?';
-  String get seriesNoDue =>
-      zh ? '这个系列今天没有实例' : 'No instance today for this series';
-
-  // Series-end hint on rows (R9.1 §13.5.3). Display only.
   String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
   String seriesRemaining(int count) =>
       zh ? '还剩 $count 次' : '$count left';
@@ -243,7 +224,6 @@ class R9Strings {
   String get todoTitle => zh ? '待办标题' : 'To-do title';
   String get chooseCalendar => zh ? '选择日历' : 'Choose calendar';
   String get noTime => zh ? '不设时间' : 'No time';
-  String get submitHint => zh ? '⌘/Ctrl + Enter 添加' : '⌘/Ctrl + Enter to add';
   String get adding => zh ? '添加中…' : 'Adding…';
   String get add => zh ? '添加' : 'Add';
   String added(String summary) => zh ? '已添加：$summary' : 'Added: $summary';
@@ -309,9 +289,6 @@ class R9Strings {
   String get viewAction => zh ? '查看' : 'View';
   String get eventEndAfterStart =>
       zh ? '日程结束需要晚于开始' : 'An event must end after it starts';
-  String get slotKeptExistingDraft => zh
-      ? '已保留现有草稿；这段时间没有写入草稿。需要新对象请从「新建」或空槽重新开始。'
-      : 'Your draft was kept; this time slot was not written into it. Start a new item to use the slot.';
   String get planOutsideRule => zh
       ? '这段计划不在当前重复规则的任何实例上；请调整计划日期或重复规则后再创建。'
       : 'That plan does not fall on any instance of the repeat rule. Adjust the date or the rule, then create.';
@@ -319,9 +296,6 @@ class R9Strings {
       zh ? '计划与重复规则不符' : 'Plan does not match the repeat rule';
   String get adjustPlan => zh ? '返回修改' : 'Adjust';
   String get saveWithoutPlan => zh ? '仅保存待办' : 'Save to-do only';
-  String get repeatNoOccurrence => zh
-      ? '按当前重复规则，从这个日期起没有任何真实实例；请调整截止日期或重复规则。'
-      : 'The repeat rule produces no real instance from that date. Adjust the deadline or the rule.';
   String get duePickerTitle => zh ? '截止' : 'Deadline';
   String get duePickerNote => zh
       ? '截止是约束，不是计划。计划执行时间在日历和 Today 时间轴上。'
@@ -340,34 +314,20 @@ class R9Strings {
       zh ? '结束需要晚于开始' : 'The end must be after the start';
   String get crossesMidnight => zh ? '跨日' : 'Next day';
   String get busyToday => zh ? '当天已有安排' : 'Already planned that day';
-  String get durationLabel => zh ? '时长' : 'Length';
   String durationMinutes(int minutes) => zh ? '$minutes 分钟' : '$minutes min';
   String get eventTimeTitle => zh ? '日程时间' : 'Event time';
   String get timedRange => zh ? '指定时段' : 'Timed';
   String get browsePickerNote =>
       zh ? '点日期立即生效 · 只改浏览，不写数据' : 'Tap a date to browse · nothing is written';
-  String get farJump => zh ? '选择日期' : 'Choose date';
-  String get thisMonth => zh ? '本月' : 'This month';
   String get previousMonth => zh ? '上个月' : 'Previous month';
   String get nextMonth => zh ? '下个月' : 'Next month';
   String get previousYear => zh ? '上一年' : 'Previous year';
   String get nextYear => zh ? '下一年' : 'Next year';
-  String get applyTime => zh ? '应用' : 'Apply';
-
-  // ── Sheets ───────────────────────────────────────────────────────────────
   String get filterTodos => zh ? '筛选待办' : 'Filter to-dos';
   String get filterNote => zh
       ? '筛选只作用于当前浏览；不会改任何待办的日历或标签。'
       : 'Filters only affect this view. No to-do calendar or tag is changed.';
   String get clearFilters => zh ? '清除筛选' : 'Clear filters';
-  String arrangeTitle(String summary) =>
-      zh ? '安排「$summary」' : 'Schedule “$summary”';
-  String get min30 => zh ? '30 分钟' : '30 min';
-  String get hour1 => zh ? '1 小时' : '1 hour';
-  String get hour15 => zh ? '1.5 小时' : '1.5 hours';
-  String get arrangeNote => zh
-      ? '计划执行会出现在今天的日历和 Today 时间轴上；随时可以拖动或取消。'
-      : 'A plan appears on the calendar and Today timeline. Drag or cancel it anytime.';
   String get arrange => zh ? '安排' : 'Schedule';
   String arranged(String date, String start, String end) =>
       zh ? '已安排 $date $start–$end' : 'Scheduled $date $start–$end';
@@ -375,17 +335,10 @@ class R9Strings {
       zh ? '安排失败，请重试。' : 'Could not schedule it. Try again.';
 
   // ── Search ───────────────────────────────────────────────────────────────
-  String get searchTitle => zh ? '搜索日程与待办' : 'Search events and to-dos';
-  String get searchBody => zh
-      ? '标题、备注、地点、标签和日历名都会匹配。输入关键词开始。'
-      : 'Titles, notes, places, tags and calendar names all match. Start typing.';
   String todosCount(int count) => zh ? '待办 · $count' : 'To-dos · $count';
   String eventsCount(int count) => zh ? '日程 · $count' : 'Events · $count';
   String noResults(String query) =>
       zh ? '没有找到「$query」' : 'Nothing found for “$query”';
-  String get noResultsBody => zh
-      ? '换个关键词，或检查是否把相关日历隐藏了。'
-      : 'Try another word, or check whether the calendar is hidden.';
 
   String get searchPlaceholder =>
       zh ? '搜索待办、日程、标签、日历…' : 'Search to-dos, events, tags, calendars…';
@@ -431,8 +384,6 @@ class R9Strings {
       : 'This is not “no results”. The data is still there — this query failed.';
 
   // ── AI ───────────────────────────────────────────────────────────────────
-  String get openAiCompatible => zh ? 'OpenAI 兼容接口' : 'OpenAI-compatible API';
-  String get aiConfigSaved => zh ? 'AI 配置已保存' : 'AI settings saved';
   String get aiIntro => zh
       ? '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥只保存在本机安全存储里。'
       : 'Connect an OpenAI-compatible Chat Completions API. The key stays in this device’s secure storage.';
@@ -441,62 +392,15 @@ class R9Strings {
   String get model => zh ? '模型' : 'Model';
   String get saving => zh ? '保存中…' : 'Saving…';
   String get saveConfig => zh ? '保存配置' : 'Save settings';
-  String get deleteConfig => zh ? '删除配置' : 'Delete settings';
-  String get askSomething => zh ? '问点什么' : 'Ask something';
-  String get aiEmptyBody => zh
-      ? 'AI 可以帮你梳理今天、拆解待办，或把一句话变成日程。'
-      : 'AI can make sense of today, break down a to-do, or turn a sentence into an event.';
-  String get inputMessage => zh ? '输入消息' : 'Message';
   String get send => zh ? '发送' : 'Send';
-  String get clearChat => zh ? '清空对话' : 'Clear chat';
-  String get clearChatConfirm => zh
-      ? '清空后这段对话无法恢复。确定要清空吗？'
-      : 'This conversation cannot be restored. Clear it?';
-  String get clearChatAction => zh ? '清空' : 'Clear';
-  String get aiNoResponse => zh
-      ? 'AI 暂时没有响应。检查接口配置后重试。'
-      : 'AI did not respond. Check the API settings and try again.';
-  String get addAsTodo => zh ? '存为待办' : 'Save as to-do';
-  String get addAsEvent => zh ? '存为日程' : 'Save as event';
-  String get breakDown => zh ? '拆解' : 'Break down';
-  String get breakdownTitle => zh ? '拆解为子任务' : 'Break into subtasks';
-  String get noSteps => zh ? '没有可拆解的步骤' : 'No steps found';
-  String get breakdownFailed =>
-      zh ? '拆解失败，请稍后重试。' : 'Could not break it down. Try again.';
-  String get parseFailed =>
-      zh ? '没有理解这句话，换个说法试试。' : 'Could not understand that. Try rephrasing.';
   String get noCalendarYet =>
       zh ? '还没有日历，先创建一个。' : 'No calendar yet. Create one first.';
   String addAll(int count) => zh ? '添加 $count 项' : 'Add $count items';
-  String addedCount(int count) => zh ? '已添加 $count 项' : 'Added $count items';
-
-  // ── Me / account ─────────────────────────────────────────────────────────
-  String get loginToSync => zh ? '登录后跨设备同步' : 'Sign in to sync across devices';
-  String get loggedInWaiting =>
-      zh ? '已登录 · 等待首次同步' : 'Signed in · waiting for first sync';
-  String get loggedInSynced => zh ? '已登录 · 已同步' : 'Signed in · synced';
   String get account => zh ? '账号' : 'Account';
   String get server => zh ? '服务器' : 'Server';
   String get status => zh ? '状态' : 'Status';
-  String get waitingFirstSync => zh ? '等待首次同步' : 'Waiting for first sync';
-  String lastSync(String date, String clock) =>
-      zh ? '上次同步 $date $clock' : 'Last sync $date $clock';
-  String syncNotice(Object error) => zh ? '同步提示：$error' : 'Sync notice: $error';
-  String get signOut => zh ? '退出登录' : 'Sign out';
-  String get signOutNote => zh
-      ? '退出后本机数据仍在；同步会停止，直到再次登录。'
-      : 'Local data stays. Syncing stops until you sign in again.';
-  String get loginIntro => zh
-      ? '连接服务器后，Today、待办和日历会在设备之间同步。不登录时一切只保存在本机。'
-      : 'Connect a server and Today, to-dos and calendars sync across devices. Without an account, everything stays on this device.';
   String get email => zh ? '邮箱' : 'Email';
   String get password => zh ? '密码' : 'Password';
-  String get atLeast8 => zh ? '至少 8 位' : 'At least 8 characters';
-  String get signIn => zh ? '登录' : 'Sign in';
-  String get signUp => zh ? '注册' : 'Create account';
-  String get loginNote => zh
-      ? '登录会把本机已经存在的数据作为首次同步的基线；换账号时会重置同步游标，避免旧账号的待办混进新账号。'
-      : 'Signing in uses existing local data as the first sync baseline. Switching accounts resets the sync cursor so the previous account’s to-dos cannot leak in.';
   String get invalidUrl => zh
       ? '服务器地址需要是完整的 http(s) 地址。'
       : 'Enter a complete http(s) server address.';
@@ -508,10 +412,6 @@ class R9Strings {
   String get emailExists =>
       zh ? '这个邮箱已经注册过了。' : 'That email is already registered.';
   String get invalidCredentials => zh ? '邮箱或密码不对。' : 'Wrong email or password.';
-  String get connectionFailed => zh
-      ? '连接失败，请检查服务器和网络。'
-      : 'Could not connect. Check the server and network.';
-  String get notConfigured => zh ? '未配置' : 'Not configured';
 }
 
 /// Process-wide accessor: the table is stateless and reads [R9Locale] live.

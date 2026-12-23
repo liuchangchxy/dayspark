@@ -19,21 +19,6 @@ final completedTodosProvider = StreamProvider<List<Todo>>((ref) {
   return db.todosDao.watchCompleted();
 });
 
-final pendingTodosByTagsProvider = StreamProvider.autoDispose
-    .family<List<Todo>, String>((ref, tagIdsKey) {
-      final db = ref.watch(databaseProvider);
-      if (tagIdsKey.isEmpty) {
-        return db.todosDao.watchPending();
-      }
-      final tagIds = tagIdsKey.split(',').map(int.parse).toList();
-      return db.todosDao.watchPendingByTags(tagIds);
-    });
-
-final inboxTodosProvider = StreamProvider<List<Todo>>((ref) {
-  final db = ref.watch(databaseProvider);
-  return db.todosDao.watchInbox();
-});
-
 final pendingTodosProvider = StreamProvider<List<Todo>>((ref) {
   final db = ref.watch(databaseProvider);
   return db.todosDao.watchPending();
@@ -192,34 +177,6 @@ final updateTodoProvider =
       );
     });
 
-final confirmLegacyRecurrenceProvider =
-    Provider<
-      Future<void> Function({
-        required int todoId,
-        required String timeZone,
-        required RecurrenceAnchor interpretation,
-        required String rrule,
-      })
-    >((ref) {
-      final db = ref.read(databaseProvider);
-      return ({
-        required todoId,
-        required timeZone,
-        required interpretation,
-        required rrule,
-      }) => RecordScope.run(
-        db,
-        (tx) => TodoWriter.confirmLegacyRecurrence(
-          db,
-          tx,
-          todoId: todoId,
-          chosenTimeZone: timeZone,
-          interpretation: interpretation,
-          validatedRRule: rrule,
-        ),
-      );
-    });
-
 final toggleTodoProvider =
     Provider<
       Future<void> Function({
@@ -311,12 +268,6 @@ final emptyTrashProvider = Provider<Future<void> Function()>((ref) {
   return () => RecordScope.run(db, (tx) => TodoWriter.emptyTrash(db, tx));
 });
 
-final reorderTodosProvider = Provider<Future<void> Function(List<int>)>((ref) {
-  final db = ref.read(databaseProvider);
-  return (List<int> ids) =>
-      RecordScope.run(db, (tx) => TodoWriter.reorder(db, tx, ids));
-});
-
 /// Subtasks for a given parent todo.
 final subtasksProvider = StreamProvider.autoDispose.family<List<Todo>, int>((
   ref,
@@ -325,16 +276,6 @@ final subtasksProvider = StreamProvider.autoDispose.family<List<Todo>, int>((
   final db = ref.watch(databaseProvider);
   return db.todosDao.watchSubtasks(parentId);
 });
-
-/// Set parent for a todo (null to remove parent).
-final setParentProvider =
-    Provider<Future<void> Function(int todoId, int? parentId)>((ref) {
-      final db = ref.read(databaseProvider);
-      return (int todoId, int? parentId) => RecordScope.run(
-        db,
-        (tx) => TodoWriter.setParent(db, tx, todoId, parentId),
-      );
-    });
 
 // ── Scoped series edits (R9.1 §13.5) ─────────────────────────────────────
 

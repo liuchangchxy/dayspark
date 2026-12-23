@@ -79,30 +79,8 @@ abstract final class AppColors {
   static const Color darkDoneBg = Color(0xFF1D1E1A);
   static const Color darkDoneLine = Color(0xFF34352F);
 
-  static Color onPrimary(Brightness brightness) => Colors.white;
-
-  // ---- legacy aliases (kept so call sites compile during the rewrite) ----
-  static const Color sidebar = lightNavBg;
-  static const Color sidebarSelected = lightNavActive;
-  static const Color sidebarInk = lightTextPrimary;
-  static const Color sidebarMuted = lightTextSecondary;
-  static const Color brandWarm = lightWarm;
   static const Color lightBorder = lightSeparator;
   static const Color darkBorder = darkSeparator;
-  static const Color lightDisabled = lightTextTertiary;
-  static const Color darkDisabled = darkTextTertiary;
-  static const Color lightSurfaceContainerHighest = lightSurfaceSecondary;
-  static const Color darkSurfaceContainerHighest = darkSurfaceSecondary;
-
-  static const Color eventWork = lightWork;
-  static const Color eventLife = lightSuccess;
-  static const Color eventProduct = Color(0xFF8A7B5F);
-  static const Color eventReminder = lightWarm;
-
-  static const Color darkEventWork = darkWork;
-  static const Color darkEventLife = darkSuccess;
-  static const Color darkEventProduct = Color(0xFFBFAE8D);
-  static const Color darkEventReminder = darkWarm;
 }
 
 /// The full Direction C token set as a ThemeExtension, so both new UI and any
@@ -252,17 +230,6 @@ class DsColors extends ThemeExtension<DsColors> {
     navActive: AppColors.darkNavActive,
     scrim: AppColors.darkScrim,
   );
-
-  /// A calendar colour laid over the surface at the design's 10% / 16% mix.
-  Color tint(Color calendarColor) => Color.alphaBlend(
-    calendarColor.withValues(alpha: isDark ? 0.16 : 0.10),
-    surface,
-  );
-
-  /// Dark mode lifts a calendar hue so it stays legible on a dark ground.
-  Color eventAccent(Color calendarColor) => isDark
-      ? Color.lerp(calendarColor, Colors.white, 0.42)!
-      : calendarColor;
 
   @override
   DsColors copyWith({

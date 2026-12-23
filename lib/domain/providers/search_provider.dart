@@ -47,13 +47,6 @@ class SearchResults {
 
 const int kSearchPageSize = 50;
 
-/// §14.4: one debounce layer only, ~150ms, owned by the search surface.
-///
-/// It deliberately lives in the page rather than in a provider: a
-/// FutureProvider is not cancellable, so a delay there could not stop a
-// superseded query from running, and every non-UI caller would pay it too.
-const Duration kSearchDebounce = Duration(milliseconds: 150);
-
 final searchResultsProvider = FutureProvider.autoDispose
     .family<SearchResults, String>((ref, query) async {
       if (query.trim().isEmpty) return SearchResults([], []);
@@ -163,38 +156,6 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
       if (!mounted) return;
       // Keep the rows already read; only the append failed.
       state = AsyncValue.data(current.copyWith(loadingMore: false));
-    }
-  }
-
-  /// Re-reads the rows this session has loaded, so a Detail edit is reflected
-  /// without dropping back to page 1.
-  Future<void> refreshLoaded() async {
-    final current = state.valueOrNull;
-    if (current == null) return;
-    try {
-      final db = _ref.read(databaseProvider);
-      final eventLimit = current.events.length;
-      final todoLimit = current.todos.length;
-      final events = eventLimit == 0
-          ? const <Event>[]
-          : await db.eventsDao.searchEvents(query, limit: eventLimit + 1);
-      final todos = todoLimit == 0
-          ? const <Todo>[]
-          : await db.todosDao.searchTodos(query, limit: todoLimit + 1);
-      if (!mounted) return;
-      state = AsyncValue.data(
-        SearchResults(
-          events.length > eventLimit ? events.sublist(0, eventLimit) : events,
-          todos.length > todoLimit ? todos.sublist(0, todoLimit) : todos,
-          hasMoreEvents: events.length > eventLimit,
-          hasMoreTodos: todos.length > todoLimit,
-          query: current.query,
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      // The previously loaded answer is still the best thing on screen.
-      state = AsyncValue.data(current);
     }
   }
 }

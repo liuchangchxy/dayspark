@@ -50,7 +50,6 @@ class R9StatsStrings {
   }
   String get overdueNow => _t('当前逾期', 'Overdue now');
   String get backlogNow => _t('当前未完成积压', 'Open backlog');
-  String get countUnit => _t('项', '');
   String count(int value) => _en ? '$value' : '$value 项';
   String get completionTrendDay => _t('近 7 天完成', 'Completed · last 7 days');
   String get completionTrendWeek => _t('近 8 周完成', 'Completed · last 8 weeks');

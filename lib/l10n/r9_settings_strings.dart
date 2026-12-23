@@ -51,9 +51,6 @@ class R9SettingsStrings {
 
   String itemsCount(int count) =>
       _t('$count 项', '$count item${count == 1 ? '' : 's'}');
-  String countItems(int count) => itemsCount(count);
-
-  // ----------------------------------------------------------------- general
 
   String get generalIntro => _t(
     '六项状态总览与快捷入口；具体控件在各自分类里。',
@@ -69,9 +66,6 @@ class R9SettingsStrings {
   String get shown => _t('显示', 'Shown');
   String get hidden => _t('隐藏', 'Hidden');
   String get aiAssistant => _t('AI 助手', 'AI assistant');
-  String get aiOn => _t('已开启', 'On');
-  String get aiOff => _t('已关闭', 'Off');
-  String get aiConfigEntry => _t('接口与模型', 'Endpoint & model');
   String get aiConfigReview => _t('AI 配置与审核', 'AI config & review');
   String get open => _t('打开', 'Open');
   String get aiOffNote => _t(
@@ -79,7 +73,6 @@ class R9SettingsStrings {
     'Turning the assistant off hides its top-bar shortcut. The entry stays here so it can be re-enabled at any time.',
   );
   String get accountAndSync => _t('账号与同步', 'Account & sync');
-  String get accountLocalOnly => _t('仅本机', 'This device only');
   String get dataOverview => _t('数据概览', 'Data overview');
   String get statTodos => _t('待办', 'Todos');
   String get statEvents => _t('日程', 'Events');
@@ -130,7 +123,6 @@ class R9SettingsStrings {
     'Only the preferences that change how the day-to-day list reads.',
   );
   String get showCompleted => _t('显示已完成待办', 'Show completed todos');
-  String get hideCompleted => _t('隐藏已完成', 'Hide completed todos');
   String get sixThings => _t('六件事模式', 'Six Things mode');
   String get sixThingsDesc => _t(
     '在待办页只突出最重要的六件事。',
@@ -216,7 +208,6 @@ class R9SettingsStrings {
       _t('已创建日历「$name」', 'Created calendar “$name”');
   String renamedCalendar(String name) =>
       _t('已改名为「$name」', 'Renamed to “$name”');
-  String get calendarColorUpdated => _t('已更新颜色', 'Colour updated');
   String defaultChanged(String name) =>
       _t('默认日历已改为「$name」', 'Default calendar is now “$name”');
   String deletedCalendar(String name) =>
@@ -240,8 +231,6 @@ class R9SettingsStrings {
     '新建标签后可在待办与日程里选用。',
     'Create a tag and it becomes available on todos and events.',
   );
-  String tagUsageCount(int count) =>
-      _t('$count 个对象使用', '$count object${count == 1 ? '' : 's'} use it');
   String tagDeleteBody(String name) => _t(
     '会从所有引用「$name」的对象上解除这个标签；对象本身不变。',
     '“$name” will be removed from every object that uses it; the objects themselves stay.',
@@ -290,7 +279,6 @@ class R9SettingsStrings {
   String get nothingToExport => _t('没有可导出的日历。', 'There is nothing to export.');
   String get noCalendarToImport =>
       _t('请先创建一个日历再导入。', 'Create a calendar before importing.');
-  String get importTo => _t('导入到', 'Import into');
   String get chooseTargetCalendar => _t('选择目标日历', 'Choose a target calendar');
   String get previewTitle => _t('导入预览', 'Import preview');
   String get duplicates => _t('重复跳过', 'Duplicates skipped');
@@ -301,7 +289,6 @@ class R9SettingsStrings {
     'Nothing is written until you confirm. Duplicates are skipped rather than overwritten.',
   );
   String get importResultTitle => _t('导入结果', 'Import result');
-  String get restoreConfirmTitle => _t('从备份恢复', 'Restore from backup');
   String get restoreConfirmBody => _t(
     '将校验这个备份并恢复其中的日历、待办、日程与标签。现有数据会保留并合并；已永久删除的回收站内容不会回来。',
     'This backup will be validated, then its calendars, todos, events and tags restored. Existing data is kept and merged; items already permanently deleted do not come back.',
@@ -313,7 +300,6 @@ class R9SettingsStrings {
   );
   String get backupSummaryTitle => _t('备份内容', 'Backup contents');
   String get backupExportedAt => _t('导出于', 'Exported');
-  String get backupVersion => _t('格式版本', 'Format version');
   String get remindersLabel => _t('提醒', 'Reminders');
   String get attachmentsLabel => _t('附件', 'Attachments');
   String get planningLabel => _t('计划执行', 'Planned blocks');
@@ -341,16 +327,11 @@ class R9SettingsStrings {
       _t('当前环境不支持本机通知', 'Local notifications are not available here');
   String get permissionLabel => _t('权限', 'Permission');
   String get permissionGranted => _t('已允许', 'Granted');
-  String get permissionDenied => _t('已拒绝', 'Denied');
   String get permissionNotGranted =>
       _t('未允许（可在系统设置中开启）', 'Not allowed — enable it in system settings');
   String get permissionNotAsked => _t('尚未询问', 'Not asked yet');
   String get permissionUnsupported => _t('不可用', 'Unavailable');
   String get permissionSystemManaged => _t('由系统管理', 'Managed by the system');
-  String get permissionRequested =>
-      _t('已请求，请在系统设置中确认', 'Requested — confirm in system settings');
-  String get alarmUnavailable =>
-      _t('当前平台不支持提醒响铃。', 'Reminder ringing is not available on this platform.');
   String get requestPermission =>
       _t('请求通知权限', 'Request notification permission');
   String get permissionAsked =>
@@ -442,7 +423,6 @@ class R9SettingsStrings {
     '“$title” will be permanently removed from the trash. This cannot be undone.',
   );
   String get restore => _t('恢复', 'Restore');
-  String get restoreTodo => _t('恢复待办', 'Restore todo');
   String get restoreEvent => _t('恢复日程', 'Restore event');
   String get calendarGone => _t('原日历已删除', 'Original calendar deleted');
   String get chooseRestoreCalendar => _t(
@@ -460,8 +440,6 @@ class R9SettingsStrings {
     '这个子任务的父任务已被永久删除。可以把它作为独立待办恢复。',
     'This subtask’s parent was permanently deleted. It can be restored as an independent todo.',
   );
-  String get todoKind => _t('待办', 'Todo');
-  String get eventKind => _t('日程', 'Event');
   String deletedOn(String date) => _t('删除于 $date', 'Deleted $date');
   String restored(String title) => _t('已恢复「$title」', 'Restored “$title”');
   String permanentlyDeleted(String title) =>
@@ -494,7 +472,6 @@ class R9SettingsStrings {
     '「$name」恢复之后又有新的改动；撤销会丢掉这些内容，因此不再可用',
     '“$name” has new work since it was restored; undoing would discard it, so it is no longer available.',
   );
-  String get undoRestoredTodo => _t('已恢复待办', 'Todo restored');
   String undoRestoreAgainDeleted(String name) => _t(
     '恢复之后「$name」已被再次删除；旧的撤销不再可用',
     '“$name” was deleted again after the restore, so the old undo is no longer available.',
@@ -506,8 +483,6 @@ class R9SettingsStrings {
   String get aboutIntro =>
       _t('版本、链接与开源许可。', 'Version, links and open-source licences.');
   String get version => _t('版本', 'Version');
-  String currentVersion(String version) =>
-      _t('当前版本 $version', 'Current version $version');
   String get versionUnavailable =>
       _t('版本信息不可用', 'Version information unavailable');
   String get checkUpdate => _t('检查更新', 'Check for updates');
@@ -579,11 +554,9 @@ class R9SettingsStrings {
     '当前凭据已失效。重新登录会保留本机数据与待同步的改动，并从断点继续。',
     'The current credential is no longer valid. Signing in again keeps local data and pending changes, then resumes from where it stopped.',
   );
-  String get accountSignedIn => _t('已登录', 'Signed in');
   String get syncStatusLabel => _t('同步状态', 'Sync status');
   String get lastSyncLabel => _t('上次同步', 'Last sync');
   String get neverSynced => _t('从未同步', 'Never');
-  String get waitingFirstSync => _t('等待首次同步', 'Waiting for the first sync');
   String get syncNow => _t('立即同步', 'Sync now');
   String get serverLabel => _t('服务器', 'Server');
   String get changeServer => _t('更改', 'Change');
@@ -645,7 +618,6 @@ class R9SettingsStrings {
   String get enableAi => _t('启用 AI 助手', 'Enable AI assistant');
   String get aiConfigTitle => _t('接口与模型', 'Endpoint & model');
   String get providerLabel => _t('提供方', 'Provider');
-  String get providerValue => _t('OpenAI 兼容接口', 'OpenAI-compatible endpoint');
   String get customProvider => _t('自定义接口', 'Custom endpoint');
   String get chooseProvider => _t('选择提供方', 'Choose a provider');
   String get detectModels => _t('检测模型', 'Detect models');
@@ -671,7 +643,6 @@ class R9SettingsStrings {
   String get configCleared => _t('AI 配置已清除', 'AI configuration cleared');
   String get configSaveFailed => _t('保存失败，请重试。', 'Could not save. Try again.');
   String get apiKeyRequired => _t('请填写 API Key。', 'Enter an API key.');
-  String get notConfigured => _t('尚未配置', 'Not configured');
   String currentConfig(String baseUrl, String model) =>
       _t('当前：$baseUrl · $model', 'Current: $baseUrl · $model');
   String get aiConfigNote => _t(

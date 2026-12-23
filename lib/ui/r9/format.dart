@@ -25,8 +25,6 @@ String r9Md(DateTime day) => r9DateMd(day);
 
 String r9MdShort(DateTime day) => '${day.month}/${day.day}';
 
-String r9Ymd(DateTime day) => r9DateYmd(day);
-
 String r9WeekdayNarrow(DateTime day) => r9DateWeekdayNarrow(day);
 
 String r9WeekdayShort(DateTime day) => r9DateWeekdayShort(day);
@@ -57,11 +55,6 @@ String r9RelativeDay(DateTime date, DateTime today) =>
 String r9DeadlineText(DateTime due, bool hasTime, DateTime today) {
   final day = r9RelativeDay(due, today);
   return hasTime ? '$day ${r9Clock(due)}' : day;
-}
-
-int r9OverdueDays(DateTime due, DateTime today) {
-  final diff = r9Day(today).difference(r9Day(due)).inDays;
-  return diff > 0 ? diff : 0;
 }
 
 /// Monday-first month grid, padded to complete weeks.

@@ -179,56 +179,6 @@ void main() {
     expect(await db.select(db.todos).get(), isEmpty);
   });
 
-  test(
-    'legacy confirmation writes one known spec and sync outbox item',
-    () async {
-      final id = await RecordScope.run(
-        db,
-        (tx) => TodoWriter.importRow(
-          db,
-          tx,
-          TodosCompanion.insert(
-            calendarId: calendarId,
-            summary: 'legacy',
-            dueDate: Value(DateTime.utc(2026, 10, 5, 1)),
-            rrule: const Value('FREQ=DAILY;COUNT=2'),
-          ),
-        ),
-      );
-      final before = await (db.select(
-        db.todos,
-      )..where((todo) => todo.id.equals(id))).getSingle();
-      expect(TodoRecurrence.fromTodo(before).isUnknownLegacy, isTrue);
-      expect(before.recurrenceTimeZone, isNull);
-
-      await RecordScope.run(
-        db,
-        (tx) => TodoWriter.confirmLegacyRecurrence(
-          db,
-          tx,
-          todoId: id,
-          chosenTimeZone: 'America/New_York',
-          interpretation: RecurrenceAnchor(
-            source: RecurrenceAnchorSource.due,
-            value: LocalDateTime(2026, 10, 5, 1, 0, 0),
-          ),
-          validatedRRule: 'FREQ=DAILY;COUNT=2',
-        ),
-      );
-      final after = await (db.select(
-        db.todos,
-      )..where((todo) => todo.id.equals(id))).getSingle();
-      expect(
-        TodoRecurrence.fromTodo(after).legacyState,
-        TodoRecurrenceLegacyState.knownZoned,
-      );
-      expect(after.recurrenceRevision, 1);
-      expect(after.recurrenceTimeZone, 'America/New_York');
-      expect(after.recurrenceAnchorSource, 'due');
-      expect(await db.select(db.syncOutbox).get(), hasLength(1));
-    },
-  );
-
   test('DS-017: TodoWriter rejects startDate after dueDate on create and update', () async {
     final start = DateTime(2026, 10, 10);
     final due = DateTime(2026, 10, 5);

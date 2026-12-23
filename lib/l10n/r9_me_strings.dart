@@ -14,9 +14,6 @@ extension R9MeStrings on R9SettingsStrings {
 
   String get meNotSignedIn => tr('未登录', 'Not signed in');
   String get meLocalAccount => tr('本地账号', 'Local account');
-  String get meSignInToSync => tr('登录后可同步', 'Sign in to sync');
-  String get loggedInWaiting => tr('已登录 · 等待首次同步', 'Signed in · waiting for first sync');
-  String get loggedInSynced => tr('已登录 · 已同步', 'Signed in · synced');
 
   String get meEntryAccount => tr('账号与同步', 'Account & sync');
   String get meEntryAi => tr('AI 助手', 'AI assistant');

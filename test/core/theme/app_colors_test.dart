@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:dayspark/domain/providers/theme_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AppColors', () {
@@ -77,6 +78,22 @@ void main() {
       expect(AppAccent.fromId('purple'), AppAccent.purple);
       expect(AppAccent.fromId('nope'), AppAccent.terracotta);
       expect(AppAccent.fromId(null), AppAccent.terracotta);
+    });
+  });
+
+  group('ThemeColorNotifier legacy migration', () {
+    test('keeps the migrated string after reading a legacy int color', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'theme_color': AppAccent.blue.light.toARGB32(),
+      });
+      final notifier = ThemeColorNotifier();
+      await pumpEventQueue();
+      expect(notifier.state, AppAccent.blue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('theme_color'), AppAccent.blue.id);
+      expect(readStoredAccent(prefs), AppAccent.blue);
+      notifier.dispose();
     });
   });
 }

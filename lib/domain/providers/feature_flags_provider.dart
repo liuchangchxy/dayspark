@@ -9,10 +9,6 @@ class FeatureFlags {
   FeatureFlags(this._flags);
 
   bool isEnabled(FeatureFlag flag) => _flags[flag] ?? false;
-
-  FeatureFlags withFlag(FeatureFlag flag, bool enabled) {
-    return FeatureFlags({..._flags, flag: enabled});
-  }
 }
 
 final featureFlagsProvider = FutureProvider<FeatureFlags>((ref) async {

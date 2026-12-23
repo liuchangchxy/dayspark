@@ -14,8 +14,6 @@ import 'package:flutter/material.dart';
 /// weights stop at 600 — 700 reads as marketing, not as an app.
 @immutable
 abstract final class AppTypography {
-  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
-
   /// Carried by every style, not only by the theme: a `ButtonStyle.textStyle`
   /// replaces the inherited style instead of merging with it, so a button
   /// given one of these styles would otherwise lose the chain and render
@@ -33,14 +31,6 @@ abstract final class AppTypography {
     fontSize: 26,
     fontWeight: FontWeight.w600,
     height: 1.3,
-    letterSpacing: 0,
-    fontFamilyFallback: fallback,
-  );
-
-  static const TextStyle pageTitle = TextStyle(
-    fontSize: 24,
-    fontWeight: FontWeight.w600,
-    height: 1.35,
     letterSpacing: 0,
     fontFamilyFallback: fallback,
   );
@@ -101,7 +91,6 @@ abstract final class AppTypography {
     return TextTheme(
       displaySmall: display,
       headlineSmall: headline,
-      headlineMedium: pageTitle,
       titleLarge: title,
       titleMedium: bodyStrong,
       titleSmall: bodyStrong,
