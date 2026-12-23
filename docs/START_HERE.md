@@ -9,6 +9,7 @@
 | 视觉、交互、运行中的设计 | [DESIGN](../DESIGN.md) |
 | 技术架构与代码位置 | [ARCHITECTURE](ARCHITECTURE.md) |
 | 工程和安全约束 | [CLAUDE](../CLAUDE.md)、[CONSTRAINTS](CONSTRAINTS.md) |
+| 工程经验与教训 | [LESSONS](process/LESSONS.md) |
 | 当前状态、缺陷与下一步 | [ROADMAP](ROADMAP.md) |
 | 决策背景 | [DECISIONS](../DECISIONS.md)，历史决策不自动覆盖现行规范 |
 
