@@ -239,10 +239,22 @@ class AlarmService {
   static Future<bool> _applyReconcile(List<AlarmRequest> desired) async {
     if (!_initialized) return false;
     if (!await isEnabled()) {
+      // The transient test ring is independent of the reminder switch; a
+      // foreground resume reconcile must not cut it short while it plays.
       final existing = await backend.alarms();
-      if (existing.isNotEmpty) {
-        await backend.stopAll();
-        _known.clear();
+      final managed = existing
+          .where((alarm) => alarm.id != testAlarmId)
+          .toList();
+      if (managed.isNotEmpty) {
+        if (managed.length == existing.length) {
+          await backend.stopAll();
+          _known.clear();
+        } else {
+          for (final alarm in managed) {
+            await backend.stop(alarm.id);
+            _known.remove(alarm.id);
+          }
+        }
       }
       return false;
     }
@@ -257,7 +269,9 @@ class AlarmService {
     };
 
     for (final alarm in existing.values) {
-      if (desiredById.containsKey(alarm.id)) continue;
+      if (desiredById.containsKey(alarm.id) || alarm.id == testAlarmId) {
+        continue;
+      }
       await backend.stop(alarm.id);
       _known.remove(alarm.id);
     }

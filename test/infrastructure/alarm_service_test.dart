@@ -320,4 +320,47 @@ void main() {
     expect(backend.stored.single.dateTime, at);
     expect(backend.stored.single.notificationSettings.stopButton, '停止');
   });
+
+  test('reconcile 在开关关闭时也不取消临时测试响铃', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      AlarmService.debugPrefKey: false,
+    });
+    AlarmService.debugReset();
+    AlarmService.debugForceNative = true;
+    backend = _FakeAlarmBackend();
+    AlarmService.backend = backend;
+    await AlarmService.init();
+    await AlarmService.testRing(
+      title: '测试',
+      body: '内容',
+      at: DateTime.now().add(const Duration(seconds: 5)),
+    );
+
+    final active = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+
+    expect(active, isFalse);
+    expect(backend.stored.map((a) => a.id), <int>[AlarmService.testAlarmId]);
+    expect(backend.stopAllCalls, 1, reason: '只为启动时的清理调用过一次');
+  });
+
+  test('reconcile 在开启时保留测试响铃并清理其他多余闹钟', () async {
+    await AlarmService.testRing(
+      title: '测试',
+      body: '内容',
+      at: DateTime.now().add(const Duration(seconds: 5)),
+    );
+    backend.stored.add(_settings(777777, future));
+
+    final active = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+
+    expect(active, isTrue);
+    expect(
+      backend.stored.map((a) => a.id),
+      unorderedEquals(<int>[AlarmService.testAlarmId, _todoAlarmId]),
+    );
+  });
 }

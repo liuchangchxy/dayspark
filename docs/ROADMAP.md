@@ -6,15 +6,15 @@
 
 **R10：正式产品质量收口（`v0.36.0`，2026-12-22 起）。** 主分支 `main` 已发布 `v0.36.0`（合并提交 `d55c74ca`），CI 与 Release 工作流均通过。本轮冻结新功能扩张：不启动 P2 `FocusSessions`，不重启旧功能 PR；唯一主线是按真实用户流程完成产品验收，并集中修复阻塞正式可用的问题。项目真实状态以本文件与 [验收记录](evidence/r10-product-closure-2026-12-22.md) 为准。
 
-### 2026-12-24 体验修复与文档收口（四批，代码与测试完成，真机响铃待验收）
+### 2026-12-24 体验修复与文档收口（四批，Android 模拟器测试响铃已复核，真机待验收）
 
 用户于 2026-12-24 依据 [UX 缺陷与功能宣称审计](qa/ux-bug-audit-2026-12-24.md) 授权全量修复：
 
 - **第一批（日历与日期选择）**：手机月/周/日改为 `PageView` 真分页（相邻页预构建，消除翻页整页加载闪烁，外部 Browse Date 相邻动画/远跳直切）；日期选择器改为月历 ↔ 年份总览两层（年份总览一屏 12 个小月历、左右滑动切年、点月直接回月历；Browse Picker 默认打开年份总览，PopScope 根/子级返回行为）；恢复平台路由转场、shell 页面淡入滑动切换与 Bottom Sheet 短动画，系统减少动画时即时切换。
 - **第二批（可读性与触控）**：`R9Type` 字号整体提升；外观设置新增“标准 / 大 / 特大”（1.0 / 1.12 / 1.25）并持久化，与系统字号相乘 clamp 0.8–1.6；主要按钮、图标按钮（默认 48）、可点击 Chip、分段、日期格与文本动作热区提升；所有相关动画接入减少动画判断；同步更新 Windows golden 基线与字号档位测试。
-- **第三批（提醒响铃链路）**：改名“提醒响铃 / Reminder ringing”与页面“通知与响铃”；Android 接入真实 `requestNotificationsPermission()` 并显示请求入口；开启/测试前检查通知权限与 Android 精确闹钟权限；修复权限被拒时跳过响铃对账；开启响铃时不再同时排普通通知避免重复触达（关闭后恢复）；设置页显示已排程数量与下一次响铃时间、提供 3 秒测试响铃；`stopButton` 本地化并随文案变化重写；补充单元测试覆盖 denied 仍排响铃、无重复触达、状态统计与测试响铃。
+- **第三批（提醒响铃链路）**：改名“提醒响铃 / Reminder ringing”与页面“通知与响铃”；Android 接入真实 `requestNotificationsPermission()` 并显示请求入口；开启/测试前检查通知权限与 Android 精确闹钟权限；修复权限被拒时跳过响铃对账；开启响铃时不再同时排普通通知避免重复触达（关闭后恢复）；设置页显示已排程数量与下一次响铃时间、提供 3 秒测试响铃；`stopButton` 本地化并随文案变化重写；前台恢复对账不再取消临时测试响铃槽位；补充单元测试覆盖 denied 仍排响铃、无重复触达、状态统计、测试响铃与恢复时保留测试槽位。
 - **第四批（文档）**：README 标注 Linux/Web 无本地通知、Apple 包不再由 release 产出、后台同步未重建、Widget 快速添加为应用内深链、真机响铃待验收；更新 R9.1_SPEC §5.3.1/§15.8/§22.3/§27.2/§27.7、CONSTRAINTS、DESIGN 与本文件；功能测试矩阵同步真实覆盖与缺口。
-- **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 临时真实插件探针确认 `AlarmService.testRing` 被 `package:alarm` 接受、`Alarm.getAlarms()` 可回读且 stopButton 为本地化文案（探针未入库）。`docs/FEATURE_TEST_MATRIX.md` 仍将真实 Android/iOS 锁屏/后台/杀进程响铃与全屏/声音投递列为未验收，需真机通过「测试响铃」复核后才可关闭。
+- **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 上用临时 Patrol 探针（未入库）从设置页实际点击「测试响铃（3 秒后）」：前台响铃时通知与前台 `AlarmService` 正常；锁屏/后台场景发现全屏 Intent 唤醒后前台恢复对账会误停测试响铃，已修复为对账保留 `testAlarmId` 槽位并补单测。修复后复测：锁屏状态下 `AlarmService` 前台启动，`USAGE_ALARM` 音频焦点与 `MediaPlayer` 启动，全屏 Intent 点亮屏幕后声音持续到测试主动停止（约 24 秒）；`dart analyze .` 与 `flutter test --no-pub`（849 项）通过。物理 Android/iOS 真机、杀进程与通知点击仍待验收，`docs/FEATURE_TEST_MATRIX.md` 已同步真实覆盖与缺口。
 
 ### R11 日历交互与系统日历双向同步（2026-12-22 起，进行中）
 
