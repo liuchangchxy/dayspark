@@ -522,7 +522,7 @@
 
 ### CI 可复用构建与发布源门禁（2026-12-22）
 - 构建步骤统一在 `.github/workflows/_build-{web,android,apple,windows,linux}.yml`，`ci.yml` 与 `release.yml` 都通过 `uses:` 调用；Flutter 安装与 pub/Gradle/CocoaPods/SwiftPM 缓存集中在 `.github/actions/setup-flutter/action.yml`（Flutter 版本仍钉 `3.47.3`）。
-- 真实发版形态在 CI 中提前验证：`build-apple` 构建 macOS DMG 与 iOS 无签名 release（`flutter build ios --release --no-codesign`）并保留模拟器 debug；`build-windows` 构建 Inno Setup 安装包；`build-linux` 产出 tar 并跑 glibc 门；`build-web` 产出 zip 并跑冒烟。
+- 真实发版形态在 CI 中提前验证（Apple 已移出托管 CI，仅随 `release.yml` 构建）：`build-apple` 构建 macOS DMG 与 iOS 无签名 release（`flutter build ios --release --no-codesign`）并保留模拟器 debug；`build-windows` 构建 Inno Setup 安装包；`build-linux` 产出 tar 并跑 glibc 门；`build-web` 产出 zip 并跑冒烟。
 - PR 裁剪规则：纯 `lib/`/`assets/`/`l10n.yaml` 只跑 `flutter-test` 与 Web release 构建；原生目录只触发对应平台；`pubspec.yaml`/`pubspec.lock` 与未知路径跑全矩阵；`ci:full` 标签强制全矩阵。`main` 推送、每周定时任务和 `workflow_dispatch` 跑全矩阵。Android PR 仍出 debug QA APK，main push/定时/手动 main 分支与 release 出签名 release APK。
 - `release.yml` 的 `version-gate` 除版本/tag 一致外，还必须确认发布提交是 `origin/main` 的祖先且该 commit 有已完成的成功 CI 运行；否则 fail-fast，不进入构建。这样直接给任意提交打 tag 不会出包。
 - **Why**: 之前 PR 只验证 debug/simulator/portable，真正发版才第一次验证 DMG/安装包/release iOS；且 release 只跑版本门不校验 CI 状态。构建定义抽成可复用工作流后，修一处即同时作用于 CI 与发布，避免漂移。

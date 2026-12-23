@@ -16,21 +16,21 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | Two-device sync | `test/integration/two_device_sync_test.dart` | `flutter-test` | Two clients against a real server exchange records through sync | In-process test harness, not two physical devices on a lossy network |
 | Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with the shared engine across COUNT/UNTIL/BYDAY/BYMONTHDAY, wall-clock DST gap/fold zones, localized skip filters, `payload.exdates`, cap/truncation and legacy fallback | Legacy events without `payload.timezone` expand in UTC; cross-device server parity depends on clients sending the series zone |
 | Server / packages | `server/`, `packages/`, `tool/mcp_stdio_wrapper`, `tool/dayspark_cli` tests | `server-test`, `recurrence-test` | Contracts, server, recurrence, MCP wrapper and CLI regressions | — |
-| Native macOS UI | `tool/test_ui.sh` → `integration_test/app_test.dart` + `integration_test/notification_native_test.dart` | `build-apple` macOS UI step | Shipped `DaySparkApp` shell, composer, completion, search, theme persistence, back stack, mobile calendar/dock, native notification acceptance | Requires macOS host; notification acceptance is platform-specific |
+| Native macOS UI | `tool/test_ui.sh` → `integration_test/app_test.dart` + `integration_test/notification_native_test.dart` | local macOS only (no hosted CI) | Shipped `DaySparkApp` shell, composer, completion, search, theme persistence, back stack, mobile calendar/dock, native notification acceptance | Requires macOS host; notification acceptance is platform-specific |
 | Web real-browser E2E | `e2e/web/tests/smoke.spec.ts` (Playwright) | `build-web` | Boot + four tabs, create to-do and reload persistence, complete + undo, search, appearance persistence via real browser storage | Chromium/Edge only; canvas interactions go through Flutter semantics |
-| Mobile native E2E | `patrol_test/day_spark_e2e_test.dart` (Patrol) | `build-android` `e2e` job, `build-apple` iOS simulator steps | Android: to-do create/complete/undo, appearance preferences through real plugin, notification permission/system notification UI/home-resume state; iOS runs the same suite | Requires emulator/simulator. Android 3/3 passed locally on an API 35 x86_64 emulator on 2026-12-22; iOS `RunnerUITests` target and both CI jobs are not yet verified on a runner |
+| Mobile native E2E | `patrol_test/day_spark_e2e_test.dart` (Patrol) | CI: `build-android` `e2e` job; iOS: local Mac simulator | Android: to-do create/complete/undo, appearance preferences through real plugin, notification permission/system notification UI/home-resume state; iOS runs the same suite | Requires emulator/simulator. Android 3/3 passed locally on an API 35 x86_64 emulator on 2026-12-22 and in CI; iOS 3/3 passed locally on an iPhone 18 Pro simulator on 2026-12-23; no hosted Apple CI |
 | Test-quality guards | `tool/guard_test_tampering.py`, `tool/check_whitespace.py`, `tool/scan_hardcoded_paths.py` | `lint`, `guard-test-tampering` | Blocks assertion deletion, mixed line endings/trailing whitespace, hardcoded local paths | Not mutation testing; mutation tools are intentionally not in the core loop |
 
 ## Feature matrix
 
 | Feature | Automated coverage | E2E coverage | CI trigger | Remaining gap |
 | --- | --- | --- | --- | --- |
-| To-do capture, CRUD, complete/undo, drafts | Domain/provider tests; R9 widget tests; R9 golden baseline | Patrol Android/iOS create-complete-undo; Playwright create + reload + complete/undo | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Physical-device acceptance of keyboard, IME and gesture edge cases |
-| Search across to-dos/events/tags | R9 search tests; runtime query tests | macOS integration flow; Playwright search flow | `flutter-test`; `build-apple`; `build-web` | Large-dataset performance and CJK fuzzy matching on real devices |
-| Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests; R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; `build-apple` | Native touch/mouse drag gestures and system-calendar overlay on device |
+| To-do capture, CRUD, complete/undo, drafts | Domain/provider tests; R9 widget tests; R9 golden baseline | Patrol Android/iOS create-complete-undo; Playwright create + reload + complete/undo | `flutter-test`; `android_e2e`; `web_build` | Physical-device acceptance of keyboard, IME and gesture edge cases |
+| Search across to-dos/events/tags | R9 search tests; runtime query tests | macOS integration flow; Playwright search flow | `flutter-test`; local Apple; `build-web` | Large-dataset performance and CJK fuzzy matching on real devices |
+| Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests; R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; local Apple | Native touch/mouse drag gestures and system-calendar overlay on device |
 | Recurrence, occurrences, time zones | `packages/dayspark_recurrence` tests; server differential test (including EXDATE/DST/localized rules); R9 recurrence tests; sync payload timezone test | — | `recurrence-test`; `server-test`; `flutter-test` | Legacy stored events without `payload.timezone` fall back to UTC; native device-timezone changes still need real-device checks |
-| Appearance, theme style/accent/mode, l10n | Theme + l10n widget tests | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e` / `ios_e2e`; `web_build` | Native dark status bar/system theme switching on physical devices |
-| Notifications, reminders, permissions | Reminder/alarm unit tests; `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `build-apple`; `android_e2e` / `ios_e2e` | Actual scheduled alarm delivery and notification taps on physical Android/iOS devices |
+| Appearance, theme style/accent/mode, l10n | Theme + l10n widget tests | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e`; `web_build` | Native dark status bar/system theme switching on physical devices |
+| Notifications, reminders, permissions | Reminder/alarm unit tests; `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `android_e2e`; local Apple | Actual scheduled alarm delivery and notification taps on physical Android/iOS devices |
 | Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox |
 | Migrations and platform widgets | Drift migration tests; Android Robolectric widget tests | — | `flutter-test`; `android-unit-test` | iOS/macOS widget extension acceptance |
 | Web build | `tool/web_smoke.dart` blank-screen guard | Playwright five smoke flows on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Firefox/Safari, offline/service-worker reload and file import/export |
@@ -62,18 +62,17 @@ patrol test -t patrol_test/day_spark_e2e_test.dart
 ```
 
 The Android job runs on an API 35 `google_apis` x86_64 emulator with KVM and
-`androidx.test.orchestrator`; the iOS job runs on the first available iPhone
-Simulator in `_build-apple.yml`. Both jobs are gated by the `android_e2e` /
-`ios_e2e` outputs of the CI `changes` job.
+`androidx.test.orchestrator` and is gated by the `android_e2e` output of the CI
+`changes` job. Hosted Apple CI has been removed; run iOS Patrol and macOS UI
+tests locally on a Mac.
 
 ## Explicit gaps
 
 - Patrol's Android suite passed 3/3 locally on an API 35 `google_apis` x86_64
   emulator on 2026-12-22 (including native permission dialog, notification
-  shade, home/resume and Android back stack). The GitHub Actions Android
-  emulator job and iOS simulator steps have not run yet. The iOS
-  `RunnerUITests` Xcode target could not be opened or run without a Mac, so
-  iOS remains unverified until a Mac or CI run confirms it.
+  shade, home/resume and Android back stack) and passed in GitHub Actions.
+  The iOS Patrol suite passed 3/3 locally on an iPhone 18 Pro simulator on
+  2026-12-23; there is no hosted Apple CI to rerun it.
 - Golden baselines are stored per host OS because Skia text rasterization
   differs slightly between Windows and Linux. Both the Windows and Linux
   (Ubuntu 24.04 under WSL) sets passed locally on 2026-12-22; the first

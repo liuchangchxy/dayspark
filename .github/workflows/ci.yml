@@ -29,11 +29,8 @@ jobs:
       server: ${{ steps.classify.outputs.server }}
       android_build: ${{ steps.classify.outputs.android_build }}
       android_unit: ${{ steps.classify.outputs.android_unit }}
-      ios_build: ${{ steps.classify.outputs.ios_build }}
       web_build: ${{ steps.classify.outputs.web_build }}
       android_e2e: ${{ steps.classify.outputs.android_e2e }}
-      ios_e2e: ${{ steps.classify.outputs.ios_e2e }}
-      macos_build: ${{ steps.classify.outputs.macos_build }}
       windows_build: ${{ steps.classify.outputs.windows_build }}
       linux_build: ${{ steps.classify.outputs.linux_build }}
     steps:
@@ -67,11 +64,8 @@ jobs:
           server=false
           android_build=false
           android_unit=false
-          ios_build=false
           web_build=false
           android_e2e=false
-          ios_e2e=false
-          macos_build=false
           windows_build=false
           linux_build=false
           full=false
@@ -99,21 +93,19 @@ jobs:
                       # Pure Dart/app changes: tests plus the fast Web release
                       # build and real-device E2E flows. Use the ci:full label
                       # for the full platform build matrix.
-                      flutter_test=true; web_build=true; android_e2e=true; ios_e2e=true ;;
+                      flutter_test=true; web_build=true; android_e2e=true ;;
                     pubspec.yaml|pubspec.lock)
                       flutter_test=true; full=true ;;
                     test/*|integration_test/*|test_driver/*|analysis_options.yaml)
                       flutter_test=true ;;
                     patrol_test/*)
-                      android_e2e=true; ios_e2e=true ;;
+                      android_e2e=true ;;
                     e2e/*)
                       web_build=true ;;
                     android/*)
                       android_build=true; android_unit=true; android_e2e=true ;;
-                    ios/*)
-                      ios_build=true; ios_e2e=true ;;
-                    macos/*)
-                      macos_build=true ;;
+                    ios/*|macos/*)
+                      ;; # Apple platforms are verified locally; no hosted macOS CI.
                     windows/*)
                       windows_build=true ;;
                     linux/*)
@@ -132,9 +124,9 @@ jobs:
 
           if [ "$all" = "true" ] || [ "$full" = "true" ]; then
             flutter_test=true; recurrence=true; server=true
-            android_build=true; android_unit=true; ios_build=true; macos_build=true
+            android_build=true; android_unit=true
             windows_build=true; linux_build=true; web_build=true
-            android_e2e=true; ios_e2e=true
+            android_e2e=true
           fi
 
           {
@@ -143,11 +135,8 @@ jobs:
             echo "server=$server"
             echo "android_build=$android_build"
             echo "android_unit=$android_unit"
-            echo "ios_build=$ios_build"
             echo "web_build=$web_build"
             echo "android_e2e=$android_e2e"
-            echo "ios_e2e=$ios_e2e"
-            echo "macos_build=$macos_build"
             echo "windows_build=$windows_build"
             echo "linux_build=$linux_build"
           } >> "$GITHUB_OUTPUT"
@@ -343,9 +332,8 @@ jobs:
     if: ${{ needs.changes.outputs.linux_build == 'true' }}
     uses: ./.github/workflows/_build-linux.yml
 
-  # Apple builds and native UI/Patrol tests run in apple.yml. They are
-  # advisory because GitHub-hosted macOS runner queue cancellations have
-  # blocked unrelated PRs; required gates stay on deterministic runners.
+  # Apple builds and native UI/Patrol tests have no hosted CI workflow; they
+  # are verified locally on macOS. Required gates stay on deterministic runners.
   test:
     if: always()
     needs:
