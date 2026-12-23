@@ -217,14 +217,16 @@ class R9MePage extends ConsumerWidget {
           const SizedBox(height: 6),
         ],
         const SizedBox(height: 2),
-        Text(
-          s.meHubNote,
-          style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
-        ),
-        const SizedBox(height: 12),
+        if (s.meHubNote.isNotEmpty) ...[
+          Text(
+            s.meHubNote,
+            style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
+          ),
+          const SizedBox(height: 12),
+        ],
         Center(
           child: Text(
-            'DaySpark R9.1',
+            'DaySpark',
             style: R9Type.micro.copyWith(color: ds.faint),
           ),
         ),

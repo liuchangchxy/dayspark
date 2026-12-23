@@ -39,9 +39,9 @@ extension R9MeStrings on R9SettingsStrings {
   String get meHideDone => tr('隐藏已完成', 'Completed hidden');
   String get meNotifyLabel => tr('提醒 · 响铃', 'Reminders · ringing');
   String get meDataLabel => tr('ICS · 备份', 'ICS · Backup');
-  String get meAboutLabel => tr('R9.1', 'R9.1');
+  String get meAboutLabel => tr('版本与许可', 'Version & licences');
   String get meHubNote => tr(
-    '每个入口进入独立子页；返回后回到这里原来的位置。「通用」不是移动端入口。',
-    'Each entry opens its own sub-page and returns you here. “General” is not a hub entry.',
+    '每个入口都会打开对应的设置页。',
+    'Each entry opens its own settings page.',
   );
 }

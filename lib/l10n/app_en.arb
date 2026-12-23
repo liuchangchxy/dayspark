@@ -1,73 +1,25 @@
 {
   "preview": "Preview",
-  "legacyRepeatFrom": "Repeat starts",
-  "legacyRecurrencePreview": "Next occurrences (preview)",
-  "selectTodoOccurrence": "Select occurrence",
-  "earlierThirtyDays": "Earlier 30 days",
-  "newerOccurrences": "Newer",
-  "legacyRecurrenceRequiresConfirmation": "Confirm this recurrence before scheduling an occurrence.",
-  "unsupportedRecurrence": "This recurrence rule cannot be expanded for scheduling.",
   "unsupportedLegacyRecurrence": "This imported recurrence rule uses unsupported or invalid syntax and cannot be scheduled.",
-  "noOccurrencesAvailable": "No occurrences are available in the next 90 days.",
-  "occurrenceWindowHint": "Showing matches only within the next 90 days. The series may continue outside this window.",
-  "orphanTaskAllocation": "Its recurring occurrence no longer exists. The scheduled time is retained.",
-  "confirmLegacyRecurrenceTitle": "Confirm repeating task",
-  "confirmLegacyRecurrenceBody": "This repeating task was imported before the app recorded which day it repeats from. Pick that day once; the app will work the rest out.",
-  "legacyAnchorEvidence": "Stored date and time",
   "dateOnly": "Date only",
-  "dateAndTime": "Date and time",
   "recurrenceRule": "Repeat rule",
-  "recurrenceZoneBelongsToSeries": "This time zone belongs to the whole series.",
-  "recurrenceAnchor": "Series anchor",
-  "recurrenceEditAllocationWarning": "Changing the repeat rule, anchor, or time zone will not move existing scheduled time blocks. Some may no longer match this series.",
-  "recurrenceTimezoneHorizonError": "The current time-zone data cannot calculate this date range yet.",
-  "recurrenceOccurrenceLimitError": "There are more matching occurrences than this selector can show. Narrow the date range.",
   "@@locale": "en",
   "appName": "DaySpark",
-  "calendarUnavailable": "Calendar unavailable. Please choose another calendar.",
   "loadMore": "Load More",
-  "allCalendars": "All Calendars",
-  "targetCalendar": "Target Calendar",
-  "manageCalendars": "Manage Calendars",
   "myCalendars": "My Calendars",
   "allTags": "All Tags",
-  "categoryCount": "{count} total",
-  "@categoryCount": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
   "newCalendar": "New Calendar",
-  "navigationError": "Navigation Error",
-  "pageNotFound": "Page not found or failed to load: {uri}",
-  "@pageNotFound": {
-    "placeholders": {
-      "uri": {
-        "type": "String"
-      }
-    }
-  },
-  "returnToHome": "Return to Home",
-  "eventNotFound": "Event Not Found",
-  "missingEventParam": "This link did not carry an event. Open it from the calendar instead.",
-  "todoNotFound": "Task Not Found",
-  "missingTodoParam": "This link did not carry a task. Open it from a list instead.",
   "editCalendar": "Edit Calendar",
   "deleteCalendar": "Delete Calendar",
   "calendarName": "Calendar Name",
   "cannotDeleteOnlyCalendar": "Cannot delete the only calendar",
   "calendar": "Calendar",
   "calendarsShown": "Calendars shown",
-  "allCalendarsShown": "All calendars",
   "todos": "Tasks",
   "settings": "Settings",
   "search": "Search",
-  "searchTasksAndEvents": "Search tasks and events",
   "newEvent": "New Event",
   "newTodo": "New Task",
-  "newItem": "New",
-  "editEvent": "Edit Event",
-  "editTodo": "Edit Task",
   "save": "Save",
   "cancel": "Cancel",
   "delete": "Delete",
@@ -76,31 +28,19 @@
   "title": "Title",
   "description": "Description",
   "location": "Location",
-  "locationHint": "Add location",
   "startDate": "Repeat starts",
-  "startAfterDeadline": "Starts at has to come before the deadline.",
   "endDate": "Ends at",
   "dueDate": "Due date",
   "dueTime": "Time",
   "allDay": "All day",
-  "plannedShort": "Planned",
   "overdueDays": "{count, plural, =1{1 day late} other{{count} days late}}",
   "@overdueDays": {
-    "placeholders": { "count": { "type": "int" } }
-  },
-  "dayItemCount": "{count, plural, =1{1 item} other{{count} items}}",
-  "@dayItemCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
-  "deadlineLane": "Due (no time block) · {count}",
-  "@deadlineLane": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "noPlansDay": "Nothing planned",
   "priority": "Priority",
   "priorityNone": "None",
   "priorityLow": "Low",
@@ -110,47 +50,22 @@
   "tagRemoved": "Removed tag “{name}”",
   "@tagRemoved": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
-  "manageTags": "Manage Tags",
-  "createTag": "Create Tag",
   "deleteTag": "Delete Tag",
   "tagName": "Tag name",
   "noTags": "No tags yet",
-  "recurringOccurrenceSeriesNotice": "You are viewing one occurrence. Completion and scheduling apply to this one only; title, deadline, calendar, priority, tags, notes, reminders and repeat belong to the series.",
-  "recurringOccurrenceScopeShort": "This occurrence",
-  "recurringEventOccurrenceNotice": "This occurrence is read-only. Switch to the series to change its title, time, calendar, tags or reminders.",
   "dayView": "Day view",
-  "agendaEmptyHint": "Nothing planned for this day. Clicking a date only updates this summary; open Day view or double-click a cell for the time grid.",
   "plannedExecution": "Planned",
-  "dueMarkerMeta": "Deadline · does not occupy the timeline",
-  "planningTitle": "Plan",
-  "planningEmptyTitle": "Everything is scheduled",
-  "planningEmptyHint": "Unscheduled tasks land here; drag one onto a time slot.",
-  "planningOpen": "Show planning",
-  "modeAll": "All",
-  "modeDue": "Due",
   "addTag": "Add tag",
-  "editTags": "Edit",
-  "noTagsYet": "No tags yet",
-  "eventSeriesAction": "Edit series",
-  "openInCalendar": "Open in calendar",
-  "recurringOccurrenceScope": "Changes here apply to this occurrence only. Switch to the series for the rest.",
-  "recurringViewSeries": "View series",
-  "notConfigured": "Not configured",
   "aiConfig": "AI Configuration",
-  "aiEnable": "Enabled",
   "aiAssistant": "AI Assistant",
-  "openAssistant": "Open assistant",
   "apiKey": "API Key",
   "baseUrl": "Base URL",
   "model": "Model",
-  "manualModel": "Manual model",
-  "aiHint": "Ask me to create events or tasks",
-  "aiExample": "e.g. \"Meeting with John tomorrow 3pm\"",
-  "aiNotConfigured": "AI is not configured",
-  "aiGoToSettings": "Go to Settings > AI to configure your API key",
   "notifications": "Notifications",
   "appearance": "General",
   "theme": "Theme",
@@ -158,14 +73,8 @@
   "themeLight": "Light",
   "themeDark": "Dark",
   "about": "About",
-  "noPendingTodos": "No pending tasks",
-  "tapToCreate": "Tap + to create one",
   "noResults": "No results",
-  "enterTitle": "Please enter a title",
   "noCalendar": "No calendar available. Add one in Settings.",
-  "confirmDelete": "Are you sure you want to delete?",
-  "clearChat": "Clear chat",
-  "typeMessage": "Type a message...",
   "today": "Today",
   "day": "Day",
   "week": "Week",
@@ -176,77 +85,23 @@
   "events": "Events",
   "upcoming": "Upcoming",
   "quickAdd": "Quick add",
-  "notSynced": "Not synced",
-  "completedLabel": "Done",
-  "nextOpening": "Next opening",
-  "todayStillOpen": "{count} still open today",
-  "@todayStillOpen": {"placeholders": {"count": {"type": "int"}}},
-  "durationHours": "{hours} h",
-  "@durationHours": {"placeholders": {"hours": {"type": "int"}}},
   "durationMinutes": "{minutes} min",
-  "@durationMinutes": {"placeholders": {"minutes": {"type": "int"}}},
-  "durationHoursMinutes": "{hours} h {minutes} min",
-  "@durationHoursMinutes": {"placeholders": {"hours": {"type": "int"}, "minutes": {"type": "int"}}},
-  "freeFor": "Free {duration}",
-  "@freeFor": {"placeholders": {"duration": {"type": "String"}}},
-  "timelineTitle": "Today's timeline",
-  "scheduledLabel": "Scheduled",
-  "freeLabel": "Free",
-  "remainingMinutes": "{minutes} min left",
-  "@remainingMinutes": {"placeholders": {"minutes": {"type": "int"}}},
-  "overdue": "Overdue",
-  "eventsAndFree": "{count} events",
-  "@eventsAndFree": {"placeholders": {"count": {"type": "int"}}},
-  "nextUp": "Next",
-  "syncedAt": "Synced {time}",
-  "meLabel": "Account",
-  "aiShort": "AI",
-  "aiSetup": "Set up AI",
-  "accentLabel": "Accent",
-  "defaultCalendarLabel": "Default Calendar",
-  "completedTodosLabel": "Completed todos",
-  "shown": "Shown",
-  "hidden": "Hidden",
-  "@syncedAt": {
+  "@durationMinutes": {
     "placeholders": {
-      "time": {
-        "type": "String"
+      "minutes": {
+        "type": "int"
       }
     }
   },
-  "todayEventsHeader": "Today's Events",
+  "shown": "Shown",
+  "hidden": "Hidden",
   "widgetNoPlans": "No plans for today",
-  "widgetTodos": "Tasks",
   "widgetAll": "All",
   "widgetNoTodos": "No tasks",
   "widgetAllTodosDone": "Today's tasks are done",
   "widgetAllPlansDone": "Today's plans are done",
   "widgetLater": "Later",
   "widgetDueToday": "To do today",
-  "widgetCompletedCount": "{count} completed",
-  "@widgetCompletedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "widgetMoreCount": "{count} more",
-  "@widgetMoreCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "widgetOverdueCount": "{count} overdue",
-  "@widgetOverdueCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "widgetSelectedDayEmpty": "Nothing on this day",
   "widgetCompletedCountTemplate": "%n completed",
   "widgetMoreCountTemplate": "%n more",
@@ -258,37 +113,24 @@
   "widgetAddEvent": "+ Event",
   "widgetQuickAddHint": "Add a task",
   "widgetSaveFailed": "Save failed. Please try again.",
-  "eventCreated": "Event created",
-  "todoCreated": "Task created",
-  "importExport": "Import / Export",
   "export": "Export",
-  "fullBackup": "DaySpark backup",
-  "fullBackupDesc": "Includes all data and attachment files",
   "restore": "Restore",
-  "dataTaskImportDesc": "Bring events and tasks in from another calendar app.",
-  "dataTaskExportDesc": "Write every calendar to one .ics file for other apps.",
-  "dataTaskBackupDesc": "One file with all data and attachment files, for migration or safekeeping.",
-  "dataTaskRestoreDesc": "Validate a DaySpark backup, review its summary, then restore it here.",
   "restoreBackup": "Restore DaySpark backup",
   "restoreInvalidFile": "That file isn't a valid DaySpark backup",
   "backupExportedAt": "Exported {date}",
-  "restoreOlderPackageNote": "This package predates planning and occurrence state: its scheduled blocks and per-occurrence completions will not be restored.",
   "duplicates": "Duplicates",
   "failedRows": "Failed",
-  "importDuplicatesNote": "Duplicates already on this device are skipped, not imported twice.",
   "importedRows": "Imported",
-  "recurringInstances": "Recurring instances",
   "@backupExportedAt": {
     "placeholders": {
-      "date": { "type": "String" }
+      "date": {
+        "type": "String"
+      }
     }
   },
-  "backupRestored": "Backup restored",
   "restoreFailed": "Restore failed",
   "import": "Import",
-  "advancedFeatures": "Advanced Features",
   "attachments": "Attachments",
-  "calendarData": "Import or export calendar .ics files",
   "add": "Add",
   "exportedTo": "Exported to {path}",
   "@exportedTo": {
@@ -301,235 +143,66 @@
   "exportFailed": "Export failed",
   "noCalendarToImport": "No calendar found to import into",
   "importFailed": "Import failed",
-  "importedResult": "Imported {events} event(s) and {todos} task(s)",
-  "@importedResult": {
-    "placeholders": {
-      "events": {
-        "type": "int"
-      },
-      "todos": {
-        "type": "int"
-      }
-    }
-  },
-  "importedResultWithFailed": "Imported {events} event(s) and {todos} task(s) ({failed} failed)",
-  "@importedResultWithFailed": {
-    "placeholders": {
-      "events": {
-        "type": "int"
-      },
-      "todos": {
-        "type": "int"
-      },
-      "failed": {
-        "type": "int"
-      }
-    }
-  },
-  "importExportDesc": "Export calendar events and tasks to .ics, or import from a .ics file.",
   "error": "Something went wrong. Please try again.",
   "endBeforeStart": "End time must be after start time",
-  "aiNotConfiguredHint": "AI is off. Turn it on and add your own API key.",
-  "aiError": "The assistant couldn't finish that",
-  "aiFilled": "Filled in: {fields}",
-  "@aiFilled": {
-    "placeholders": {
-      "fields": {
-        "type": "String"
-      }
-    }
-  },
-  "deleteEventConfirm": "Delete \"{title}\"?",
-  "@deleteEventConfirm": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
-  "deleteRecurringEventConfirm": "Delete the whole recurring series \"{title}\" and every occurrence in it?",
-  "@deleteRecurringEventConfirm": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
-  "recurringSeriesNotice": "This event repeats. Saving changes the whole series, and the times below are the series start rather than the occurrence you tapped. Editing a single occurrence is not supported yet.",
-  "allDayDragDisabled": "All-day events cannot be moved by drag",
   "retry": "Retry",
-  "noTimeSlots": "No time slot suggestions available",
-  "suggestedTimeSlots": "Suggested Time Slots",
-  "setAsDue": "Set as due",
   "scheduleTime": "Schedule time",
-  "setAsEventTime": "Set as event time",
-  "ignoreSuggestion": "Ignore",
-  "timeSlotConflict": "The selected time slot is now occupied or no longer available. Please select another slot.",
-  "schedulingFailed": "Couldn't schedule that",
-  "noSubtaskSuggestions": "No subtask suggestions available",
-  "taskBreakdown": "Task Breakdown",
-  "todoCreatedShort": "Task created",
-  "failedCreateTodo": "Couldn't create the task",
-  "breakdownFailed": "Couldn't break that down",
-  "eventCreatedShort": "Event created",
-  "failedAction": "Couldn't do that",
-  "modify": "Modify",
   "apply": "Apply",
-  "aiProposalInheritedCalendar": "Calendar inherited from Default Calendar. Tap to change.",
   "noAttachments": "No attachments",
-  "openTask": "Not completed",
   "completed": "Completed",
   "dayAfterTomorrow": "Day after",
   "nextWeek": "Next week",
   "thisWeekend": "This weekend",
-  "nextDaySuffix": "Next day",
-  "existingThatDay": "Already that day",
   "timeLabel": "Time",
   "custom": "Custom",
-  "allTasks": "All Tasks",
-  "noDueDate": "No due date",
-  "moveToToday": "Move to today",
-  "moveToTodayPrompt": "You have {count} overdue task(s). Move due dates to today?",
-  "@moveToTodayPrompt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "movedToToday": "Moved {count} task(s) to today",
-  "@movedToToday": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "skip": "Skip",
-  "pendingTodos": "Pending",
-  "goToToday": "Return to Today",
   "ok": "OK",
-  "defaultTab": "Startup view",
   "inbox": "Unplanned",
   "trash": "Trash",
   "emptyTrash": "Empty Trash",
-  "restoreTodo": "Restore",
   "permanentDelete": "Delete Permanently",
-  "trashEmpty": "Trash is empty",
   "moveToTrash": "Move to Trash",
   "confirmPermanentDelete": "Permanently delete? This cannot be undone.",
   "confirmEmptyTrash": "Permanently delete all items in trash?",
   "yesterday": "Yesterday",
-  "noDate": "No date",
-  "dateLabel": "{month}/{day}",
-  "pageDateSpaced": "{month}/{day}",
-  "@pageDateSpaced": {"placeholders": {"month": {"type": "String"}, "day": {"type": "String"}}},
-  "@dateLabel": {
-    "placeholders": {
-      "month": {
-        "type": "int"
-      },
-      "day": {
-        "type": "int"
-      }
-    }
-  },
-  "openUpdatePage": "View release",
   "checkUpdate": "Check for Updates",
   "upToDate": "Already up to date",
-  "newVersionAvailable": "New version available: {version}",
-  "@newVersionAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
   "currentVersion": "Current version",
-  "starOnGithub": "Star on GitHub",
-  "reportIssue": "Report an Issue",
-  "aiProvider": "Provider",
   "customProvider": "Custom",
   "detectModels": "Detect Models",
-  "detectingModels": "Detecting...",
   "noModelsFound": "No models found",
-  "modelDetectFailed": "Couldn’t reach that provider. Check the URL and API key.",
-  "selectModel": "Select Model",
   "data": "Data",
-  "tutorial": "Tutorial",
   "undo": "Undo",
   "deleted": "Deleted",
   "deletedOn": "Deleted on {date}",
   "@deletedOn": {
     "placeholders": {
-      "date": { "type": "String" }
-    }
-  },
-  "snoozedFor": "Snoozed for {duration}",
-  "@snoozedFor": {
-    "placeholders": {
-      "duration": {
+      "date": {
         "type": "String"
       }
     }
   },
   "markComplete": "Mark Complete",
   "snooze": "Snooze",
-  "themeColor": "Theme Color",
-  "resetColor": "Reset",
-  "colorRed": "Red",
-  "colorAmber": "Amber",
-  "colorGreen": "Green",
-  "colorBlue": "Blue",
-  "colorPurple": "Purple",
-  "colorPink": "Pink",
-  "colorGray": "Gray",
-  "colorTeal": "Teal",
-  "colorOrange": "Orange",
-  "colorIndigo": "Indigo",
   "feedback": "Feedback",
   "feedbackHint": "Describe your feedback or bug report...",
-  "feedbackSubmit": "Submit Feedback",
   "feedbackCopied": "Feedback copied to clipboard",
-  "whatsNew": "What's New",
-  "changelogDismiss": "OK",
-  "addEventShort": "Add Event",
-  "addTodoShort": "Add Task",
   "schedule": "Schedule",
-  "breakDown": "Break Down",
   "eventReminder": "Event Reminder",
   "todoReminder": "Task Reminder",
   "snoozedReminder": "Snoozed reminder",
   "eventStartingSoon": "Event starting soon",
   "alarmStopButton": "Stop",
   "taskDueSoon": "Task due soon",
-  "addAttachment": "Add attachment",
   "openAttachment": "Open attachment",
   "attachmentLocalOnly": "Not uploaded",
   "attachmentUnavailable": "This attachment is not available on this device yet",
-  "attachmentReady": "Attachment saved: {name}",
-  "@attachmentReady": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "attachmentFailed": "Attachment action failed",
   "editTag": "Edit Tag",
-  "thirdPartyLicenses": "Third-Party Licenses",
-  "security": "Security",
-  "recurringDragDisabled": "Recurring events cannot be moved by drag",
-  "eventMoved": "Event moved",
   "notificationPermission": "Notification permission",
-  "notificationPermissionDesc": "Allow DaySpark to send reminder notifications",
-  "notificationPermissionAsked": "Requested — change it in System Settings if nothing appears",
   "systemAlarm": "System Alarm",
   "systemAlarmDesc": "Play alarm sound for reminders",
   "exactAlarmTitle": "Exact alarm permission",
   "exactAlarmDesc": "Grant it so reminders fire at the exact time",
-  "keyboardInput": "Keyboard input",
-  "timeHint": "HH:mm",
   "aiParse": "AI parse",
   "language": "Language",
   "languageSystem": "Follow System",
@@ -537,12 +210,29 @@
   "languageEn": "English",
   "reminders": "Reminders",
   "reminderBeforeMinutes": "{count} min before",
-  "@reminderBeforeMinutes": {"placeholders": {"count": {"type": "int"}}},
+  "@reminderBeforeMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "reminderBeforeHours": "{count} hr before",
-  "@reminderBeforeHours": {"placeholders": {"count": {"type": "int"}}},
+  "@reminderBeforeHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "reminderBeforeDays": "{count} day before",
-  "@reminderBeforeDays": {"placeholders": {"count": {"type": "int"}}},
-  "reminderRemoved": "Reminder removed",
+  "@reminderBeforeDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "addReminder": "Add Reminder",
   "noReminders": "No reminders set",
   "reminderTriggerTime": "Reminder Time",
@@ -550,14 +240,6 @@
   "subtasks": "Subtasks",
   "addSubtask": "Add subtask",
   "noSubtasks": "No subtasks",
-  "nMore": "+{count} more",
-  "@nMore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "subtaskHint": "Subtask text",
   "rateLimited": "Rate limited. Visit github.com/{repo}/releases to check manually.",
   "@rateLimited": {
@@ -567,7 +249,6 @@
       }
     }
   },
-  "connectionTimedOut": "Connection timed out. Check your network.",
   "updateCheckFailed": "Update check failed. Visit github.com/{repo}/releases.",
   "@updateCheckFailed": {
     "placeholders": {
@@ -576,83 +257,35 @@
       }
     }
   },
-  "gitHub": "GitHub",
-  "openTodoDetails": "Open task details",
-  "highPriority": "High priority",
-  "mediumPriority": "Medium priority",
   "markIncomplete": "Mark incomplete",
-  "tagWith": "Tag: {name}",
-  "@tagWith": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "openEventDetails": "Open event details",
-  "previousPeriod": "Previous",
-  "nextPeriod": "Next",
   "account": "Sync",
   "serverUrl": "Sync server",
-  "serverUrlInvalid": "Please enter a valid http(s) URL",
   "email": "Email",
-  "emailInvalid": "Please enter a valid email",
   "password": "Password",
   "passwordRequired": "Please enter a password",
   "passwordTooShort": "Password must be at least 8 characters",
   "login": "Login",
   "register": "Register",
   "logout": "Logout",
-  "emailAlreadyRegistered": "Email already registered",
   "invalidCredentials": "Invalid email or password",
   "authFailed": "Sign-in failed. Check the server address and try again.",
   "syncNow": "Sync now",
-  "syncTooltip": "Sync",
   "syncing": "Syncing...",
-  "syncPulling": "Pulling...",
-  "syncPhaseIdle": "Idle",
   "syncPhaseError": "Sync error",
   "signInAgain": "Sign in again",
   "reauthBody": "Your changes are saved on this device. Sign in again to keep syncing.",
   "synced": "Synced",
-  "accountSignedIn": "Signed in",
   "syncStatusLabel": "Sync status",
-  "offlineShort": "Offline",
   "syncOfflinePending": "Offline — changes saved locally",
   "syncActionRequired": "Action required — sign in again",
   "syncActionRejected": "Action required",
   "lastSyncLabel": "Last Sync",
   "neverSynced": "Never",
-  "lastSync": "Last sync: {time}",
-  "@lastSync": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
   "syncRejected": "Rejected: {codes}",
   "@syncRejected": {
     "placeholders": {
       "codes": {
         "type": "String"
-      }
-    }
-  },
-  "justNow": "just now",
-  "minutesAgo": "{minutes}m ago",
-  "@minutesAgo": {
-    "placeholders": {
-      "minutes": {
-        "type": "int"
-      }
-    }
-  },
-  "hoursAgo": "{hours}h ago",
-  "@hoursAgo": {
-    "placeholders": {
-      "hours": {
-        "type": "int"
       }
     }
   },
@@ -666,81 +299,20 @@
       }
     }
   },
-  "collapseList": "Collapse",
   "hideCompleted": "Hide completed",
-  "hideCompletedDesc": "Hide completed items from task lists",
-  "advancedSettings": "Advanced",
-  "emptySlotSemantics": "Empty time slot, activate to create an event",
-  "emptyCalendarHint": "Tap an empty slot to create your first event",
-  "holidayRestBadge": "Off",
-  "holidayWorkBadge": "Work",
-  "termLiChun": "Spring Begins",
-  "termYuShui": "Rain Water",
-  "termJingZhe": "Insects Waken",
-  "termChunFen": "Spring Equinox",
-  "termQingMing": "Clear and Bright",
-  "termGuYu": "Grain Rain",
-  "termLiXia": "Summer Begins",
-  "termXiaoMan": "Grain Full",
-  "termMangZhong": "Grain in Ear",
-  "termXiaZhi": "Summer Solstice",
-  "termXiaoShu": "Minor Heat",
-  "termDaShu": "Major Heat",
-  "termLiQiu": "Autumn Begins",
-  "termChuShu": "End of Heat",
-  "termBaiLu": "White Dew",
-  "termQiuFen": "Autumn Equinox",
-  "termHanLu": "Cold Dew",
-  "termShuangJiang": "Frost Descent",
-  "termLiDong": "Winter Begins",
-  "termXiaoXue": "Minor Snow",
-  "termDaXue": "Major Snow",
-  "termDongZhi": "Winter Solstice",
-  "termXiaoHan": "Minor Cold",
-  "termDaHan": "Major Cold",
   "searchEmptyTitle": "Search your calendar",
   "@searchEmptyTitle": {
     "description": "Search your calendar"
-  },
-  "searchEmptyHint": "Find events and tasks by title, notes, location, tag or calendar.",
-  "@searchEmptyHint": {
-    "description": "Find events and todos by title or notes."
-  },
-  "searchSuggestions": "From Unplanned",
-  "@searchSuggestions": {
-    "description": "From Unplanned"
   },
   "trashEmptyHint": "Deleted events and tasks wait here until you remove them.",
   "@trashEmptyHint": {
     "description": "Deleted events and todos wait here until you remove them."
   },
-  "trashEmptyAction": "Back to Tasks",
-  "@trashEmptyAction": {
-    "description": "Back to todos"
-  },
-  "aichatNoKeyTitle": "Connect an AI provider",
-  "@aichatNoKeyTitle": {
-    "description": "Connect an AI provider"
-  },
-  "aichatNoKeyHint": "DaySpark uses your own API key. Add one in Settings → AI assistant, then come back.",
-  "@aichatNoKeyHint": {
-    "description": "DaySpark uses your own API key. Add one in Settings → AI assistant, then come back."
-  },
-  "aichatSetupKey": "Open AI settings",
-  "@aichatSetupKey": {
-    "description": "Open AI settings"
-  },
-  "tagsEmptyAction": "Create a tag",
-  "@tagsEmptyAction": {
-    "description": "Create a tag"
-  },
   "tagEmptyHint": "Tags group your tasks so you can filter by area.",
   "@tagEmptyHint": {
     "description": "Tags group your todos so you can filter by area."
   },
-  "connectedDevices": "Connected devices",
   "devicesEmpty": "No devices have reported in yet.",
-  "deviceUnknownName": "Unnamed device",
   "deviceLastSeen": "Last active {time}",
   "@deviceLastSeen": {
     "placeholders": {
@@ -751,25 +323,8 @@
   },
   "devicesLoadFailed": "Couldn't load the device list",
   "taskAllocations": "Scheduled time",
-  "addTaskAllocation": "Schedule time",
-  "noTaskAllocations": "No scheduled time",
-  "cancelTaskAllocation": "Cancel schedule",
-  "cancelledTaskAllocation": "Cancelled",
-  "scheduleTodo": "Schedule Task",
-  "scheduleTodoDesc": "Give an existing task a time here",
-  "createEventOption": "New Event",
-  "createEventDesc": "Add an event at this time",
-  "selectTodoToSchedule": "Select a Task to Schedule",
-  "noSchedulableTodos": "No pending tasks available to schedule",
   "action": "Today",
-  "scheduledSection": "Scheduled",
-  "dueTodaySection": "Due today",
-  "unplannedInbox": "Unplanned",
   "unplannedCount": "{count} unplanned",
-  "unplannedWeakCount": "{count} unplanned todos left",
-  "@unplannedWeakCount": {"placeholders": {"count": {"type": "int"}}},
-  "unplannedWeakGoToday": "Pick one for today",
-  "unplannedWeakGo": "Plan",
   "@unplannedCount": {
     "placeholders": {
       "count": {
@@ -778,157 +333,37 @@
     }
   },
   "todayTimeline": "Today's Schedule",
-  "emptyActionHint": "No events, scheduled tasks, or deadlines for today.",
-  "scheduledTodoSuccess": "Scheduled: {summary}",
-  "@scheduledTodoSuccess": {
-    "placeholders": {
-      "summary": {
-        "type": "String"
-      }
-    }
-  },
-  "plannedExecution": "Planned",
-  "deadlinePrefix": "Deadline: {date}",
-  "@deadlinePrefix": {
-    "placeholders": {
-      "date": {
-        "type": "String"
-      }
-    }
-  },
-  "deadlineToday": "Due today",
-  "eventLabel": "Event",
-  "completedTodaySection": "Completed Today",
-  "recurringNeedConfirmation": "Recurring tasks need confirmation",
-  "recurringNeedConfirmationCount": "{count, plural, =1{1 recurring task needs confirmation} other{{count} recurring tasks need confirmation}}",
-  "@recurringNeedConfirmationCount": {
+  "missed": "Missed",
+  "missedTimes": "Missed {count} times",
+  "@missedTimes": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
   },
-  "earlierMissed": "Earlier missed…",
-  "earlierHistory": "Earlier history…",
-  "todayTasks": "Today's Tasks",
-  "missed": "Missed",
-  "missedTimes": "Missed {count} times",
-  "@missedTimes": {"placeholders": {"count": {"type": "int"}}},
-  "missedOccurrences": "Missed {count}",
-  "@missedOccurrences": {"placeholders": {"count": {"type": "int"}}},
-  "recurringTask": "Recurring",
   "actionNow": "Now",
-  "actionDetails": "Details",
-  "calendarDeadlineLane": "Deadlines",
-  "calendarLegendEvent": "Event",
-  "calendarLegendAllocation": "Scheduled time",
-  "actionAll": "All",
   "edit": "Edit",
   "done": "Done",
   "close": "Close",
-  "todoDetails": "Task",
-  "eventDetails": "Event",
   "deadline": "Deadline",
-  "deadlineTime": "Deadline time",
-  "executionSchedule": "Planned time",
-  "addExecution": "Add execution time",
-  "notScheduled": "Not scheduled",
   "execution": "Execution",
   "repeat": "Repeat",
-  "repeatOn": "Repeating",
-  "repeatAdvanced": "Repeat options",
-  "seriesTimeZoneShort": "Time zone for all repeats",
-  "startsAtHint": "Earliest day this can be done",
-  "noDeadline": "No deadline",
-  "setDeadline": "Set deadline",
-  "scheduleNow": "Schedule now",
-  "actionNothingNow": "Nothing needs you right now",
-  "actionNothingNowHint": "Upcoming events and deadlines will show up here on the day.",
-  "actionEmptyDay": "Nothing scheduled yet",
-  "nowNothingRunning": "Nothing running right now",
-  "recurringNeedsRepair": "Some repeating tasks need a one-time fix",
-  "recurringNeedsRepairHint": "These were imported without a time zone. Open one to confirm when it repeats.",
-  "recurringBroken": "A repeating task cannot be calculated",
-  "recurringBrokenHint": "Its repeat rule is no longer valid. Open it to set a new one.",
-  "untilTime": "until {time}",
-  "@untilTime": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "laterToday": "Next up",
-  "nothingScheduled": "Nothing scheduled",
-  "minutesShort": "{count} min",
-  "hoursShort": "{count} h",
   "repeatNever": "Does not repeat",
   "repeatDaily": "Every day",
   "repeatWeekly": "Every week",
   "repeatMonthly": "Every month",
   "repeatYearly": "Every year",
-  "repeatCustom": "Custom repeat…",
-  "repeatEndsNever": "No end date",
-  "repeatEndsOn": "Ends on {date}",
-  "repeatEndsAfter": "Ends after {count} times",
-  "repeatEveryN": "Every {count} {unit}",
-  "repeatEveryNDays": "Every {count} days",
-  "repeatEveryNWeeks": "Every {count} weeks",
-  "repeatEveryNMonths": "Every {count} months",
-  "repeatEveryNYears": "Every {count} years",
-  "eventDuration": "Duration",
-  "durationAllDay": "All day",
-  "executionBlock": "Block",
-  "executionWhen": "When",
   "startTime": "Start",
   "endTime": "End",
-  "repeatNeedsDate": "Give it a date first, then it can repeat.",
-  "recurringSeriesNoticeShort": "This repeats. Edits apply to every occurrence.",
-  "actionFailedRetry": "That didn't work. Please try again.",
   "discardChanges": "Discard changes?",
-  "discardChangesBody": "Your edits to this item haven't been saved.",
   "keepEditing": "Keep editing",
   "discard": "Discard",
-  "clearDeadline": "Clear deadline",
-  "cancelSchedule": "Cancel scheduled time",
-  "removeReminder": "Remove reminder",
   "removeAttachment": "Remove attachment",
   "removeSubtask": "Remove subtask",
   "duration": "Duration",
-  "lengthLabel": "Duration",
   "searchFailed": "Search failed. Please try again.",
-  "scheduledTimeLower": "Planned time",
-  "executionRow": "Planned time",
   "deadlineRow": "Deadline",
-  "remindOnTime": "On time",
-  "remindMinutesBefore": "{count} min before",
-  "@remindMinutesBefore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "remindHoursBefore": "{count} h before",
-  "@remindHoursBefore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "remindDaysBefore": "{count} day(s) before",
-  "@remindDaysBefore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "remindCustom": "Custom time",
-  "reminderNeedsAnchor": "Set a deadline or start time first, then reminders can be relative to it.",
-  "actionEarlierToday": "Earlier today",
-  "createTodoAndSchedule": "New & schedule",
   "calendarHasContents": "This calendar holds {events} events and {todos} tasks.",
   "@calendarHasContents": {
     "placeholders": {
@@ -942,20 +377,12 @@
   },
   "moveContentsTo": "Move them to",
   "deleteCalendarAndContents": "Delete them with the calendar",
-  "importTo": "Import into",
   "nothingToExport": "Nothing to export yet",
-  "exportAllCalendars": "Export all calendars",
   "accountLoadFailed": "Couldn't load your account.",
   "copyFeedback": "Copy feedback",
-  "submitOnGitHub": "Submit on GitHub",
-  "clearChatAction": "Clear",
-  "clearChatConfirm": "Clear this conversation? It can't be restored.",
   "couldNotOpenLink": "Couldn't open that link.",
-  "invalidTimeRange": "The end has to come after the start.",
   "deleteThisOccurrence": "This occurrence only",
   "deleteWholeSeries": "The whole series",
-  "deleteScopeTitle": "Delete which?",
-  "editOccurrenceNotice": "You're editing one occurrence of a repeating event.",
   "repeatUntil": "until {date}",
   "@repeatUntil": {
     "placeholders": {
@@ -964,39 +391,9 @@
       }
     }
   },
-  "repeatEveryNWeekdays": "Every {interval} weeks on {days}",
-  "@repeatEveryNWeekdays": {
-    "placeholders": {
-      "days": {
-        "type": "String"
-      },
-      "interval": {
-        "type": "int"
-      }
-    }
-  },
-  "repeatOnDays": "Every week on {days}",
-  "@repeatOnDays": {
-    "placeholders": {
-      "days": {
-        "type": "String"
-      }
-    }
-  },
-  "repeatMonthlyOnDay": "Every month on day {day}",
-  "@repeatMonthlyOnDay": {
-    "placeholders": {
-      "day": {
-        "type": "int"
-      }
-    }
-  },
-  "goneFromHere": "This item is no longer here.",
-  "createTodoAndScheduleDesc": "Start a task and place it in this slot",
   "tagNameRequired": "Tag name is required.",
   "tagNameTooLong": "Tag names can be at most {count} characters.",
   "tagDeleteBody": "Remove the tag \"{name}\"? It will be removed from every task that uses it.",
-  "tagDuplicate": "A tag with that name already exists.",
   "@tagNameTooLong": {
     "placeholders": {
       "count": {
@@ -1012,202 +409,20 @@
     }
   },
   "calendarNameRequired": "Calendar name is required.",
-  "signOutConfirm": "Log out?",
-  "signOutBody": "Your data stays on this device. Syncing stops until you log in again.",
-  "signOut": "Log out",
-  "newTodoAction": "+ Task",
-  "newEventAction": "+ Event",
-  "syncExplanation": "Sync calendars and tasks across your devices through your self-hosted DaySpark Sync Server.",
-  "calendarField": "Calendar",
-  "calendarExplanation": "Calendars group and color events and tasks. To place a task on the timeline, use Planned time.",
-  "sectionTask": "Task",
-  "sectionTime": "Time",
-  "sectionReminder": "Reminders",
-  "sectionOrganize": "Organize",
-  "sectionContent": "Content",
-  "dataExchange": "Calendar data exchange",
-  "daysparkBackup": "DaySpark backup",
   "importIcs": "Import .ics",
   "exportIcs": "Export .ics",
-  "displayOptions": "Display",
-  "aiConfigured": "Configured",
-  "aiNotConfiguredShort": "Not configured",
-  "defaultCalendarName": "Personal",
-  "quickAddTodo": "Add task",
-  "quickCreateHint": "Task title",
-  "moreOptions": "More",
-  "lessOptions": "Less",
-  "addTime": "Add time",
-  "remindNone": "No reminder",
   "notes": "Notes",
   "notesHint": "Add notes",
-  "openFullForm": "Open full form",
-  "moreSection": "More",
-  "inProgress": "In progress",
-  "executingPlan": "Executing",
-  "createCalendarFromPicker": "+ New calendar",
   "byDate": "By date",
   "showCompleted": "Show completed",
-  "filterAndDisplay": "Filter & display",
   "clearFilters": "Clear",
   "allLabel": "All",
-  "unplannedViewEmptyTitle": "No unplanned tasks",
-  "unplannedViewEmptyHint": "Every task has a planned time. Switch to All Tasks to see everything.",
-  "todosSwitchMode": "Switch view",
-  "todosEmptyTitle": "No tasks here",
-  "todosEmptyHint": "Write down what you need to do, no need to decide when yet.",
-  "noPlannedExecution": "Not scheduled",
-  "unplannedRailHint": "Tasks without a planned time. Schedule one to give it a place in the day.",
-  "unplannedRailEmpty": "Everything is scheduled.",
-  "allScheduled": "everything scheduled",
-  "selectTodoPaneTitle": "Select a task",
-  "selectTodoPaneHint": "Choose a task on the left, or add one above.",
-  "filterCountLabel": "{count} filters",
-  "@filterCountLabel": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "todoAllContext": "{count} unfinished",
-  "@todoAllContext": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "calendarTags": "Calendar & tags",
   "other": "Other",
-  "capturePlaceholder": "Capture · Enter files it unplanned",
-  "defaultCalendarBadge": "Default",
   "setDefaultCalendar": "Set as default calendar",
-  "languageChinese": "Chinese",
   "notificationsPlatformDefault": "This platform uses the system notification settings; there are no extra in-app options.",
   "general": "General",
-  "appearanceLabel": "Appearance",
-  "meTab": "Me",
-  "accountAndServices": "Account & services",
-  "manageGroup": "Manage",
-  "preferencesGroup": "Preferences",
-  "dataAndAppGroup": "Data & app",
   "accountAndSync": "Account & Sync",
-  "composerBarHint": "Jot something down…",
-  "captureHintEnter": "⏎ Unplanned",
-  "captureHintSubmit": "Add",
-  "captureAddedToast": "Added to Unplanned · keep typing",
-  "justAddedLabel": "Just added",
-  "groupCountItems": "{count} items",
-  "@groupCountItems": {"placeholders": {"count": {"type": "int"}}},
-  "expandRemaining": "{count} more · Show all",
-  "@expandRemaining": {"placeholders": {"count": {"type": "int"}}},
-  "collapseLabel": "Show less",
-  "sectionNow": "Now",
-  "sectionUpcoming": "Upcoming",
-  "sectionDueToday": "Due today",
-  "sectionOverdueLabel": "Overdue",
-  "todayDueCount": "{count} due today",
-  "@todayDueCount": {"placeholders": {"count": {"type": "int"}}},
-  "todayOverdueCount": "{count} overdue",
-  "@todayOverdueCount": {"placeholders": {"count": {"type": "int"}}},
-  "activeNow": "Now",
-  "startingNext": "Next up",
-  "nowClock": "Now {time}",
-  "@nowClock": {"placeholders": {"time": {"type": "String"}}},
-  "planLabel": "Plan",
-  "scheduleAction": "Schedule",
-  "noExecutionSlot": "No execution slot",
-  "plannedRangeLabel": "Planned {range}",
-  "@plannedRangeLabel": {"placeholders": {"range": {"type": "String"}}},
-  "scheduledAtLabel": "Scheduled {when}",
-  "@scheduledAtLabel": {"placeholders": {"when": {"type": "String"}}},
-  "plannedShortRangeLabel": "Plan {range}",
-  "@plannedShortRangeLabel": {"placeholders": {"range": {"type": "String"}}},
-  "dueValueLabel": "Due {value}",
-  "@dueValueLabel": {"placeholders": {"value": {"type": "String"}}},
-  "dueValueSuffix": "Due {value}",
-  "@dueValueSuffix": {"placeholders": {"value": {"type": "String"}}},
-  "dueTodayTimeLabel": "Due today {time}",
-  "@dueTodayTimeLabel": {"placeholders": {"time": {"type": "String"}}},
   "allDayLabel": "All day",
-  "emptyTodayTitle": "Nothing scheduled today",
-  "todayNeedsAttention": "Needs attention",
-  "todaySchedule": "Today's time",
-  "nowEmptyHint": "A blank stretch is part of the day.",
-  "emptyTodayHint": "Write it down anytime — Enter files it under Unplanned",
-  "emptyUnplannedTitle": "Unplanned is empty",
-  "emptyUnplannedHint": "Capture one — Enter puts it here",
-  "emptyDateTitle": "Nothing is due this day",
-  "emptyDateHint": "Pick another day, or create a todo with a due date below",
-  "allDueTodaySection": "Due today",
-  "allPastDueSection": "Past due",
-  "allLaterSection": "Later",
-  "allUnplannedNoDueSection": "No deadline",
-  "allCompletedSection": "Completed",
-  "withDueUnplannedSection": "With a deadline · unplanned",
-  "noDueSection": "No deadline",
-  "datePlannedSection": "Planned",
-  "dateDueSection": "Deadline",
-  "dateEventsSection": "Events",
-  "todoUnplannedContext": "{count} items · {withDue} with a deadline",
-  "@todoUnplannedContext": {"placeholders": {"count": {"type": "int"}, "withDue": {"type": "int"}}},
-  "todoAllSummary": "{count} items · {active} active",
-  "@todoAllSummary": {"placeholders": {"count": {"type": "int"}, "active": {"type": "int"}}},
-  "byDateTitle": "By date",
-  "byDateContext": "Todos · shares its date with Calendar",
-  "planThisDay": "Plan this day",
-  "planToDate": "Plan to {date}",
-  "@planToDate": {"placeholders": {"date": {"type": "String"}}},
-  "inDaysCount": "In {count} days",
-  "@inDaysCount": {"placeholders": {"count": {"type": "int"}}},
-  "daysAgo": "{count, plural, =1{1 day ago} other{{count} days ago}}",
-  "@daysAgo": {"placeholders": {"count": {"type": "int"}}},
-  "yearMonthTitle": "{year} / {month}",
-  "@yearMonthTitle": {"placeholders": {"year": {"type": "String"}, "month": {"type": "String"}}},
-  "yearLabel": "Year",
-  "composerKindLabel": "Object type: task or event",
-  "composerNeedTitle": "Write a title first",
-  "composerPlaceholder": "What needs doing?",
-  "saveToUnplanned": "Save to Unplanned",
-  "savePlannedTo": "Plan for {date}",
-  "@savePlannedTo": {"placeholders": {"date": {"type": "String"}}},
-  "saveWithDueDate": "Save (due {date})",
-  "@saveWithDueDate": {"placeholders": {"date": {"type": "String"}}},
-  "composerHintAlloc": "This is a planned execution, not a deadline. Set the deadline separately.",
-  "composerEventEnterHint": "Enter creates the event",
-  "composerTodoEnterHint": "Enter creates the task · fill the rest later",
-  "composerCreateTodo": "Create task",
-  "composerCreateEvent": "Create event",
-  "composerNoPriority": "No priority",
-  "composerHintDue": "A deadline is the latest finish; a planned execution is when you chose to do it.",
-  "composerNoSlot": "No slot chosen",
-  "composerCustomSlot": "Custom…",
   "moreActions": "More",
-  "weekNumberLabel": "Week {week}",
-  "@weekNumberLabel": {"placeholders": {"week": {"type": "int"}}},
-  "daySegmentLabel": "Day",
-  "captureQuickAddLabel": "Capture",
-  "calendarTodayHint": "Go to today",
-  "unplannedGroupEmpty": "Nothing unplanned",
-  "pickDateHint": "Pick a date",
-  "moreItemsHint": "More",
-  "startPlanning": "Plan it",
-  "eventCountLabel": "{count}",
-  "@eventCountLabel": {"placeholders": {"count": {"type": "int"}}},
-  "composerOptional": "Optional",
-  "composerMore": "More",
-  "composerDetails": "Details",
-  "composerDraftRestored": "Unsaved draft restored",
-  "composerDiscardDraft": "Discard draft",
-  "previousDay": "Previous day",
-  "nextDay": "Next day",
-  "undoOccurrence": "Undo · {label}",
-  "@undoOccurrence": {"placeholders": {"label": {"type": "String"}}},
-  "backToNow": "Back to now",
-  "dawnQuiet": "{start}–{end} · quiet hours, nothing scheduled",
-  "@dawnQuiet": {"placeholders": {"start": {"type": "String"}, "end": {"type": "String"}}},
-  "slotRangeExistingEvent": "Existing event",
-  "slotRangeDefaultEditable": "default, editable",
-  "slotEmptyCreateHint": "Nothing to schedule yet — create one and it lands in this slot."
+  "nextDay": "Next day"
 }

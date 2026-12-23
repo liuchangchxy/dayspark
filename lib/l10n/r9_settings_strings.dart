@@ -317,8 +317,8 @@ class R9SettingsStrings {
   String get notificationsTitle => _t('通知与响铃', 'Notifications & ringing');
   String get working => _t('正在处理', 'Working');
   String get notificationsIntro => _t(
-    '平台通知能力；不支持时这一项仍然存在，只是内容不同。',
-    'Platform notification capabilities. Unsupported platforms still see the section, with an honest explanation.',
+    '管理本机通知权限与提醒响铃。',
+    'Manage notification permission and reminder ringing on this device.',
   );
   String get platformCapability => _t('平台能力', 'Platform capability');
   String get notificationsAvailable =>
@@ -396,8 +396,8 @@ class R9SettingsStrings {
     'Set reminders in a to-do or event editor via Reminder → Add reminder, or tap the reminder row in its detail view. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Allow notifications above so reminders are delivered; turn on Reminder ringing if you want them to ring.',
   );
   String get notificationsPermissionNote => _t(
-    '系统级定时通知、稍后提醒与通知栏操作属于原生能力；这里只展示平台实际提供的入口。',
-    'Scheduled delivery, snooze and notification actions are native capabilities; this page only exposes what the platform actually provides.',
+    '定时通知、稍后提醒与通知栏操作由系统提供，可用选项取决于当前设备。',
+    'Scheduled notifications, snooze and notification actions are provided by the system; the options available depend on this device.',
   );
 
   // ------------------------------------------------------------------- trash
@@ -498,8 +498,8 @@ class R9SettingsStrings {
       _t('请求过于频繁，请稍后再试。', 'Too many requests. Try again later.');
   String get openReleasePage => _t('打开更新页面', 'Open release page');
   String get updateNote => _t(
-    '检查更新会读取项目的公开发布记录；没有更新服务时也会如实说明。',
-    'The check reads the project’s public releases; when there is no update service it says so honestly.',
+    '检查更新会读取项目的公开发布记录。',
+    'The update check reads the project’s published releases.',
   );
   String get linksSection => _t('链接', 'Links');
   String get github => _t('GitHub 仓库', 'GitHub repository');
@@ -512,8 +512,8 @@ class R9SettingsStrings {
   String get couldNotOpenLink => _t('无法打开这个链接。', 'Could not open that link.');
   String get licensesSection => _t('开源许可', 'Open-source licences');
   String get licensesNote => _t(
-    'DaySpark 本体 MIT；Flutter 与 Dart 使用各自的 BSD 许可。不加载远程字体或第三方图标库。',
-    'DaySpark itself is MIT; Flutter and Dart ship under their respective BSD licences. No remote fonts or third-party icon packs are loaded.',
+    'DaySpark 以 MIT 许可开源；Flutter 与 Dart 使用各自的 BSD 许可。',
+    'DaySpark is open source under the MIT licence; Flutter and Dart ship under their respective BSD licences.',
   );
   String get viewLicenses => _t('查看许可列表', 'View licences');
   String get feedbackTitle => _t('反馈', 'Feedback');
@@ -523,16 +523,16 @@ class R9SettingsStrings {
   String get submitOnGithub => _t('在 GitHub 上提交', 'Open a GitHub issue');
   String get feedbackCopied => _t('反馈内容已复制', 'Feedback copied');
   String get specNote => _t(
-    '实现依据《DaySpark R9.1 最终产品交互规格》；视觉沿用 R9。',
-    'Built against the DaySpark R9.1 interaction specification; the visual language stays R9.',
+    'DaySpark 是一款本地优先的日程与待办应用。',
+    'DaySpark is a local-first calendar and to-do app.',
   );
 
   // ----------------------------------------------------------------- account
 
   String get accountTitle => _t('账号与同步', 'Account & sync');
   String get accountIntro => _t(
-    '登录后可在设备之间同步。不登录也能完整使用本地功能。',
-    'Sign in to sync between devices. Every local feature works without an account.',
+    '本地优先：不登录也能完整使用所有功能。登录后，数据会同步到你自己搭建的 DaySpark 服务器。同步目前在前台运行，也可以随时手动触发；离线改动会自动排队，联网后上传。',
+    'Local first: every feature works without an account. Sign in to sync your data to a DaySpark server you host yourself. Syncing runs in the foreground and can also be triggered manually; offline changes queue automatically and upload once you are back online.',
   );
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>
@@ -574,12 +574,12 @@ class R9SettingsStrings {
   String get accountLoadFailed =>
       _t('账号状态加载失败。', 'Could not load the account state.');
   String get localOnlyNote => _t(
-    '本地优先：未登录时全部编辑能力仍可用，只是不会同步到其他设备。',
-    'Local first: all editing works signed out, it just does not reach other devices.',
+    '本地优先：不登录也能完整使用所有功能，只是不会同步到其他设备。',
+    'Local first: every feature works without an account; nothing is synced to other devices until you sign in.',
   );
   String get accountSignInNote => _t(
-    '登录会把本机已有数据作为首次同步的基线；换账号时会重置同步游标，避免旧账号的内容混进新账号。',
-    'Signing in treats existing local data as the baseline for the first sync. Switching accounts resets the sync cursor so content from the previous account cannot leak in.',
+    '登录会把本机已有数据作为首次同步的基准。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
+    'Signing in treats existing local data as the starting point for the first sync. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
   );
   String get invalidUrl => _t(
     '服务器地址需要是完整的 http(s) 地址。',
