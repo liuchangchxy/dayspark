@@ -769,6 +769,12 @@
 
 ## Android 签名 / Android signing
 
+### 用户验收只用生产签名 release APK，禁止交付 debug APK（2026-12-24）
+- **规则**：给用户安装/验收的 Android 包必须是生产 keystore 签名的 release APK（`applicationId com.dayspark.app`，证书与 `android/expected-signer.sha256` 一致）。debug 签名 APK、profile APK、未签名包都只能用于本地自动化测试，不得作为交付物或验收包提供。
+- **做法**：本机没有 `android/app/key.properties` 时不要拿 debug APK 顶替，也不要用官方旧版 release APK 冒充最新代码。直接说明缺少生产签名，正式包必须由带 `ANDROID_KEYSTORE` Secrets 的 release workflow 出包，或恢复本机生产签名后 `flutter build apk --release`。
+- **Why**: 2026-12-24 曾把 debug APK 交给用户验收；debug 签名与正式版不兼容，设备上需先卸载正式版（清空本地数据），且 debug 包不是可交付产物。见 [经验教训](process/LESSONS.md)。
+- **Date**: 2026-12-24
+
 ### `com.dayspark.app` 的 release 只认一把证书（2026-11-14）
 - **规则**：正式 APK 必须由生产 keystore 在 Gradle 构建阶段签名；证书 SHA-256 钉在 `android/expected-signer.sha256`，`tool/check_apk_signer.sh` 比对身份，`ci.yml`（main push）与 `release.yml` 都在构建后执行它
 - **fail-closed**：`android/app/build.gradle.kts` 在请求 `assembleRelease` / `bundleRelease` / `packageRelease` 而 `android/app/key.properties` 缺失时直接抛 `GradleException`，不再产出 unsigned release
