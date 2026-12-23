@@ -395,6 +395,7 @@
   "todoReminder": "待办提醒",
   "snoozedReminder": "已延后的提醒",
   "eventStartingSoon": "日程即将开始",
+  "alarmStopButton": "停止",
   "taskDueSoon": "待办即将到期",
   "addAttachment": "添加附件",
   "openAttachment": "打开附件",

@@ -39,7 +39,7 @@ class R9IconButton extends StatelessWidget {
     super.key,
     required this.icon,
     this.onPressed,
-    this.size = 32,
+    this.size = R9Size.touchTarget,
     this.iconSize = 16,
     this.tooltip,
   });
@@ -95,8 +95,8 @@ class R9TextAction extends StatelessWidget {
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        minimumSize: const Size(0, 28),
-        padding: const EdgeInsets.symmetric(horizontal: 2),
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         foregroundColor: ds.ink,
         overlayColor: ds.surface2,
@@ -111,7 +111,7 @@ class R9TextAction extends StatelessWidget {
           ],
           Text(
             label,
-            style: R9Type.meta.copyWith(fontSize: 11.5, color: color),
+            style: R9Type.meta.copyWith(color: color),
           ),
         ],
       ),
@@ -154,7 +154,7 @@ class R9Button extends StatelessWidget {
   final double? height;
 
   double get _height =>
-      height ?? (tall ? 40 : (small ? 28 : (large ? 36 : 32)));
+      height ?? (tall ? 48 : (small ? 40 : 44));
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +178,7 @@ class R9Button extends StatelessWidget {
                 ? R9Type.buttonStrong
                 : R9Type.button)
             .copyWith(
-              fontSize: small ? 11.5 : null,
+              fontSize: small ? 12.5 : null,
               color: disabled ? fg.withValues(alpha: 0.6) : fg,
             );
     return SizedBox(
@@ -209,7 +209,14 @@ class R9Button extends StatelessWidget {
                   Icon(icon, size: small ? 12 : 13, color: fg),
                   const SizedBox(width: 5),
                 ],
-                Text(label, style: labelStyle),
+                Flexible(
+                  child: Text(
+                    label,
+                    style: labelStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
@@ -257,7 +264,7 @@ class R9Chip extends StatelessWidget {
       _ => (ds.surface, ds.ink2, ds.line),
     };
     final content = Container(
-      height: large ? 32 : 25,
+      height: large ? 36 : 32,
       padding: EdgeInsets.symmetric(horizontal: large ? 10 : 8),
       decoration: BoxDecoration(
         color: bg,
@@ -274,7 +281,7 @@ class R9Chip extends StatelessWidget {
           ],
           Text(
             label,
-            style: R9Type.micro.copyWith(color: fg, fontSize: large ? 12 : 11),
+            style: R9Type.micro.copyWith(color: fg, fontSize: large ? 13 : 12),
           ),
           if (onRemove != null) ...[
             const SizedBox(width: 2),
@@ -282,8 +289,8 @@ class R9Chip extends StatelessWidget {
               onTap: onRemove,
               // `.chip .x` is an 18px target; the phone lifts it to 24px.
               child: SizedBox(
-                width: large ? 24 : 18,
-                height: large ? 24 : 18,
+                width: large ? 28 : 24,
+                height: large ? 28 : 24,
                 child: Icon(
                   Icons.close,
                   size: large ? 13 : 12,
@@ -295,10 +302,19 @@ class R9Chip extends StatelessWidget {
         ],
       ),
     );
+    // Keep the pill compact visually while giving the whole tap target a
+    // 44px hit height (48px including the row's own spacing).
     if (onTap == null) return content;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: onTap, child: content),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: large ? 4 : 6),
+          child: content,
+        ),
+      ),
     );
   }
 }
@@ -423,9 +439,9 @@ class _Segment extends StatelessWidget {
     return GestureDetector(
       onTap: disabled ? null : onTap,
       child: AnimatedContainer(
-        duration: R9Motion.fast,
+        duration: R9Motion.of(context, R9Motion.fast),
         curve: R9Motion.enter,
-        height: inline ? 26 : (mini ? 24 : (large ? 31 : 27)),
+        height: inline ? 32 : (mini ? 30 : (large ? 40 : 38)),
         padding: EdgeInsets.symmetric(
           horizontal: inline ? 10 : (mini ? 8 : (large ? 13 : 11)),
         ),
@@ -452,7 +468,7 @@ class _Segment extends StatelessWidget {
             Text(
               label,
               style: (mini ? R9Type.micro : R9Type.button).copyWith(
-                fontSize: mini || inline ? 11 : null,
+                fontSize: mini || inline ? 12 : null,
                 color: disabled
                     ? ds.faint
                     : (selected ? (accent ?? ds.ink) : ds.muted),
@@ -486,7 +502,7 @@ class R9Switch extends StatelessWidget {
         height: 44,
         child: Center(
           child: AnimatedContainer(
-            duration: R9Motion.fast,
+            duration: R9Motion.of(context, R9Motion.fast),
             curve: R9Motion.enter,
             // base.css `button.sw`: 38×22 track, 18px knob, accent when on. The
             // prototype's every real toggle is a <button class="sw">, so it takes
@@ -500,7 +516,7 @@ class R9Switch extends StatelessWidget {
               border: Border.all(color: value ? ds.primary : ds.line),
             ),
             child: AnimatedAlign(
-              duration: R9Motion.fast,
+              duration: R9Motion.of(context, R9Motion.fast),
               curve: R9Motion.enter,
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: Container(
@@ -546,7 +562,7 @@ class R9Check extends StatelessWidget {
           onTap: onTap,
           child: Center(
             child: AnimatedContainer(
-              duration: R9Motion.fast,
+              duration: R9Motion.of(context, R9Motion.fast),
               curve: R9Motion.enter,
               width: R9Size.checkSize,
               height: R9Size.checkSize,
@@ -891,7 +907,7 @@ class R9GroupHeader extends StatelessWidget {
           children: [
             if (chevron) ...[
               AnimatedRotation(
-                duration: R9Motion.fast,
+                duration: R9Motion.of(context, R9Motion.fast),
                 turns: open ? 0.25 : 0,
                 child: Icon(Icons.chevron_right, size: 12, color: ds.faint),
               ),
@@ -1184,9 +1200,17 @@ Future<T?> showR9Sheet<T>(
       ),
     );
   }
+  final reduceMotion =
+      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
+    sheetAnimationStyle: reduceMotion
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Duration(milliseconds: 200),
+            reverseDuration: Duration(milliseconds: 140),
+          ),
     // Modal routes sit in the root Navigator, outside the shell's SafeArea.
     // Keep every shared sheet clear of the status bar and gesture/navigation
     // bar on edge-to-edge devices.

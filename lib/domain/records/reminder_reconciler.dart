@@ -69,16 +69,8 @@ final class ReminderReconciler {
     }
 
     final permission = await _notifications.notificationPermission();
-    if (permission == R9NotificationPermission.notGranted) {
-      // Delivery is denied. Nothing scheduled now can fire, and the contract
-      // says the pending set must be empty rather than "scheduled but muted".
-      // A later grant + resume re-converges.
-      final held = await _pendingNotifications();
-      for (final row in held) {
-        await _cancel(row.id);
-      }
-      return;
-    }
+    final deliveryDenied =
+        permission == R9NotificationPermission.notGranted;
     final now = _clock();
     final todos = await _db.select(_db.todos).get();
     final events = await _db.select(_db.events).get();
@@ -97,6 +89,33 @@ final class ReminderReconciler {
     );
 
     final pending = await _pendingNotifications();
+    final budget = _budget ?? _notifications.notificationBudget;
+
+    if (deliveryDenied) {
+      // Ordinary delivery is denied. The pending set must be empty rather than
+      // "scheduled but muted", but the system ringing backend is a separate
+      // delivery choice with its own permission path, so it must still be
+      // reconciled here instead of being skipped by the early return.
+      for (final row in pending) {
+        await _cancel(row.id);
+      }
+      final desiredPlan = ReminderPlanner.plan(
+        todos: todos,
+        events: events,
+        reminders: reminders,
+        instanceStates: instanceStates,
+        now: now,
+        budget: budget,
+        strings: reminderStrings,
+      );
+      await _reconcileSystemAlarms(
+        desiredPlan.desired,
+        const <PendingNotification>[],
+        stopButton: strings.alarmStopButton,
+      );
+      return;
+    }
+
     final pendingById = {for (final row in pending) row.id: row};
 
     // Snoozes are independent entities. Validate them first: an invalid one is
@@ -142,7 +161,6 @@ final class ReminderReconciler {
       }
     }
 
-    final budget = _budget ?? _notifications.notificationBudget;
     final seriesBudget = budget - validSnoozes.length;
     final desiredPlan = ReminderPlanner.plan(
       todos: todos,
@@ -153,6 +171,29 @@ final class ReminderReconciler {
       budget: seriesBudget,
       strings: reminderStrings,
     );
+
+    // The ringing backend is reconciled before ordinary notifications. When it
+    // owns delivery (switch on and schedule accepted) the same reminders must
+    // not also fire as ordinary notifications, otherwise the user is alerted
+    // twice for one reminder.
+    //
+    // Snoozes stay ordinary notifications: they exist only as a pending
+    // notification slot (there is no DB row to reconstruct them from), so
+    // cancelling them here would silently drop the user's snooze on the next
+    // reconcile. Series reminders are the ones that would otherwise duplicate.
+    final alarmsActive = await _reconcileSystemAlarms(
+      desiredPlan.desired,
+      const <PendingNotification>[],
+      stopButton: strings.alarmStopButton,
+    );
+    if (alarmsActive) {
+      final snoozeIds = {for (final snooze in validSnoozes) snooze.id};
+      for (final row in pending) {
+        if (snoozeIds.contains(row.id)) continue;
+        await _cancel(row.id);
+      }
+      return;
+    }
 
     final desiredById = {for (final n in desiredPlan.desired) n.id: n};
 
@@ -199,7 +240,6 @@ final class ReminderReconciler {
       }
     }
 
-    await _reconcileSystemAlarms(desiredPlan.desired, validSnoozes);
   }
 
   /// Whether a pending id is a snooze slot whose reminder and parent are live.
@@ -269,10 +309,11 @@ final class ReminderReconciler {
   /// set, never a second source of truth. It is reconciled by id against the
   /// alarms the plugin actually holds, which also clears the previous fix-offset
   /// id scheme.
-  Future<void> _reconcileSystemAlarms(
+  Future<bool> _reconcileSystemAlarms(
     List<ScheduledNotification> series,
-    List<PendingNotification> snoozes,
-  ) async {
+    List<PendingNotification> snoozes, {
+    required String stopButton,
+  }) async {
     final requests = <AlarmRequest>[
       for (final notification in series)
         AlarmRequest(
@@ -280,6 +321,7 @@ final class ReminderReconciler {
           dateTime: notification.fireAt,
           title: notification.title,
           body: notification.body,
+          stopButton: stopButton,
         ),
     ];
     for (final snooze in snoozes) {
@@ -291,13 +333,15 @@ final class ReminderReconciler {
           dateTime: fireAt,
           title: snooze.title,
           body: snooze.body,
+          stopButton: stopButton,
         ),
       );
     }
     try {
-      await AlarmService.reconcile(requests);
+      return await AlarmService.reconcile(requests);
     } catch (error) {
       debugPrint('reminder_reconciler: alarm reconcile failed: $error');
+      return false;
     }
   }
 }

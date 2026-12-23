@@ -12,12 +12,24 @@ final class AlarmRequest {
     required this.dateTime,
     required this.title,
     required this.body,
+    this.stopButton = 'Stop',
   });
 
   final int id;
   final DateTime dateTime;
   final String title;
   final String body;
+  final String stopButton;
+}
+
+/// What the plugin currently holds for DaySpark, for the settings page.
+final class AlarmStatus {
+  const AlarmStatus({required this.count, this.nextAt});
+
+  static const AlarmStatus none = AlarmStatus(count: 0);
+
+  final int count;
+  final DateTime? nextAt;
 }
 
 /// The alarm-plugin surface DaySpark depends on. Swappable in tests so the
@@ -62,6 +74,12 @@ class AlarmService {
   static bool debugForceNative = false;
 
   static bool get _supported => isNativeMobile || debugForceNative;
+
+  static bool get isSupported => _supported;
+
+  /// Id used by the settings page's "test ringing" action. Kept apart from
+  /// reminder ids so a test ring never overwrites a real scheduled reminder.
+  static const int testAlarmId = 999999;
 
   static bool _initialized = false;
   static Future<void>? _initFuture;
@@ -139,6 +157,7 @@ class AlarmService {
     required DateTime dateTime,
     required String title,
     required String body,
+    String stopButton = 'Stop',
   }) async {
     if (!_supported) return;
     if (dateTime.isBefore(DateTime.now())) return;
@@ -165,7 +184,7 @@ class AlarmService {
       notificationSettings: NotificationSettings(
         title: title,
         body: body,
-        stopButton: 'Stop',
+        stopButton: stopButton,
       ),
       warningNotificationOnKill: isIOS,
     );
@@ -194,29 +213,38 @@ class AlarmService {
 
   /// Converges the plugin's alarms to [desired] by id.
   ///
+  /// Returns true when alarms currently own reminder delivery (the switch is
+  /// on and the plugin accepted the schedule). The reconciler uses that answer
+  /// to keep ordinary notifications from firing a second time for the same
+  /// reminder.
+  ///
   /// This is the only scheduling path used by the reconciler. It also clears
   /// alarms created by the previous `+500000/+600000` id scheme: they are not
   /// in the desired set, so they become extras and are stopped.
-  static Future<void> reconcile(List<AlarmRequest> desired) async {
-    if (!_supported) return;
+  static Future<bool> reconcile(List<AlarmRequest> desired) async {
+    if (!_supported) return false;
     await init();
-    if (!_initialized) return;
-    final operation = _toggleTail.then((_) => _applyReconcile(desired));
+    if (!_initialized) return false;
+    var active = false;
+    final operation = _toggleTail.then((_) async {
+      active = await _applyReconcile(desired);
+    });
     _toggleTail = operation.catchError((Object error) {
       debugPrint('alarm: reconcile failed: $error');
     });
     await _toggleTail;
+    return active;
   }
 
-  static Future<void> _applyReconcile(List<AlarmRequest> desired) async {
-    if (!_initialized) return;
+  static Future<bool> _applyReconcile(List<AlarmRequest> desired) async {
+    if (!_initialized) return false;
     if (!await isEnabled()) {
       final existing = await backend.alarms();
       if (existing.isNotEmpty) {
         await backend.stopAll();
         _known.clear();
       }
-      return;
+      return false;
     }
 
     final now = DateTime.now();
@@ -237,7 +265,10 @@ class AlarmService {
     for (final request in desiredById.values) {
       final current = existing[request.id];
       if (current != null &&
-          current.dateTime.isAtSameMomentAs(request.dateTime)) {
+          current.dateTime.isAtSameMomentAs(request.dateTime) &&
+          current.notificationSettings.title == request.title &&
+          current.notificationSettings.body == request.body &&
+          current.notificationSettings.stopButton == request.stopButton) {
         _known[request.id] = request.dateTime;
         continue;
       }
@@ -251,13 +282,77 @@ class AlarmService {
         notificationSettings: NotificationSettings(
           title: request.title,
           body: request.body,
-          stopButton: 'Stop',
+          stopButton: request.stopButton,
         ),
         warningNotificationOnKill: isIOS,
       );
       if (await backend.set(settings)) {
         _known[request.id] = request.dateTime;
       }
+    }
+    return true;
+  }
+
+  /// Future alarms currently owned by the plugin, excluding the transient
+  /// test-ring slot. Used by the settings page to show whether the switch
+  /// actually has anything to ring and when the next one fires.
+  static Future<AlarmStatus> status() async {
+    if (!_supported) return AlarmStatus.none;
+    await init();
+    if (!_initialized) return AlarmStatus.none;
+    try {
+      final now = DateTime.now();
+      final upcoming =
+          (await backend.alarms())
+              .where(
+                (alarm) =>
+                    alarm.id != testAlarmId && alarm.dateTime.isAfter(now),
+              )
+              .toList()
+            ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+      if (upcoming.isEmpty) return AlarmStatus.none;
+      return AlarmStatus(
+        count: upcoming.length,
+        nextAt: upcoming.first.dateTime,
+      );
+    } catch (error) {
+      debugPrint('alarm: status failed: $error');
+      return AlarmStatus.none;
+    }
+  }
+
+  /// Schedules one short alarm so the user can verify ringing on the real
+  /// device. Independent of the reminder switch: it rings once and does not
+  /// change the preference.
+  static Future<bool> testRing({
+    required String title,
+    required String body,
+    String stopButton = 'Stop',
+    DateTime? at,
+  }) async {
+    if (!_supported) return false;
+    await init();
+    if (!_initialized) return false;
+    final when = at ?? DateTime.now().add(const Duration(seconds: 3));
+    final settings = AlarmSettings(
+      id: testAlarmId,
+      dateTime: when,
+      assetAudioPath: null,
+      loopAudio: true,
+      vibrate: true,
+      volumeSettings: VolumeSettings.fixed(),
+      notificationSettings: NotificationSettings(
+        title: title,
+        body: body,
+        stopButton: stopButton,
+      ),
+      warningNotificationOnKill: isIOS,
+    );
+    try {
+      return await backend.set(settings);
+    } catch (error) {
+      debugPrint('alarm: test ring failed: $error');
+      return false;
     }
   }
 

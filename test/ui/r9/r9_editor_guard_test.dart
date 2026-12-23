@@ -173,6 +173,8 @@ void main() {
 
     await tester.tap(find.text('写论文').first);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('AI 拆解'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('AI 拆解'));
     await tester.pumpAndSettle();
 

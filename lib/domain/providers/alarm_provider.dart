@@ -5,16 +5,15 @@ import 'package:dayspark/infrastructure/platform/alarm_service.dart';
 
 typedef AlarmToggle = Future<void> Function(bool enabled);
 
-/// Single entry point for the system-alarm switch.
+/// Single entry point for the reminder-ringing switch.
 ///
 /// OFF returns as soon as the preference is saved; the native clear continues
-/// behind the UI. ON waits out any pending clear and then asks the reconciler
-/// to re-arm existing reminders, so users do not have to edit a Todo first.
+/// behind the UI. Both directions ask the reconciler to converge afterwards:
+/// ON re-arms existing reminders without editing a Todo, and OFF re-creates
+/// ordinary notifications so reminders keep being delivered.
 final alarmToggleProvider = Provider<AlarmToggle>((ref) {
   return (enabled) async {
     await AlarmService.setEnabled(enabled);
-    if (enabled) {
-      await ref.read(reminderReconcilerProvider).onAlarmEnabled();
-    }
+    await ref.read(reminderReconcilerProvider).onAlarmEnabled();
   };
 });

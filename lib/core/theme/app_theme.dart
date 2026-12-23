@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:dayspark/core/theme/app_spacing.dart';
@@ -273,11 +274,21 @@ abstract final class AppTheme {
       progressIndicatorTheme: ProgressIndicatorThemeData(color: ds.primary),
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: _NoAnimationPageTransitionsBuilder(),
-          TargetPlatform.iOS: _NoAnimationPageTransitionsBuilder(),
-          TargetPlatform.macOS: _NoAnimationPageTransitionsBuilder(),
-          TargetPlatform.windows: _NoAnimationPageTransitionsBuilder(),
-          TargetPlatform.linux: _NoAnimationPageTransitionsBuilder(),
+          TargetPlatform.android: _ReduceMotionPageTransitionsBuilder(
+            FadeForwardsPageTransitionsBuilder(),
+          ),
+          TargetPlatform.iOS: _ReduceMotionPageTransitionsBuilder(
+            CupertinoPageTransitionsBuilder(),
+          ),
+          TargetPlatform.macOS: _ReduceMotionPageTransitionsBuilder(
+            CupertinoPageTransitionsBuilder(),
+          ),
+          TargetPlatform.windows: _ReduceMotionPageTransitionsBuilder(
+            FadeUpwardsPageTransitionsBuilder(),
+          ),
+          TargetPlatform.linux: _ReduceMotionPageTransitionsBuilder(
+            FadeUpwardsPageTransitionsBuilder(),
+          ),
         },
       ),
       datePickerTheme: DatePickerThemeData(
@@ -295,8 +306,12 @@ abstract final class AppTheme {
   }
 }
 
-class _NoAnimationPageTransitionsBuilder extends PageTransitionsBuilder {
-  const _NoAnimationPageTransitionsBuilder();
+/// Routes keep their platform transition, except when the system asks for
+/// reduced motion: then the page swaps instantly.
+class _ReduceMotionPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _ReduceMotionPageTransitionsBuilder(this.inner);
+
+  final PageTransitionsBuilder inner;
 
   @override
   Widget buildTransitions<T>(
@@ -306,7 +321,16 @@ class _NoAnimationPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    return child;
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      return child;
+    }
+    return inner.buildTransitions(
+      route,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
   }
 }
 

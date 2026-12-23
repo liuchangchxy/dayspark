@@ -43,7 +43,7 @@ class R9SettingsStrings {
   String get sectionCalendar => _t('日历', 'Calendars');
   String get sectionTags => _t('标签', 'Tags');
   String get sectionData => _t('数据', 'Data');
-  String get sectionNotifications => _t('通知与闹钟', 'Notifications & alarm');
+  String get sectionNotifications => _t('通知与响铃', 'Notifications & ringing');
   String get sectionTrash => _t('回收站', 'Trash');
   String get sectionAbout => _t('关于', 'About');
   String get sectionAccount => _t('账号与同步', 'Account & sync');
@@ -90,8 +90,8 @@ class R9SettingsStrings {
   // -------------------------------------------------------------- appearance
 
   String get appearanceIntro => _t(
-    '深浅模式、主题风格、强调色、语言与启动页面。主题风格会同时改变浅色与深色的整套配色。',
-    'Light/dark mode, theme style, accent, language and start page. A theme style changes the full light and dark palette together.',
+    '深浅模式、主题风格、强调色、字号、语言与启动页面。主题风格会同时改变浅色与深色的整套配色。',
+    'Light/dark mode, theme style, accent, text size, language and start page. A theme style changes the full light and dark palette together.',
   );
   String get themeSystem => _t('跟随系统', 'System');
   String get themeLight => _t('浅色', 'Light');
@@ -114,6 +114,11 @@ class R9SettingsStrings {
   String get startupNote =>
       _t('下次打开应用时落在该页面。', 'The app opens on this page next time.');
   String get themeSection => _t('主题', 'Theme');
+  String get fontSizeSection => _t('字号', 'Text size');
+  String get fontSizeNote => _t(
+    '在系统字号基础上再放大，所有页面一起生效。',
+    'Scales text on top of your system setting across every page.',
+  );
   String get languageSection => _t('界面语言', 'Language');
   String get startupSection => _t('启动页面', 'Start page');
   String accentName(String zhName, String enName) => _t(zhName, enName);
@@ -323,7 +328,7 @@ class R9SettingsStrings {
 
   // ----------------------------------------------------------- notifications
 
-  String get notificationsTitle => _t('通知与闹钟', 'Notifications & alarm');
+  String get notificationsTitle => _t('通知与响铃', 'Notifications & ringing');
   String get working => _t('正在处理', 'Working');
   String get notificationsIntro => _t(
     '平台通知能力；不支持时这一项仍然存在，只是内容不同。',
@@ -345,16 +350,56 @@ class R9SettingsStrings {
   String get permissionRequested =>
       _t('已请求，请在系统设置中确认', 'Requested — confirm in system settings');
   String get alarmUnavailable =>
-      _t('当前平台不支持系统闹钟。', 'System alarms are not available on this platform.');
+      _t('当前平台不支持提醒响铃。', 'Reminder ringing is not available on this platform.');
   String get requestPermission =>
       _t('请求通知权限', 'Request notification permission');
   String get permissionAsked =>
       _t('已向系统请求通知权限。', 'The system permission prompt was requested.');
-  String get systemAlarm => _t('系统闹钟', 'System alarm');
+  String get systemAlarm => _t('提醒响铃', 'Reminder ringing');
   String get systemAlarmDesc => _t(
-    '在提醒时刻用系统闹钟响铃；关闭后只保留普通通知。',
-    'Ring a system alarm at the reminder time; off keeps ordinary notifications only.',
+    '在提醒时刻用系统闹钟铃声响铃（不是独立闹钟）；关闭后只保留普通通知。',
+    'Ring with the system alarm sound when a reminder fires (not a separate alarm clock); off keeps ordinary notifications only.',
   );
+  String get alarmPermissionBlocked => _t(
+    '通知权限未允许：普通通知不会送达，提醒响铃也可能被系统拦截。',
+    'Notifications are not allowed: ordinary notifications will not arrive and system ringing may be blocked too.',
+  );
+  String get alarmNeedNotificationPermission => _t(
+    '请先允许通知权限，否则提醒和提醒响铃都不会触发。',
+    'Allow notifications first, or reminders and reminder ringing will not fire.',
+  );
+  String get alarmNeedExactPermission => _t(
+    '请在系统设置里允许精确闹钟，否则提醒可能不准时。',
+    'Allow exact alarms in system settings, or reminders may not fire on time.',
+  );
+  String get alarmStatusLabel => _t('排程状态', 'Scheduled');
+  String get alarmNoneScheduled => _t(
+    '还没有排程：先在待办或日程里添加一个未来的提醒。',
+    'Nothing scheduled yet — add a future reminder to a to-do or event first.',
+  );
+  String alarmScheduled(int count, String nextAt) => _t(
+    '已排程 $count 个，下一次 $nextAt',
+    '$count scheduled, next $nextAt',
+  );
+  String get alarmTestRing => _t('测试响铃（3 秒后）', 'Test ringing (in 3 seconds)');
+  String get alarmTestRingTitle => _t('测试响铃', 'Test ringing');
+  String get alarmTestRingBody => _t(
+    'DaySpark 提醒响铃测试',
+    'DaySpark reminder ringing test',
+  );
+  String get alarmTestRingScheduled => _t(
+    '3 秒后响铃；可锁屏或切到后台验证。',
+    'Will ring in 3 seconds — lock the screen or move to the background to verify.',
+  );
+  String get alarmTestRingUnsupported => _t(
+    '当前环境无法测试响铃。',
+    'Ringing cannot be tested in this environment.',
+  );
+  String get alarmTestRingFailed => _t(
+    '测试响铃排程失败。',
+    'Could not schedule the test ringing.',
+  );
+  String get alarmStopButton => _t('停止', 'Stop');
   String get exactAlarmTitle => _t('精确闹钟权限', 'Exact alarm permission');
   String get exactAlarmDesc => _t(
     'Android 12 及以上需要允许精确闹钟，提醒才能准时触发。',
@@ -366,8 +411,8 @@ class R9SettingsStrings {
   );
   String get remindersSection => _t('提醒', 'Reminders');
   String get remindersNote => _t(
-    '在待办或日程的新建/编辑页点「提醒 → 添加提醒」设置提前多久或指定时间；事项详情里的提醒行也可点击修改。默认规则：日程提前 5 分钟与 15 分钟，待办在截止前 1 小时与 1 天。提醒要送达，需先在上方允许通知权限；需要响铃时再打开系统闹钟。',
-    'Set reminders in a to-do or event editor via Reminder → Add reminder, or tap the reminder row in its detail view. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Allow notifications above so reminders are delivered; turn on System alarm if you want them to ring.',
+    '在待办或日程的新建/编辑页点「提醒 → 添加提醒」设置提前多久或指定时间；事项详情里的提醒行也可点击修改。默认规则：日程提前 5 分钟与 15 分钟，待办在截止前 1 小时与 1 天。提醒要送达，需先在上方允许通知权限；需要响铃时再打开「提醒响铃」。',
+    'Set reminders in a to-do or event editor via Reminder → Add reminder, or tap the reminder row in its detail view. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Allow notifications above so reminders are delivered; turn on Reminder ringing if you want them to ring.',
   );
   String get notificationsPermissionNote => _t(
     '系统级定时通知、稍后提醒与通知栏操作属于原生能力；这里只展示平台实际提供的入口。',

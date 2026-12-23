@@ -20,7 +20,11 @@ import 'domain/providers/system_calendar_provider.dart';
 import 'domain/providers/sync_client_provider.dart'
     show deviceRegistrationProvider, syncRuntimeProvider;
 import 'domain/providers/theme_provider.dart'
-    show themeModeProvider, themeStyleProvider, themeColorProvider;
+    show
+        themeModeProvider,
+        themeStyleProvider,
+        themeColorProvider,
+        textScaleOptionProvider;
 import 'domain/providers/locale_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
 import 'infrastructure/platform/home_widget_interactivity.dart';
@@ -116,6 +120,7 @@ class DaySparkApp extends ConsumerWidget {
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final locale = ref.watch(localeProvider);
+    final textScale = ref.watch(textScaleOptionProvider);
     return ScrollConfiguration(
       behavior: AppScrollBehavior(),
       // Escape is not bound app-wide: a page that has unsaved work owns its
@@ -144,19 +149,29 @@ class DaySparkApp extends ConsumerWidget {
         routerConfig: AppRouter.router,
         builder: (context, child) {
           final dark = Theme.of(context).brightness == Brightness.dark;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              systemNavigationBarColor: Colors.transparent,
-              statusBarIconBrightness:
-                  dark ? Brightness.light : Brightness.dark,
-              statusBarBrightness:
-                  dark ? Brightness.dark : Brightness.light,
-              systemNavigationBarIconBrightness:
-                  dark ? Brightness.light : Brightness.dark,
-              systemNavigationBarDividerColor: Colors.transparent,
+          final media = MediaQuery.of(context);
+          // Multiply the platform text scale by the app preference. The
+          // clamp keeps extreme system settings from breaking dense grids.
+          final systemFactor = media.textScaler.scale(14) / 14;
+          final combined = TextScaler.linear(
+            (systemFactor * textScale.factor).clamp(0.8, 1.6),
+          );
+          return MediaQuery(
+            data: media.copyWith(textScaler: combined),
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor: Colors.transparent,
+                statusBarIconBrightness:
+                    dark ? Brightness.light : Brightness.dark,
+                statusBarBrightness:
+                    dark ? Brightness.dark : Brightness.light,
+                systemNavigationBarIconBrightness:
+                    dark ? Brightness.light : Brightness.dark,
+                systemNavigationBarDividerColor: Colors.transparent,
+              ),
+              child: child ?? const SizedBox.shrink(),
             ),
-            child: child ?? const SizedBox.shrink(),
           );
         },
       ),

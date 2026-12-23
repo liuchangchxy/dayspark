@@ -131,7 +131,7 @@
 - **Windows 平台限制（如实记录，不粉饰）**：
   - `pendingNotificationRequests()` 只返回已计划 Toast 的 **id**，没有 payload/title/body。`ReminderReconciler` 因此把该后端标记为 `pendingPayloadsSupported = false`：每次 reconcile 按同一 id 重写所有期望槽位（WinRT 以 Tag 为主键，`AddToSchedule` 同 Tag 替换，不产生重复）；贪睡槽按槽位 id 归属（`id % 17 == 16`）保留，只要对应 reminder 行仍存在，否则取消；预算 Windows = 128（平台上限 4096）。
   - 计划 Toast 的投递窗口为 5 分钟：关机错过计划时刻超过 5 分钟会被系统丢弃，下次 reconcile 重算未来计划，不补发过期提醒。重复系列仍按既有窗口预排 16 个槽位，需应用再次打开/写入/回到前台时才推进更远的实例。
-  - 权限无应用级开关可查：`notificationPermission()` 在 Windows 返回 `systemManaged`，设置页如实显示「由系统管理」，不显示 Apple 权限按钮 / 系统闹钟开关 / 精确闹钟入口。
+  - 权限无应用级开关可查：`notificationPermission()` 在 Windows 返回 `systemManaged`，设置页如实显示「由系统管理」，不显示通知权限按钮 / 提醒响铃开关 / 精确闹钟入口。
   - 未打包应用（当前发布形态）无法从操作中心按 tag 撤回已弹出的 Toast；已计划未触发的 Toast 可正常按 id 取消。
 - **测试**：`test/domain/records/reminder_reconciler_id_only_test.dart` 用 `FakeNotificationOs(pendingPayloadsSupported: false)` 锁定 id-only 后端的收敛、同 id 重写不重复、贪睡槽保留/清理、`systemManaged` 不阻塞。
 - **Date**: 2026-12-21
@@ -164,11 +164,19 @@
 - 主日历显示系统事件时，专用 DaySpark 日历中已映射事件不得重复显示；系统事件只读，点击给只读详情与“在系统日历中打开”。
 - 回写规则默认 `source_of_truth`（以系统为准），冲突判定以上次同步快照为基准；关闭同步保留系统副本和映射；失败逐条记录并可重试。
 
-### Alarm ID 用偏移量避免冲突
-- Event alarm: id + 500000
-- Todo alarm: id + 600000
-- **Why**: 同一个 todo/event 的 notification 和 alarm ID 不能冲突
-- **Date**: 2026-05-02
+### 提醒响铃（原「系统闹钟」）语义（2026-12-24 修订）
+- 定位：`AlarmService` 是提醒的响铃后端（`package:alarm`，使用系统闹钟铃声、震动与全屏 Intent），不是独立闹钟应用。界面统一叫「提醒响铃 / Reminder ringing」，页面标题「通知与响铃 / Notifications & ringing」，不得出现「系统闹钟」命名。
+- 权限前置：打开开关或点「测试响铃」前检查通知权限（Android 还需检查精确闹钟权限）；未满足时调用真实运行时请求（Android 用 `requestNotificationsPermission()`），仍不满足则保持关闭并给出原因，不能静默开启。设置页在 Android 未授权时显示请求通知权限按钮，精确闹钟不可用时显示说明与授权行。
+- 对账：`ReminderReconciler` 在普通通知权限 `notGranted` 时清空普通通知，但仍必须调用 `_reconcileSystemAlarms`（响铃使用独立权限路径）；这曾因提前 `return` 被整体跳过。
+- 不重复触达：响铃开关开启且 `AlarmService.reconcile` 返回 `true`（插件接受排程）时，同一批提醒不再排普通通知，并取消已有普通通知；关闭后 reconcile 返回 `false`，恢复普通通知。开关两个方向都要触发 reconciler。
+- 状态与测试：`AlarmStatus` 只统计未来闹钟且排除 `testAlarmId`；设置页在开关开启时显示已排程数量与下一次响铃时间，数量为 0 时明确提示；`testRing` 3 秒后响一次、不改偏好，用于真机/模拟器锁屏与后台验证。
+- 本地化：`stopButton` 来自 `AppLocalizations.alarmStopButton`（停止 / Stop），同一时刻但标题/正文/停止按钮变化也会重写闹钟。
+- 真机状态：锁屏/后台/杀进程响铃仍需真实 Android/iOS 设备验收；`docs/FEATURE_TEST_MATRIX.md` 不得在验收前宣称已通过。
+
+### Alarm ID（2026-12-24 修订）
+- 现行 `ReminderReconciler` 通过 `AlarmService.reconcile` 以通知槽位 id（`seriesSlotId` / `snoozeSlotId`）作为闹钟 id，直接对齐插件现有闹钟；旧 `scheduleAlarm` 的 `id + 500000`（event）与 `id + 600000`（todo）仅保留兼容，reconcile 会把不在期望集合里的旧 id 当作 extras 停掉。
+- **Why**: 同一提醒的普通通知与响铃不应各有一套 id 真相；按通知槽位 id 收敛才能幂等替换与清理旧偏移。
+- **Date**: 2026-05-02（2026-12-24 修订）
 
 ### 通知 payload 带 reminderId，snooze 用 reminder.id
 - Payload 格式：`parentType:parentId:reminderId`（旧两段格式仍可解析）
@@ -209,6 +217,15 @@
 - **Date**: 2026-05-03
 
 ## UI / 界面
+
+### 字号与减少动画（2026-12-24）
+
+- 字号只有一个缩放入口：`textScaleOptionProvider` 持久化 `text_scale`（`standard`/`large`/`xlarge` = 1.0/1.12/1.25），`MaterialApp.builder`（测试 harness 同步实现）把系统 textScaler 与档位相乘并 clamp 到 0.8–1.6；不要在页面里各自乘系数。
+- 基准字号集中在 `R9Type`：正文 14、行标题 15.5/16、元信息 12.5、按钮 13、不高于 12 的仅保留 micro/hint 等次要文本；长标签用 `Flexible`/`Expanded` + 省略号，测试字体（Ahem）下不能溢出。
+- 触控热区：`R9IconButton` 默认 48×48；主要按钮 44/48、Chip 可点击态约 44、分段 38/40、文本动作 36 且 `shrinkWrap`（避免挤占固定底部 footer）；日历日期格 40。不要把视觉尺寸理解为必须等于热区。
+- 减少动画：统一用 `MediaQuery.maybeOf(context)?.disableAnimations`（`R9Motion.of`、`_ReduceMotionPageTransitionsBuilder`、`showR9Sheet` 的 `AnimationStyle.noAnimation`）；不要在热点路径里写死固定动画时长。
+- 日历分页：手机月/周/日使用 `PageView.builder`（中心页 10000、`allowImplicitScrolling: true`），切换视图模式必须更换 `ValueKey`；外部 Browse Date 变化只对相邻期做动画，跨多月直接跳转。详情/设置等 HomePager 类 PageView 换 controller 时同样必须改变 Key，否则 Flutter 会复用旧 ScrollPosition 忽略 `initialPage`。
+- 日期选择器：月历与年份总览是两个不同 Key 的 PageView，切换面板必须重建；`PopScope.canPop` 只在从月历进入的子年份总览时为 false。
 
 ### 待办工具栏窄屏必须折行，不能只靠 Flexible 压缩
 - 三个视图分段控件（未安排 / 全部待办 / 按日期）在 <430px 宽度下改为整行等宽，筛选按钮落到第二行；桌面宽度下仍是一行 + `Spacer`。
@@ -472,7 +489,7 @@
 - `Platform.isAndroid` / `isIOS` / `operatingSystem` 在 web 产物里是**无条件抛异常**的 stub；若在 `runApp` **之前**命中，**整页白屏**（v0.25.0 Web 产物实测如此）
 - **规则**：`lib/**` 里 `Platform.*` 只允许出现在 `lib/core/utils/platform_target.dart`，且每次读取必须与 `kIsWeb` **同行**（短路在前）；其余代码一律用 `isAndroid` / `isIOS` / `isNativeMobile`。新增平台差异判断时改这个文件，别在调用点新写 `Platform.*`
 - **机械守卫**：`test/architecture/web_platform_guard_test.dart` —— 白名单外的 `Platform.*` 即红；白名单文件里没跟 `kIsWeb` 同行也红；扫描器自带违规/合规样本自证 + 受守卫站点计数（增删要在 diff 里被看见）
-- **不要**用 `defaultTargetPlatform` 替代 `Platform.isX` —— web 上它按浏览器 UA 返回 `android`/`iOS`，会去调不存在的原生实现；把它当"有没有原生能力"的闸门用时（如设置页「系统闹钟」开关、精确闹钟授权），必须 `!kIsWeb &&` 先行
+- **不要**用 `defaultTargetPlatform` 替代 `Platform.isX` —— web 上它按浏览器 UA 返回 `android`/`iOS`，会去调不存在的原生实现；把它当"有没有原生能力"的闸门用时（如设置页「提醒响铃」开关、精确闹钟授权），必须 `!kIsWeb &&` 先行
 - **Why**: 2026-09-26 发现 v0.25.0 Web 白屏，根因 `main.dart` 在 `runApp` 前调 `AlarmService.init()` 缺守卫；同类点 `notification_service.dart:116`（被上游 `.catchError` 吞掉 → web 上通知静默不初始化）、`notifications_section.dart:37/53`（Android 手机浏览器会露出「系统闹钟」开关）。完整事故条目与实施决策见 `DECISIONS.md`
 - **防复发判据（已接 CI）**：`tool/web_smoke.dart` —— 静态服务 `build/web` + headless Chrome(CDP) 截图 + 手写 PNG 解码（零依赖），断言「**唯一颜色数 > 1** 且与主色差异 > 8 的像素占比 ≥ 0.5%」（纯白 = 1 色），比字节数可靠；**同时挂 `ci.yml` 与 `release.yml` 的 `build-web`**（发布门也挡：v0.25.0 正是从 release 链路发出去的），失败时截图作为 artifact 上传
 - **判据是启发式，已知两类误判（据实披露，别当它是"空白探测器"）**：内容稀疏但真实渲染的页面（标题 48px + 一段正文 → 着墨比 0.385%）会被判白屏；纯 CSS 渐变底的空白页（着墨比 89%）会被放行。本 App 首屏余量约 31 倍（≈15.5% vs 0.5% 阈值），且生成的 `index.html` 无 CSS 背景，故 pre-`runApp` 抛错仍落在纯白上。颜色判据管的是"白不白"，管不了"是不是我们的 App"（第 317 行上方那条正身信号专管这个）；白屏事故里宿主元素**已挂载**，所以它不能单独当判据，但缺少它 + 主脚本没加载 = 根本不是 App，必须红

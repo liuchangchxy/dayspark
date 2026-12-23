@@ -51,6 +51,7 @@ class _R9TestApp extends ConsumerWidget {
     final mode = ref.watch(themeModeProvider);
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
+    final textScale = ref.watch(textScaleOptionProvider);
     return MaterialApp(
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -64,6 +65,17 @@ class _R9TestApp extends ConsumerWidget {
         palette: style.palette(Brightness.dark),
       ),
       themeMode: mode,
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        final systemFactor = media.textScaler.scale(14) / 14;
+        final combined = TextScaler.linear(
+          (systemFactor * textScale.factor).clamp(0.8, 1.6),
+        );
+        return MediaQuery(
+          data: media.copyWith(textScaler: combined),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: home,
     );
   }

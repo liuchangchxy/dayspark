@@ -470,6 +470,40 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             R9View.me => const R9MePage(),
           };
 
+    final bodyKey = _bodyKey(workspace, desktop: desktop);
+    final bodyChild = KeyedSubtree(
+      key: ValueKey(bodyKey),
+      child: desktop ? desktopBody : mobileBody,
+    );
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final animatedBody = reduceMotion
+        ? bodyChild
+        : AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            reverseDuration: const Duration(milliseconds: 160),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              fit: StackFit.expand,
+              children: [
+                ...previousChildren,
+                if (currentChild != null) currentChild,
+              ],
+            ),
+            transitionBuilder: (child, animation) {
+              final slide = Tween<Offset>(
+                begin: const Offset(0.02, 0),
+                end: Offset.zero,
+              ).animate(animation);
+              return FadeTransition(
+                opacity: animation,
+                child: SlideTransition(position: slide, child: child),
+              );
+            },
+            child: bodyChild,
+          );
+
     final canDismissInternal =
         composerVisible ||
         workspace.overlay != R9Overlay.none ||
@@ -495,7 +529,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
                 Column(
                   children: [
                     if (desktop) _topBar(context, ref),
-                    Expanded(child: desktop ? desktopBody : mobileBody),
+                    Expanded(child: animatedBody),
                     if (!desktop &&
                         !workspace.hasDetail &&
                         workspace.overlay == R9Overlay.none &&
@@ -522,6 +556,30 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         ),
       ),
     );
+  }
+
+  /// A stable identity for the page currently shown in the shell body.
+  /// Settings sub-sections and view filters keep the same key so only real
+  /// page changes cross-fade.
+  String _bodyKey(R9Workspace workspace, {required bool desktop}) {
+    final detailKey = workspace.todoDetailId != null
+        ? 'todo-${workspace.todoDetailId}-${workspace.todoOccurrence ?? ''}'
+        : 'event-${workspace.eventDetailId}-'
+              '${workspace.eventOccurrenceStart?.millisecondsSinceEpoch ?? ''}';
+    if (desktop) {
+      if (workspace.overlay == R9Overlay.none && workspace.hasDetail) {
+        return 'detail-$detailKey';
+      }
+      if (workspace.overlay != R9Overlay.none) {
+        return 'overlay-${workspace.overlay.name}';
+      }
+      return 'view-${workspace.view.name}';
+    }
+    if (workspace.overlay != R9Overlay.none) {
+      return 'overlay-${workspace.overlay.name}';
+    }
+    if (workspace.hasDetail) return 'detail-$detailKey';
+    return 'view-${workspace.view.name}';
   }
 
   void _handleBack() {

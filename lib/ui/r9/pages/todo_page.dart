@@ -249,7 +249,7 @@ class TodoPage extends ConsumerWidget {
             actions: [
               R9IconButton(
                 icon: Icons.search,
-                size: 44,
+                size: R9Size.touchTarget,
                 iconSize: 18,
                 tooltip: r9s.search,
                 onPressed: () {
@@ -338,8 +338,14 @@ class TodoPage extends ConsumerWidget {
         children: [
           tabs,
           const SizedBox(width: 14),
-          Text(count, style: R9Type.meta.copyWith(color: ds.muted)),
-          const Spacer(),
+          Expanded(
+            child: Text(
+              count,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: R9Type.meta.copyWith(color: ds.muted),
+            ),
+          ),
           R9Button(
             label: r9s.filter,
             small: true,
@@ -390,7 +396,7 @@ class TodoPage extends ConsumerWidget {
           const SizedBox(width: 8),
           R9IconButton(
             icon: Icons.filter_alt_outlined,
-            size: 44,
+            size: R9Size.touchTarget,
             iconSize: 17,
             tooltip: r9s.filter,
             onPressed: () => showFilterSheet(context, ref),
@@ -1815,7 +1821,7 @@ class _RailDay extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(R9Size.r4),
       child: AnimatedContainer(
-        duration: R9Motion.fast,
+        duration: R9Motion.of(context, R9Motion.fast),
         height: 58,
         decoration: BoxDecoration(
           color: selected ? ds.surface : Colors.transparent,

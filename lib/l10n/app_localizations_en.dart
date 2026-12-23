@@ -1088,6 +1088,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get eventStartingSoon => 'Event starting soon';
 
   @override
+  String get alarmStopButton => 'Stop';
+
+  @override
   String get taskDueSoon => 'Task due soon';
 
   @override

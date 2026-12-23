@@ -3026,7 +3026,7 @@ class _AttachmentSection extends StatelessWidget {
     final mobile = MediaQuery.sizeOf(context).width < R9Size.desktopBreakpoint;
     // `.att` pads 9px vertically; `.m-scroll .att` lifts that to 12 and the
     // icon buttons to 40px.
-    final actionSize = mobile ? 40.0 : 32.0;
+    final actionSize = R9Size.touchTarget;
     return Column(
       children: [
         for (final attachment in attachments)

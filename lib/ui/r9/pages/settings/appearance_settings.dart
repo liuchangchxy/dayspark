@@ -20,8 +20,10 @@ class R9AppearanceSettings extends ConsumerWidget {
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final locale = ref.watch(localeProvider);
+    final textScale = ref.watch(textScaleOptionProvider);
     final startup = ref.watch(defaultTabProvider);
     final brightness = Theme.of(context).brightness;
+    final localizationsLocale = Localizations.localeOf(context);
     final languageTag = locale == null
         ? 'system'
         : (locale.languageCode == 'zh' ? 'zh' : 'en');
@@ -73,6 +75,17 @@ class R9AppearanceSettings extends ConsumerWidget {
               ),
           ],
         ),
+        R9SectionHead(label: s.fontSizeSection),
+        _QuickRow<TextScaleOption>(
+          value: textScale,
+          onChanged: (option) =>
+              ref.read(textScaleOptionProvider.notifier).setOption(option),
+          options: [
+            for (final option in TextScaleOption.values)
+              (option, option.nameFor(localizationsLocale)),
+          ],
+        ),
+        R9SettingsNote(s.fontSizeNote),
         R9SectionHead(label: s.languageSection),
         _QuickRow<String>(
           value: languageTag,

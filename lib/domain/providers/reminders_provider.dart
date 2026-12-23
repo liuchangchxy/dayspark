@@ -26,12 +26,14 @@ class NotificationStrings {
     required this.todoReminderTitle,
     required this.eventReminderBody,
     required this.todoReminderBody,
+    required this.alarmStopButton,
   });
 
   final String eventReminderTitle;
   final String todoReminderTitle;
   final String eventReminderBody;
   final String todoReminderBody;
+  final String alarmStopButton;
 }
 
 /// Resolves notification strings for [locale], or the persisted app locale,
@@ -44,6 +46,7 @@ Future<NotificationStrings> loadNotificationStrings({Locale? locale}) async {
     todoReminderTitle: l.todoReminder,
     eventReminderBody: l.eventStartingSoon,
     todoReminderBody: l.taskDueSoon,
+    alarmStopButton: l.alarmStopButton,
   );
 }
 

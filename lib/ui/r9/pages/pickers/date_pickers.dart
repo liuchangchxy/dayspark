@@ -107,6 +107,10 @@ class _PickerShell extends StatelessWidget {
 }
 
 /// A month grid that always shows six rows, Monday first.
+///
+/// Two levels only: the month grid, and a year overview made of twelve mini
+/// month calendars that swipes sideways between years. Selecting a mini month
+/// returns straight to that month's day grid.
 class _MonthGrid extends StatefulWidget {
   const _MonthGrid({
     required this.month,
@@ -114,6 +118,7 @@ class _MonthGrid extends StatefulWidget {
     required this.onSelect,
     this.marks,
     this.onMonthChanged,
+    this.startInYearView = false,
   });
 
   final DateTime month;
@@ -124,75 +129,234 @@ class _MonthGrid extends StatefulWidget {
   final Set<DateTime>? marks;
   final ValueChanged<DateTime>? onMonthChanged;
 
+  /// Open on the year overview instead of the day grid.
+  final bool startInYearView;
+
   @override
   State<_MonthGrid> createState() => _MonthGridState();
 }
 
-enum _MonthGridPanel { days, months, years }
+enum _MonthGridPanel { days, years }
 
 class _MonthGridState extends State<_MonthGrid> {
-  late DateTime _month = r9StartOfMonth(widget.month);
-  _MonthGridPanel _panel = _MonthGridPanel.days;
-  int _pickYear = 0;
-  int _yearPageStart = 0;
+  static const int _yearOffset = 1900;
+  static const int _yearPageCount = 6000;
+  static const int _monthOffsetYear = 1900;
+  static const Duration _pageDuration = Duration(milliseconds: 220);
+  static const double _miniRowHeight = 15;
+  static const double _miniMonthHeight = 108;
+  static const double _miniRowGap = 6;
+  static const double _yearViewHeight =
+      _miniMonthHeight * 4 + _miniRowGap * 3 + 4;
+
+  late DateTime _month;
+  late _MonthGridPanel _panel;
+  late int _visibleYear;
+  bool _yearIsRoot = false;
+  bool _cameFromDays = false;
+  PageController? _yearController;
+  PageController? _monthController;
+
+  int _pageForYear(int year) =>
+      (year - _yearOffset).clamp(0, _yearPageCount - 1);
+  int _yearFromPage(int page) => page + _yearOffset;
+
+  int _pageForMonth(DateTime month) =>
+      (month.year - _monthOffsetYear) * 12 + (month.month - 1);
+  DateTime _monthFromPage(int page) =>
+      DateTime(_monthOffsetYear + page ~/ 12, page % 12 + 1);
+
+  @override
+  void initState() {
+    super.initState();
+    _month = r9StartOfMonth(widget.month);
+    _visibleYear = _month.year;
+    _panel = widget.startInYearView
+        ? _MonthGridPanel.years
+        : _MonthGridPanel.days;
+    _yearIsRoot = widget.startInYearView;
+    _monthController = PageController(initialPage: _pageForMonth(_month));
+    if (_panel == _MonthGridPanel.years) {
+      _yearController = PageController(initialPage: _pageForYear(_visibleYear));
+    }
+  }
 
   @override
   void didUpdateWidget(covariant _MonthGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.month != widget.month) {
-      _month = r9StartOfMonth(widget.month);
+      final month = r9StartOfMonth(widget.month);
+      _month = month;
+      _visibleYear = month.year;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_panel == _MonthGridPanel.days) {
+          _monthController?.jumpToPage(_pageForMonth(_month));
+        } else {
+          _yearController?.jumpToPage(_pageForYear(_visibleYear));
+        }
+      });
     }
   }
 
-  void _step(int months) {
-    setState(() => _month = r9AddMonths(_month, months));
-    widget.onMonthChanged?.call(_month);
+  @override
+  void dispose() {
+    _yearController?.dispose();
+    _monthController?.dispose();
+    super.dispose();
+  }
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
+  void _replaceMonthController(DateTime month) {
+    final old = _monthController;
+    _monthController = PageController(initialPage: _pageForMonth(month));
+    old?.dispose();
   }
 
   void _openYears() {
+    final old = _yearController;
+    _yearController = PageController(initialPage: _pageForYear(_month.year));
+    old?.dispose();
     setState(() {
-      _pickYear = _month.year;
-      _yearPageStart = _month.year - (_month.year % 12);
+      _visibleYear = _month.year;
+      _yearIsRoot = false;
+      _cameFromDays = true;
       _panel = _MonthGridPanel.years;
     });
   }
 
-  void _openMonths(int year) {
+  void _returnToDays() {
+    _replaceMonthController(_month);
     setState(() {
-      _pickYear = year;
-      _panel = _MonthGridPanel.months;
+      _panel = _MonthGridPanel.days;
+      _cameFromDays = false;
     });
   }
 
-  void _chooseMonth(int month) {
+  void _chooseMonth(int year, int month) {
+    final target = DateTime(year, month);
+    _replaceMonthController(target);
     setState(() {
-      _month = DateTime(_pickYear, month);
+      _month = target;
+      _visibleYear = year;
       _panel = _MonthGridPanel.days;
+      _yearIsRoot = false;
+      _cameFromDays = false;
     });
     widget.onMonthChanged?.call(_month);
   }
 
+  void _step(int months) {
+    final target = _pageForMonth(_month) + months;
+    final controller = _monthController;
+    if (controller == null || !controller.hasClients) {
+      final next = r9AddMonths(_month, months);
+      setState(() => _month = next);
+      widget.onMonthChanged?.call(next);
+      return;
+    }
+    if (_reduceMotion) {
+      controller.jumpToPage(target);
+    } else {
+      controller.animateToPage(
+        target,
+        duration: _pageDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _jumpToMonth(DateTime month) {
+    if (month == _month) return;
+    final controller = _monthController;
+    if (controller == null || !controller.hasClients) {
+      setState(() => _month = month);
+      widget.onMonthChanged?.call(month);
+      return;
+    }
+    final target = _pageForMonth(month);
+    if (_reduceMotion) {
+      controller.jumpToPage(target);
+    } else {
+      controller.animateToPage(
+        target,
+        duration: _pageDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _stepYear(int delta) {
+    final target = _visibleYear + delta;
+    if (target < _yearOffset || target > _yearOffset + _yearPageCount - 1) return;
+    final controller = _yearController;
+    if (controller == null || !controller.hasClients) {
+      setState(() => _visibleYear = target);
+      return;
+    }
+    final page = _pageForYear(target);
+    if (_reduceMotion) {
+      controller.jumpToPage(page);
+    } else {
+      controller.animateToPage(
+        page,
+        duration: _pageDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _jumpToYear(int year) {
+    if (year == _visibleYear) return;
+    final controller = _yearController;
+    if (controller == null || !controller.hasClients) {
+      setState(() => _visibleYear = year);
+      return;
+    }
+    final page = _pageForYear(year);
+    if (_reduceMotion) {
+      controller.jumpToPage(page);
+    } else {
+      controller.animateToPage(
+        page,
+        duration: _pageDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _goToday() {
+    final today = r9Day(DateTime.now());
+    if (_panel == _MonthGridPanel.years) {
+      _jumpToYear(today.year);
+    } else {
+      _jumpToMonth(r9StartOfMonth(today));
+    }
+  }
+
   void _back() {
     if (_panel == _MonthGridPanel.days) return;
-    setState(() {
-      _panel = _panel == _MonthGridPanel.months
-          ? _MonthGridPanel.years
-          : _MonthGridPanel.days;
-    });
+    if (_cameFromDays) {
+      _returnToDays();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
+    final canPop = _panel == _MonthGridPanel.days
+        ? true
+        : _yearIsRoot || !_cameFromDays;
     return PopScope(
-      canPop: _panel == _MonthGridPanel.days,
+      canPop: canPop,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _back();
       },
       child: switch (_panel) {
         _MonthGridPanel.days => _buildDays(context, ds),
-        _MonthGridPanel.months => _buildMonths(context, ds),
         _MonthGridPanel.years => _buildYears(context, ds),
       },
     );
@@ -206,10 +370,13 @@ class _MonthGridState extends State<_MonthGrid> {
     required String previousTooltip,
     required String nextTooltip,
     VoidCallback? onTitleTap,
+    Widget? action,
   }) {
     final ds = context.r9;
     final title = Text(
       label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: R9Type.rowTitle.copyWith(
         fontWeight: FontWeight.w600,
         color: ds.ink,
@@ -219,6 +386,7 @@ class _MonthGridState extends State<_MonthGrid> {
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
+          if (action != null) const SizedBox(width: 32),
           R9IconButton(
             icon: Icons.chevron_left,
             iconSize: 17,
@@ -240,7 +408,7 @@ class _MonthGridState extends State<_MonthGrid> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            title,
+                            Flexible(child: title),
                             const SizedBox(width: 4),
                             Icon(Icons.expand_more, size: 14, color: ds.muted),
                           ],
@@ -255,6 +423,7 @@ class _MonthGridState extends State<_MonthGrid> {
             tooltip: nextTooltip,
             onPressed: onNext,
           ),
+          if (action != null) action,
         ],
       ),
     );
@@ -262,7 +431,9 @@ class _MonthGridState extends State<_MonthGrid> {
 
   Widget _buildDays(BuildContext context, DsColors ds) {
     final today = r9Day(DateTime.now());
-    final grid = r9MonthGrid(_month);
+    final controller = _monthController!;
+    final atTodayMonth =
+        _month.year == today.year && _month.month == today.month;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -274,162 +445,272 @@ class _MonthGridState extends State<_MonthGrid> {
           previousTooltip: r9s.previousMonth,
           nextTooltip: r9s.nextMonth,
           onTitleTap: _openYears,
+          action: atTodayMonth
+              ? null
+              : R9IconButton(
+                  icon: Icons.today_outlined,
+                  iconSize: 17,
+                  tooltip: r9s.today,
+                  onPressed: _goToday,
+                ),
         ),
-        R9HorizontalSwipe(
-          onPrevious: () => _step(-1),
-          onNext: () => _step(1),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        SizedBox(
+          height: 272,
+          child: PageView.builder(
+            key: const ValueKey('month-days-pager'),
+            controller: controller,
+            allowImplicitScrolling: true,
+            onPageChanged: (page) {
+              final month = _monthFromPage(page);
+              if (month == _month) return;
+              setState(() => _month = month);
+              widget.onMonthChanged?.call(month);
+            },
+            itemBuilder: (context, page) => _buildMonthPage(
+              context,
+              ds,
+              _monthFromPage(page),
+              today,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _buildMonthPage(
+    BuildContext context,
+    DsColors ds,
+    DateTime month,
+    DateTime today,
+  ) {
+    final grid = r9MonthGrid(month);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      r9WeekdayNarrow(DateTime(2024, 1, 1 + i)),
+                      style: R9Type.micro.copyWith(color: ds.faint),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 2),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(
+            children: [
+              for (var row = 0; row < 6; row++)
+                Row(
                   children: [
-                    for (var i = 0; i < 7; i++)
+                    for (var col = 0; col < 7; col++)
                       Expanded(
-                        child: Center(
-                          child: Text(
-                            r9WeekdayNarrow(DateTime(2024, 1, 1 + i)),
-                            style: R9Type.micro.copyWith(color: ds.faint),
-                          ),
+                        child: _cell(
+                          context,
+                          month,
+                          grid[row * 7 + col],
+                          today,
+                          ds,
                         ),
                       ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 2),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Column(
-                  children: [
-                    for (var row = 0; row < 6; row++)
-                      Row(
-                        children: [
-                          for (var col = 0; col < 7; col++)
-                            Expanded(
-                              child: _cell(
-                                context,
-                                grid[row * 7 + col],
-                                today,
-                                ds,
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
-        const SizedBox(height: 8),
       ],
     );
   }
 
   Widget _buildYears(BuildContext context, DsColors ds) {
-    final first = _yearPageStart;
-    final last = first + 11;
+    final today = r9Day(DateTime.now());
+    final controller = _yearController!;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         _panelHeader(
           context,
-          '$first – $last',
-          onPrevious: () => setState(() => _yearPageStart -= 12),
-          onNext: () => setState(() => _yearPageStart += 12),
+          r9YearLabel(_visibleYear),
+          onPrevious: () => _stepYear(-1),
+          onNext: () => _stepYear(1),
           previousTooltip: r9s.previousYear,
           nextTooltip: r9s.nextYear,
+          action: _visibleYear == today.year
+              ? null
+              : R9IconButton(
+                  icon: Icons.today_outlined,
+                  iconSize: 17,
+                  tooltip: r9s.today,
+                  onPressed: _goToday,
+                ),
         ),
-        for (var row = 0; row < 4; row++)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                for (var col = 0; col < 3; col++)
-                  Expanded(
-                    child: _panelCell(
-                      context,
-                      ds,
-                      '${first + row * 3 + col}',
-                      selected: first + row * 3 + col == _month.year,
-                      onTap: () => _openMonths(first + row * 3 + col),
-                    ),
-                  ),
-              ],
-            ),
+        SizedBox(
+          height: _yearViewHeight,
+          child: PageView.builder(
+            key: const ValueKey('year-overview-pager'),
+            controller: controller,
+            allowImplicitScrolling: true,
+            itemCount: _yearPageCount,
+            onPageChanged: (page) {
+              final year = _yearFromPage(page);
+              if (year == _visibleYear) return;
+              setState(() => _visibleYear = year);
+            },
+            itemBuilder: (context, page) =>
+                _buildYearPage(context, ds, _yearFromPage(page), today),
           ),
+        ),
         const SizedBox(height: 8),
       ],
     );
   }
 
-  Widget _buildMonths(BuildContext context, DsColors ds) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _panelHeader(
-          context,
-          r9YearLabel(_pickYear),
-          onPrevious: () => setState(() => _pickYear -= 1),
-          onNext: () => setState(() => _pickYear += 1),
-          previousTooltip: r9s.previousYear,
-          nextTooltip: r9s.nextYear,
-          onTitleTap: () {
-            setState(() {
-              _yearPageStart = _pickYear - (_pickYear % 12);
-              _panel = _MonthGridPanel.years;
-            });
-          },
-        ),
-        for (var row = 0; row < 4; row++)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                for (var col = 0; col < 3; col++)
-                  Expanded(
-                    child: _panelCell(
-                      context,
-                      ds,
-                      r9MonthShort(DateTime(2000, row * 3 + col + 1)),
-                      selected:
-                          _pickYear == _month.year &&
-                          row * 3 + col + 1 == _month.month,
-                      onTap: () => _chooseMonth(row * 3 + col + 1),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 8),
-      ],
-    );
-  }
-
-  Widget _panelCell(
+  Widget _buildYearPage(
     BuildContext context,
     DsColors ds,
-    String label, {
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
+    int year,
+    DateTime today,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var row = 0; row < 4; row++)
+            Padding(
+              padding: EdgeInsets.only(bottom: row == 3 ? 0 : _miniRowGap),
+              child: Row(
+                children: [
+                  for (var col = 0; col < 3; col++)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: _miniMonth(
+                          context,
+                          ds,
+                          year,
+                          row * 3 + col + 1,
+                          today,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniMonth(
+    BuildContext context,
+    DsColors ds,
+    int year,
+    int month,
+    DateTime today,
+  ) {
+    final monthDate = DateTime(year, month);
+    final grid = r9MonthGrid(monthDate);
+    final selectedDay = widget.selected ?? _month;
+    final isCurrentMonth = _month.year == year && _month.month == month;
+    return Semantics(
+      button: true,
+      label: r9MonthLabel(monthDate),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _chooseMonth(year, month),
+        child: SizedBox(
+          height: _miniMonthHeight,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 18,
+                child: Center(
+                  child: Text(
+                    r9MonthShort(monthDate),
+                    style: R9Type.meta.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isCurrentMonth ? ds.primary : ds.ink,
+                    ),
+                  ),
+                ),
+              ),
+              for (var row = 0; row < 6; row++)
+                SizedBox(
+                  height: _miniRowHeight,
+                  child: Row(
+                    children: [
+                      for (var col = 0; col < 7; col++)
+                        Expanded(
+                          child: _miniCell(
+                            ds,
+                            grid[row * 7 + col],
+                            monthDate,
+                            today,
+                            selectedDay,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniCell(
+    DsColors ds,
+    DateTime day,
+    DateTime month,
+    DateTime today,
+    DateTime selectedDay,
+  ) {
+    final selected = r9SameDay(selectedDay, day);
+    final isToday = r9SameDay(today, day);
+    final outside = day.month != month.month;
+    final color = selected
+        ? ds.bg
+        : outside
+        ? ds.faint.withValues(alpha: 0.45)
+        : isToday
+        ? ds.primary
+        : ds.ink2;
+    return Center(
       child: Container(
-        height: 40,
-        margin: const EdgeInsets.all(1),
+        width: 15,
+        height: 14,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? ds.ink : Colors.transparent,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          color: selected
+              ? ds.ink
+              : isToday && !outside
+              ? ds.primary.withValues(alpha: 0.10)
+              : null,
+          borderRadius: BorderRadius.circular(3),
         ),
         child: Text(
-          label,
-          style: R9Type.fieldValue.copyWith(
-            color: selected ? ds.bg : ds.ink2,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          '${day.day}',
+          style: R9Type.micro.copyWith(
+            fontSize: 10,
+            height: 1,
+            color: color,
+            fontWeight: selected || isToday
+                ? FontWeight.w600
+                : FontWeight.w400,
           ),
         ),
       ),
@@ -438,6 +719,7 @@ class _MonthGridState extends State<_MonthGrid> {
 
   Widget _cell(
     BuildContext context,
+    DateTime month,
     DateTime day,
     DateTime today,
     DsColors ds,
@@ -445,13 +727,13 @@ class _MonthGridState extends State<_MonthGrid> {
     final selected =
         widget.selected != null && r9SameDay(widget.selected!, day);
     final isToday = r9SameDay(today, day);
-    final outside = day.month != _month.month;
+    final outside = day.month != month.month;
     final marked = widget.marks?.any((m) => r9SameDay(m, day)) ?? false;
     return GestureDetector(
       onTap: () => widget.onSelect(day),
       behavior: HitTestBehavior.opaque,
       child: Container(
-        height: 34,
+        height: 40,
         margin: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           color: selected ? ds.ink : Colors.transparent,
@@ -548,6 +830,7 @@ Future<DateTime?> showR9BrowsePicker(
             month: initial,
             selected: initial,
             marks: marks,
+            startInYearView: true,
             onSelect: (day) => Navigator.of(dialogContext).pop(r9Day(day)),
           ),
         ],

@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
     final entry = find.descendant(
       of: find.byType(ListView),
-      matching: find.text('Notifications & alarm'),
+      matching: find.text('Notifications & ringing'),
     );
     await tester.scrollUntilVisible(
       entry,
@@ -53,13 +53,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Reminders · system alarm'), findsOneWidget);
+    expect(find.text('Reminders · ringing'), findsOneWidget);
 
     await tester.tap(entry.first);
     await tester.pumpAndSettle();
-    expect(find.text('Notifications & alarm'), findsWidgets);
+    expect(find.text('Notifications & ringing'), findsWidgets);
     expect(find.textContaining('Add reminder'), findsOneWidget);
-    expect(find.textContaining('System alarm'), findsWidgets);
+    expect(find.textContaining('Reminder ringing'), findsWidgets);
   });
 
   r9TestWidgets('system back returns to Today after in-page jumps', (
@@ -196,5 +196,44 @@ void main() {
     );
     expect(restored.read(themeStyleProvider), AppThemeStyle.mist);
     expect(restored.read(themeColorProvider), AppAccent.blue);
+  });
+
+  r9TestWidgets('text size selection persists and scales the app', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, locale: const Locale('en'));
+    await updateR9Query(
+      tester,
+      db,
+      const {'open': 'settings', 'section': 'appearance'},
+      locale: const Locale('en'),
+    );
+
+    expect(find.text('TEXT SIZE'), findsOneWidget);
+    expect(find.text('Extra large'), findsOneWidget);
+    await tester.tap(find.text('Extra large'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('text_scale'), 'xlarge');
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    expect(container.read(textScaleOptionProvider), TextScaleOption.xlarge);
+    final scaled = MediaQuery.of(
+      tester.element(find.byType(R9AppShell)),
+    ).textScaler.scale(14);
+    expect(scaled, closeTo(14 * 1.25, 0.01));
+
+    await updateR9Query(
+      tester,
+      db,
+      const {'open': 'settings', 'section': 'appearance'},
+      locale: const Locale('en'),
+    );
+    final restored = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    expect(restored.read(textScaleOptionProvider), TextScaleOption.xlarge);
   });
 }

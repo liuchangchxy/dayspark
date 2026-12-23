@@ -2,37 +2,37 @@
 
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Flutter](https://img.shields.io/badge/Flutter-3.41+-02569B?logo=flutter)](https://flutter.dev)
-[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Web%20%7C%20Windows%20%7C%20Linux-green)](#)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-green)](#)
 [![Status](https://img.shields.io/github/v/release/liuchangchxy/dayspark?include_prereleases&label=Status&color=orange)](https://github.com/liuchangchxy/dayspark/releases)
 
 **灵光一闪，日程了然。**
 *A flash of insight, your schedule at a glance.*
 
-开源、自托管优先的日历与待办应用（对标 Todo清单 的执行向体验）。Flutter 全平台运行，数据同步与 AI 接口由你自己的服务器掌控。
-An open-source, calendar & todo app with self-hosted sync and first-class AI control. Built with Flutter, runs everywhere.
+开源、自托管优先的日历与待办应用（对标 Todo清单 的执行向体验）。Flutter 客户端，数据同步与 AI 接口由你自己的服务器掌控；官方发布产物为 Android、Windows、Linux、Web，iOS/macOS 保留源码与本地构建。
+An open-source, calendar & todo app with self-hosted sync and first-class AI control. Built with Flutter; official release artifacts cover Android, Windows, Linux and Web, while iOS/macOS remain source-buildable locally.
 
 ---
 
 ## 功能 / Features
 
-- **日历 / Calendar** — 月/周/日视图（kalender 库），RRULE 重复日程，节气/调休标记，点日期直接建事件 / Month/week/day views, recurring events, solar-term & work-shift markers
+- **日历 / Calendar** — 月/周/日视图，手机三视图左右滑动真分页，RRULE 重复日程，节气/调休标记，点日期直接建事件 / Month/week/day views with smooth mobile paging, recurring events, solar-term & work-shift markers
 - **待办 / Todos** — 子任务、标签、优先级、回收站、隐藏已完成 / Subtasks, tags, priorities, trash
-- **自托管同步 / Self-hosted Sync** — 自研 Dart 同步后端（Docker 单容器），多设备一致：幂等推送、字段级冲突合并、断线重连 / Own Dart sync backend in Docker: idempotent push, field-level merge, auto-reconnect
+- **自托管同步 / Self-hosted Sync** — 自研 Dart 同步后端（Docker 单容器）：幂等推送、字段级冲突合并、SSE；客户端同步由前台事件与手动 Sync Now 触发（后台同步尚未重建） / Own Dart sync backend in Docker: idempotent push, field-level merge, SSE; client sync runs on foreground events and manual Sync Now (background sync is not rebuilt yet)
 - **AI 接口 / MCP Server** — 后端内置 MCP：日历/任务工具（含有界 recurring occurrence 查询），OAuth 2.1 双轨（本地 Agent 走登录令牌，ChatGPT/Codex 走 OAuth）；配套 stdio 桥与 `dayspark` CLI / Built-in MCP with tools including bounded recurring occurrence discovery, OAuth 2.1, stdio bridge and CLI
-- **桌面小组件 / Widgets** — Android 三变体（今日/近七日/月点阵）+ iOS/macOS WidgetKit，勾选与快速添加 / Three Android variants + iOS/macOS widgets with quick-add
-- **提醒 / Reminders** — 本地通知与精确闹钟，完成/改期/恢复全生命周期调度 / Full lifecycle scheduling (complete, reschedule, restore)
+- **桌面小组件 / Widgets** — Android 三变体（今日/近七日/月点阵）+ iOS/macOS WidgetKit，勾选与快速添加（快速添加是打开应用内新建页的深链，不是组件内直接写入；真机交互待验收） / Three Android variants + iOS/macOS widgets with toggle and quick-add (quick-add deep-links into the in-app composer rather than writing inline; real-device interaction awaits acceptance)
+- **提醒 / Reminders** — 本地通知（Android/iOS/macOS/Windows；Linux/Web 不支持）与可选的“提醒响铃”（使用系统闹钟铃声，不是独立闹钟），完成/改期/恢复全生命周期调度；真机响铃投递仍待设备验收 / Local notifications (Android/iOS/macOS/Windows; unavailable on Linux/Web) plus optional reminder ringing with the system alarm sound (not a standalone alarm clock), with full lifecycle scheduling (complete, reschedule, restore); on-device ringing still awaits physical-device acceptance
 - **标签与搜索 / Tags & Search** — 彩色标签组织，全文搜索 / Colored tags, full-text search
 - **ICS 导入/导出 / Import/Export** — 日历数据交换 / Calendar data interchange
 - **国际化 / i18n** — 中文 + English（欢迎贡献更多语言）
 - **离线优先 / Offline-first** — Drift 本地 SQLite 为权威存储，联网后增量同步 / Local SQLite is the source of truth; incremental sync when online
-- **跨平台 / Cross-platform** — Android、iOS、macOS、Windows、Linux、Web
+- **跨平台 / Cross-platform** — 发布产物：Android、Windows、Linux、Web；iOS/macOS 仅本地构建（2026-12-24 起发布流程不再产出 Apple 包） / Release artifacts: Android, Windows, Linux, Web; iOS/macOS are local-only builds (Apple packages are no longer produced by the release workflow as of 2026-12-24)
 
 ## 架构 / Architecture
 
 ```
-Flutter 客户端（六平台）  ⇄  DaySpark 同步后端（NAS Docker）
+Flutter 客户端（发布：Android/Windows/Linux/Web）  ⇄  DaySpark 同步后端（NAS Docker）
   ├ 本地 SQLite（离线优先）      ├ 同步：游标 + 幂等 push + 字段级 LWW + SSE
-  ├ kalender 日历视图            ├ AI：MCP（OAuth 2.1）+ 同源数据
+  ├ 日历/待办/设置界面           ├ AI：MCP（OAuth 2.1）+ 同源数据
   └ 桌面小组件                   └ SQLite 单文件存储
 ```
 
@@ -57,8 +57,25 @@ flutter test              # 测试 / Run tests
 ### 构建 / Build
 
 ```bash
-flutter build web / macos / apk / ios
+# 发布流程产出的目标 / Targets produced by the release workflow
+flutter build apk --release
+flutter build windows --release
+flutter build linux --release
+flutter build web --release --no-web-resources-cdn
+
+# Apple 平台仅本地构建（需要 macOS + Xcode；不在 release.yml 中）
+# Apple targets are local-only builds on macOS + Xcode (not in release.yml)
+flutter build macos --release
+flutter build ios --release --no-codesign
 ```
+
+## 平台能力说明 / Platform notes
+
+- **通知**：Android、iOS、macOS、Windows 支持本地通知；Linux 与 Web 不支持，设置页会如实显示不可用。
+- **提醒响铃**：通过 `package:alarm` 使用系统闹钟铃声/震动/全屏 Intent，只是提醒的响铃方式，不是独立闹钟；开启或测试前会检查通知权限与 Android 精确闹钟权限。锁屏/后台/杀进程的真实响铃仍需真机验收。
+- **同步**：后台同步尚未重建，当前依赖前台触发与手动 Sync Now；自托管服务端见 [部署指南](docs/DEPLOY.md)。
+- **小组件**：快速添加通过 `dayspark://quick-add` 打开应用内新建页；Android widget 布局与 iOS widget / Quick Add 真机交互仍待验收。
+- **Apple 产物**：托管 Apple CI 与 release 中的 iOS/macOS 构建已于 2026-12-24 移除；Apple 包只能在本地 Mac 构建。
 
 ## 配置 / Configuration
 

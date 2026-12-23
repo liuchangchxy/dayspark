@@ -245,7 +245,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                   )
                 : R9IconButton(
                     icon: Icons.auto_awesome,
-                    size: 30,
+                    size: R9Size.touchTarget,
                     iconSize: 16,
                     tooltip: l.aiParse,
                     onPressed: _aiParse,

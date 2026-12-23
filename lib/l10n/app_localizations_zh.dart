@@ -1076,6 +1076,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get eventStartingSoon => '日程即将开始';
 
   @override
+  String get alarmStopButton => '停止';
+
+  @override
   String get taskDueSoon => '待办即将到期';
 
   @override

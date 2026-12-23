@@ -49,155 +49,13 @@ class CalendarPage extends ConsumerWidget {
     final mode = ref.watch(calendarViewModeProvider);
     final calendars = ref.watch(r9CalendarsProvider);
     final hidden = ref.watch(r9HiddenCalendarsProvider);
-
-    final days = switch (mode) {
-      CalendarViewMode.month => r9MonthGrid(browse),
-      CalendarViewMode.week => r9WeekDays(browse),
-      CalendarViewMode.day => <DateTime>[r9Day(browse)],
-    };
-    final rangeStart = days.first;
-    final rangeEnd = r9AddDays(days.last, 1);
-    final rangeKey = r9RangeKey(rangeStart, rangeEnd);
-
-    final eventAsync = ref.watch(eventCandidatesInDateRangeProvider(rangeKey));
-    final allocationAsync = ref.watch(
-      taskAllocationsInDateRangeProvider(rangeKey),
-    );
-    final todoAsync = ref.watch(pendingTodosProvider);
-    final instanceStateAsync = ref.watch(actionTaskInstanceStatesProvider);
-    // A failed query is not an empty calendar. Keep the real error visible
-    // with a retry instead of drawing a clean page that is quietly wrong.
-    final loadError =
-        eventAsync.error ??
-        allocationAsync.error ??
-        todoAsync.error ??
-        instanceStateAsync.error;
-    if (loadError != null) {
-      return _CalendarLoadError(
-        message: strings.loadFailed,
-        retryLabel: strings.retry,
-        onRetry: () {
-          ref.invalidate(eventCandidatesInDateRangeProvider(rangeKey));
-          ref.invalidate(taskAllocationsInDateRangeProvider(rangeKey));
-          ref.invalidate(pendingTodosProvider);
-          ref.invalidate(actionTaskInstanceStatesProvider);
-        },
-      );
-    }
-    if ([
-      eventAsync,
-      allocationAsync,
-      todoAsync,
-      instanceStateAsync,
-    ].any((value) => value.isLoading && !value.hasValue)) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final eventRows = eventAsync.valueOrNull ?? const <Event>[];
-    final allocationRows =
-        allocationAsync.valueOrNull ?? const <TaskAllocationCalendarItem>[];
-    final todos = todoAsync.valueOrNull ?? const <Todo>[];
-    final instanceStates =
-        instanceStateAsync.valueOrNull ?? const <TaskInstanceState>[];
-    final events = r9ExpandEvents(
-      eventRows,
-      rangeStart,
-      rangeEnd,
-      calendars,
-      context,
-    );
-    final systemOverlay = ref
-        .watch(
-          systemCalendarOverlayProvider((
-            start: rangeStart,
-            end: rangeEnd,
-          )),
-        )
-        .valueOrNull;
-    final externalEvents = <CalendaEventAdapter>[];
-    if (systemOverlay != null) {
-      final byId = {
-        for (final calendar in systemOverlay.calendars) calendar.id: calendar,
-      };
-      for (var index = 0; index < systemOverlay.events.length; index++) {
-        final row = systemOverlay.events[index];
-        final calendar = byId[row.calendarId];
-        externalEvents.add(
-          CalendaEventAdapter(
-            drifId: -1,
-            calendarId: -(index + 1),
-            title: row.title.trim().isEmpty ? strings.untitledEvent : row.title,
-            start: row.start,
-            end: row.end,
-            description: row.notes,
-            location: row.location,
-            color: Color(calendar?.colorValue ?? 0xFF5F7183),
-            isAllDay: row.allDay,
-            isExternal: true,
-            externalEventId: row.eventId,
-            externalCalendarId: row.calendarId,
-            externalCalendarName:
-                calendar?.name ?? strings.systemCalendarsGroup,
-          ),
-        );
-      }
-    }
     final systemCalendars =
         ref.watch(systemCalendarCalendarsProvider).valueOrNull ??
         const <ExternalCalendarInfo>[];
     final systemDisabled =
         ref.watch(systemCalendarEnabledProvider) ?? const <String>{};
-
-    final model = _CalendarModel.build(
-      days: days,
-      events: [...events, ...externalEvents],
-      allocations: allocationRows,
-      todos: todos,
-      instanceStates: instanceStates,
-      hidden: hidden,
-      rangeStart: rangeStart,
-      rangeEnd: rangeEnd,
-    );
-
-    void openEvent(CalendaEventAdapter event) {
-      if (event.isExternal) {
-        _showExternalEventDetail(context, ref, event, strings);
-        return;
-      }
-      ref
-          .read(r9WorkspaceProvider.notifier)
-          .openEvent(event.drifId, occurrenceStart: event.occurrenceStart);
-    }
-    void openTodo(Todo todo, String? occurrence) => ref
-        .read(r9WorkspaceProvider.notifier)
-        .openTodo(todo.id, occurrence: occurrence);
-    void selectDay(DateTime day) =>
-        ref.read(r9WorkspaceProvider.notifier).setBrowseDate(day);
-    void enterDay(DateTime day) {
-      ref.read(r9WorkspaceProvider.notifier).setBrowseDate(day);
-      ref
-          .read(calendarViewModeProvider.notifier)
-          .setViewMode(CalendarViewMode.day);
-    }
-
-    void openSlot(DateTime day, DateTime start, DateTime end) =>
-        _showSlotActions(context, ref, day, start, end, strings);
-    Future<void> drop(Object data, DateTime day, int minute) => _handleDrop(
-      context: context,
-      ref: ref,
-      data: data,
-      day: day,
-      minute: minute,
-      strings: strings,
-    );
-    Future<void> resize(_GridSegment segment, DateTime day, int endMin) =>
-        _handleResize(
-          context: context,
-          ref: ref,
-          segment: segment,
-          day: day,
-          endMin: endMin,
-          strings: strings,
-        );
+    final planningCount =
+        ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0;
 
     final header = _CalendarHeader(
       mode: mode,
@@ -237,213 +95,19 @@ class CalendarPage extends ConsumerWidget {
           .setPlanOpen(!workspace.planOpen),
     );
     final Widget content;
-    switch (mode) {
-      case CalendarViewMode.month:
-        final board = _MonthBoard(
-          days: days,
-          browse: browse,
-          today: today,
-          now: now,
-          model: model,
-          calendars: calendars,
-          strings: strings,
-          fill: context.r9Desktop,
-          onSelect: selectDay,
-          onEnterDay: enterDay,
-          onOpenEvent: openEvent,
-          onOpenTodo: openTodo,
-        );
-        final agenda = _AgendaPanel(
-          day: browse,
-          today: today,
-          now: now,
-          digest: model.day(browse),
-          calendars: calendars,
-          strings: strings,
-          onDayView: () => enterDay(browse),
-          onOpenEvent: openEvent,
-          onOpenTodo: openTodo,
-        );
-        content = context.r9Desktop
-            ? (workspace.hasDetail
-                  ? board
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: board),
-                        Container(
-                          width: 302,
-                          decoration: BoxDecoration(
-                            border: Border(
-                              left: BorderSide(color: context.r9.line),
-                            ),
-                          ),
-                          child: agenda,
-                        ),
-                      ],
-                    ))
-            : ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  // Mobile month paging: the grid swipes to the previous /
-                  // next month; the agenda below scrolls on its own.
-                  R9HorizontalSwipe(
-                    onPrevious: () => _shift(ref, mode, browse, -1),
-                    onNext: () => _shift(ref, mode, browse, 1),
-                    child: board,
-                  ),
-                  const SizedBox(height: 10),
-                  // mobile.js `mobileMonth`: the day agenda flows in the same
-                  // page scroll under the grid, not in a fixed 340px pane.
-                  _AgendaPanel(
-                    day: browse,
-                    today: today,
-                    now: now,
-                    digest: model.day(browse),
-                    calendars: calendars,
-                    strings: strings,
-                    onDayView: () => enterDay(browse),
-                    onOpenEvent: openEvent,
-                    onOpenTodo: openTodo,
-                    scrollable: false,
-                  ),
-                  _MobilePlanningBar(
-                    strings: strings,
-                    count:
-                        ref.watch(unplannedTodosProvider).valueOrNull?.length ??
-                        0,
-                    onTap: () => showR9PlanningSheet(
-                      context,
-                      ref,
-                      today: today,
-                      strings: strings,
-                    ),
-                  ),
-                ],
-              );
-      case CalendarViewMode.week:
-        final grid = _TimeGrid(
-          key: ValueKey('week-${days.first.millisecondsSinceEpoch}'),
-          days: days,
-          browse: browse,
-          today: today,
-          now: now,
-          model: model,
-          calendars: calendars,
-          strings: strings,
-          onSelectDay: selectDay,
-          onOpenEvent: openEvent,
-          onOpenTodo: openTodo,
-          onSlot: openSlot,
-          onDrop: drop,
-          onResize: resize,
-        );
-        content = context.r9Desktop
-            ? _withPlanning(
-                context,
-                ref,
-                grid,
-                workspace,
-                today,
-                strings,
-                openTodo,
-              )
-            : R9HorizontalSwipe(
-                onPrevious: () => _shift(ref, mode, browse, -1),
-                onNext: () => _shift(ref, mode, browse, 1),
-                child: Column(
-                  children: [
-                    _WeekStrip(
-                      days: days,
-                      browse: browse,
-                      today: today,
-                      model: model,
-                      strings: strings,
-                      onSelect: selectDay,
-                      onEnterDay: enterDay,
-                    ),
-                    // mobile.js `mobileWeek`: a week context strip over the
-                    // selected day's agenda. A compressed 24-hour grid left the
-                    // phone with empty hours and no readable items. The strip
-                    // already is the day picker, so Week carries no 日视图 link
-                    // (only Month's agenda pane does).
-                    Expanded(
-                      child: _AgendaPanel(
-                        day: browse,
-                        today: today,
-                        now: now,
-                        digest: model.day(browse),
-                        calendars: calendars,
-                        strings: strings,
-                        onDayView: () => enterDay(browse),
-                        onOpenEvent: openEvent,
-                        onOpenTodo: openTodo,
-                        showDayViewLink: false,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-      case CalendarViewMode.day:
-        final grid = _TimeGrid(
-          key: ValueKey('day-${r9Day(browse).millisecondsSinceEpoch}'),
-          days: [r9Day(browse)],
-          browse: browse,
-          today: today,
-          now: now,
-          model: model,
-          calendars: calendars,
-          strings: strings,
-          onSelectDay: selectDay,
-          onOpenEvent: openEvent,
-          onOpenTodo: openTodo,
-          onSlot: openSlot,
-          onDrop: drop,
-          onResize: resize,
-        );
-        content = context.r9Desktop
-            ? _withPlanning(
-                context,
-                ref,
-                grid,
-                workspace,
-                today,
-                strings,
-                openTodo,
-              )
-            // mobile.js `mobileDay`: the day is a timeline plus every blank
-            // hour as a real action, not a squeezed desktop grid. Swiping
-            // pages to the previous / next day.
-            : R9HorizontalSwipe(
-                onPrevious: () => _shift(ref, mode, browse, -1),
-                onNext: () => _shift(ref, mode, browse, 1),
-                child: _MobileDayView(
-                  day: browse,
-                  today: today,
-                  now: now,
-                  digest: model.day(browse),
-                  calendars: calendars,
-                  strings: strings,
-                  onOpenEvent: openEvent,
-                  onOpenTodo: openTodo,
-                  onSlot: (hour) => openSlot(
-                    browse,
-                    DateTime(browse.year, browse.month, browse.day, hour),
-                    hour + 1 >= 24
-                        ? DateTime(browse.year, browse.month, browse.day + 1)
-                        : DateTime(
-                            browse.year,
-                            browse.month,
-                            browse.day,
-                            hour + 1,
-                          ),
-                  ),
-                ),
-              );
+    if (context.r9Desktop) {
+      content = _CalendarPeriodContent(
+        anchor: browse,
+        mode: mode,
+        mobilePage: false,
+      );
+    } else {
+      content = _CalendarMobilePager(
+        key: ValueKey('calendar-pager-${mode.name}'),
+        mode: mode,
+      );
     }
 
-    final planningCount =
-        ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0;
     final body = Column(
       children: [
         header,
@@ -1564,6 +1228,469 @@ class CalendarPage extends ConsumerWidget {
       a.toUtc().millisecondsSinceEpoch == b.toUtc().millisecondsSinceEpoch;
 }
 
+/// Phone Month / Week / Day paging as true page views: adjacent pages are
+/// built and follow the finger, so swiping never flashes a page spinner.
+/// The header title updates when `onPageChanged` settles on a new period.
+class _CalendarMobilePager extends ConsumerStatefulWidget {
+  const _CalendarMobilePager({super.key, required this.mode});
+
+  final CalendarViewMode mode;
+
+  @override
+  ConsumerState<_CalendarMobilePager> createState() =>
+      _CalendarMobilePagerState();
+}
+
+class _CalendarMobilePagerState extends ConsumerState<_CalendarMobilePager> {
+  static const int _centerPage = 10000;
+  static const int _pageCount = 20001;
+  static const Duration _pageDuration = Duration(milliseconds: 240);
+
+  late DateTime _anchor;
+  late int _anchorPage;
+  late final PageController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _anchor = r9Day(ref.read(r9WorkspaceProvider).browseDate);
+    _anchorPage = _centerPage;
+    _controller = PageController(initialPage: _centerPage);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  DateTime _addPeriod(DateTime date, int delta) => switch (widget.mode) {
+    CalendarViewMode.month => CalendarPage._safeMonth(date, delta),
+    CalendarViewMode.week => r9AddDays(date, 7 * delta),
+    CalendarViewMode.day => r9AddDays(date, delta),
+  };
+
+  void _handlePageChanged(int index) {
+    if (index == _anchorPage) return;
+    final next = _addPeriod(_anchor, index - _anchorPage);
+    setState(() {
+      _anchor = next;
+      _anchorPage = index;
+    });
+    ref.read(r9WorkspaceProvider.notifier).setBrowseDate(next);
+  }
+
+  void _handleExternalBrowse(DateTime date) {
+    final target = r9Day(date);
+    if (r9SameDay(target, _anchor)) return;
+    final forward = _addPeriod(_anchor, 1);
+    final backward = _addPeriod(_anchor, -1);
+    int? delta;
+    if (r9SameDay(target, forward)) {
+      delta = 1;
+    } else if (r9SameDay(target, backward)) {
+      delta = -1;
+    }
+    if (delta != null && _controller.hasClients) {
+      final targetPage = _anchorPage + delta;
+      final reduceMotion =
+          MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      if (reduceMotion) {
+        _controller.jumpToPage(targetPage);
+      } else {
+        _controller.animateToPage(
+          targetPage,
+          duration: _pageDuration,
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
+    }
+    // A long jump (date picker, Today) swaps in place with no animation, just
+    // like PageView.jumpToPage.
+    setState(() => _anchor = target);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<DateTime>(
+      r9WorkspaceProvider.select((state) => state.browseDate),
+      (_, next) => _handleExternalBrowse(next),
+    );
+    return PageView.builder(
+      controller: _controller,
+      allowImplicitScrolling: true,
+      onPageChanged: _handlePageChanged,
+      itemCount: _pageCount,
+      itemBuilder: (context, index) {
+        final pageAnchor = _addPeriod(_anchor, index - _anchorPage);
+        return KeyedSubtree(
+          key: ValueKey(index),
+          child: _CalendarPeriodContent(
+            anchor: pageAnchor,
+            mode: widget.mode,
+            mobilePage: true,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Loads and renders one calendar period (the visible page, or one of the
+/// pre-built neighbours on phone). Keeping data loading per page means a
+/// swipe only waits on the page that enters, never replacing the whole
+/// calendar with a spinner.
+class _CalendarPeriodContent extends ConsumerWidget {
+  const _CalendarPeriodContent({
+    required this.anchor,
+    required this.mode,
+    required this.mobilePage,
+  });
+
+  final DateTime anchor;
+  final CalendarViewMode mode;
+  final bool mobilePage;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = R9CalendarStrings.of(context);
+    final workspace = ref.watch(r9WorkspaceProvider);
+    final now = ref.watch(r9ClockProvider);
+    final today = r9Day(now);
+    final browse = r9Day(anchor);
+    final calendars = ref.watch(r9CalendarsProvider);
+    final hidden = ref.watch(r9HiddenCalendarsProvider);
+
+    final days = switch (mode) {
+      CalendarViewMode.month => r9MonthGrid(browse),
+      CalendarViewMode.week => r9WeekDays(browse),
+      CalendarViewMode.day => <DateTime>[browse],
+    };
+    final rangeStart = days.first;
+    final rangeEnd = r9AddDays(days.last, 1);
+    final rangeKey = r9RangeKey(rangeStart, rangeEnd);
+
+    final eventAsync = ref.watch(eventCandidatesInDateRangeProvider(rangeKey));
+    final allocationAsync = ref.watch(
+      taskAllocationsInDateRangeProvider(rangeKey),
+    );
+    final todoAsync = ref.watch(pendingTodosProvider);
+    final instanceStateAsync = ref.watch(actionTaskInstanceStatesProvider);
+    // A failed query is not an empty calendar. Keep the real error visible
+    // with a retry instead of drawing a clean page that is quietly wrong.
+    final loadError =
+        eventAsync.error ??
+        allocationAsync.error ??
+        todoAsync.error ??
+        instanceStateAsync.error;
+    if (loadError != null) {
+      return _CalendarLoadError(
+        message: strings.loadFailed,
+        retryLabel: strings.retry,
+        onRetry: () {
+          ref.invalidate(eventCandidatesInDateRangeProvider(rangeKey));
+          ref.invalidate(taskAllocationsInDateRangeProvider(rangeKey));
+          ref.invalidate(pendingTodosProvider);
+          ref.invalidate(actionTaskInstanceStatesProvider);
+        },
+      );
+    }
+    if ([
+      eventAsync,
+      allocationAsync,
+      todoAsync,
+      instanceStateAsync,
+    ].any((value) => value.isLoading && !value.hasValue)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final eventRows = eventAsync.valueOrNull ?? const <Event>[];
+    final allocationRows =
+        allocationAsync.valueOrNull ?? const <TaskAllocationCalendarItem>[];
+    final todos = todoAsync.valueOrNull ?? const <Todo>[];
+    final instanceStates =
+        instanceStateAsync.valueOrNull ?? const <TaskInstanceState>[];
+    final events = r9ExpandEvents(
+      eventRows,
+      rangeStart,
+      rangeEnd,
+      calendars,
+      context,
+    );
+    final systemOverlay = ref
+        .watch(
+          systemCalendarOverlayProvider((
+            start: rangeStart,
+            end: rangeEnd,
+          )),
+        )
+        .valueOrNull;
+    final externalEvents = <CalendaEventAdapter>[];
+    if (systemOverlay != null) {
+      final byId = {
+        for (final calendar in systemOverlay.calendars) calendar.id: calendar,
+      };
+      for (var index = 0; index < systemOverlay.events.length; index++) {
+        final row = systemOverlay.events[index];
+        final calendar = byId[row.calendarId];
+        externalEvents.add(
+          CalendaEventAdapter(
+            drifId: -1,
+            calendarId: -(index + 1),
+            title: row.title.trim().isEmpty ? strings.untitledEvent : row.title,
+            start: row.start,
+            end: row.end,
+            description: row.notes,
+            location: row.location,
+            color: Color(calendar?.colorValue ?? 0xFF5F7183),
+            isAllDay: row.allDay,
+            isExternal: true,
+            externalEventId: row.eventId,
+            externalCalendarId: row.calendarId,
+            externalCalendarName:
+                calendar?.name ?? strings.systemCalendarsGroup,
+          ),
+        );
+      }
+    }
+
+    final model = _CalendarModel.build(
+      days: days,
+      events: [...events, ...externalEvents],
+      allocations: allocationRows,
+      todos: todos,
+      instanceStates: instanceStates,
+      hidden: hidden,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+    );
+
+    void openEvent(CalendaEventAdapter event) {
+      if (event.isExternal) {
+        CalendarPage._showExternalEventDetail(context, ref, event, strings);
+        return;
+      }
+      ref
+          .read(r9WorkspaceProvider.notifier)
+          .openEvent(event.drifId, occurrenceStart: event.occurrenceStart);
+    }
+
+    void openTodo(Todo todo, String? occurrence) => ref
+        .read(r9WorkspaceProvider.notifier)
+        .openTodo(todo.id, occurrence: occurrence);
+    void selectDay(DateTime day) =>
+        ref.read(r9WorkspaceProvider.notifier).setBrowseDate(day);
+    void enterDay(DateTime day) {
+      ref.read(r9WorkspaceProvider.notifier).setBrowseDate(day);
+      ref
+          .read(calendarViewModeProvider.notifier)
+          .setViewMode(CalendarViewMode.day);
+    }
+
+    void openSlot(DateTime day, DateTime start, DateTime end) =>
+        CalendarPage._showSlotActions(context, ref, day, start, end, strings);
+    Future<void> drop(Object data, DateTime day, int minute) => CalendarPage._handleDrop(
+      context: context,
+      ref: ref,
+      data: data,
+      day: day,
+      minute: minute,
+      strings: strings,
+    );
+    Future<void> resize(_GridSegment segment, DateTime day, int endMin) =>
+        CalendarPage._handleResize(
+          context: context,
+          ref: ref,
+          segment: segment,
+          day: day,
+          endMin: endMin,
+          strings: strings,
+        );
+
+    switch (mode) {
+      case CalendarViewMode.month:
+        final board = _MonthBoard(
+          days: days,
+          browse: browse,
+          today: today,
+          now: now,
+          model: model,
+          calendars: calendars,
+          strings: strings,
+          fill: context.r9Desktop,
+          onSelect: selectDay,
+          onEnterDay: enterDay,
+          onOpenEvent: openEvent,
+          onOpenTodo: openTodo,
+        );
+        final agenda = _AgendaPanel(
+          day: browse,
+          today: today,
+          now: now,
+          digest: model.day(browse),
+          calendars: calendars,
+          strings: strings,
+          onDayView: () => enterDay(browse),
+          onOpenEvent: openEvent,
+          onOpenTodo: openTodo,
+        );
+        if (!mobilePage) {
+          if (workspace.hasDetail) return board;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: board),
+              Container(
+                width: 302,
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: context.r9.line)),
+                ),
+                child: agenda,
+              ),
+            ],
+          );
+        }
+        return ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            board,
+            const SizedBox(height: 10),
+            // mobile.js `mobileMonth`: the day agenda flows in the same page
+            // scroll under the grid, not in a fixed 340px pane.
+            _AgendaPanel(
+              day: browse,
+              today: today,
+              now: now,
+              digest: model.day(browse),
+              calendars: calendars,
+              strings: strings,
+              onDayView: () => enterDay(browse),
+              onOpenEvent: openEvent,
+              onOpenTodo: openTodo,
+              scrollable: false,
+            ),
+            _MobilePlanningBar(
+              strings: strings,
+              count:
+                  ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0,
+              onTap: () => showR9PlanningSheet(
+                context,
+                ref,
+                today: today,
+                strings: strings,
+              ),
+            ),
+          ],
+        );
+      case CalendarViewMode.week:
+        final grid = _TimeGrid(
+          key: ValueKey('week-${days.first.millisecondsSinceEpoch}'),
+          days: days,
+          browse: browse,
+          today: today,
+          now: now,
+          model: model,
+          calendars: calendars,
+          strings: strings,
+          onSelectDay: selectDay,
+          onOpenEvent: openEvent,
+          onOpenTodo: openTodo,
+          onSlot: openSlot,
+          onDrop: drop,
+          onResize: resize,
+        );
+        if (!mobilePage) {
+          return CalendarPage._withPlanning(
+            context,
+            ref,
+            grid,
+            workspace,
+            today,
+            strings,
+            openTodo,
+          );
+        }
+        return Column(
+          children: [
+            _WeekStrip(
+              days: days,
+              browse: browse,
+              today: today,
+              model: model,
+              strings: strings,
+              onSelect: selectDay,
+              onEnterDay: enterDay,
+            ),
+            // mobile.js `mobileWeek`: a week context strip over the selected
+            // day's agenda. A compressed 24-hour grid left the phone with
+            // empty hours and no readable items. The strip already is the day
+            // picker, so Week carries no 日视图 link (only Month's agenda pane
+            // does).
+            Expanded(
+              child: _AgendaPanel(
+                day: browse,
+                today: today,
+                now: now,
+                digest: model.day(browse),
+                calendars: calendars,
+                strings: strings,
+                onDayView: () => enterDay(browse),
+                onOpenEvent: openEvent,
+                onOpenTodo: openTodo,
+                showDayViewLink: false,
+              ),
+            ),
+          ],
+        );
+      case CalendarViewMode.day:
+        final grid = _TimeGrid(
+          key: ValueKey('day-${browse.millisecondsSinceEpoch}'),
+          days: [browse],
+          browse: browse,
+          today: today,
+          now: now,
+          model: model,
+          calendars: calendars,
+          strings: strings,
+          onSelectDay: selectDay,
+          onOpenEvent: openEvent,
+          onOpenTodo: openTodo,
+          onSlot: openSlot,
+          onDrop: drop,
+          onResize: resize,
+        );
+        if (!mobilePage) {
+          return CalendarPage._withPlanning(
+            context,
+            ref,
+            grid,
+            workspace,
+            today,
+            strings,
+            openTodo,
+          );
+        }
+        return _MobileDayView(
+          day: browse,
+          today: today,
+          now: now,
+          digest: model.day(browse),
+          calendars: calendars,
+          strings: strings,
+          onOpenEvent: openEvent,
+          onOpenTodo: openTodo,
+          onSlot: (hour) => openSlot(
+            browse,
+            DateTime(browse.year, browse.month, browse.day, hour),
+            hour + 1 >= 24
+                ? DateTime(browse.year, browse.month, browse.day + 1)
+                : DateTime(browse.year, browse.month, browse.day, hour + 1),
+          ),
+        );
+    }
+  }
+}
+
 class _CalendarHeader extends StatelessWidget {
   const _CalendarHeader({
     required this.mode,
@@ -1782,14 +1909,14 @@ class _CalendarHeader extends StatelessWidget {
                     ),
                     R9IconButton(
                       icon: Icons.filter_alt_outlined,
-                      size: 44,
+                      size: R9Size.touchTarget,
                       iconSize: 17,
                       tooltip: filterTooltip,
                       onPressed: onFilter,
                     ),
                     R9IconButton(
                       icon: Icons.search,
-                      size: 44,
+                      size: R9Size.touchTarget,
                       iconSize: 18,
                       tooltip: r9s.search,
                       onPressed: onSearch,

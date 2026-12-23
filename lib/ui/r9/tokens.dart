@@ -26,14 +26,14 @@ abstract final class R9Type {
   );
 
   static const TextStyle pageContext = TextStyle(
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: FontWeight.w400,
     height: 1.45,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle headMeta = TextStyle(
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w400,
     height: 1.45,
     fontFeatures: [FontFeature.tabularFigures()],
@@ -41,35 +41,35 @@ abstract final class R9Type {
   );
 
   static const TextStyle detailTitle = TextStyle(
-    fontSize: 24,
+    fontSize: 25,
     fontWeight: FontWeight.w600,
     height: 1.3,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle detailTitleMobile = TextStyle(
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: FontWeight.w600,
     height: 1.3,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle sheetTitle = TextStyle(
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: FontWeight.w600,
     height: 1.35,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle sectionTitle = TextStyle(
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: FontWeight.w600,
     height: 1.3,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle groupLabel = TextStyle(
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w600,
     height: 1.25,
     letterSpacing: 0.3,
@@ -77,56 +77,56 @@ abstract final class R9Type {
   );
 
   static const TextStyle rowTitle = TextStyle(
-    fontSize: 14.5,
+    fontSize: 15.5,
     fontWeight: FontWeight.w500,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle rowTitleMobile = TextStyle(
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: FontWeight.w500,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle blockTitle = TextStyle(
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: FontWeight.w600,
     height: 1.32,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle planTitle = TextStyle(
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: FontWeight.w600,
     height: 1.35,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle meta = TextStyle(
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w400,
     height: 1.45,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle blockMeta = TextStyle(
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w400,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle micro = TextStyle(
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: FontWeight.w400,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle gutter = TextStyle(
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: FontWeight.w400,
     height: 1.3,
     fontFeatures: [FontFeature.tabularFigures()],
@@ -134,28 +134,28 @@ abstract final class R9Type {
   );
 
   static const TextStyle body = TextStyle(
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: FontWeight.w400,
     height: 1.5,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle composerInput = TextStyle(
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: FontWeight.w500,
     height: 1.35,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle fieldLabel = TextStyle(
-    fontSize: 12.5,
+    fontSize: 13.5,
     fontWeight: FontWeight.w400,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle fieldValue = TextStyle(
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: FontWeight.w400,
     height: 1.4,
     fontFeatures: [FontFeature.tabularFigures()],
@@ -163,28 +163,28 @@ abstract final class R9Type {
   );
 
   static const TextStyle button = TextStyle(
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: FontWeight.w400,
     height: 1.3,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle buttonStrong = TextStyle(
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: FontWeight.w600,
     height: 1.3,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle hint = TextStyle(
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: FontWeight.w400,
     height: 1.4,
     fontFamilyFallback: fallback,
   );
 
   static const TextStyle dockLabel = TextStyle(
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: FontWeight.w500,
     height: 1.2,
     fontFamilyFallback: fallback,
@@ -201,6 +201,10 @@ abstract final class R9Size {
   static const double rowMinHeightMobile = 58;
   static const double checkSize = 19;
   static const double checkHit = 44;
+
+  /// Minimum comfortable tap target for icon buttons, text actions and
+  /// compact controls (Material's 48dp guidance).
+  static const double touchTarget = 48;
   static const double timeGutter = 62;
   static const double blockRadius = 8;
   static const double composerWidth = 680;
@@ -226,6 +230,13 @@ abstract final class R9Motion {
   static const Duration slow = Duration(milliseconds: 300);
   static const Curve enter = Curves.easeOutCubic;
   static const Curve exit = Curves.easeInCubic;
+
+  /// Collapses an animation duration to zero when the platform asks for
+  /// reduced motion.
+  static Duration of(BuildContext context, Duration duration) {
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return reduce ? Duration.zero : duration;
+  }
 }
 
 extension R9Context on BuildContext {

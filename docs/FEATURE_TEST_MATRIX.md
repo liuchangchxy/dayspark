@@ -27,14 +27,14 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | --- | --- | --- | --- | --- |
 | To-do capture, CRUD, complete/undo, drafts | Domain/provider tests; R9 widget tests; R9 golden baseline | Patrol Android/iOS create-complete-undo; Playwright create + reload + complete/undo | `flutter-test`; `android_e2e`; `web_build` | Physical-device acceptance of keyboard, IME and gesture edge cases |
 | Search across to-dos/events/tags | R9 search tests; runtime query tests | macOS integration flow; Playwright search flow | `flutter-test`; local Apple; `build-web` | Large-dataset performance and CJK fuzzy matching on real devices |
-| Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests; R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; local Apple | Native touch/mouse drag gestures and system-calendar overlay on device |
+| Calendar interaction, month/week/day, mobile swipe | R9 calendar/mobile tests (true `PageView` paging, two-level year-overview date picker, Browse Picker back stack); R9 golden baseline; `integration_test/app_test.dart` swipe flow | Patrol/Playwright cover navigation/shell only; no drag/resize native E2E yet | `flutter-test`; local Apple | Native touch/mouse drag gestures, date-picker feel and system-calendar overlay on device |
 | Recurrence, occurrences, time zones | `packages/dayspark_recurrence` tests; server differential test (including EXDATE/DST/localized rules); R9 recurrence tests; sync payload timezone test | — | `recurrence-test`; `server-test`; `flutter-test` | Legacy stored events without `payload.timezone` fall back to UTC; native device-timezone changes still need real-device checks |
-| Appearance, theme style/accent/mode, l10n | Theme + l10n widget tests | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e`; `web_build` | Native dark status bar/system theme switching on physical devices |
-| Notifications, reminders, permissions | Reminder/alarm unit tests; `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `android_e2e`; local Apple | Actual scheduled alarm delivery and notification taps on physical Android/iOS devices |
+| Appearance, theme style/accent/mode, text size, reduced motion, l10n | Theme, l10n and text-size persistence tests; reduced-motion transition wiring; R9 golden baselines | Patrol prefs plugin flow; Playwright localStorage + reload flow | `flutter-test`; `android_e2e`; `web_build` | Native dark status bar/system theme switching and OS font-scale/reduced-motion interaction on physical devices |
+| Notifications, reminders, permissions, reminder ringing | Reminder/alarm unit tests (denied permission still reconciles ringing, no duplicate notification+ring delivery, alarm status/test ring, localized stop button); `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow | `flutter-test`; `android_e2e`; local Apple | Actual scheduled alarm/ringing delivery (lock screen, background, process killed) via Test ringing and notification taps on physical Android/iOS devices; Linux/Web have no local-notification scheduling |
 | Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox |
 | Migrations and platform widgets | Drift migration tests; Android Robolectric widget tests | — | `flutter-test`; `android-unit-test` | iOS/macOS widget extension acceptance |
 | Web build | `tool/web_smoke.dart` blank-screen guard | Playwright five smoke flows on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Firefox/Safari, offline/service-worker reload and file import/export |
-| Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Apple builds are local-only; store-installed artifacts remain release-only |
+| Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Release workflow produces Android/Windows/Linux/Web only; Apple builds are local-only on macOS; store-installed artifacts remain release-only |
 | Test integrity | Whitespace, hardcoded path, version and assertion-tampering guards | — | `lint`, `guard-test-tampering` | No mutation testing in the core loop (intentional) |
 
 ## Commands
@@ -68,6 +68,15 @@ tests locally on a Mac.
 
 ## Explicit gaps
 
+- Reminder ringing (`package:alarm`) is not yet accepted on a physical Android or iOS
+  device: lock-screen, background and process-killed ringing must be verified with
+  the settings page's Test ringing button before claiming device delivery. The
+  automated tests cover ordering, status, localized stop button, permission
+  precedence and suppression of duplicate ordinary notifications only.
+- Linux and Web have no local-notification scheduling (`supportsScheduling == false`);
+  README and the settings page state this instead of promising reminders.
+- Background sync is not rebuilt; client sync relies on foreground triggers and
+  manual Sync Now. Widget quick-add deep-links into the in-app composer.
 - Patrol's Android suite passed 3/3 locally on an API 35 `google_apis` x86_64
   emulator on 2026-12-22 (including native permission dialog, notification
   shade, home/resume and Android back stack) and passed in GitHub Actions.

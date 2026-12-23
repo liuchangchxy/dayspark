@@ -475,6 +475,14 @@ class NotificationService implements NotificationGateway {
             MacOSFlutterLocalNotificationsPlugin
           >()
           ?.requestPermissions(alert: true, badge: true, sound: true);
+    } else if (isAndroid) {
+      // Android 13+ shows the runtime POST_NOTIFICATIONS prompt here. Older
+      // versions no-op; the status row re-reads the real OS answer.
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
     }
   }
 

@@ -40,6 +40,7 @@ void main() {
     final parentId = await openParent(tester, db);
     expect(find.text('子任务'), findsWidgets);
 
+    await scrollDetailTo(tester, find.text('添加子任务'));
     await tester.tap(find.text('添加子任务').first);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '查资料');

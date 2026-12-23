@@ -1,4 +1,3 @@
-import 'package:dayspark/ui/r9/primitives.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -124,43 +123,45 @@ void main() {
     expect(find.textContaining(md(nextDay)), findsWidgets);
   });
 
-  r9TestWidgets('date picker selects year and month and swipes months', (
+  r9TestWidgets('browse picker opens on the year overview and picks a month', (
     tester,
   ) async {
     await pumpPhone(tester, view: 'month');
     await openCalendar(tester);
 
     final now = DateTime.now();
-    final first = now.year - (now.year % 12);
     final thisMonth = '${now.year} 年 ${now.month} 月';
 
     await tester.tap(find.text(thisMonth));
     await tester.pumpAndSettle();
 
+    // One tap on the calendar title lands in the year overview: twelve mini
+    // month calendars, with no extra month-name step.
     expect(find.text('选择日期'), findsOneWidget);
-    expect(find.text('远跳'), findsNothing);
-    expect(find.text('今天'), findsWidgets);
+    expect(find.text('${now.year} 年'), findsOneWidget);
+    expect(find.text('3 月').hitTestable(), findsOneWidget);
+    // Already on the current year: no redundant 回到今天 action.
+    expect(find.byTooltip('今天'), findsNothing);
 
-    // Month title → year page (12 years per page).
-    await tester.tap(find.text(thisMonth).last);
+    // Swipe the year overview left → next year; the header updates.
+    await tester.drag(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(PageView)),
+      const Offset(-300, 0),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('$first – ${first + 11}'), findsOneWidget);
-
-    // Pick next year → month grid.
     final targetYear = now.year + 1;
-    await tester.tap(find.text('$targetYear'));
-    await tester.pumpAndSettle();
     expect(find.text('$targetYear 年'), findsOneWidget);
+    expect(find.byTooltip('今天'), findsOneWidget);
 
-    // Pick March → back to the month calendar.
-    await tester.tap(find.text('3 月'));
+    // Tap a mini month → its day grid.
+    await tester.tap(find.text('3 月').hitTestable());
     await tester.pumpAndSettle();
     final march = '$targetYear 年 3 月';
     expect(find.text(march), findsWidgets);
 
-    // Swipe the picker grid left → April.
+    // Swipe the day grid left → April.
     await tester.drag(
-      find.byType(R9HorizontalSwipe).last,
+      find.descendant(of: find.byType(Dialog), matching: find.byType(PageView)),
       const Offset(-300, 0),
     );
     await tester.pumpAndSettle();
@@ -168,38 +169,44 @@ void main() {
     expect(find.text(april), findsWidgets);
 
     // Pick a day: the picker closes and the calendar browses April.
-    await tester.tap(find.text('15').last);
+    await tester.tap(find.text('15').hitTestable().last);
     await tester.pumpAndSettle();
     expect(find.text('选择日期'), findsNothing);
     expect(find.text(april), findsOneWidget);
   });
 
-  r9TestWidgets('date picker back steps month → years → calendar', (
+  r9TestWidgets('browse picker back closes from the root and steps from days', (
     tester,
   ) async {
     await pumpPhone(tester, view: 'month');
     await openCalendar(tester);
 
     final now = DateTime.now();
-    final first = now.year - (now.year % 12);
     final thisMonth = '${now.year} 年 ${now.month} 月';
-    final range = '$first – ${first + 11}';
+    final thisMonthShort = '${now.month} 月';
 
     await tester.tap(find.text(thisMonth));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(thisMonth).last);
+    expect(find.text('选择日期'), findsOneWidget);
+    expect(find.text('${now.year} 年'), findsOneWidget);
+
+    // The year overview is the root of the browse picker: system back closes.
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text(range), findsOneWidget);
-    await tester.tap(find.text('${now.year}'));
+    expect(find.text('选择日期'), findsNothing);
+
+    // Reopen, pick a month, then open the year overview from the day grid.
+    await tester.tap(find.text(thisMonth));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(thisMonthShort).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(thisMonth), findsWidgets);
+
+    await tester.tap(find.text(thisMonth).last);
     await tester.pumpAndSettle();
     expect(find.text('${now.year} 年'), findsOneWidget);
 
-    // System back steps back one level at a time, not out of the picker.
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('选择日期'), findsOneWidget);
-    expect(find.text(range), findsOneWidget);
-
+    // Back from a non-root year overview returns to the day grid.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('选择日期'), findsOneWidget);

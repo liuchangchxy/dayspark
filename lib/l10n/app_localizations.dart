@@ -2105,6 +2105,12 @@ abstract class AppLocalizations {
   /// **'Event starting soon'**
   String get eventStartingSoon;
 
+  /// No description provided for @alarmStopButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get alarmStopButton;
+
   /// No description provided for @taskDueSoon.
   ///
   /// In en, this message translates to:

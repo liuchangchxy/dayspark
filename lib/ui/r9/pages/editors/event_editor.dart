@@ -164,7 +164,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
                   )
                 : R9IconButton(
                     icon: Icons.auto_awesome,
-                    size: 30,
+                    size: R9Size.touchTarget,
                     iconSize: 16,
                     tooltip: l.aiParse,
                     onPressed: _aiParse,

@@ -237,4 +237,87 @@ void main() {
     );
     expect(backend.setCalls, <int>[_todoAlarmId]);
   });
+
+  test('reconcile 启用时返回 true，并写入传入的停止按钮文案', () async {
+    final when = future;
+    final active = await AlarmService.reconcile([
+      AlarmRequest(
+        id: _todoAlarmId,
+        dateTime: when,
+        title: '标题',
+        body: '内容',
+        stopButton: '停止',
+      ),
+    ]);
+
+    expect(active, isTrue);
+    expect(backend.stored.single.id, _todoAlarmId);
+    expect(backend.stored.single.notificationSettings.stopButton, '停止');
+    final status = await AlarmService.status();
+    expect(status.count, 1);
+    expect(status.nextAt, when);
+
+    // 同一时刻但本地化文案变了，必须重写而不是沿用旧文案。
+    backend.setCalls.clear();
+    await AlarmService.reconcile([
+      AlarmRequest(
+        id: _todoAlarmId,
+        dateTime: when,
+        title: '标题',
+        body: '内容',
+        stopButton: 'Stop',
+      ),
+    ]);
+    expect(backend.setCalls, <int>[_todoAlarmId]);
+    expect(backend.stored.single.notificationSettings.stopButton, 'Stop');
+  });
+
+  test('reconcile 在关闭时返回 false 并清空已排闹钟', () async {
+    await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+    expect(backend.stored, isNotEmpty);
+
+    await AlarmService.setEnabled(false);
+    await AlarmService.debugSettled();
+    final active = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+    expect(active, isFalse);
+    expect(backend.stored, isEmpty);
+  });
+
+  test('status 忽略测试响铃槽位，并在没有未来闹钟时返回零', () async {
+    await AlarmService.testRing(title: '测试', body: '内容', stopButton: '停止');
+    expect(backend.stored.single.id, AlarmService.testAlarmId);
+    expect((await AlarmService.status()).count, 0);
+
+    final slot = DateTime.now().add(const Duration(hours: 2));
+    await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: slot, title: 'T', body: 'B'),
+    ]);
+    final status = await AlarmService.status();
+    expect(status.count, 1);
+    expect(status.nextAt, slot);
+  });
+
+  test('testRing 关闭开关时也能响一次，且不改变用户偏好', () async {
+    await AlarmService.setEnabled(false);
+    await AlarmService.debugSettled();
+    backend.stored.clear();
+    final at = DateTime.now().add(const Duration(seconds: 5));
+
+    final ok = await AlarmService.testRing(
+      title: '测试',
+      body: '内容',
+      stopButton: '停止',
+      at: at,
+    );
+
+    expect(ok, isTrue);
+    expect(await AlarmService.isEnabled(), isFalse);
+    expect(backend.stored.single.id, AlarmService.testAlarmId);
+    expect(backend.stored.single.dateTime, at);
+    expect(backend.stored.single.notificationSettings.stopButton, '停止');
+  });
 }

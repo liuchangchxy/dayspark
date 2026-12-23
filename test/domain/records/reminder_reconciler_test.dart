@@ -1,3 +1,4 @@
+import 'package:alarm/alarm.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:dayspark/domain/records/reminder_reconciler.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
+import 'package:dayspark/infrastructure/platform/alarm_service.dart';
 import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -128,6 +130,37 @@ final class _FakeOs implements NotificationGateway {
       held.values.toList()..sort((a, b) => a.fireAt.compareTo(b.fireAt));
 }
 
+final class _FakeAlarmBackend implements AlarmBackend {
+  final List<AlarmSettings> stored = <AlarmSettings>[];
+  final List<int> setCalls = <int>[];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<List<AlarmSettings>> alarms() async => List<AlarmSettings>.of(stored);
+
+  @override
+  Future<bool> set(AlarmSettings settings) async {
+    setCalls.add(settings.id);
+    stored
+      ..removeWhere((alarm) => alarm.id == settings.id)
+      ..add(settings);
+    return true;
+  }
+
+  @override
+  Future<bool> stop(int id) async {
+    stored.removeWhere((alarm) => alarm.id == id);
+    return true;
+  }
+
+  @override
+  Future<void> stopAll() async {
+    stored.clear();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(tzdata.initializeTimeZones);
@@ -157,7 +190,20 @@ void main() {
 
   tearDown(() async {
     await db.close();
+    AlarmService.debugReset();
   });
+
+  Future<_FakeAlarmBackend> enableAlarmBackend({String locale = 'en'}) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      appLocalePrefKey: locale,
+      AlarmService.debugPrefKey: true,
+    });
+    AlarmService.debugReset();
+    AlarmService.debugForceNative = true;
+    final backend = _FakeAlarmBackend();
+    AlarmService.backend = backend;
+    return backend;
+  }
 
   Future<int> insertTodo({
     DateTime? dueDate,
@@ -251,6 +297,88 @@ void main() {
     expect(scheduled.payload.occurrenceId, isNull);
     expect(scheduled.payload.reminderId, reminderId);
   });
+
+  test(
+    'denied permission clears notifications but still reconciles ringing',
+    () async {
+      final alarms = await enableAlarmBackend(locale: 'zh');
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+      os.permission = R9NotificationPermission.notGranted;
+
+      await reconciler.reconcileAll();
+
+      expect(os.scheduleCalls, 0);
+      expect(os.held, isEmpty);
+      expect(alarms.stored, hasLength(1));
+      final alarm = alarms.stored.single;
+      expect(alarm.id, seriesSlotId(reminderId, 0));
+      expect(alarm.dateTime, DateTime(2099, 6, 10, 8));
+      expect(alarm.notificationSettings.stopButton, '停止');
+    },
+  );
+
+  test('snoozes stay ordinary notifications while ringing is active', () async {
+    final alarms = await enableAlarmBackend();
+    final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+    final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+    final snoozeId = snoozeSlotId(reminderId);
+    final snoozeAt = DateTime(2099, 6, 10, 9, 30);
+    os.held[snoozeId] = ScheduledNotification(
+      id: snoozeId,
+      fireAt: snoozeAt,
+      title: 'Snoozed',
+      body: 'Body',
+      payload: NotificationPayload(
+        parentType: 'todo',
+        parentId: todoId,
+        reminderId: reminderId,
+        fireAt: snoozeAt,
+        kind: NotificationKind.snooze,
+      ),
+    );
+    await AlarmService.setEnabled(true);
+
+    await reconciler.reconcileAll();
+
+    expect(os.held.keys, contains(snoozeId));
+    expect(alarms.stored, hasLength(1));
+    expect(alarms.stored.single.id, isNot(snoozeId));
+  });
+
+  test(
+    'enabling ringing suppresses ordinary notifications for the same reminders',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      await addReminder(todoId, DateTime(2099, 6, 10, 8));
+
+      // Before ringing is on, ordinary notifications deliver the reminder.
+      await AlarmService.setEnabled(false);
+      await AlarmService.debugSettled();
+      await reconciler.reconcileAll();
+      expect(os.held, isNotEmpty);
+      expect(alarms.stored, isEmpty);
+
+      // Turning ringing on hands delivery to the ringing backend and clears
+      // the ordinary notification so the user is not alerted twice.
+      await AlarmService.setEnabled(true);
+      os.scheduleCalls = 0;
+      await reconciler.reconcileAll();
+      expect(alarms.stored, hasLength(1));
+      expect(os.scheduleCalls, 0);
+      expect(os.held, isEmpty);
+
+      // Turning it back off restores ordinary notifications.
+      await AlarmService.setEnabled(false);
+      await AlarmService.debugSettled();
+      os.scheduleCalls = 0;
+      await reconciler.reconcileAll();
+      expect(alarms.stored, isEmpty);
+      expect(os.held, hasLength(1));
+      expect(os.scheduleCalls, 1);
+    },
+  );
 
   test('denied permission schedules nothing and clears what it held', () async {
     final todoId = await insertTodo(dueDate: due);

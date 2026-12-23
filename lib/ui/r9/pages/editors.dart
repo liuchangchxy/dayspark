@@ -189,7 +189,7 @@ Future<T?> _showEditorModal<T>(
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(24),
         child: AnimatedPadding(
-          duration: R9Motion.fast,
+          duration: R9Motion.of(context, R9Motion.fast),
           padding: EdgeInsets.only(
             bottom: MediaQuery.viewInsetsOf(dialogContext).bottom,
           ),

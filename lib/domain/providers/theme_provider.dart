@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const themeModePrefKey = 'theme_mode';
 const _keyThemeColor = 'theme_color';
 const _keyThemeStyle = 'theme_style';
+const textScalePrefKey = 'text_scale';
 
 /// The accent saved by the settings page, for painters with no widget tree to
 /// read `themeColorProvider` from — the home-widget snapshot is the one caller.
@@ -196,5 +197,53 @@ class ThemeColorNotifier extends StateNotifier<AppAccent> {
     state = accent;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyThemeColor, accent.id);
+  }
+}
+
+
+/// Global text-size preference. Multiplies the platform text scale inside
+/// `MaterialApp.builder`, so every surface (including compact calendar labels)
+/// follows one user choice.
+enum TextScaleOption {
+  standard('standard', '标准', 'Standard', 1.0),
+  large('large', '大', 'Large', 1.12),
+  xlarge('xlarge', '特大', 'Extra large', 1.25);
+
+  const TextScaleOption(this.id, this.zhName, this.enName, this.factor);
+
+  final String id;
+  final String zhName;
+  final String enName;
+  final double factor;
+
+  String nameFor(Locale locale) =>
+      locale.languageCode == 'zh' ? zhName : enName;
+
+  static TextScaleOption fromId(String? id) =>
+      values.firstWhere((o) => o.id == id, orElse: () => TextScaleOption.standard);
+}
+
+final textScaleOptionProvider =
+    StateNotifierProvider<TextScaleOptionNotifier, TextScaleOption>(
+      (ref) => TextScaleOptionNotifier(),
+    );
+
+class TextScaleOptionNotifier extends StateNotifier<TextScaleOption> {
+  TextScaleOptionNotifier() : super(TextScaleOption.standard) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(textScalePrefKey);
+    if (saved != null && mounted) {
+      state = TextScaleOption.fromId(saved);
+    }
+  }
+
+  Future<void> setOption(TextScaleOption option) async {
+    state = option;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(textScalePrefKey, option.id);
   }
 }

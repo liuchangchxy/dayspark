@@ -85,8 +85,8 @@ void main() {
       await $('Me').tap();
       // The notification entry sits below the fold on taller phones, so bring it
       // into view before tapping instead of relying on the initial viewport.
-      await $('Notifications & alarm').scrollTo();
-      await $('Notifications & alarm').tap();
+      await $('Notifications & ringing').scrollTo();
+      await $('Notifications & ringing').tap();
       await $('Local notifications available').waitUntilVisible();
       await $('Granted').waitUntilVisible();
 

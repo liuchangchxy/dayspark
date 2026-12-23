@@ -186,7 +186,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       Scrollable.ensureVisible(
         context,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        duration: R9Motion.fast,
+        duration: R9Motion.of(context, R9Motion.fast),
       );
     }
   }

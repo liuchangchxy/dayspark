@@ -501,6 +501,7 @@
   "todoReminder": "Task Reminder",
   "snoozedReminder": "Snoozed reminder",
   "eventStartingSoon": "Event starting soon",
+  "alarmStopButton": "Stop",
   "taskDueSoon": "Task due soon",
   "addAttachment": "Add attachment",
   "openAttachment": "Open attachment",

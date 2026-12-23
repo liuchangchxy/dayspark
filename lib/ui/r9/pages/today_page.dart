@@ -452,7 +452,7 @@ class TodayPage extends ConsumerWidget {
           actions: [
             R9IconButton(
               icon: Icons.search,
-              size: 44,
+              size: R9Size.touchTarget,
               iconSize: 18,
               tooltip: r9s.search,
               onPressed: () {
