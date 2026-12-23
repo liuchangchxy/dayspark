@@ -49,7 +49,7 @@ python3 tool/guard_test_tampering.py
 | 17 | 服务端 / contracts / wrapper / CLI 各自的 `dart test` | 非 Flutter 侧的回归 | `server-test` job | ✅ 2026-10-01（默认端口 8787→8788 → `Expected: <8787> Actual: <8788>`） |
 | 22 | `android/` 的 `./gradlew :app:testDebugUnitTest`（Robolectric 4.14.1，58 tests / skipped=0） | 小组件每一行的真实触摸区域与 PendingIntent 身份、Checkbox 撤销命令（队列级撤销按 action 收窄 + 已写库后的 `uncomplete` 恢复命令；已完成行走独立 `completed` 键且只在所有开放分组之后绘制，并过滤到当天或更早到期的顶层任务）、行高按每行**自身文本**在真实布局中测量（含 4x2、声明最小尺寸、112dp 边界、420dpi 下 7 种文字的 fontScale 1.5/2.0 行高） | `unit-test` job（`flutter test` 之后；先 `flutter build apk --debug --config-only` 生成被 gitignore 的 wrapper，并钉 JDK 17） | ✅ 2026-11-16（四次变异：① 关掉撤销分支 → `the second tap is an undo expected:<0> but was:<1>`；② 只绑行根 → `todo_title must carry the open action`；③ 预算无上限 → `child 3 must be measured`；④ 行高换回算术公式 → `scale=1.5 height=344dp: row 3 is 47px but a touch target needs 48px`；⑤ 行高改回固定样本 `M` → `zh scale=1.5 height=220dp: row 1 is 124px but a touch target needs 126px`；⑥ 三个无 id 兜底各自删除 → 对应测试红；⑦ 112dp 边界改回 `until 112` → `the 112dp boundary still shows one full row`）→ ✅ 2026-11-17（⑧ 已完成行改回发 `complete` → `the checked row must ask to restore, not to complete again expected:<[un]complete> but was:<[]>complete`（2 条红）；⑨ 执行器拒绝 `uncomplete` → 2 条 Dart 撤销测试红；⑩ 快照丢掉 `completed` 列表 → 完成行保留测试红；⑪ 空态判断不认已完成行 → `a card whose only tasks are completed shows the undo row, not a done label` 红；⑫ 已完成行排到 overdue 分组之前 → `completed rows never displace an open overdue task on a short card` 与 `today widget draws the completed undo row last and never instead of an open task` 红；⑬ 接收器一律入队 `complete` → `the receiver writes the row's own action into the queue` 红；⑭ 已完成行不加 due 过滤 → `completed rows skip tasks that were never due today` 红（实际集合含 Inbox task / Next week / Subtask）；⑮ 把已完成行塞回 `action.dueToday` → `completed todos never appear in dueToday` 红（守 Apple 契约）；⑯ footer 与已完成行同时绘制 → `the footer is a fallback only and is never drawn beside a completed row` 红） |
 > **分支保护依赖 / Branch-protection dependency**：`main` 的分支保护要求一条名为 `test` 的 required status check —— 就是上表第 4–14 条所在的那个 job 名。**job 名本身是门禁契约的一部分**：重命名 `test` 必须在同一次改动里同步更新分支保护，否则合并门会在没有任何门变红的情况下静默消失。
-> **Apple CI 已移除（2026-12-24）**：GitHub 托管 macOS runner 已不可用，`apple.yml` 已删除；CI 不再运行 macOS/iOS 构建、macOS 原生 UI 测试或 iOS Patrol，`ci.yml` 也移除了 `ios_build` / `ios_e2e` / `macos_build` 输出。Apple 侧改动以本地 `tool/test_ui.sh` 与 iOS 模拟器 `patrol test` 验收；`release.yml` 仍保留 Apple 发版构建（需 macOS runner）。
+> **Apple CI 已移除（2026-12-24）**：GitHub 托管 macOS runner 已不可用，`apple.yml` 与 `_build-apple.yml` 均已删除，`release.yml` 也移除了 `build-ios` / `build-macos`。CI 不再运行 macOS/iOS 构建、macOS 原生 UI 测试或 iOS Patrol，`ci.yml` 也移除了 `ios_build` / `ios_e2e` / `macos_build` 输出；发版只产出 Android、Windows、Linux、Web。Apple 侧改动以本地 `tool/test_ui.sh` 与 iOS 模拟器 `patrol test` 验收。
 > **Control Plane 已移除 / VCCP removed**（2026-11-12）：`.github/control-plane.yml`、`.github/vccp/`、`vccp-coordination-label-cleanup.yml` 及两份 VCCP 文档已从仓库删除。此前锁定 revision 见 git 历史。
 
 ## 二点二、E2E 与验证层门禁（2026-12-22 接入）
@@ -77,12 +77,12 @@ python3 tool/guard_test_tampering.py
 | # | 门禁 | 守什么 | 红过没 |
 |---|---|---|---|
 | 18 | `version-gate`（`check_version_consistency.sh --tag`） | tag 必须等于 `v<pubspec semver>` | ✅ 同 4（同一脚本） |
-| 19 | 五平台 `--release` 构建 | release-only 缺陷（如 Web 白屏）提前暴露 | ✅ v0.25.0 → v0.25.1 实测 |
+| 19 | 四平台 `--release` 构建（Android / Windows / Linux / Web） | release-only 缺陷（如 Web 白屏）提前暴露 | ✅ v0.25.0 → v0.25.1 实测 |
 | 23 | `release.yml` 发布源门禁（`version-gate` 内） | 发布提交必须是 `origin/main` 祖先，且该 commit 有已完成的成功 CI 运行 | ⏳ 待首次 tag/手动发布验证（2026-12-22 接入） |
-| 24 | `release.yml` 的 `build-apple` 无签名/签名构建，CI `build-windows` 安装包，`build-linux` tar | 真实发版产物形态验证；构建定义与 release 共用 `_build-*.yml`（Apple 已不在托管 CI 中，仅随 release 构建） | ⏳ 待首次 CI 运行验证（2026-12-22 接入） |
+| 24 | `release.yml` 的 Android / Windows / Linux / Web 构建，CI `build-windows` 安装包，`build-linux` tar | 真实发版产物形态验证；构建定义与 release 共用 `_build-*.yml`（Apple 构建已移除） | ⏳ 待首次 CI 运行验证（2026-12-22 接入） |
 | 25 | PR 路径裁剪 + `ci:full` 标签 | 纯 `lib/`/`assets/` 改动跑测试 + Web（含 Playwright）+ Android Patrol；main/定时/手动/标签跑非 Apple 全矩阵 | ⏳ 待首次 PR/标签验证（2026-12-22 接入） |
 
-> **2026-12-22 CI 架构注记（2026-12-24 更新）**：构建 job 改为调用 `.github/workflows/_build-*.yml` 可复用工作流；Flutter SDK 与 pub/Gradle 缓存集中在 `.github/actions/setup-flutter/action.yml`。PR 按改动路径裁剪：纯 `lib/`/`assets/` 改动跑 Flutter 测试 + Web 构建/Playwright + Android Patrol；`ci:full` 标签、main 推送、定时任务和手动触发跑非 Apple 全矩阵。Apple 工作流已删除，Apple 仅在本地 macOS 验收或 `release.yml` 发版时构建。`release.yml` 的发布源门禁失败时不进入任何构建；待 main CI 通过后用 `workflow_dispatch` 指定 `release_tag` 重跑。
+> **2026-12-22 CI 架构注记（2026-12-24 更新）**：构建 job 改为调用 `.github/workflows/_build-*.yml` 可复用工作流；Flutter SDK 与 pub/Gradle 缓存集中在 `.github/actions/setup-flutter/action.yml`。PR 按改动路径裁剪：纯 `lib/`/`assets/` 改动跑 Flutter 测试 + Web 构建/Playwright + Android Patrol；`ci:full` 标签、main 推送、定时任务和手动触发跑非 Apple 全矩阵。Apple 工作流与 release 构建均已删除，Apple 仅在本地 macOS 验收。`release.yml` 的发布源门禁失败时不进入任何构建；待 main CI 通过后用 `workflow_dispatch` 指定 `release_tag` 重跑。
 
 ---
 

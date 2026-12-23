@@ -34,7 +34,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox |
 | Migrations and platform widgets | Drift migration tests; Android Robolectric widget tests | — | `flutter-test`; `android-unit-test` | iOS/macOS widget extension acceptance |
 | Web build | `tool/web_smoke.dart` blank-screen guard | Playwright five smoke flows on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Firefox/Safari, offline/service-worker reload and file import/export |
-| Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Signed IPA, notarized DMG and store-installed artifacts remain release-only |
+| Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Apple builds are local-only; store-installed artifacts remain release-only |
 | Test integrity | Whitespace, hardcoded path, version and assertion-tampering guards | — | `lint`, `guard-test-tampering` | No mutation testing in the core loop (intentional) |
 
 ## Commands

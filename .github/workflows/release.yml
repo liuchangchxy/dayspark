@@ -18,8 +18,6 @@ permissions:
 jobs:
   version-gate:
     runs-on: ubuntu-latest
-    outputs:
-      ios_signed: ${{ steps.signing.outputs.ios_signed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,19 +49,6 @@ jobs:
             echo "::error::No successful completed CI run found for commit $SHA. Wait for CI on main, then rerun this release via workflow_dispatch."
             exit 1
           fi
-      - name: Detect optional iOS signing credentials
-        id: signing
-        env:
-          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
-          IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
-        run: |
-          if [ -n "$IOS_DISTRIBUTION_CERTIFICATE" ] && [ -n "$IOS_CERTIFICATE_PASSWORD" ] && [ -n "$IOS_APP_PROVISIONING_PROFILE" ] && [ -n "$IOS_WIDGET_PROVISIONING_PROFILE" ]; then
-            echo "ios_signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ios_signed=false" >> "$GITHUB_OUTPUT"
-          fi
 
   build-web:
     needs: version-gate
@@ -81,40 +66,6 @@ jobs:
       ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-
-  build-ios:
-    needs: version-gate
-    # iOS real-device signing is optional. Without all four secrets the job is
-    # skipped and the community release ships without an IPA.
-    if: needs.version-gate.outputs.ios_signed == 'true'
-    uses: ./.github/workflows/_build-apple.yml
-    with:
-      ref: ${{ github.event.inputs.release_tag || github.ref }}
-      build_macos: false
-      build_ios: true
-      ios_mode: ipa
-      allow_macos_signing: false
-    secrets:
-      IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
-      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-      IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
-      IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
-
-  build-macos:
-    needs: version-gate
-    uses: ./.github/workflows/_build-apple.yml
-    with:
-      ref: ${{ github.event.inputs.release_tag || github.ref }}
-      build_macos: true
-      build_ios: false
-      allow_macos_signing: true
-    secrets:
-      MACOS_DEVELOPER_ID_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_CERTIFICATE }}
-      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
 
   build-windows:
     needs: version-gate
@@ -134,17 +85,14 @@ jobs:
       ref: ${{ github.event.inputs.release_tag || github.ref }}
 
   release:
-    needs: [build-web, build-android, build-ios, build-macos, build-windows, build-linux]
-    # iOS is optional; the five community platforms must all succeed.
+    needs: [build-web, build-android, build-windows, build-linux]
     if: >-
       ${{
         !cancelled() &&
         needs.build-web.result == 'success' &&
         needs.build-android.result == 'success' &&
-        needs.build-macos.result == 'success' &&
         needs.build-windows.result == 'success' &&
-        needs.build-linux.result == 'success' &&
-        (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped')
+        needs.build-linux.result == 'success'
       }}
     runs-on: ubuntu-latest
     permissions:
@@ -163,10 +111,6 @@ jobs:
         run: |
           mkdir -p release-assets
           cp artifacts/android-apk/app-release.apk release-assets/dayspark-android.apk
-          if compgen -G "artifacts/ios-ipa/*.ipa" > /dev/null; then
-            cp artifacts/ios-ipa/*.ipa release-assets/dayspark-ios.ipa
-          fi
-          cp artifacts/macos-dmg/dayspark-macos.dmg release-assets/
           cp artifacts/web-build/dayspark-web.zip release-assets/
           cp artifacts/windows-installer/*.exe release-assets/
           cp artifacts/linux-build/dayspark-linux.tar.gz release-assets/
@@ -175,14 +119,12 @@ jobs:
           (cd release-assets && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort | xargs -r sha256sum > SHA256SUMS.txt)
       - name: Write signing and install notes
         env:
-          MACOS_SIGNED: ${{ needs.build-macos.outputs.macos_signed }}
           WINDOWS_SIGNED: ${{ needs.build-windows.outputs.signed }}
-          IOS_RESULT: ${{ needs.build-ios.result }}
         run: |
           {
             echo "## 签名与首次运行说明 / Signing & first run"
             echo
-            echo "> 社区版发行策略 / Community signing policy：未配置 Apple/Windows 签名凭据时，macOS 使用 ad-hoc 签名、Windows 安装包未签名、iOS 不包含真机 IPA；Android APK 始终使用项目发布密钥签名。各平台当前状态如下。"
+            echo "> 社区版发行策略 / Community signing policy：未配置 Windows 签名凭据时 Windows 安装包未签名；Android APK 始终使用项目发布密钥签名。当前不再构建 macOS/iOS 产物。各平台当前状态如下。"
             echo
             echo "- **Android**：APK 使用项目发布密钥签名。"
             if [ "$WINDOWS_SIGNED" = "true" ]; then
@@ -190,17 +132,8 @@ jobs:
             else
               echo "- **Windows**：安装包未签名。首次运行 SmartScreen 可能显示“Windows 已保护你的电脑”，点击“更多信息 → 仍要运行”即可。"
             fi
-            if [ "$MACOS_SIGNED" = "true" ]; then
-              echo "- **macOS**：应用已使用 Developer ID 签名并完成 Apple 公证。"
-            else
-              echo "- **macOS**：应用为 ad-hoc 签名、未公证。首次打开若被 Gatekeeper 拦截，请在“系统设置 → 隐私与安全性”点击“仍要打开”（macOS 15 及以上不再支持右键打开绕过），之后可正常启动。"
-            fi
-            if [ "$IOS_RESULT" = "success" ]; then
-              echo "- **iOS**：IPA 已使用分发证书签名，可通过 TestFlight / Ad Hoc 安装。"
-            else
-              echo "- **iOS**：本次未包含真机 IPA（未配置 Apple 分发证书与两个 provisioning profile）；源码构建、模拟器构建和未签名 release 编译仍由 CI 验证。"
-            fi
             echo "- **Linux / Web**：无系统签名要求。"
+            echo "- **macOS / iOS**：本版本未构建 Apple 产物。"
             echo
             echo "所有产物的 SHA-256 校验值见 \`SHA256SUMS.txt\`。"
             echo

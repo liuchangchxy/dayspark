@@ -12,7 +12,7 @@
 | 通知设置用例 `tap` 超时 | 入口在首屏以下，不在初始视口 | 先 `scrollTo()` 再 `tap()` | `patrol_test/day_spark_e2e_test.dart` |
 | Android E2E 偶发 `Granted` 超时 | 慢模拟器上系统通知权限弹窗在 4 秒内不一定出现 | `isPermissionDialogVisible` 等待由 4 秒放宽到 15 秒 | `patrol_test/support/app_harness.dart` |
 | 服务端 recurrence 不识别 EXDATE、不支持墙钟时区 | 契约和实现缺口 | 服务端补齐 EXDATE / 墙钟时区支持并合入 | `5e966b45`，随 `037a4f05` 进入 main |
-| GitHub `macos-latest` 反复 cancelled，连累 required `test` 变红 | 共享 macOS runner 排队超过 15 分钟被自动取消；`test` 汇总 `build-apple`，于是跟着失败 | 先拆到独立 advisory 的 `apple.yml`；2026-12-24 因托管 macOS runner 不可用，直接删除 `apple.yml`，CI 不再运行 Apple 任务，Apple 改动只在本地 Mac 验收 | `.github/workflows/ci.yml`、`d017f8c7` |
+| GitHub `macos-latest` 反复 cancelled，连累 required `test` 变红 | 共享 macOS runner 排队超过 15 分钟被自动取消；`test` 汇总 `build-apple`，于是跟着失败 | 先拆到独立 advisory 的 `apple.yml`；2026-12-24 因托管 macOS runner 不可用，直接删除 `apple.yml`、`_build-apple.yml` 及 `release.yml` 的 `build-ios` / `build-macos`，CI 与 release 都不再运行 Apple 任务，Apple 改动只在本地 Mac 验收 | `.github/workflows/ci.yml`、`d017f8c7` |
 
 ## 2. 误区与教训
 
