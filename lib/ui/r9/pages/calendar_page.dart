@@ -139,30 +139,9 @@ class CalendarPage extends ConsumerWidget {
       ],
     );
     if (context.r9Desktop) return body;
-    // mobile.js `.m-fab`: the phone's new-event action is a floating 48px
-    // circle above the composer bar, not a header icon. It rides above the
-    // planning bar/composer so it never covers a row.
-    return Stack(
-      children: [
-        Positioned.fill(child: body),
-        Positioned(
-          right: 14,
-          bottom: 122,
-          child: _CalendarFab(
-            tooltip: strings.newEvent,
-            onTap: () => openR9Composer(
-              ref,
-              R9ComposerSeed(
-                kind: R9ComposerKind.event,
-                origin: R9ComposerOrigin.calendar,
-                date: browse,
-                fresh: true,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+    // The phone's composer slot already owns "new event"; the old floating
+    // circle duplicated it and covered the last row.
+    return body;
   }
 
   /// Week / Day on desktop: the time grid with the 待安排 rail on the right
@@ -2004,41 +1983,6 @@ class _CalendarHeader extends StatelessWidget {
           ),
           add,
         ],
-      ),
-    );
-  }
-}
-
-/// mobile.js `.m-fab`: a 48px circle with the paper fill, hairline border and
-/// the page's one soft shadow. It is the phone's only "new event" affordance.
-class _CalendarFab extends StatelessWidget {
-  const _CalendarFab({required this.tooltip, required this.onTap});
-
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ds = context.r9;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: ds.surface,
-        shape: CircleBorder(side: BorderSide(color: ds.line)),
-        elevation: 0,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: R9Shadows.one,
-            ),
-            child: Icon(Icons.add, size: 20, color: ds.ink2),
-          ),
-        ),
       ),
     );
   }

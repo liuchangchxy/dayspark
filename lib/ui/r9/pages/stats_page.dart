@@ -177,54 +177,70 @@ class _SummaryGrid extends StatelessWidget {
         ? null
         : report.overdueTrend.last;
     final rate = report.completionRate;
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        _StatCard(
-          key: const ValueKey('stats:completed'),
-          title: s.completedTitle,
-          value: s.count(report.completed),
-          detail: s.completedDetail(
-            report.completedTodos,
-            report.completedOccurrences,
-          ),
+    final cards = [
+      _StatCard(
+        key: const ValueKey('stats:completed'),
+        title: s.completedTitle,
+        value: s.count(report.completed),
+        detail: s.completedDetail(
+          report.completedTodos,
+          report.completedOccurrences,
         ),
-        _StatCard(
-          key: const ValueKey('stats:due'),
-          title: s.dueTitle,
-          value: '${report.dueCompleted}/${report.dueTotal}',
-          detail: s.dueDetail(report.dueCompleted, report.dueTotal),
+      ),
+      _StatCard(
+        key: const ValueKey('stats:due'),
+        title: s.dueTitle,
+        value: '${report.dueCompleted}/${report.dueTotal}',
+        detail: s.dueDetail(report.dueCompleted, report.dueTotal),
+      ),
+      _StatCard(
+        key: const ValueKey('stats:rate'),
+        title: s.rateTitle,
+        value: rate == null ? '—' : '${(rate * 100).round()}%',
+        detail: rate == null ? s.noDue : s.dueDetail(
+          report.dueCompleted,
+          report.dueTotal,
         ),
-        _StatCard(
-          key: const ValueKey('stats:rate'),
-          title: s.rateTitle,
-          value: rate == null ? '—' : '${(rate * 100).round()}%',
-          detail: rate == null ? s.noDue : s.dueDetail(
-            report.dueCompleted,
-            report.dueTotal,
-          ),
-        ),
-        _StatCard(
-          key: const ValueKey('stats:effort'),
-          title: s.effortTitle,
-          value: report.estimatedCompletions == 0
-              ? '—'
-              : s.effortValue(report.completedEffortMinutes),
-          detail: report.estimatedCompletions == 0
-              ? s.effortNoEstimate
-              : s.effortDetail(
-                  report.estimatedCompletions,
-                  report.completed,
-                ),
-        ),
-        _StatCard(
-          key: const ValueKey('stats:overdue'),
-          title: s.overdueNow,
-          value: s.count(latest?.overdue ?? 0),
-          detail: '${s.backlogNow} ${s.count(latest?.backlog ?? 0)}',
-        ),
-      ],
+      ),
+      _StatCard(
+        key: const ValueKey('stats:effort'),
+        title: s.effortTitle,
+        value: report.estimatedCompletions == 0
+            ? '—'
+            : s.effortValue(report.completedEffortMinutes),
+        detail: report.estimatedCompletions == 0
+            ? s.effortNoEstimate
+            : s.effortDetail(
+                report.estimatedCompletions,
+                report.completed,
+              ),
+      ),
+      _StatCard(
+        key: const ValueKey('stats:overdue'),
+        title: s.overdueNow,
+        value: s.count(latest?.overdue ?? 0),
+        detail: '${s.backlogNow} ${s.count(latest?.backlog ?? 0)}',
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 10.0;
+        final width = constraints.maxWidth;
+        final columns = width >= 760
+            ? 5
+            : width >= 520
+            ? 3
+            : 2;
+        final cardWidth = (width - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final card in cards)
+              SizedBox(width: cardWidth, child: card),
+          ],
+        );
+      },
     );
   }
 }
@@ -245,7 +261,6 @@ class _StatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ds = context.r9;
     return Container(
-      width: 160,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: ds.surface,

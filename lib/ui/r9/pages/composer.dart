@@ -14,6 +14,7 @@ import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
 import '../../../domain/records/todo_recurrence.dart';
+import '../../../domain/utils/default_calendar.dart';
 import '../../../domain/utils/due_semantics.dart';
 import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_editor_strings.dart';
@@ -438,7 +439,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
                 ? r9s.noPriority
                 : r9PriorityLabel(draft.priority),
             icon: r9PriorityIcon(draft.priority),
-            selected: draft.priority == 1,
+            selected: draft.priority > 0,
             tone: draft.priority >= 3
                 ? R9ChipTone.danger
                 : draft.priority == 2
@@ -1224,12 +1225,8 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     }
   }
 
-  int _defaultCalendarId(Map<int, Calendar> calendars) {
-    for (final calendar in calendars.values) {
-      if (calendar.isDefault) return calendar.id;
-    }
-    return calendars.values.first.id;
-  }
+  int? _defaultCalendarId(Map<int, Calendar> calendars) =>
+      resolveDefaultCalendar(calendars.values)?.id;
 
   RecurrenceSpec? _buildTodoSpec(R9ComposerDraft draft, DateTime anchor) {
     final rule = draft.repeatRule;

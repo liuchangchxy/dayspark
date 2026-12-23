@@ -371,6 +371,8 @@ class DsColors extends ThemeExtension<DsColors> {
   // primary family independently, so a style changes the whole paper/ink
   // temperature rather than only one hue.
 
+  // Each style's primary matches its suggested accent (blue / green / purple),
+  // so picking a style visibly changes the accent family too.
   static final DsColors mistLight = DsColors.light.copyWith(
     bg: const Color(0xFFF6F8FA),
     surface: const Color(0xFFFFFFFF),
@@ -398,7 +400,7 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFFD5DEE7),
     navBg: const Color(0xFFF6F8FA),
     scrim: const Color(0x6617202A),
-  );
+  ).withAccent(const Color(0xFF2D4F7C));
 
   static final DsColors mistDark = DsColors.dark.copyWith(
     bg: const Color(0xFF0F141A),
@@ -427,7 +429,7 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFF334252),
     navBg: const Color(0xFF0F141A),
     scrim: const Color(0xB3000000),
-  );
+  ).withAccent(const Color(0xFF8FB0D9));
 
   static final DsColors sageLight = DsColors.light.copyWith(
     bg: const Color(0xFFF7F9F4),
@@ -456,7 +458,7 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFFD8E0D0),
     navBg: const Color(0xFFF7F9F4),
     scrim: const Color(0x661A2117),
-  );
+  ).withAccent(const Color(0xFF4C6B55));
 
   static final DsColors sageDark = DsColors.dark.copyWith(
     bg: const Color(0xFF10150F),
@@ -485,7 +487,7 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFF35432F),
     navBg: const Color(0xFF10150F),
     scrim: const Color(0xB3000000),
-  );
+  ).withAccent(const Color(0xFFA3C4A8));
 
   static final DsColors plumLight = DsColors.light.copyWith(
     bg: const Color(0xFFFAF6F8),
@@ -514,7 +516,7 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFFE0D1DB),
     navBg: const Color(0xFFFAF6F8),
     scrim: const Color(0x661F1720),
-  );
+  ).withAccent(const Color(0xFF63556F));
 
   static final DsColors plumDark = DsColors.dark.copyWith(
     bg: const Color(0xFF151114),
@@ -543,5 +545,5 @@ class DsColors extends ThemeExtension<DsColors> {
     doneLine: const Color(0xFF42333D),
     navBg: const Color(0xFF151114),
     scrim: const Color(0xB3000000),
-  );
+  ).withAccent(const Color(0xFFB7A5C6));
 }

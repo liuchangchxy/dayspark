@@ -643,6 +643,9 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
       decoration: InputDecoration(
         isDense: true,
         border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
         hintText: hint,
         hintStyle: R9Type.fieldValue.copyWith(color: ds.faint),
         contentPadding: EdgeInsets.zero,

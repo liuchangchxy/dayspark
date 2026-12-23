@@ -72,7 +72,7 @@ abstract final class AppTheme {
       canvasColor: ds.surface,
       textTheme: textTheme,
       fontFamilyFallback: AppTypography.fallback,
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: InkRipple.splashFactory,
       extensions: [ds],
       cardTheme: CardThemeData(
         color: ds.surface,

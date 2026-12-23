@@ -14,6 +14,7 @@ import 'package:dayspark/domain/providers/action_projection_provider.dart';
 import 'package:dayspark/domain/providers/locale_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/theme_provider.dart';
+import 'package:dayspark/domain/providers/todos_ui_prefs_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/services/action_projection_query.dart';
 import 'package:dayspark/domain/utils/recurring_event_helper.dart';
@@ -222,7 +223,7 @@ class HomeWidgetService {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      final sixThingsEnabled = prefs.getBool('six_things_mode') ?? false;
+      final sixThingsEnabled = prefs.getBool(sixThingsModePrefKey) ?? false;
 
       // Commands and legacy taps above are drained unconditionally: a tap
       // queued by a widget that has since been removed is still a user action.

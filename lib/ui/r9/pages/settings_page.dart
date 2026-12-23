@@ -5,36 +5,34 @@ import '../primitives.dart';
 import '../state.dart';
 import '../tokens.dart';
 import 'settings/about_settings.dart';
-import 'settings/account_settings.dart';
 import 'settings/ai_settings.dart';
 import 'settings/appearance_settings.dart';
 import 'settings/calendar_settings.dart';
 import 'settings/data_settings.dart';
-import 'settings/general_settings.dart';
 import 'settings/notification_settings.dart';
 import 'settings/settings_common.dart';
 import 'settings/tag_settings.dart';
 import 'settings/todo_settings.dart';
 import 'settings/trash_settings.dart';
 
-/// R9.1 settings: the prototype's nine-section left column on desktop. On the
-/// phone the prototype has no settings index at all — every entry in 我的
+/// R9.1 settings: the prototype's eight-section left column on desktop. On
+/// the phone the prototype has no settings index at all — every entry in 我的
 /// opens one section's own sub-page (`settings.js settingsMobile()`), so the
 /// page shows the active section directly, titled with its name.
-/// Account & Sync and the AI assistant are their own sub-pages, reached from
-/// General, so the nine stay nine.
+/// AI configuration is its own sub-page reached from the assistant page, so
+/// the eight stay eight.
 class R9SettingsPage extends ConsumerWidget {
   const R9SettingsPage({super.key, this.initialSection});
 
   /// Entry points outside Settings (e.g. Me → Calendar, or a deep link) open
-  /// the overlay directly on a section instead of General.
+  /// the overlay directly on a section instead of the first one.
   final R9SettingsSection? initialSection;
 
   R9SettingsSection _resolveSection(String? name) {
     for (final section in R9SettingsSection.values) {
       if (section.name == name) return section;
     }
-    return initialSection ?? R9SettingsSection.general;
+    return initialSection ?? R9SettingsSection.appearance;
   }
 
   @override
@@ -51,7 +49,7 @@ class R9SettingsPage extends ConsumerWidget {
     return Column(
       children: [
         _header(context, ref, section),
-        Expanded(child: _mobileBody(context, ref, section)),
+        Expanded(child: _mobileBody(ref, section)),
       ],
     );
   }
@@ -61,11 +59,14 @@ class R9SettingsPage extends ConsumerWidget {
   }
 
   void _back(BuildContext context, WidgetRef ref, R9SettingsSection section) {
-    if (!section.inPrimaryNav) {
-      _select(ref, R9SettingsSection.general);
+    final notifier = ref.read(r9WorkspaceProvider.notifier);
+    if (section == R9SettingsSection.ai) {
+      // AI configuration is reached from the assistant page; its back returns
+      // there instead of a settings landing the user never visited.
+      notifier.openOverlay(R9Overlay.ai);
       return;
     }
-    ref.read(r9WorkspaceProvider.notifier).closeOverlay();
+    notifier.closeOverlay();
   }
 
   Widget _header(
@@ -123,7 +124,7 @@ class R9SettingsPage extends ConsumerWidget {
         Expanded(
           child: Column(
             children: [
-              if (!section.inPrimaryNav) _crumb(context, ref),
+              if (!section.inPrimaryNav) _crumb(context, ref, section),
               Expanded(
                 // base.css `.set-inner { max-width: 620px }`: the settings
                 // column reads as a compact document, not a full-width table.
@@ -172,9 +173,8 @@ class R9SettingsPage extends ConsumerWidget {
           Container(height: 1, color: ds.lineSoft),
           const SizedBox(height: 10),
           _NavItem(
-            section: R9SettingsSection.general,
-            icon: Icons.arrow_back,
             label: s.backToWorkspace,
+            icon: Icons.arrow_back,
             selected: false,
             onTap: () => ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
           ),
@@ -183,7 +183,11 @@ class R9SettingsPage extends ConsumerWidget {
     );
   }
 
-  Widget _crumb(BuildContext context, WidgetRef ref) {
+  Widget _crumb(
+    BuildContext context,
+    WidgetRef ref,
+    R9SettingsSection section,
+  ) {
     final s = context.r9s;
     return Padding(
       padding: const EdgeInsets.fromLTRB(30, 10, 30, 0),
@@ -194,33 +198,20 @@ class R9SettingsPage extends ConsumerWidget {
           icon: Icons.arrow_back,
           variant: R9ButtonVariant.ghost,
           small: true,
-          onPressed: () => _select(ref, R9SettingsSection.general),
+          onPressed: () => _back(context, ref, section),
         ),
       ),
     );
   }
 
-  Widget _mobileBody(
-    BuildContext context,
-    WidgetRef ref,
-    R9SettingsSection section,
-  ) {
-    return Column(
-      children: [
-        if (!section.inPrimaryNav) _crumb(context, ref),
-        Expanded(child: _sectionBody(ref, section)),
-      ],
-    );
+  Widget _mobileBody(WidgetRef ref, R9SettingsSection section) {
+    // The phone's `.m-sub-top` header already carries the only back entry;
+    // a second breadcrumb here duplicated it.
+    return _sectionBody(ref, section);
   }
 
   Widget _sectionBody(WidgetRef ref, R9SettingsSection section) {
     switch (section) {
-      case R9SettingsSection.general:
-        return R9GeneralSettings(
-          onJump: (next) => ref
-              .read(r9WorkspaceProvider.notifier)
-              .setSettingsSection(next.name),
-        );
       case R9SettingsSection.appearance:
         return const R9AppearanceSettings();
       case R9SettingsSection.todo:
@@ -237,8 +228,6 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9TrashSettings();
       case R9SettingsSection.about:
         return const R9AboutSettings();
-      case R9SettingsSection.account:
-        return const R9AccountSettings();
       case R9SettingsSection.ai:
         return const R9AiSettings();
     }
@@ -247,14 +236,14 @@ class R9SettingsPage extends ConsumerWidget {
 
 class _NavItem extends StatelessWidget {
   const _NavItem({
-    required this.section,
+    this.section,
     required this.selected,
     required this.onTap,
     this.icon,
     this.label,
   });
 
-  final R9SettingsSection section;
+  final R9SettingsSection? section;
   final bool selected;
   final VoidCallback onTap;
   final IconData? icon;
@@ -264,7 +253,7 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final ds = context.r9;
     final s = context.r9s;
-    final resolvedIcon = icon ?? section.icon;
+    final resolvedIcon = icon ?? section!.icon;
     return Material(
       color: selected ? ds.navActive : Colors.transparent,
       borderRadius: BorderRadius.circular(R9Size.r3),
@@ -285,7 +274,7 @@ class _NavItem extends StatelessWidget {
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  label ?? section.label(s),
+                  label ?? section!.label(s),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: R9Type.meta.copyWith(

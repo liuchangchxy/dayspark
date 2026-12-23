@@ -190,6 +190,9 @@ class _R9PlanningPanelState extends ConsumerState<R9PlanningPanel> {
                       decoration: InputDecoration(
                         isDense: true,
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
                         hintText: s.planningSearchHint,
                         hintStyle: R9Type.body.copyWith(
                           fontSize: 12,
@@ -635,6 +638,9 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                       decoration: InputDecoration(
                         isDense: true,
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
                         hintText: s.planningSearchHint,
                         hintStyle: R9Type.body.copyWith(
                           fontSize: 13,

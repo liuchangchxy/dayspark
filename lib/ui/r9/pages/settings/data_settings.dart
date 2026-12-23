@@ -17,6 +17,7 @@ import '../../../../domain/providers/tags_provider.dart';
 import '../../../../domain/providers/todos_provider.dart';
 import '../../../../domain/services/backup_service.dart';
 import '../../../../domain/services/ics_service.dart';
+import '../../../../domain/utils/default_calendar.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
@@ -358,7 +359,7 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
       context,
       title: s.chooseTargetCalendar,
       calendars: calendars,
-      selectedId: r9DefaultCalendar(calendars)?.id,
+      selectedId: resolveDefaultCalendar(calendars)?.id,
     );
     if (targetId == null || !context.mounted) return;
 

@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/local/database/app_database.dart';
 import '../utils/effort.dart';
 
-const _sixThingsKey = 'six_things_mode';
+const sixThingsModePrefKey = 'six_things_mode';
 const _hideCompletedKey = 'hide_completed';
 const _showCalendarNameKey = 'todo_show_calendar';
 const _showDueKey = 'todo_show_due';
@@ -132,7 +132,7 @@ class SixThingsModeNotifier extends Notifier<bool> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final stored = prefs.getBool(_sixThingsKey);
+      final stored = prefs.getBool(sixThingsModePrefKey);
       if (stored != null) state = stored;
     } catch (error) {
       debugPrint('six things preference: $error');
@@ -143,7 +143,7 @@ class SixThingsModeNotifier extends Notifier<bool> {
     state = enabled;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_sixThingsKey, enabled);
+      await prefs.setBool(sixThingsModePrefKey, enabled);
     } catch (error) {
       debugPrint('six things preference: $error');
     }

@@ -51,7 +51,10 @@ const _accountEmailKey = 'account_email';
 /// Previous sync identity (normalized baseUrl + userId), compared at
 /// every login to decide whether the stored watermark still belongs to
 /// the dataset the user is authenticating against now.
-const _syncIdentityKey = 'last_sync_identity';
+///
+/// Shared with the device-label derivation in [syncSettingsProvider] so both
+/// read the same preference key.
+const syncIdentityKey = 'last_sync_identity';
 
 class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
   @override
@@ -128,11 +131,11 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
       // were raised against — keeping them across a switch would skip
       // everything <= the stale cursor forever (pull never rewinds).
       final newIdentity = '$normalizedUrl|${session.userId}';
-      final previousIdentity = prefs.getString(_syncIdentityKey);
+      final previousIdentity = prefs.getString(syncIdentityKey);
       if (previousIdentity != null && previousIdentity != newIdentity) {
         await _resetSyncStateForIdentityChange(prefs);
       }
-      await prefs.setString(_syncIdentityKey, newIdentity);
+      await prefs.setString(syncIdentityKey, newIdentity);
       await prefs.setString(_accountEmailKey, trimmedEmail);
       await PrefsSyncConfigStore(prefs).save(
         SyncConfig(baseUrl: normalizedUrl),

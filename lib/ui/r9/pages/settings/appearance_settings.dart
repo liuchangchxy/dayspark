@@ -119,6 +119,7 @@ class R9AppearanceSettings extends ConsumerWidget {
           ],
         ),
         R9SettingsNote(s.startupNote),
+        R9SettingsNote(s.startupDragNote),
       ],
     );
   }

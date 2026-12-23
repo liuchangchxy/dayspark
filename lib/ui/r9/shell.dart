@@ -10,6 +10,7 @@ import '../../data/local/database/app_database.dart';
 import '../../domain/providers/account_provider.dart';
 import '../../domain/providers/calendar_view_provider.dart';
 import '../../domain/providers/database_provider.dart';
+import '../../domain/providers/default_tab_provider.dart';
 import '../../domain/providers/feature_flags_provider.dart';
 import '../../domain/providers/locale_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
@@ -140,7 +141,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             ref.read(r9ComposerProvider) != null) {
           return;
         }
-        final saved = prefs.getString('default_tab');
+        final saved = prefs.getString(defaultTabPrefKey);
         final preferred = switch (saved) {
           'calendar' => R9View.calendar,
           'todos' => R9View.todo,
@@ -609,16 +610,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     }
   }
 
-  /// Account & Sync and AI settings are reached from General and show a
-  /// breadcrumb back to it. System back / Escape must mirror that first step
-  /// instead of dropping the whole Settings overlay.
+  /// AI configuration is reached from the assistant page and shows a back
+  /// entry to it. System back / Escape must mirror that first step instead of
+  /// dropping the whole Settings overlay.
   bool _closeSettingsSubpage(R9Workspace workspace) {
     if (workspace.overlay != R9Overlay.settings) return false;
-    final section = _settingsSection(workspace.settingsSection);
-    if (section == null || section.inPrimaryNav) return false;
-    ref
-        .read(r9WorkspaceProvider.notifier)
-        .setSettingsSection(R9SettingsSection.general.name);
+    if (_settingsSection(workspace.settingsSection) != R9SettingsSection.ai) {
+      return false;
+    }
+    ref.read(r9WorkspaceProvider.notifier).openOverlay(R9Overlay.ai);
     return true;
   }
 
@@ -638,7 +638,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   }
 
   /// Map a saved section name to the settings enum so Me → About can land on
-  /// the About pane. Unknown or absent names fall back to General.
+  /// the About pane. Unknown or absent names let the page pick its first
+  /// section.
   R9SettingsSection? _settingsSection(String? name) {
     if (name == null) return null;
     for (final section in R9SettingsSection.values) {

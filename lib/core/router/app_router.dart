@@ -10,9 +10,8 @@ Page<void> _page(Widget child) => NoTransitionPage(child: child);
 /// Translate a legacy location (the old router's paths, or a widget deep link)
 /// into the rebuilt shell's query language.
 ///
-/// The shell owns navigation in-app; paths only survive for widget and external
-/// deep links and for saved links. Mapping them here keeps `dayspark://…`
-/// working without a second navigation stack.
+/// The shell owns navigation in-app; only the widget links that native code
+/// still emits need paths here. Retired legacy routes are no longer redirected.
 String? _legacyRedirect(Uri uri) {
   final schemeLocation = widgetDeepLinkLocation(uri);
   if (schemeLocation != null && schemeLocation != uri.toString()) {
@@ -26,7 +25,7 @@ String? _legacyRedirect(Uri uri) {
   }
 
   if (path == '/quick-add') return null;
-  if (path == '/todo/detail' || path == '/todo/edit') {
+  if (path == '/todo/detail') {
     final id = query['id'];
     return withQuery('/', {
       'tab': '2',
@@ -35,7 +34,7 @@ String? _legacyRedirect(Uri uri) {
       if (query['occurrence'] != null) 'occurrence': query['occurrence']!,
     });
   }
-  if (path == '/event/detail' || path == '/event/edit') {
+  if (path == '/event/detail') {
     final id = query['id'];
     return withQuery('/', {
       'tab': '1',
@@ -44,63 +43,6 @@ String? _legacyRedirect(Uri uri) {
       if (query['occurrenceStart'] != null)
         'occurrenceStart': query['occurrenceStart']!,
     });
-  }
-  if (path == '/todo/new') {
-    return withQuery('/', {
-      'composer': 'todo',
-      if (query['due'] != null) 'due': query['due']!,
-      if (query['dueHasTime'] != null) 'dueHasTime': query['dueHasTime']!,
-      if (query['start'] != null) 'start': query['start']!,
-      if (query['end'] != null) 'end': query['end']!,
-      if (query['summary'] != null) 'summary': query['summary']!,
-      if (query['calendarId'] != null) 'calendarId': query['calendarId']!,
-      if (query['date'] != null) 'date': query['date']!,
-    });
-  }
-  if (path == '/event/new') {
-    return withQuery('/', {
-      'composer': 'event',
-      if (query['start'] != null) 'start': query['start']!,
-      if (query['end'] != null) 'end': query['end']!,
-      if (query['allDay'] != null) 'allDay': query['allDay']!,
-      if (query['summary'] != null) 'summary': query['summary']!,
-      if (query['location'] != null) 'location': query['location']!,
-      if (query['calendarId'] != null) 'calendarId': query['calendarId']!,
-      if (query['date'] != null) 'date': query['date']!,
-    });
-  }
-  if (path == '/settings') {
-    return withQuery('/', {
-      'open': 'settings',
-      if (query['section'] != null) 'section': query['section']!,
-    });
-  }
-  if (path == '/account') {
-    return withQuery('/', {'open': 'account'});
-  }
-  if (path == '/search') {
-    return withQuery('/', {
-      'open': 'search',
-      if (query['q'] != null) 'q': query['q']!,
-    });
-  }
-  if (path == '/ai-chat') {
-    return withQuery('/', {'open': 'ai', 'aimode': 'chat'});
-  }
-  if (path == '/me') {
-    return withQuery('/', {'tab': 'me'});
-  }
-  if (path == '/tags') {
-    return withQuery('/', {'open': 'settings', 'section': 'tags'});
-  }
-  if (path == '/trash') {
-    return withQuery('/', {'open': 'settings', 'section': 'trash'});
-  }
-  if (path == '/calendars') {
-    return withQuery('/', {'open': 'settings', 'section': 'calendar'});
-  }
-  if (path == '/about' || path == '/feedback') {
-    return withQuery('/', {'open': 'settings', 'section': 'about'});
   }
   return null;
 }

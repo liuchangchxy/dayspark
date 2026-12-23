@@ -8,11 +8,10 @@ import '../../feedback.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 
-/// The settings surface's addressable sections. The first nine are the
-/// prototype's fixed left column; account and AI are their own sub-pages
-/// reached from General, exactly as the prototype keeps them out of the nine.
+/// The settings surface's addressable sections. The first eight are the
+/// prototype's fixed left column; AI is its own sub-page reached from the
+/// assistant page, exactly as the prototype keeps it out of the eight.
 enum R9SettingsSection {
-  general,
   appearance,
   todo,
   calendar,
@@ -21,15 +20,13 @@ enum R9SettingsSection {
   notifications,
   trash,
   about,
-  account,
   ai,
 }
 
 extension R9SettingsSectionNav on R9SettingsSection {
-  bool get inPrimaryNav => index < 9;
+  bool get inPrimaryNav => this != R9SettingsSection.ai;
 
   String label(R9SettingsStrings s) => switch (this) {
-    R9SettingsSection.general => s.sectionGeneral,
     R9SettingsSection.appearance => s.sectionAppearance,
     R9SettingsSection.todo => s.sectionTodo,
     R9SettingsSection.calendar => s.sectionCalendar,
@@ -38,12 +35,10 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.notifications => s.sectionNotifications,
     R9SettingsSection.trash => s.sectionTrash,
     R9SettingsSection.about => s.sectionAbout,
-    R9SettingsSection.account => s.sectionAccount,
     R9SettingsSection.ai => s.sectionAi,
   };
 
   IconData get icon => switch (this) {
-    R9SettingsSection.general => Icons.tune,
     R9SettingsSection.appearance => Icons.palette_outlined,
     R9SettingsSection.todo => R9Icons.todo,
     R9SettingsSection.calendar => Icons.calendar_today_outlined,
@@ -52,7 +47,6 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.notifications => R9Icons.reminder,
     R9SettingsSection.trash => Icons.delete_outline,
     R9SettingsSection.about => Icons.info_outline,
-    R9SettingsSection.account => Icons.person_outline,
     R9SettingsSection.ai => Icons.auto_awesome_outlined,
   };
 }
@@ -1109,14 +1103,6 @@ final r9SettingsEventTagsProvider = StreamProvider<List<EventTag>>((ref) {
   final db = ref.watch(databaseProvider);
   return db.select(db.eventTags).watch();
 });
-
-/// Look up the default calendar without trusting row order.
-Calendar? r9DefaultCalendar(Iterable<Calendar> calendars) {
-  for (final calendar in calendars) {
-    if (calendar.isDefault) return calendar;
-  }
-  return null;
-}
 
 Map<int, int> r9CalendarContentCounts({
   required List<Todo> todos,

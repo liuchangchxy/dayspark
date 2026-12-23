@@ -29,7 +29,6 @@ class R9SettingsStrings {
   String get saving => _t('保存中…', 'Saving…');
   String get create => _t('创建', 'Create');
   String get delete => _t('删除', 'Delete');
-  String get confirm => _t('确认', 'Confirm');
   String get ok => _t('知道了', 'OK');
   String get retry => _t('重试', 'Retry');
   String get error => _t('操作失败，请重试', 'Something went wrong. Try again.');
@@ -37,7 +36,6 @@ class R9SettingsStrings {
   String get notSet => _t('未设置', 'Not set');
   String get defaultBadge => _t('默认', 'Default');
 
-  String get sectionGeneral => _t('通用', 'General');
   String get sectionAppearance => _t('外观', 'Appearance');
   String get sectionTodo => _t('待办', 'Todos');
   String get sectionCalendar => _t('日历', 'Calendars');
@@ -46,34 +44,12 @@ class R9SettingsStrings {
   String get sectionNotifications => _t('通知与响铃', 'Notifications & ringing');
   String get sectionTrash => _t('回收站', 'Trash');
   String get sectionAbout => _t('关于', 'About');
-  String get sectionAccount => _t('账号与同步', 'Account & sync');
   String get sectionAi => _t('AI 助手', 'AI assistant');
 
   String itemsCount(int count) =>
       _t('$count 项', '$count item${count == 1 ? '' : 's'}');
 
-  String get generalIntro => _t(
-    '六项状态总览与快捷入口；具体控件在各自分类里。',
-    'An overview of six live settings, with shortcuts into the section that owns each one.',
-  );
-  String get theme => _t('主题', 'Theme');
-  String get style => _t('主题风格', 'Theme style');
-  String get accent => _t('强调色', 'Accent');
-  String get language => _t('界面语言', 'Language');
-  String get startup => _t('启动页面', 'Start page');
-  String get defaultCalendar => _t('默认日历', 'Default calendar');
-  String get completedTodos => _t('已完成待办', 'Completed todos');
-  String get shown => _t('显示', 'Shown');
-  String get hidden => _t('隐藏', 'Hidden');
-  String get aiAssistant => _t('AI 助手', 'AI assistant');
-  String get aiConfigReview => _t('AI 配置与审核', 'AI config & review');
-  String get open => _t('打开', 'Open');
-  String get aiOffNote => _t(
-    '关闭后顶栏不再显示 AI 快捷键；入口仍在这里，随时可以重新启用。',
-    'Turning the assistant off hides its top-bar shortcut. The entry stays here so it can be re-enabled at any time.',
-  );
   String get accountAndSync => _t('账号与同步', 'Account & sync');
-  String get dataOverview => _t('数据概览', 'Data overview');
   String get statTodos => _t('待办', 'Todos');
   String get statEvents => _t('日程', 'Events');
   String get statCalendars => _t('日历', 'Calendars');
@@ -106,6 +82,10 @@ class R9SettingsStrings {
   );
   String get startupNote =>
       _t('下次打开应用时落在该页面。', 'The app opens on this page next time.');
+  String get startupDragNote => _t(
+    '底部导航栏可长按拖拽调整顺序。',
+    'Long-press and drag the bottom navigation to change its order.',
+  );
   String get themeSection => _t('主题', 'Theme');
   String get fontSizeSection => _t('字号', 'Text size');
   String get fontSizeNote => _t(

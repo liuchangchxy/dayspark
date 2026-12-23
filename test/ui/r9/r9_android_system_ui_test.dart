@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:dayspark/ui/r9/pages/ai_page.dart';
 import 'package:dayspark/ui/r9/pages/composer.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
 import 'package:dayspark/ui/r9/pages/settings_page.dart';
@@ -93,7 +94,7 @@ void main() {
     expect(find.byType(SafeArea), findsWidgets);
   });
 
-  r9TestWidgets('system back returns from a settings subpage to General first', (
+  r9TestWidgets('system back returns from AI settings to the assistant, then closes', (
     tester,
   ) async {
     final db = await pumpR9App(tester, locale: const Locale('en'));
@@ -105,13 +106,16 @@ void main() {
     );
     expect(find.byType(R9SettingsPage), findsOneWidget);
 
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byType(R9SettingsPage), findsOneWidget);
-
+    // AI configuration is reached from the assistant page; back returns there
+    // instead of a General landing the user never visited.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(R9SettingsPage), findsNothing);
+    expect(find.byType(R9AiPage), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsNothing);
   });
 
   r9TestWidgets('shared bottom sheets clear status and navigation bar insets', (

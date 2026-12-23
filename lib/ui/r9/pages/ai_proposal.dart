@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/account_provider.dart';
 import '../../../domain/providers/ai_scheduler_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
@@ -14,6 +15,7 @@ import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
+import '../../../domain/utils/default_calendar.dart';
 import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_ai_strings.dart';
 import '../../../l10n/r9_strings.dart';
@@ -357,12 +359,7 @@ class R9ProposalEngine {
     final calendars = _ref.read(r9CalendarsProviderForAi);
     // The product's rule: an item without an explicit calendar inherits the
     // Default Calendar, never "whichever row happens to be first".
-    final defaultCal = calendars.isEmpty
-        ? null
-        : calendars.firstWhere(
-            (calendar) => calendar.isDefault,
-            orElse: () => calendars.first,
-          );
+    final defaultCal = resolveDefaultCalendar(calendars);
     if (defaultCal == null) return const [];
 
     final isEvent = r9EventPhrase.hasMatch(text);
@@ -1010,7 +1007,7 @@ class _UndoTouched implements Exception {
 
 Future<String> _proposalDataIdentity() async {
   final prefs = await SharedPreferences.getInstance();
-  return prefs.getString('last_sync_identity') ?? 'local';
+  return prefs.getString(syncIdentityKey) ?? 'local';
 }
 
 /// Undo one applied proposal. It first proves nothing it created was touched

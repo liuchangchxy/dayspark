@@ -6,6 +6,7 @@ import '../../../../data/local/database/app_database.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../../../domain/providers/todos_provider.dart';
+import '../../../../domain/utils/default_calendar.dart';
 import '../../../../l10n/r9_settings_strings.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
@@ -203,7 +204,7 @@ class R9TrashSettings extends ConsumerWidget {
           context,
           title: s.chooseCalendar,
           calendars: calendars,
-          selectedId: r9DefaultCalendar(calendars)?.id,
+          selectedId: resolveDefaultCalendar(calendars)?.id,
           showNote: true,
           note: s.chooseRestoreCalendar,
         );
@@ -284,7 +285,7 @@ class R9TrashSettings extends ConsumerWidget {
           context,
           title: s.chooseCalendar,
           calendars: calendars,
-          selectedId: r9DefaultCalendar(calendars)?.id,
+          selectedId: resolveDefaultCalendar(calendars)?.id,
           showNote: true,
           note: s.chooseRestoreCalendar,
         );

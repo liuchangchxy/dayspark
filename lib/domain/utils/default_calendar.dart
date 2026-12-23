@@ -6,13 +6,19 @@ import 'package:dayspark/data/local/database/app_database.dart' show Calendar;
 /// caller has to fall back to `calendars.first` — the exact bug the spec calls
 /// out by name (§24.2, appendix C). Ordering is only the tie-break for a
 /// database that predates the column or has never had a default written.
-Calendar? defaultCalendarOf(List<Calendar> calendars) {
-  if (calendars.isEmpty) return null;
+/// Picks the calendar marked as default, falling back to the first one when
+/// no default has been written yet. Returns null for an empty collection.
+Calendar? resolveDefaultCalendar(Iterable<Calendar> calendars) {
+  Calendar? first;
   for (final calendar in calendars) {
     if (calendar.isDefault) return calendar;
+    first ??= calendar;
   }
-  return calendars.first;
+  return first;
 }
+
+Calendar? defaultCalendarOf(List<Calendar> calendars) =>
+    resolveDefaultCalendar(calendars);
 
 /// The default calendar's id, or null when there is no calendar at all.
 int? defaultCalendarIdOf(List<Calendar> calendars) =>

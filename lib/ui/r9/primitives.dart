@@ -287,18 +287,21 @@ class R9Chip extends StatelessWidget {
         ],
       ),
     );
-    // Keep the pill compact visually while giving the whole tap target a
-    // 44px hit height (48px including the row's own spacing).
-    if (onTap == null) return content;
+    // Keep the pill compact visually while giving every chip the same 44px
+    // vertical footprint (48px including the row's own spacing), so chips
+    // without a tap handler (e.g. the composer's priority popup trigger) line
+    // up with their tappable siblings.
+    final padded = Padding(
+      padding: EdgeInsets.symmetric(vertical: large ? 4 : 6),
+      child: content,
+    );
+    if (onTap == null) return padded;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: large ? 4 : 6),
-          child: content,
-        ),
+        child: padded,
       ),
     );
   }
@@ -376,6 +379,7 @@ class R9Segmented<T> extends StatelessWidget {
                   mini: mini,
                   inline: inline,
                   disabled: disabled,
+                  constrained: true,
                   onTap: () => onChanged(option.value),
                 ),
               )
@@ -405,6 +409,7 @@ class _Segment extends StatelessWidget {
     this.mini = false,
     this.inline = false,
     this.disabled = false,
+    this.constrained = false,
     required this.onTap,
   });
 
@@ -415,12 +420,30 @@ class _Segment extends StatelessWidget {
   final bool mini;
   final bool inline;
   final bool disabled;
+
+  /// True when the segment sits in an [Expanded] with a bounded width, so the
+  /// label can shrink to one ellipsized line instead of overflowing the pill.
+  final bool constrained;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
     final accent = tone?.call(ds);
+    final style = (mini ? R9Type.micro : R9Type.button).copyWith(
+      fontSize: mini || inline ? 12 : null,
+      color: disabled
+          ? ds.faint
+          : (selected ? (accent ?? ds.ink) : ds.muted),
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    );
+    final text = Text(
+      label,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
     return GestureDetector(
       onTap: disabled ? null : onTap,
       child: AnimatedContainer(
@@ -450,16 +473,7 @@ class _Segment extends StatelessWidget {
               ),
               const SizedBox(width: 4),
             ],
-            Text(
-              label,
-              style: (mini ? R9Type.micro : R9Type.button).copyWith(
-                fontSize: mini || inline ? 12 : null,
-                color: disabled
-                    ? ds.faint
-                    : (selected ? (accent ?? ds.ink) : ds.muted),
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
+            if (constrained) Flexible(child: text) else text,
           ],
         ),
       ),

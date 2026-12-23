@@ -143,8 +143,8 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
   static const Duration _pageDuration = Duration(milliseconds: 220);
-  static const double _miniRowHeight = 15;
-  static const double _miniMonthHeight = 108;
+  static const double _miniRowHeight = 18;
+  static const double _miniMonthHeight = 128;
   static const double _miniRowGap = 6;
   static const double _yearViewHeight =
       _miniMonthHeight * 4 + _miniRowGap * 3 + 4;
@@ -635,12 +635,12 @@ class _MonthGridState extends State<_MonthGrid> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: 18,
+                height: 20,
                 child: Center(
                   child: Text(
                     r9MonthShort(monthDate),
                     style: R9Type.meta.copyWith(
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color: isCurrentMonth ? ds.primary : ds.ink,
                     ),
@@ -685,33 +685,29 @@ class _MonthGridState extends State<_MonthGrid> {
     final color = selected
         ? ds.bg
         : outside
-        ? ds.faint.withValues(alpha: 0.45)
+        ? (ds.isDark ? ds.muted : ds.faint)
         : isToday
         ? ds.primary
         : ds.ink2;
-    return Center(
-      child: Container(
-        width: 15,
-        height: 14,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected
-              ? ds.ink
-              : isToday && !outside
-              ? ds.primary.withValues(alpha: 0.10)
-              : null,
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: Text(
-          '${day.day}',
-          style: R9Type.micro.copyWith(
-            fontSize: 10,
-            height: 1,
-            color: color,
-            fontWeight: selected || isToday
-                ? FontWeight.w600
-                : FontWeight.w400,
-          ),
+    return Container(
+      height: _miniRowHeight,
+      margin: const EdgeInsets.all(1),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: selected
+            ? ds.ink
+            : isToday && !outside
+            ? ds.primary.withValues(alpha: 0.10)
+            : null,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        '${day.day}',
+        style: R9Type.micro.copyWith(
+          fontSize: 11,
+          height: 1,
+          color: color,
+          fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
     );
