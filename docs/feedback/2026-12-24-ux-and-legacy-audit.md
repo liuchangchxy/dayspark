@@ -303,6 +303,6 @@
 - 真机验收未闭合：物理 Android/iOS 提醒投递与冷启动、Android widget、iOS widget。
 - 后台同步未重建：同步依赖前台 SSE + 15s 轮询与手动同步。
 - 云盘同步 Provider（Google Drive/OneDrive/Dropbox/WebDAV 等）仅文档调研，未接入代码。
-- CI 未全绿：`build-linux` 缺 `libkeybinder-3.0-dev`；`build-web` e2e 找不到 `New event` 按钮；`flutter-test` Linux golden `appearance_dark_mist` 像素差 2.00%。
+- ~~CI 失败~~（已修复，`65a18d62`、`e8573e6b`）：Linux 构建补齐 `libkeybinder-3.0-dev`、`libayatana-appindicator3-dev`；Web 移动端冒烟改为检查底部 Composer 入口和 `Select To-dos` 分组；Linux golden 在 Linux runner 重新生成。`e8573e6b` 的 CI run `51579426620` 全部通过。
 - 文档冲突 L-17：`docs/DATA_CONTRACTS.md:44-45` 旧「系统日历只读」条款与 R11 双向同步并存。
 - 本轮另外修复：AI 助手「检测模型」把 OpenAI 兼容 `/models` 的 `{"data":[...]}` 当作裸数组解析导致失败（`728d620d`），已在 MuMu 上验证可列出模型、对话调用本机模型返回正确结果。
