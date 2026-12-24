@@ -26,6 +26,7 @@ import '../../l10n/r9_locale.dart';
 import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
 import 'data.dart';
+import 'desktop_capture.dart';
 import 'feedback.dart';
 import 'format.dart';
 import 'pages/account_page.dart';
@@ -428,6 +429,32 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final composerVisible = draft != null && open;
     final captureVisible = composerVisible && draft.capture;
     final fullComposerVisible = composerVisible && !draft.capture;
+    final desktopCapture = ref.watch(r9DesktopCaptureModeProvider);
+
+    if (desktopCapture) {
+      // Compact always-on-top L0 window: hide the main top bar and mobile dock
+      // so the capture surface owns the whole window.
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) cancelR9Capture(ref);
+        },
+        child: Scaffold(
+          backgroundColor: ds.bg,
+          body: SafeArea(
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: _onKey,
+              child: const Stack(
+                children: [
+                  Positioned.fill(child: R9CaptureSurface(mobile: false)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     final workspaceView = switch (workspace.overlay) {
       R9Overlay.settings => R9SettingsPage(

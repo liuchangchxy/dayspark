@@ -1,0 +1,277 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show PhysicalKeyboardKey;
+import 'package:flutter/widgets.dart' show Size, VoidCallback;
+import 'package:hotkey_manager/hotkey_manager.dart';
+import 'package:tray_manager/tray_manager.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../../../core/utils/platform_target.dart';
+import 'desktop_shell_service_contract.dart';
+
+const String _trayIconAsset = 'windows/runner/resources/app_icon.ico';
+const String _trayTooltip = 'DaySpark';
+// Outer window size: Windows includes the native title bar, so ~300 leaves
+// the compact capture card its ~260px content height.
+const Size _captureWindowSize = Size(460, 300);
+const String _captureHotKeyId = 'dayspark.quickCapture';
+
+/// Windows implementation: tray icon, Ctrl+Shift+Space global hotkey, close to
+/// tray, and the compact always-on-top L0 capture window. Every platform call
+/// is guarded by [isWindows] and failures are logged instead of crashing the
+/// UI.
+DesktopShellService createDesktopShellService() =>
+    WindowsDesktopShellService();
+
+class WindowsDesktopShellService
+    with WindowListener, TrayListener
+    implements DesktopShellService {
+  bool _initialized = false;
+  bool _quitting = false;
+  VoidCallback? _onCaptureRequested;
+  Future<void> Function()? _onQuit;
+  HotKey? _captureHotKey;
+
+  @override
+  bool get isSupported => isWindows;
+
+  @override
+  Future<void> initialize({
+    required VoidCallback onCaptureRequested,
+    required Future<void> Function() onQuit,
+  }) async {
+    if (!isWindows || _initialized) return;
+    _initialized = true;
+    _onCaptureRequested = onCaptureRequested;
+    _onQuit = onQuit;
+    try {
+      await windowManager.ensureInitialized();
+      windowManager.addListener(this);
+      // Closing the main window hides it to the tray instead of exiting.
+      await windowManager.setPreventClose(true);
+    } catch (error) {
+      debugPrint('desktop shell: window initialization failed: $error');
+    }
+    await _setupTray();
+    await _registerCaptureHotKey();
+  }
+
+  Future<void> _setupTray() async {
+    try {
+      trayManager.addListener(this);
+      await trayManager.setIcon(_trayIconAsset);
+      await trayManager.setToolTip(_trayTooltip);
+      final menu = Menu(
+        items: [
+          MenuItem(
+            key: 'show_window',
+            label: '显示主窗口',
+            onClick: (_) => unawaited(showMainWindow()),
+          ),
+          MenuItem(
+            key: 'quick_capture',
+            label: '速记',
+            onClick: (_) => _onCaptureRequested?.call(),
+          ),
+          MenuItem.separator(),
+          MenuItem(
+            key: 'quit',
+            label: '退出',
+            onClick: (_) => unawaited(_quit()),
+          ),
+        ],
+      );
+      await trayManager.setContextMenu(menu);
+    } catch (error) {
+      debugPrint('desktop shell: tray initialization failed: $error');
+    }
+  }
+
+  Future<void> _registerCaptureHotKey() async {
+    try {
+      final hotKey = HotKey(
+        identifier: _captureHotKeyId,
+        key: PhysicalKeyboardKey.space,
+        modifiers: const [HotKeyModifier.control, HotKeyModifier.shift],
+        scope: HotKeyScope.system,
+      );
+      await hotKeyManager.register(
+        hotKey,
+        keyDownHandler: (_) => _onCaptureRequested?.call(),
+      );
+      _captureHotKey = hotKey;
+    } catch (error) {
+      // Another app may already own the combination; the tray entry still
+      // reaches L0 capture.
+      debugPrint('desktop shell: hotkey registration failed: $error');
+    }
+  }
+
+  @override
+  void onTrayIconMouseDown() {
+    if (!isWindows) return;
+    unawaited(showMainWindow());
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    if (!isWindows) return;
+    // On Windows the plugin only reports the click; it does not open the
+    // context menu until asked.
+    unawaited(() async {
+      try {
+        await trayManager.popUpContextMenu();
+      } catch (error) {
+        debugPrint('desktop shell: tray menu failed: $error');
+      }
+    }());
+  }
+
+  @override
+  void onWindowClose() {
+    if (!isWindows || _quitting) return;
+    unawaited(hideToTray());
+  }
+
+  @override
+  Future<bool> isMainWindowVisible() async {
+    if (!isWindows) return false;
+    try {
+      return await windowManager.isVisible();
+    } catch (error) {
+      debugPrint('desktop shell: isVisible failed: $error');
+      return false;
+    }
+  }
+
+  @override
+  Future<void> showMainWindow() async {
+    if (!isWindows) return;
+    try {
+      await windowManager.setSkipTaskbar(false);
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (error) {
+      debugPrint('desktop shell: show failed: $error');
+    }
+  }
+
+  @override
+  Future<void> hideToTray() async {
+    if (!isWindows) return;
+    try {
+      await windowManager.hide();
+      await windowManager.setSkipTaskbar(true);
+    } catch (error) {
+      debugPrint('desktop shell: hide failed: $error');
+    }
+  }
+
+  @override
+  Future<DesktopCaptureWindowState> enterCaptureMode() async {
+    if (!isWindows) return DesktopCaptureWindowState.empty;
+    try {
+      final maximized = await windowManager.isMaximized();
+      // Capture the restored (non-maximized) bounds so unmaximizing after the
+      // compact window returns to the original size instead of the compact
+      // window size.
+      if (maximized) await windowManager.unmaximize();
+      final previous = DesktopCaptureWindowState(
+        bounds: await windowManager.getBounds(),
+        visible: await windowManager.isVisible(),
+        alwaysOnTop: await windowManager.isAlwaysOnTop(),
+        skipTaskbar: await windowManager.isSkipTaskbar(),
+        maximized: maximized,
+      );
+      await windowManager.setSize(_captureWindowSize);
+      await windowManager.center();
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.setSkipTaskbar(true);
+      await windowManager.show();
+      await windowManager.focus();
+      return previous;
+    } catch (error) {
+      debugPrint('desktop shell: enter capture mode failed: $error');
+      return DesktopCaptureWindowState.empty;
+    }
+  }
+
+  @override
+  Future<void> exitCaptureMode(DesktopCaptureWindowState previous) async {
+    if (!isWindows) return;
+    try {
+      await windowManager.setBounds(previous.bounds);
+      await windowManager.setAlwaysOnTop(previous.alwaysOnTop);
+      if (previous.maximized) await windowManager.maximize();
+      if (!previous.visible) {
+        await windowManager.hide();
+        await windowManager.setSkipTaskbar(true);
+        return;
+      }
+      await windowManager.setSkipTaskbar(previous.skipTaskbar);
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (error) {
+      debugPrint('desktop shell: exit capture mode failed: $error');
+    }
+  }
+
+  Future<void> _quit() async {
+    if (_quitting) return;
+    _quitting = true;
+    if (isWindows) {
+      try {
+        await windowManager.setPreventClose(false);
+      } catch (error) {
+        debugPrint('desktop shell: setPreventClose failed: $error');
+      }
+    }
+    try {
+      await _onQuit?.call();
+    } catch (error) {
+      debugPrint('desktop shell: quit cleanup failed: $error');
+    }
+    await dispose();
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (!isWindows || !_initialized) return;
+    _initialized = false;
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (error) {
+      debugPrint('desktop shell: setPreventClose failed: $error');
+    }
+    final hotKey = _captureHotKey;
+    _captureHotKey = null;
+    if (hotKey != null) {
+      try {
+        await hotKeyManager.unregister(hotKey);
+      } catch (error) {
+        debugPrint('desktop shell: hotkey cleanup failed: $error');
+      }
+    }
+    try {
+      trayManager.removeListener(this);
+    } catch (error) {
+      debugPrint('desktop shell: tray listener cleanup failed: $error');
+    }
+    try {
+      windowManager.removeListener(this);
+    } catch (error) {
+      debugPrint('desktop shell: window listener cleanup failed: $error');
+    }
+    try {
+      await trayManager.destroy();
+    } catch (error) {
+      debugPrint('desktop shell: tray destroy failed: $error');
+    }
+    try {
+      await windowManager.destroy();
+    } catch (error) {
+      debugPrint('desktop shell: window destroy failed: $error');
+    }
+  }
+}

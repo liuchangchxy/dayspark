@@ -1,0 +1,91 @@
+import 'package:flutter/widgets.dart' show Rect, VoidCallback;
+
+/// The main window state captured before the compact L0 window takes over.
+class DesktopCaptureWindowState {
+  const DesktopCaptureWindowState({
+    required this.bounds,
+    required this.visible,
+    required this.alwaysOnTop,
+    required this.skipTaskbar,
+    this.maximized = false,
+  });
+
+  static const DesktopCaptureWindowState empty = DesktopCaptureWindowState(
+    bounds: Rect.zero,
+    visible: true,
+    alwaysOnTop: false,
+    skipTaskbar: false,
+  );
+
+  final Rect bounds;
+  final bool visible;
+  final bool alwaysOnTop;
+  final bool skipTaskbar;
+  final bool maximized;
+
+  DesktopCaptureWindowState copyWith({bool? visible}) {
+    return DesktopCaptureWindowState(
+      bounds: bounds,
+      visible: visible ?? this.visible,
+      alwaysOnTop: alwaysOnTop,
+      skipTaskbar: skipTaskbar,
+      maximized: maximized,
+    );
+  }
+}
+
+/// Desktop integration the Windows shell owns: tray, global hotkey, close to
+/// tray and the compact L0 capture window. Non-Windows implementations are
+/// safe no-ops.
+abstract interface class DesktopShellService {
+  bool get isSupported;
+
+  Future<void> initialize({
+    required VoidCallback onCaptureRequested,
+    required Future<void> Function() onQuit,
+  });
+
+  Future<bool> isMainWindowVisible();
+
+  Future<void> showMainWindow();
+
+  Future<void> hideToTray();
+
+  Future<DesktopCaptureWindowState> enterCaptureMode();
+
+  Future<void> exitCaptureMode(DesktopCaptureWindowState previous);
+
+  Future<void> dispose();
+}
+
+class NoopDesktopShellService implements DesktopShellService {
+  const NoopDesktopShellService();
+
+  @override
+  bool get isSupported => false;
+
+  @override
+  Future<void> initialize({
+    required VoidCallback onCaptureRequested,
+    required Future<void> Function() onQuit,
+  }) async {}
+
+  @override
+  Future<bool> isMainWindowVisible() async => false;
+
+  @override
+  Future<void> showMainWindow() async {}
+
+  @override
+  Future<void> hideToTray() async {}
+
+  @override
+  Future<DesktopCaptureWindowState> enterCaptureMode() async =>
+      DesktopCaptureWindowState.empty;
+
+  @override
+  Future<void> exitCaptureMode(DesktopCaptureWindowState previous) async {}
+
+  @override
+  Future<void> dispose() async {}
+}

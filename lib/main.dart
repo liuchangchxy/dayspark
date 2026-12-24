@@ -28,8 +28,10 @@ import 'domain/providers/theme_provider.dart'
 import 'domain/providers/locale_provider.dart';
 import 'domain/providers/privacy_lock_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
+import 'infrastructure/platform/desktop_shell_service.dart';
 import 'infrastructure/platform/home_widget_interactivity.dart';
 import 'infrastructure/platform/notification_service.dart';
+import 'ui/r9/desktop_capture.dart';
 import 'ui/r9/privacy/privacy_lock_gate.dart';
 
 void main() async {
@@ -71,17 +73,25 @@ void main() async {
     return true;
   };
 
-  final container = ProviderContainer();
+  final desktopShell = createDesktopShellService();
+  final container = ProviderContainer(
+    overrides: [desktopShellServiceProvider.overrideWithValue(desktopShell)],
+  );
   final database = container.read(databaseShutdownProvider);
   late final AppLifecycleListener exitListener;
+  Future<void>? shutdownFuture;
+  Future<void> shutdownCore() => shutdownFuture ??= () async {
+    // Stop every provider before closing: no new queries can start, and the
+    // awaited close lets the database isolate finish sqlite3_close_v2 (and
+    // its FFI callbacks) before the process exits.
+    container.dispose();
+    await database.close();
+    exitListener.dispose();
+  }();
   exitListener = AppLifecycleListener(
     onExitRequested: () async {
-      // Stop every provider before closing: no new queries can start, and the
-      // awaited close lets the database isolate finish sqlite3_close_v2 (and
-      // its FFI callbacks) before the process exits.
-      container.dispose();
-      await database.close();
-      exitListener.dispose();
+      await shutdownCore();
+      await desktopShell.dispose();
       return AppExitResponse.exit;
     },
   );
@@ -92,6 +102,19 @@ void main() async {
   await container.read(privacyLockProvider.notifier).initialize(applySurfaces: false);
   runApp(
     UncontrolledProviderScope(container: container, child: const DaySparkApp()),
+  );
+  // Windows tray, global hotkey and close-to-tray. Safe no-op elsewhere.
+  unawaited(
+    desktopShell.initialize(
+      onCaptureRequested: () {
+        unawaited(
+          container
+              .read(r9DesktopCaptureModeProvider.notifier)
+              .requestCapture(),
+        );
+      },
+      onQuit: shutdownCore,
+    ),
   );
   if (container.read(privacyLockProvider).enabled) {
     unawaited(container.read(privacyLockProvider.notifier).applySurfaces());

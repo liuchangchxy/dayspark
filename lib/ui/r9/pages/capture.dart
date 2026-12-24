@@ -101,19 +101,21 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
               },
             ),
           },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _head(context),
-              if (draft.captureResumed) _resumeDraft(context),
-              _landing(context, draft),
-              _titleField(context),
-              if (_dueSuggestion(draft) != null)
-                _nlpHint(context, draft, _dueSuggestion(draft)!),
-              if (_error != null) _errorRow(context, _error!),
-              _foot(context),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _head(context),
+                if (draft.captureResumed) _resumeDraft(context),
+                _landing(context, draft),
+                _titleField(context),
+                if (_dueSuggestion(draft) != null)
+                  _nlpHint(context, draft, _dueSuggestion(draft)!),
+                if (_error != null) _errorRow(context, _error!),
+                _foot(context),
+              ],
+            ),
           ),
         ),
       ),

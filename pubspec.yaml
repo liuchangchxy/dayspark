@@ -81,6 +81,13 @@ dependencies:
   local_auth: ^3.0.4
   crypto: ^3.0.8
 
+  # Windows desktop shell: tray, global hotkey, compact L0 window.
+  # Stay on the pre-nativeapi stable line: the newer releases require a
+  # native build hook (MSVC) that also runs for flutter test.
+  window_manager: ^0.5.2
+  tray_manager: ^0.5.3
+  hotkey_manager: ^0.2.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -109,6 +116,10 @@ dev_dependencies:
 flutter:
   generate: true
   uses-material-design: true
+  assets:
+    # Tray icon: tray_manager resolves asset names under
+    # <exe>/data/flutter_assets/.
+    - windows/runner/resources/app_icon.ico
 
 patrol:
   app_name: DaySpark
