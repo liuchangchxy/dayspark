@@ -13,6 +13,7 @@ import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/platform_target.dart';
 import 'core/utils/platform_scroll_behavior.dart';
+import 'domain/mcp/local_mcp_service.dart';
 import 'domain/providers/home_widget_provider.dart';
 import 'domain/providers/database_provider.dart';
 import 'domain/providers/record_bus_provider.dart';
@@ -80,7 +81,9 @@ void main() async {
   final database = container.read(databaseShutdownProvider);
   late final AppLifecycleListener exitListener;
   Future<void>? shutdownFuture;
+  LocalMcpHandle? localMcp;
   Future<void> shutdownCore() => shutdownFuture ??= () async {
+    await localMcp?.stop();
     // Stop every provider before closing: no new queries can start, and the
     // awaited close lets the database isolate finish sqlite3_close_v2 (and
     // its FFI callbacks) before the process exits.
@@ -102,6 +105,18 @@ void main() async {
   await container.read(privacyLockProvider.notifier).initialize(applySurfaces: false);
   runApp(
     UncontrolledProviderScope(container: container, child: const DaySparkApp()),
+  );
+  // Built-in local MCP: agents talk to the app's own database on loopback.
+  unawaited(
+    startLocalMcpServer(container.read(databaseProvider)).then(
+      (handle) async {
+        localMcp = handle;
+        if (shutdownFuture != null) await handle.stop();
+      },
+      onError: (Object error, StackTrace stack) {
+        debugPrint('local mcp start failed: $error\n$stack');
+      },
+    ),
   );
   // Windows tray, global hotkey and close-to-tray. Safe no-op elsewhere.
   unawaited(

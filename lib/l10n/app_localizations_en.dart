@@ -872,4 +872,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get nextDay => 'Next day';
+
+  @override
+  String get trayShowWindow => 'Show DaySpark';
+
+  @override
+  String get trayQuickCapture => 'Quick capture';
+
+  @override
+  String get trayQuit => 'Quit';
 }

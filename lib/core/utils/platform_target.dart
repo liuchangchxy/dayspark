@@ -16,6 +16,9 @@ bool get isWindows => !kIsWeb && Platform.isWindows;
 
 bool get isMacOS => !kIsWeb && Platform.isMacOS;
 
+bool get isDesktop =>
+    !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
 TargetPlatform? homeWidgetPlatformOn({
   required bool isWeb,
   required TargetPlatform platform,

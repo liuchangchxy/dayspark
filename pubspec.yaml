@@ -88,6 +88,12 @@ dependencies:
   tray_manager: ^0.5.3
   hotkey_manager: ^0.2.3
 
+  # Built-in local MCP server: the desktop app runs the same MCP tool surface
+  # as the self-hosted server against its own database (no second DB, no login).
+  dayspark_server:
+    path: server
+  shelf: ^1.4.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -103,9 +109,6 @@ dev_dependencies:
   mocktail: ^1.0.4
   # Native mobile E2E (permissions, notifications, system UI). Test-only.
   patrol: ^4.12.0
-  # Real server for the two-device e2e (test-only import; never ships).
-  dayspark_server:
-    path: server
 
   # OSS licenses
   flutter_oss_licenses: ^3.0.1

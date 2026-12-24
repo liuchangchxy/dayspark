@@ -496,4 +496,124 @@ void main() {
     expect(result.exitCode, 78, reason: result.stderr.toString());
     expect(result.stderr.toString(), contains('DAYSPARK_MCP_URL'));
   });
+
+  group('local discovery mode', () {
+    test('envError accepts explicit local mode and existing discovery file', () {
+      expect(
+        envError(<String, String>{'DAYSPARK_MCP_LOCAL': '1'}),
+        isNull,
+      );
+      final discoveryPath = '${tempDir.path}${Platform.pathSeparator}local_mcp.json';
+      File(discoveryPath).writeAsStringSync(jsonEncode(<String, Object?>{
+        'url': 'http://127.0.0.1:5555/mcp',
+        'token': 'local-token',
+      }));
+      expect(
+        envError(<String, String>{
+          'DAYSPARK_LOCAL_MCP_DISCOVERY': discoveryPath,
+        }),
+        isNull,
+      );
+      expect(envError(<String, String>{}), contains('DAYSPARK_MCP_URL'));
+    });
+
+    test('localDiscoveryFilePath precedence', () {
+      expect(
+        localDiscoveryFilePath(<String, String>{
+          'DAYSPARK_LOCAL_MCP_DISCOVERY': 'D:/explicit.json',
+          'DAYSPARK_HOME': 'D:/home',
+          'HOME': 'D:/user',
+          'USERPROFILE': 'D:/profile',
+        }),
+        'D:/explicit.json',
+      );
+      expect(
+        localDiscoveryFilePath(<String, String>{
+          'DAYSPARK_HOME': 'D:/home',
+          'HOME': 'D:/user',
+        }),
+        'D:/home/local_mcp.json',
+      );
+      expect(
+        localDiscoveryFilePath(<String, String>{'HOME': 'D:/user'}),
+        'D:/user/.dayspark/local_mcp.json',
+      );
+      expect(
+        localDiscoveryFilePath(<String, String>{'USERPROFILE': 'D:/profile'}),
+        'D:/profile/.dayspark/local_mcp.json',
+      );
+      expect(localDiscoveryFilePath(<String, String>{}), isNull);
+    });
+
+    test('posts to the loopback url with the discovery token', () async {
+      final seen = <String>[];
+      final poster = LocalDiscoveryPoster(
+        discoveryPath: 'D:/fake/local_mcp.json',
+        readFile: (String path) async => jsonEncode(<String, Object?>{
+          'url': 'http://127.0.0.1:5555/mcp',
+          'token': 'tok-1',
+        }),
+        postWithToken: (Uri url, String token, String body) async {
+          seen.add('$url|$token|$body');
+          return const HttpPostResult(200, '{"jsonrpc":"2.0","id":1,"result":{}}');
+        },
+      );
+      final result = await poster.post('{"jsonrpc":"2.0","id":1,"method":"ping"}');
+      expect(result.statusCode, 200);
+      expect(seen.single, contains('http://127.0.0.1:5555/mcp|tok-1|'));
+    });
+
+    test('re-reads discovery and retries when the app restarted with a new token',
+        () async {
+      var reads = 0;
+      final tokens = <String>[];
+      final poster = LocalDiscoveryPoster(
+        discoveryPath: 'D:/fake/local_mcp.json',
+        readFile: (String path) async {
+          reads++;
+          return jsonEncode(<String, Object?>{
+            'url': reads == 1
+                ? 'http://127.0.0.1:5555/mcp'
+                : 'http://127.0.0.1:6666/mcp',
+            'token': reads == 1 ? 'old-token' : 'new-token',
+          });
+        },
+        postWithToken: (Uri url, String token, String body) async {
+          tokens.add('$url|$token');
+          if (token == 'old-token') {
+            return const HttpPostResult(401, '{"error":"unauthorized"}');
+          }
+          return const HttpPostResult(200, '{"jsonrpc":"2.0","id":1,"result":{}}');
+        },
+      );
+      final result = await poster.post('{}');
+      expect(result.statusCode, 200);
+      expect(reads, 2);
+      expect(tokens, <String>[
+        'http://127.0.0.1:5555/mcp|old-token',
+        'http://127.0.0.1:6666/mcp|new-token',
+      ]);
+    });
+
+    test('missing discovery file surfaces a clear app-not-running error',
+        () async {
+      final poster = LocalDiscoveryPoster(
+        discoveryPath: 'D:/fake/missing.json',
+        startupWait: Duration.zero,
+        readFile: (String path) async =>
+            throw const FileSystemException('not found'),
+        postWithToken: (Uri url, String token, String body) async =>
+            const HttpPostResult(200, '{}'),
+      );
+      await expectLater(
+        poster.post('{}'),
+        throwsA(
+          predicate(
+            (Object error) =>
+                '$error'.contains('DaySpark desktop app is not running'),
+          ),
+        ),
+      );
+    });
+  });
 }

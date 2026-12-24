@@ -424,5 +424,8 @@
   "accountAndSync": "Account & Sync",
   "allDayLabel": "All day",
   "moreActions": "More",
-  "nextDay": "Next day"
+  "nextDay": "Next day",
+  "trayShowWindow": "Show DaySpark",
+  "trayQuickCapture": "Quick capture",
+  "trayQuit": "Quit"
 }

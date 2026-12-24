@@ -10,7 +10,54 @@ Future<void> main() async {
     stderr.writeln('mcp_stdio_wrapper: $error');
     exit(exitConfig);
   }
-  final endpoint = Uri.parse(env['DAYSPARK_MCP_URL']!);
+  final client = HttpClient();
+
+  Future<HttpPostResult> postTo(Uri url, String? token, String body) async {
+    final request = await client.postUrl(url);
+    request.headers.contentType = ContentType.json;
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    final bytes = utf8.encode(body);
+    request.headers.contentLength = bytes.length;
+    request.add(bytes);
+    final response = await request.close();
+    final text = await response.transform(utf8.decoder).join();
+    return HttpPostResult(response.statusCode, text);
+  }
+
+  final lines = stdin
+      .transform(utf8.decoder)
+      .transform(const LineSplitter());
+
+  final rawUrl = env['DAYSPARK_MCP_URL'];
+  final localMode =
+      env['DAYSPARK_MCP_LOCAL'] == '1' || rawUrl == null || rawUrl.isEmpty;
+  if (localMode) {
+    final discoveryPath = localDiscoveryFilePath(env);
+    if (discoveryPath == null) {
+      stderr.writeln(
+        'mcp_stdio_wrapper: cannot locate local MCP discovery file '
+        '(set DAYSPARK_LOCAL_MCP_DISCOVERY or DAYSPARK_HOME)',
+      );
+      exit(exitConfig);
+    }
+    final localPoster = LocalDiscoveryPoster(
+      discoveryPath: discoveryPath,
+      postWithToken: (Uri url, String token, String body) =>
+          postTo(url, token, body),
+    );
+    await runBridge(
+      lines: lines,
+      writeLine: (String line) => stdout.writeln(line),
+      post: localPoster.post,
+    );
+    await stdout.flush();
+    client.close(force: true);
+    return;
+  }
+
+  final endpoint = Uri.parse(rawUrl);
   final staticToken = env['DAYSPARK_MCP_TOKEN'];
   String accessToken;
   String? refreshToken;
@@ -29,20 +76,6 @@ Future<void> main() async {
     accessToken = credentials.accessToken;
     refreshToken = credentials.refreshToken;
   }
-  final client = HttpClient();
-
-  Future<HttpPostResult> postTo(Uri url, String? token, String body) async {
-    final request = await client.postUrl(url);
-    request.headers.contentType = ContentType.json;
-    if (token != null) {
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-    }
-    request.add(utf8.encode(body));
-    final response = await request.close();
-    final text = await response.transform(utf8.decoder).join();
-    return HttpPostResult(response.statusCode, text);
-  }
-
   final poster = RefreshingPoster(
     endpoint: endpoint,
     accessToken: accessToken,
@@ -53,9 +86,6 @@ Future<void> main() async {
     postRefresh: (Uri url, String body) => postTo(url, null, body),
   );
 
-  final lines = stdin
-      .transform(utf8.decoder)
-      .transform(const LineSplitter());
   await runBridge(
     lines: lines,
     writeLine: (String line) => stdout.writeln(line),

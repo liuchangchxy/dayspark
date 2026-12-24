@@ -122,10 +122,139 @@ Future<void> writeCredentialsAtomically(
   }
 }
 
+/// Where the DaySpark desktop app publishes its loopback MCP endpoint
+/// (`local_mcp.json` with url + per-launch token). Same home precedence as
+/// the credentials file.
+String? localDiscoveryFilePath(Map<String, String> env) {
+  final explicit = env['DAYSPARK_LOCAL_MCP_DISCOVERY'];
+  if (explicit != null && explicit.isNotEmpty) return explicit;
+  final home = env['DAYSPARK_HOME'];
+  if (home != null && home.isNotEmpty) return '$home/local_mcp.json';
+  final userHome = env['HOME'];
+  if (userHome != null && userHome.isNotEmpty) {
+    return '$userHome/.dayspark/local_mcp.json';
+  }
+  final profile = env['USERPROFILE'];
+  if (profile != null && profile.isNotEmpty) {
+    return '$profile/.dayspark/local_mcp.json';
+  }
+  return null;
+}
+
+typedef LocalBearerPoster =
+    Future<HttpPostResult> Function(Uri url, String token, String body);
+
+/// Talks to the desktop app's built-in loopback MCP server.
+///
+/// Discovery is re-read for every message so an app restart (new port and
+/// token) heals on the next call without restarting the agent client.
+class LocalDiscoveryPoster {
+  LocalDiscoveryPoster({
+    required this.discoveryPath,
+    required this.postWithToken,
+    this.readFile,
+    this.startupWait = const Duration(seconds: 3),
+    this.retryDelay = const Duration(milliseconds: 250),
+  });
+
+  final String discoveryPath;
+  final LocalBearerPoster postWithToken;
+  final Future<String> Function(String path)? readFile;
+  final Duration startupWait;
+  final Duration retryDelay;
+
+  Future<String> _readText() async {
+    final reader = readFile;
+    if (reader != null) return reader(discoveryPath);
+    return File(discoveryPath).readAsString();
+  }
+
+  Future<Map<String, dynamic>> _readDiscovery({required bool wait}) async {
+    final deadline = DateTime.now().add(startupWait);
+    while (true) {
+      try {
+        final decoded = jsonDecode(await _readText());
+        if (decoded is Map<String, dynamic>) {
+          final url = decoded['url'];
+          final token = decoded['token'];
+          if (url is String &&
+              url.isNotEmpty &&
+              token is String &&
+              token.isNotEmpty) {
+            return decoded;
+          }
+        }
+      } on Object {
+        // Missing or half-written file; retry while the app starts up.
+      }
+      if (!wait || DateTime.now().isAfter(deadline)) {
+        throw StateError(
+          'DaySpark desktop app is not running: no local MCP endpoint at '
+          '$discoveryPath. Start DaySpark and retry.',
+        );
+      }
+      await Future<void>.delayed(retryDelay);
+    }
+  }
+
+  Future<HttpPostResult> _send(Map<String, dynamic> discovery, String body) {
+    return postWithToken(
+      Uri.parse(discovery['url'] as String),
+      discovery['token'] as String,
+      body,
+    );
+  }
+
+  Future<HttpPostResult> post(String body) async {
+    final discovery = await _readDiscovery(wait: true);
+    try {
+      final result = await _send(discovery, body);
+      if (result.statusCode != 401 && result.statusCode != 404) {
+        return result;
+      }
+      // The app may have restarted with a fresh token/port between reading
+      // the file and sending. Re-read once; only retry when it really moved.
+      final fresh = await _readDiscovery(wait: false);
+      if (fresh['url'] == discovery['url'] &&
+          fresh['token'] == discovery['token']) {
+        throw StateError(
+          'DaySpark desktop app rejected the local MCP token '
+          '(HTTP ${result.statusCode}). Restart DaySpark and retry.',
+        );
+      }
+      return await _send(fresh, body);
+    } on StateError {
+      rethrow;
+    } on Object catch (error) {
+      // Connection refused usually means the app just restarted on a new
+      // port; re-read the discovery file and retry once.
+      Map<String, dynamic>? fresh;
+      try {
+        fresh = await _readDiscovery(wait: false);
+      } on StateError {
+        fresh = null;
+      }
+      if (fresh != null &&
+          fresh['url'] != discovery['url'] &&
+          fresh['token'] != discovery['token']) {
+        return _send(fresh, body);
+      }
+      throw StateError(
+        'DaySpark desktop app is not reachable at ${discovery['url']} '
+        '($error). Start DaySpark and retry.',
+      );
+    }
+  }
+}
+
 String? envError(Map<String, String> env) {
+  if (env['DAYSPARK_MCP_LOCAL'] == '1') return null;
   final url = env['DAYSPARK_MCP_URL'];
   if (url == null || url.isEmpty) {
-    return 'DAYSPARK_MCP_URL is required (full /mcp endpoint URL)';
+    final discovery = localDiscoveryFilePath(env);
+    if (discovery != null && File(discovery).existsSync()) return null;
+    return 'DAYSPARK_MCP_URL is required (full /mcp endpoint URL), or set '
+        'DAYSPARK_MCP_LOCAL=1 to use the DaySpark desktop app';
   }
   final token = env['DAYSPARK_MCP_TOKEN'];
   if (token != null && token.isNotEmpty) {

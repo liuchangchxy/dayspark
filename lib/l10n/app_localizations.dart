@@ -1732,6 +1732,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Next day'**
   String get nextDay;
+
+  /// No description provided for @trayShowWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Show DaySpark'**
+  String get trayShowWindow;
+
+  /// No description provided for @trayQuickCapture.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick capture'**
+  String get trayQuickCapture;
+
+  /// No description provided for @trayQuit.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit'**
+  String get trayQuit;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

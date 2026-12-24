@@ -365,5 +365,8 @@
   "accountAndSync": "账号与同步",
   "allDayLabel": "全天",
   "moreActions": "更多",
-  "nextDay": "后一天"
+  "nextDay": "后一天",
+  "trayShowWindow": "显示主窗口",
+  "trayQuickCapture": "速记",
+  "trayQuit": "退出"
 }

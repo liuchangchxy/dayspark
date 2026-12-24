@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show PhysicalKeyboardKey;
-import 'package:flutter/widgets.dart' show Size, VoidCallback;
+import 'package:flutter/widgets.dart' show Size, VoidCallback, WidgetsBinding;
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../core/utils/platform_target.dart';
+import '../../domain/providers/locale_provider.dart' show resolveAppLocale;
+import '../../l10n/app_localizations.dart';
 import 'desktop_shell_service_contract.dart';
 
 const String _trayIconAsset = 'windows/runner/resources/app_icon.ico';
@@ -62,22 +64,23 @@ class WindowsDesktopShellService
       trayManager.addListener(this);
       await trayManager.setIcon(_trayIconAsset);
       await trayManager.setToolTip(_trayTooltip);
+      final l10n = await _trayStrings();
       final menu = Menu(
         items: [
           MenuItem(
             key: 'show_window',
-            label: '显示主窗口',
+            label: l10n.trayShowWindow,
             onClick: (_) => unawaited(showMainWindow()),
           ),
           MenuItem(
             key: 'quick_capture',
-            label: '速记',
+            label: l10n.trayQuickCapture,
             onClick: (_) => _onCaptureRequested?.call(),
           ),
           MenuItem.separator(),
           MenuItem(
             key: 'quit',
-            label: '退出',
+            label: l10n.trayQuit,
             onClick: (_) => unawaited(_quit()),
           ),
         ],
@@ -86,6 +89,16 @@ class WindowsDesktopShellService
     } catch (error) {
       debugPrint('desktop shell: tray initialization failed: $error');
     }
+  }
+
+  Future<AppLocalizations> _trayStrings() async {
+    var locale = WidgetsBinding.instance.platformDispatcher.locale;
+    try {
+      locale = await resolveAppLocale();
+    } on Object {
+      // SharedPreferences unavailable (fresh profile / tests): use system locale.
+    }
+    return lookupAppLocalizations(locale);
   }
 
   Future<void> _registerCaptureHotKey() async {

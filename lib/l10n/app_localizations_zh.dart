@@ -866,4 +866,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get nextDay => '后一天';
+
+  @override
+  String get trayShowWindow => '显示主窗口';
+
+  @override
+  String get trayQuickCapture => '速记';
+
+  @override
+  String get trayQuit => '退出';
 }

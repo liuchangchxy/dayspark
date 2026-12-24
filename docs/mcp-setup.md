@@ -1,9 +1,32 @@
 # MCP Setup Guide / MCP 服务器配置教程
 
-DaySpark 的 MCP（Model Context Protocol）服务器**内建于自托管后端**（与同步服务同进程、同数据源），让 Claude Code、ChatGPT、Codex 等 AI 直接读写你的日历与任务。
-DaySpark's MCP server lives **inside the self-hosted backend** (same process, same data as sync), letting Claude Code / ChatGPT / Codex read and manage your events and tasks.
+DaySpark 桌面应用（Windows / macOS / Linux）**内置本机 MCP 服务器**：应用运行时在 `127.0.0.1` 的随机端口提供与自托管后端相同的 24 个工具和 3 个资源，直接读写应用自己的数据库——**只有一份数据，不需要另起服务器，也不需要登录**。Agent 的写入会立刻出现在桌面应用里。
+The desktop app (Windows / macOS / Linux) **ships a built-in local MCP server** backed by the app's own database: one data source, no separate server and no login. Changes made by an agent appear live in the app.
 
-> 本文替代旧版“应用内 localhost MCP”（v0.13 删除，v0.23 以服务端形态重建）。/ Replaces the removed in-app localhost MCP (deleted in v0.13, rebuilt server-side in v0.23).
+自托管后端仍保留同一套 MCP 端点，用于多设备同步、移动端和远程 Connector 场景（见下文“自托管后端模式”）。
+The self-hosted backend keeps the same MCP endpoint for multi-device sync and remote connectors (see "Self-hosted server mode" below).
+
+## 桌面应用模式（推荐，零配置）/ Desktop app mode (recommended)
+
+1. 启动 DaySpark 桌面版。应用会把本次运行的地址和临时令牌写入 `%USERPROFILE%\.dayspark\local_mcp.json`（POSIX 为 `~/.dayspark/local_mcp.json`），窗口关闭到托盘时服务继续运行；退出应用时文件自动删除。
+2. 在 MCP 客户端配置 stdio 桥，只设置 `DAYSPARK_MCP_LOCAL=1`：
+
+```json
+{
+  "mcpServers": {
+    "dayspark": {
+      "command": "dart",
+      "args": ["run", "tool/mcp_stdio_wrapper/bin/mcp_stdio_wrapper.dart"],
+      "env": {
+        "DAYSPARK_MCP_LOCAL": "1"
+      }
+    }
+  }
+}
+```
+
+桥在每条消息时重新读取发现文件，应用重启换端口/令牌后下一次调用自动恢复；应用未运行时返回明确的 `-32002` 错误并提示启动 DaySpark。
+Discovery file overrides: `DAYSPARK_LOCAL_MCP_DISCOVERY`, then `$DAYSPARK_HOME/local_mcp.json`, `$HOME/.dayspark/local_mcp.json`, `%USERPROFILE%\.dayspark\local_mcp.json`.
 
 ## 能力 / Capabilities
 
@@ -11,7 +34,7 @@ DaySpark's MCP server lives **inside the self-hosted backend** (same process, sa
 - **3 个资源 / 3 resources** — `dayspark://today`、`dayspark://overdue`、`dayspark://inbox`
 - **安全姿态** — 无永久删除工具（trash 软删=可恢复，与回收站一致）；读工具 `mcp:read`、写工具 `mcp:write` 分域授权；错误以工具结果返回并带 hint（不吐堆栈）
 
-## 前置 / Prerequisites
+## 自托管后端模式（多设备 / 远程）/ Self-hosted server mode
 
 1. 部署 DaySpark 后端并可从 Agent 访问（本机或 NAS）→ 见 [DEPLOY.md](DEPLOY.md)
 2. ChatGPT 远程接入需公网 HTTPS（反代/Tailscale，见 DEPLOY §3/§4）
