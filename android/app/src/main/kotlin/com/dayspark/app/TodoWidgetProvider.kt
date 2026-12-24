@@ -74,6 +74,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         ?: return WidgetSupport.fallback(context, appWidgetId)
       val ui = snapshot.ui()
       val theme = snapshot.theme()
+      if (snapshot.locked) return WidgetSupport.locked(context, appWidgetId, ui, theme)
       val layout = when (size) {
         WidgetSize.SMALL -> R.layout.widget_todos_small
         WidgetSize.MEDIUM -> R.layout.widget_todos_medium

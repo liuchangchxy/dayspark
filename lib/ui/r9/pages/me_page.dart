@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/providers/account_provider.dart';
 import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/feature_flags_provider.dart';
+import '../../../domain/providers/privacy_lock_provider.dart';
 import '../../../domain/providers/sync_client_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
 import '../../../domain/providers/theme_provider.dart';
@@ -47,6 +48,7 @@ class R9MePage extends ConsumerWidget {
         ref.watch(deletedEventsProvider).valueOrNull ?? const [];
     final hideCompleted = ref.watch(hideCompletedProvider).valueOrNull ?? false;
     final aiOn = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
+    final privacy = ref.watch(privacyLockProvider);
     final email = account?.email;
     final loggedIn = email != null;
     final initial = loggedIn && email.isNotEmpty
@@ -161,6 +163,12 @@ class R9MePage extends ConsumerWidget {
             label: s.meEntryNotify,
             value: s.meNotifyLabel,
             onTap: () => openSection(R9SettingsSection.notifications),
+          ),
+          _MeEntry(
+            icon: Icons.lock_outline,
+            label: s.meEntryPrivacyLock,
+            value: privacy.enabled ? s.mePrivacyOn : s.mePrivacyOff,
+            onTap: () => openSection(R9SettingsSection.privacy),
           ),
         ],
       ),

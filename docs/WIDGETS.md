@@ -659,6 +659,39 @@ v5 不再输出：
 - Todo 创建走 `createTodoProvider`（Quick Add），Event 创建走现有 Event 表单与写路径；
 - 任何写入提交后由 `RecordBus` 驱动快照重建（§12）。
 
+### 9.6 应用隐私锁（快照 v6）
+
+R12 #5 将快照版本升为 `version: 6`。未锁定时结构不变，payload 不新增 `locked` 字段。隐私锁启用且处于锁定态时，`updateWidget` 不查询业务表，写入无内容占位：
+
+```json
+{
+  "version": 6,
+  "generatedAt": "2026-12-24T08:00:00Z",
+  "today": "2026-12-24",
+  "locked": true,
+  "action": {
+    "timeline": [],
+    "dueToday": [],
+    "overdue": [],
+    "completed": [],
+    "counts": {"dueToday": 0, "overdue": 0, "completedToday": 0}
+  },
+  "todos": {
+    "today": {"sixThingsCap": 0, "items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0},
+    "inbox": {"items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0},
+    "all": {"items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0}
+  },
+  "month": {"days": []},
+  "ui": {"locked": "已锁定", "lockedHint": "打开应用解锁"},
+  "theme": {}
+}
+```
+
+- `ui` 块始终包含 `locked` / `lockedHint`（预本地化，来自 `R9PrivacyStrings`）。
+- Android 三个 Provider 与 iOS/macOS 三个视图在 `locked == true` 时只渲染锁图标、`locked` 文案与 `lockedHint`，不显示任何待办/日程原文；整块可点击打开 App。
+- 解锁或关闭隐私锁后，`PrivacyLockSurfaces` 触发 `updateHomeWidgetProvider` 正常重写快照；锁定瞬间同样触发一次占位重写。
+- Kotlin/Swift 解码端保持兼容 v5+ 版本号。
+
 ---
 
 ## 10. 添加行为

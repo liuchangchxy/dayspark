@@ -26,9 +26,11 @@ import 'domain/providers/theme_provider.dart'
         themeColorProvider,
         textScaleOptionProvider;
 import 'domain/providers/locale_provider.dart';
+import 'domain/providers/privacy_lock_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
 import 'infrastructure/platform/home_widget_interactivity.dart';
 import 'infrastructure/platform/notification_service.dart';
+import 'ui/r9/privacy/privacy_lock_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -83,9 +85,17 @@ void main() async {
       return AppExitResponse.exit;
     },
   );
+  // Resolve the privacy lock before the first frame: an enabled lock always
+  // starts locked, and the locked marker must be persisted before any widget
+  // auto-refresh can write a snapshot. Masked surfaces (notifications/widget)
+  // are applied right after runApp so startup isn't blocked on platform I/O.
+  await container.read(privacyLockProvider.notifier).initialize(applySurfaces: false);
   runApp(
     UncontrolledProviderScope(container: container, child: const DaySparkApp()),
   );
+  if (container.read(privacyLockProvider).enabled) {
+    unawaited(container.read(privacyLockProvider.notifier).applySurfaces());
+  }
   // The plugin's restore pass is O(saved alarms) platform round-trips
   // (0.64-0.80 s with 12). Schedulers await the same future, so starting it
   // after the first frame removes the startup stall without dropping alarms.
@@ -170,7 +180,7 @@ class DaySparkApp extends ConsumerWidget {
                     dark ? Brightness.light : Brightness.dark,
                 systemNavigationBarDividerColor: Colors.transparent,
               ),
-              child: child ?? const SizedBox.shrink(),
+              child: PrivacyLockGate(child: child ?? const SizedBox.shrink()),
             ),
           );
         },

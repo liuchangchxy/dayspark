@@ -23,4 +23,6 @@
     <string name="widget_back_to_month">Month</string>
     <string name="widget_selected_day_empty">Nothing on this day</string>
     <string name="widget_all_day">All day</string>
+    <string name="widget_locked">Locked</string>
+    <string name="widget_locked_hint">Open the app to unlock</string>
 </resources>

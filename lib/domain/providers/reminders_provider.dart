@@ -10,6 +10,7 @@ import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/l10n/r9_privacy_strings.dart';
 
 /// NotificationService singleton provider.
 final notificationServiceProvider = Provider<NotificationService>((ref) {
@@ -27,6 +28,9 @@ class NotificationStrings {
     required this.eventReminderBody,
     required this.todoReminderBody,
     required this.alarmStopButton,
+    required this.snoozedReminder,
+    required this.lockedTitle,
+    required this.lockedBody,
   });
 
   final String eventReminderTitle;
@@ -34,19 +38,31 @@ class NotificationStrings {
   final String eventReminderBody;
   final String todoReminderBody;
   final String alarmStopButton;
+  final String snoozedReminder;
+  final String lockedTitle;
+  final String lockedBody;
 }
 
 /// Resolves notification strings for [locale], or the persisted app locale,
-/// or the platform locale — in that order.
-Future<NotificationStrings> loadNotificationStrings({Locale? locale}) async {
+/// or the platform locale — in that order. When [maskContent] is true (privacy
+/// lock enabled) titles and bodies use generic copy that reveals no record
+/// text; payload and actions are untouched.
+Future<NotificationStrings> loadNotificationStrings({
+  Locale? locale,
+  bool maskContent = false,
+}) async {
   final resolved = await resolveAppLocale(override: locale);
   final l = await AppLocalizations.delegate.load(resolved);
+  final privacy = R9PrivacyStrings(resolved);
   return NotificationStrings(
-    eventReminderTitle: l.eventReminder,
-    todoReminderTitle: l.todoReminder,
-    eventReminderBody: l.eventStartingSoon,
-    todoReminderBody: l.taskDueSoon,
+    eventReminderTitle: maskContent ? privacy.notificationLockedTitle : l.eventReminder,
+    todoReminderTitle: maskContent ? privacy.notificationLockedTitle : l.todoReminder,
+    eventReminderBody: maskContent ? privacy.notificationLockedBody : l.eventStartingSoon,
+    todoReminderBody: maskContent ? privacy.notificationLockedBody : l.taskDueSoon,
     alarmStopButton: l.alarmStopButton,
+    snoozedReminder: l.snoozedReminder,
+    lockedTitle: privacy.notificationLockedTitle,
+    lockedBody: privacy.notificationLockedBody,
   );
 }
 

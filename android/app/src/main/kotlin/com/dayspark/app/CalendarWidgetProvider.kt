@@ -84,6 +84,9 @@ class CalendarWidgetProvider : AppWidgetProvider() {
       val snapshot = WidgetSnapshot.read(context)
       val ui = snapshot?.ui()
       val theme = snapshot?.theme()
+      if (snapshot?.locked == true) {
+        return WidgetSupport.locked(context, appWidgetId, ui, theme)
+      }
       val (widgetWidth, widgetHeight) =
         WidgetSupport.dimensionsOf(manager, appWidgetId)
       val height = widgetHeight

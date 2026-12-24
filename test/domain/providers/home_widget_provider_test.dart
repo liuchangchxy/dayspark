@@ -209,7 +209,7 @@ void main() {
 
       expect(HomeWidgetService.decodePendingTaps(storedSnapshot()), isEmpty);
       final written = jsonDecode(storedSnapshot()) as Map<String, dynamic>;
-      expect(written['version'], 5);
+      expect(written['version'], 6);
       expect(written.containsKey('action'), isTrue);
       expect(written.containsKey('todos'), isTrue);
     },
@@ -231,7 +231,7 @@ void main() {
     await HomeWidgetService.updateWidget(testDb);
 
     final written = jsonDecode(storedSnapshot()) as Map<String, dynamic>;
-    expect(written['version'], 5);
+    expect(written['version'], 6);
     expect(written.containsKey('pendingTaps'), isFalse);
     expect(written['today'], isA<String>());
 
@@ -249,7 +249,7 @@ void main() {
     await container.read(updateHomeWidgetProvider)();
     expect(pendingCommands, isEmpty);
     final stored = jsonDecode(storedSnapshot()) as Map<String, dynamic>;
-    expect(stored['version'], 5);
+    expect(stored['version'], 6);
 
     // 2. Native writes an independent command, not a snapshot mutation.
     pendingCommands['cmd_1'] = jsonEncode({
@@ -274,7 +274,7 @@ void main() {
 
     // The command contract never rewrites through the snapshot channel.
     final afterCommand = jsonDecode(storedSnapshot()) as Map<String, dynamic>;
-    expect(afterCommand['version'], 5);
+    expect(afterCommand['version'], 6);
     expect(beforeCommand, isNot(equals(storedSnapshot())));
   });
 

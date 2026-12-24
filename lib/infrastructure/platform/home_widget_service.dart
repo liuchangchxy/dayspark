@@ -18,9 +18,11 @@ import 'package:dayspark/domain/providers/todos_ui_prefs_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/services/action_projection_query.dart';
 import 'package:dayspark/domain/utils/recurring_event_helper.dart';
+import 'package:dayspark/core/security/privacy_lock_store.dart';
 import 'package:dayspark/infrastructure/platform/widget_command.dart';
 import 'package:dayspark/infrastructure/platform/widget_instances.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/l10n/r9_privacy_strings.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 
 // Legacy v2 tap format kept strictly for backward-compatible migration.
@@ -88,6 +90,8 @@ class WidgetUiStrings {
     required this.save,
     required this.saveFailed,
     required this.allDay,
+    required this.locked,
+    required this.lockedHint,
   });
 
   final String locale;
@@ -117,6 +121,8 @@ class WidgetUiStrings {
   final String save;
   final String saveFailed;
   final String allDay;
+  final String locked;
+  final String lockedHint;
 
   Map<String, Object?> toBlock() => {
     'locale': locale,
@@ -146,12 +152,14 @@ class WidgetUiStrings {
     'save': save,
     'saveFailed': saveFailed,
     'allDay': allDay,
+    'locked': locked,
+    'lockedHint': lockedHint,
   };
 }
 
 class HomeWidgetService {
   static const String snapshotKey = 'widget_snapshot';
-  static const int snapshotVersion = 5;
+  static const int snapshotVersion = 6;
 
   static const String androidProviderName =
       'com.dayspark.app.TodayWidgetProvider';
@@ -172,13 +180,16 @@ class HomeWidgetService {
   static const int _todosAllCap = 50;
   static const int _monthItemsCap = 8;
 
-  /// Updates the authoritative v5 widget snapshot and drains pending commands.
+  /// Updates the authoritative v6 widget snapshot and drains pending commands.
+  /// When the privacy lock is active ([locked], or resolved from the persisted
+  /// lock state), only a content-free `locked: true` placeholder is written.
   static Future<void> updateWidget(
     AppDatabase db, {
     DateTime? now,
     WidgetCommandTransport? commandTransport,
     ToggleTodoFunction? toggleTodo,
     Future<void> Function(List<WidgetPendingTap> taps)? onLegacyPendingTaps,
+    bool? locked,
   }) async {
     if (!supportsHomeWidget) return;
 
@@ -234,6 +245,25 @@ class HomeWidgetService {
       // instance it has no recipient, and each one re-parses the blob and
       // rebuilds RemoteViews on the launcher's main thread.
       final installed = await hasInstalledWidgets();
+      final isLocked =
+          locked ?? await const PrivacyLockStore().isLocked();
+
+      if (isLocked) {
+        final ui = await loadWidgetUiStrings();
+        final theme = await resolveWidgetTheme();
+        final snapshot = buildSnapshot(
+          generatedAt: effectiveNow,
+          action: const <String, Object?>{},
+          todos: const <String, Object?>{},
+          month: const <String, Object?>{},
+          ui: ui,
+          theme: theme,
+          locked: true,
+        );
+        await HomeWidget.saveWidgetData(snapshotKey, jsonEncode(snapshot));
+        if (installed) await refreshNativeWidgets();
+        return;
+      }
 
       final calendarColors = {
         for (final row in await db.select(db.calendars).get())
@@ -314,11 +344,28 @@ class HomeWidgetService {
     required Map<String, Object?> month,
     required WidgetUiStrings ui,
     required Map<String, Object?> theme,
+    bool locked = false,
   }) {
+    final today = _isoDate(generatedAt.toLocal());
+    if (locked) {
+      // Content-free placeholder: never include user-authored text even if a
+      // caller passed populated blocks.
+      return {
+        'version': snapshotVersion,
+        'generatedAt': generatedAt.toUtc().toIso8601String(),
+        'today': today,
+        'locked': true,
+        'action': _emptyActionBlock(),
+        'todos': _emptyTodosBlock(),
+        'month': {'days': const <Object?>[]},
+        'ui': ui.toBlock(),
+        'theme': theme,
+      };
+    }
     return {
       'version': snapshotVersion,
       'generatedAt': generatedAt.toUtc().toIso8601String(),
-      'today': _isoDate(generatedAt.toLocal()),
+      'today': today,
       'action': action,
       'todos': todos,
       'month': month,
@@ -326,6 +373,43 @@ class HomeWidgetService {
       'theme': theme,
     };
   }
+
+  static Map<String, Object?> _emptyActionBlock() => {
+    'timeline': const <Object?>[],
+    'dueToday': const <Object?>[],
+    'overdue': const <Object?>[],
+    'completed': const <Object?>[],
+    'counts': const {
+      'dueToday': 0,
+      'overdue': 0,
+      'completedToday': 0,
+    },
+  };
+
+  static Map<String, Object?> _emptyTodosBlock() => {
+    'today': const {
+      'sixThingsCap': 0,
+      'items': <Object?>[],
+      'overdue': <Object?>[],
+      'completed': <Object?>[],
+      'completedCount': 0,
+      'total': 0,
+    },
+    'inbox': const {
+      'items': <Object?>[],
+      'overdue': <Object?>[],
+      'completed': <Object?>[],
+      'completedCount': 0,
+      'total': 0,
+    },
+    'all': const {
+      'items': <Object?>[],
+      'overdue': <Object?>[],
+      'completed': <Object?>[],
+      'completedCount': 0,
+      'total': 0,
+    },
+  };
 
   static Map<String, Object?> buildActionBlock(
     ActionProjectionData data, {
@@ -858,6 +942,7 @@ class HomeWidgetService {
           : WidgetsBinding.instance.platformDispatcher.locale;
     }
     final l = await AppLocalizations.delegate.load(resolved);
+    final privacy = R9PrivacyStrings(resolved);
     String template(String raw) => raw.replaceAll('%n', '{n}');
     return WidgetUiStrings(
       locale: resolved.toLanguageTag(),
@@ -887,6 +972,8 @@ class HomeWidgetService {
       save: l.save,
       saveFailed: l.widgetSaveFailed,
       allDay: l.allDay,
+      locked: privacy.widgetLocked,
+      lockedHint: privacy.widgetLockedHint,
     );
   }
 

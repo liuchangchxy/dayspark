@@ -14,6 +14,8 @@ data class WidgetSnapshot(val json: JSONObject) {
 
   val version: Int get() = json.optInt("version", 0)
 
+  val locked: Boolean get() = json.optBoolean("locked", false)
+
   data class ActionTimelineRow(
     val kind: String,
     val summary: String,
@@ -265,6 +267,8 @@ data class WidgetSnapshot(val json: JSONObject) {
       save = o.optString("save", ""),
       saveFailed = o.optString("saveFailed", ""),
       allDay = o.optString("allDay", ""),
+      locked = o.optString("locked", ""),
+      lockedHint = o.optString("lockedHint", ""),
     )
   }
 
@@ -309,6 +313,8 @@ data class WidgetSnapshot(val json: JSONObject) {
     val save: String,
     val saveFailed: String,
     val allDay: String,
+    val locked: String,
+    val lockedHint: String,
   ) {
     fun withCount(template: String, count: Int): String =
       template.replace("{n}", count.toString())

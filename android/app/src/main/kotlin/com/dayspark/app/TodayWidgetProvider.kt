@@ -72,9 +72,10 @@ class TodayWidgetProvider : AppWidgetProvider() {
     ): RemoteViews {
       val snapshot = WidgetSnapshot.read(context)
         ?: return WidgetSupport.fallback(context, appWidgetId)
-      val block = snapshot.action()
       val ui = snapshot.ui()
       val theme = snapshot.theme()
+      if (snapshot.locked) return WidgetSupport.locked(context, appWidgetId, ui, theme)
+      val block = snapshot.action()
       val layout = when (size) {
         WidgetSize.SMALL -> R.layout.widget_action_small
         WidgetSize.MEDIUM -> R.layout.widget_action_medium

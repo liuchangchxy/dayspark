@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/security/notification_masking.dart';
 import '../../data/local/database/app_database.dart';
 import '../../domain/providers/account_provider.dart';
 import '../../domain/providers/calendar_view_provider.dart';
@@ -13,6 +14,7 @@ import '../../domain/providers/database_provider.dart';
 import '../../domain/providers/default_tab_provider.dart';
 import '../../domain/providers/feature_flags_provider.dart';
 import '../../domain/providers/locale_provider.dart';
+import '../../domain/providers/privacy_lock_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
 import '../../domain/providers/sync_client_provider.dart';
 import '../../domain/providers/system_calendar_provider.dart';
@@ -92,7 +94,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       // building first; consecutive links each apply in order.
       final next = widget.initialQuery;
       Future.microtask(() {
-        if (mounted) _applyQuery(next, first: false);
+        if (mounted) unawaited(_applyQuery(next, first: false));
       });
     }
   }
@@ -111,10 +113,17 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   void _applyInitial() {
     if (_applied || !mounted) return;
     _applied = true;
-    _applyQuery(widget.initialQuery, first: true);
+    unawaited(_applyQuery(widget.initialQuery, first: true));
   }
 
-  void _applyQuery(Map<String, String> query, {required bool first}) {
+  Future<void> _applyQuery(
+    Map<String, String> query, {
+    required bool first,
+  }) async {
+    if (!mounted) return;
+    // Deep links must have no effect until the privacy lock is released. They
+    // park here and apply automatically right after unlock or disable.
+    await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
     if (!mounted) return;
     final workspace = ref.read(r9WorkspaceProvider.notifier);
 
@@ -218,7 +227,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   /// them for its whole lifetime.
   void _wireNativeEntryPoints() {
     final service = NotificationService();
-    service.onNotificationTapped = (parentId, parentType, {occurrenceId}) {
+    service.onNotificationTapped = (parentId, parentType, {occurrenceId}) async {
+      await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
       if (!mounted) return;
       final workspace = ref.read(r9WorkspaceProvider.notifier);
       if (parentType == 'event') {
@@ -295,15 +305,30 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             }
           } else if (actionId == NotificationActions.snooze) {
             if (reminderId == null) return;
-            final title = await _notificationTitle(db, parentType, parentId);
+            final rawTitle = await _notificationTitle(db, parentType, parentId);
             if (!mounted) return;
+            final masking = const NotificationMasking();
+            final masked = await masking.isActive();
+            if (!mounted) return;
+            final locale = Locale(R9Locale.code);
+            final rawFallback =
+                rawTitle ?? (parentType == 'event' ? r9s.event : r9s.todo);
+            final title = masking.title(
+              rawFallback,
+              active: masked,
+              locale: locale,
+            );
             final newTime = DateTime.now().add(const Duration(hours: 1));
             await NotificationService().snooze(
               // Snooze owns its own slot. Reusing the series id made the next
               // series occurrence and the snooze overwrite each other.
               id: snoozeSlotId(reminderId),
-              title: title ?? (parentType == 'event' ? r9s.event : r9s.todo),
-              body: r9s.snoozedReminder,
+              title: title,
+              body: masking.body(
+                r9s.snoozedReminder,
+                active: masked,
+                locale: locale,
+              ),
               scheduledTime: newTime,
               payload: NotificationPayload(
                 parentType: parentType,

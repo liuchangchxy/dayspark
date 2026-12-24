@@ -28,6 +28,9 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryAppearance => tr('外观', 'Appearance');
   String get meEntryTodo => tr('待办', 'Todos');
   String get meEntryNotify => tr('通知与响铃', 'Notifications & ringing');
+  String get meEntryPrivacyLock => tr('隐私锁', 'Privacy lock');
+  String get mePrivacyOn => tr('已开启', 'On');
+  String get mePrivacyOff => tr('已关闭', 'Off');
   String get meEntryData => tr('数据', 'Data');
   String get meEntryAbout => tr('关于', 'About');
 

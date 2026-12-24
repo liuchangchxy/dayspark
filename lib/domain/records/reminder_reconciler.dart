@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:dayspark/core/security/notification_masking.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/locale_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
@@ -25,14 +26,17 @@ final class ReminderReconciler {
     required NotificationGateway notifications,
     DateTime Function()? clock,
     int? budget,
+    Future<bool> Function()? lockActive,
   }) : _db = db,
        _notifications = notifications,
        _clock = clock ?? DateTime.now,
-       _budget = budget;
+       _budget = budget,
+       _lockActive = lockActive ?? const NotificationMasking().isActive;
 
   final AppDatabase _db;
   final NotificationGateway _notifications;
   final DateTime Function() _clock;
+  final Future<bool> Function() _lockActive;
 
   /// Global notification capacity. Null means "ask the delivery backend" —
   /// capacity belongs to the backend, not to the process host.
@@ -80,7 +84,11 @@ final class ReminderReconciler {
     final instanceStates = await _db.select(_db.taskInstanceStates).get();
 
     final locale = await resolveAppLocale();
-    final strings = await loadNotificationStrings(locale: locale);
+    final maskContent = await _lockActive();
+    final strings = await loadNotificationStrings(
+      locale: locale,
+      maskContent: maskContent,
+    );
     final reminderStrings = ReminderStrings(
       eventTitle: strings.eventReminderTitle,
       todoTitle: strings.todoReminderTitle,
@@ -154,6 +162,15 @@ final class ReminderReconciler {
             occurrenceId: payload.occurrenceId,
           );
       if (valid) {
+        await _reconcileSnoozeMask(
+          row: row,
+          payload: payload,
+          strings: strings,
+          maskContent: maskContent,
+          todos: todos,
+          events: events,
+          now: now,
+        );
         validSnoozes.add(row);
       } else {
         await _cancel(row.id);
@@ -240,6 +257,57 @@ final class ReminderReconciler {
       }
     }
 
+  }
+
+  /// Keeps a pending Snooze's preview aligned with the privacy-lock state
+  /// without losing its fire time, payload or slot.
+  Future<void> _reconcileSnoozeMask({
+    required PendingNotification row,
+    required NotificationPayload payload,
+    required NotificationStrings strings,
+    required bool maskContent,
+    required List<Todo> todos,
+    required List<Event> events,
+    required DateTime now,
+  }) async {
+    String? parentTitle;
+    if (payload.parentType == 'event') {
+      for (final event in events) {
+        if (event.id == payload.parentId) {
+          parentTitle = event.summary;
+          break;
+        }
+      }
+    } else {
+      for (final todo in todos) {
+        if (todo.id == payload.parentId) {
+          parentTitle = todo.summary;
+          break;
+        }
+      }
+    }
+    final desiredTitle = maskContent
+        ? strings.lockedTitle
+        : (parentTitle ?? row.title);
+    final desiredBody = maskContent
+        ? strings.lockedBody
+        : (row.body == strings.lockedBody
+              ? strings.snoozedReminder
+              : row.body);
+    if (row.title == desiredTitle && row.body == desiredBody) return;
+    try {
+      await _notifications.scheduleNotification(
+        ScheduledNotification(
+          id: row.id,
+          fireAt: payload.fireAt ?? now.add(const Duration(hours: 1)),
+          title: desiredTitle,
+          body: desiredBody,
+          payload: payload,
+        ),
+      );
+    } catch (error) {
+      debugPrint('reminder_reconciler: re-mask snooze failed: $error');
+    }
   }
 
   /// Whether a pending id is a snooze slot whose reminder and parent are live.

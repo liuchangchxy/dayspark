@@ -141,6 +141,8 @@ struct WidgetUi: Decodable {
     let save: String?
     let saveFailed: String?
     let allDay: String?
+    let locked: String?
+    let lockedHint: String?
 
     func withCount(_ template: String?, _ count: Int) -> String {
         (template ?? "{n}").replacingOccurrences(of: "{n}", with: "\(count)")
@@ -167,6 +169,7 @@ struct WidgetSnapshot: Decodable {
     let version: Int
     let generatedAt: String?
     let today: String?
+    let locked: Bool?
     let action: WidgetActionBlock?
     let todos: WidgetTodosBlock?
     let month: WidgetMonth?
@@ -579,6 +582,8 @@ enum WidgetCopy {
     static let all = chinese ? "全部" : "All"
     static let backToMonth = chinese ? "月" : "Month"
     static let allDay = chinese ? "全天" : "All day"
+    static let locked = chinese ? "已锁定" : "Locked"
+    static let lockedHint = chinese ? "打开应用解锁" : "Open the app to unlock"
 }
 
 // MARK: - Theme
@@ -774,6 +779,42 @@ private func priorityColor(_ priority: Int?, palette: WidgetPalette) -> Color? {
     return nil
 }
 
+// MARK: - Locked placeholder
+
+private struct LockedWidgetView: View {
+    let ui: WidgetUi?
+    let palette: WidgetPalette
+
+    private var title: String {
+        if let locked = ui?.locked, !locked.isEmpty { return locked }
+        return WidgetCopy.locked
+    }
+
+    private var hint: String {
+        if let lockedHint = ui?.lockedHint, !lockedHint.isEmpty { return lockedHint }
+        return WidgetCopy.lockedHint
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Image(systemName: "lock.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(palette.accent)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+                .multilineTextAlignment(.center)
+            Text(hint)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.textSecondary)
+                .multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 // MARK: - Action
 
 struct ActionWidgetView: View {
@@ -796,7 +837,11 @@ struct ActionWidgetView: View {
     var body: some View {
         Group {
             if let snapshot {
-                content(snapshot)
+                if snapshot.locked == true {
+                    LockedWidgetView(ui: ui, palette: palette)
+                } else {
+                    content(snapshot)
+                }
             } else {
                 emptyState
             }
@@ -1126,7 +1171,11 @@ struct TodosWidgetView: View {
     var body: some View {
         Group {
             if let snapshot {
-                content(snapshot)
+                if snapshot.locked == true {
+                    LockedWidgetView(ui: ui, palette: palette)
+                } else {
+                    content(snapshot)
+                }
             } else {
                 VStack(alignment: .leading) {
                     Spacer(minLength: 0)
@@ -1404,21 +1453,27 @@ struct CalendarWidgetView: View {
 
     var body: some View {
         let model = month
-        VStack(alignment: .leading, spacing: 4) {
-            header(model: model)
-            if small {
-                smallBody(model: model)
+        Group {
+            if snapshot?.locked == true {
+                LockedWidgetView(ui: ui, palette: palette)
             } else {
-                if !dayMode {
-                    weekdayHeader
-                    grid(model)
-                }
-                if large {
-                    Divider().overlay(palette.border)
-                    selectedDayList(model: model)
-                } else if dayMode {
-                    dayHeader
-                    selectedDayList(model: model)
+                VStack(alignment: .leading, spacing: 4) {
+                    header(model: model)
+                    if small {
+                        smallBody(model: model)
+                    } else {
+                        if !dayMode {
+                            weekdayHeader
+                            grid(model)
+                        }
+                        if large {
+                            Divider().overlay(palette.border)
+                            selectedDayList(model: model)
+                        } else if dayMode {
+                            dayHeader
+                            selectedDayList(model: model)
+                        }
+                    }
                 }
             }
         }

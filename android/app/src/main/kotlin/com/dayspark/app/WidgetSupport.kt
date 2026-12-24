@@ -203,6 +203,39 @@ internal object WidgetSupport {
     }
   }
 
+  fun locked(
+    context: Context,
+    appWidgetId: Int,
+    ui: WidgetSnapshot.UiStrings?,
+    theme: WidgetSnapshot.ThemeBlock?,
+  ): RemoteViews {
+    val views = RemoteViews(context.packageName, R.layout.widget_locked)
+    applyRoot(context, views, R.id.locked_root, theme)
+    val primary = theme?.colors?.get("textPrimary")
+      ?: context.getColor(R.color.widget_text_primary)
+    val secondary = theme?.colors?.get("textSecondary")
+      ?: context.getColor(R.color.widget_text_secondary)
+    val accent = theme?.colors?.get("accent")
+      ?: context.getColor(R.color.widget_accent)
+    views.setTextViewText(
+      R.id.locked_title,
+      ui?.locked?.takeIf { it.isNotEmpty() } ?: context.getString(R.string.widget_locked),
+    )
+    views.setTextViewText(
+      R.id.locked_hint,
+      ui?.lockedHint?.takeIf { it.isNotEmpty() } ?: context.getString(R.string.widget_locked_hint),
+    )
+    views.setTextColor(R.id.locked_title, primary)
+    views.setTextColor(R.id.locked_hint, secondary)
+    tint(views, R.id.locked_icon, accent)
+    val open = openHome(context, appWidgetId)
+    views.setOnClickPendingIntent(R.id.locked_root, open)
+    views.setOnClickPendingIntent(R.id.locked_icon, open)
+    views.setOnClickPendingIntent(R.id.locked_title, open)
+    views.setOnClickPendingIntent(R.id.locked_hint, open)
+    return views
+  }
+
   fun fallback(context: Context, appWidgetId: Int): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget_fallback)
     views.setOnClickPendingIntent(

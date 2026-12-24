@@ -113,7 +113,7 @@ void main() {
         );
   }
 
-  group('v5 snapshot contract', () {
+  group('v6 snapshot contract', () {
     test('top-level keys, version and today string', () async {
       final now = DateTime(2026, 10, 7, 10, 0);
       final projection = await ActionProjectionQuery.fetch(db, date: now);
@@ -149,7 +149,7 @@ void main() {
         'ui',
         'theme',
       });
-      expect(decoded['version'], 5);
+      expect(decoded['version'], 6);
       expect(decoded['generatedAt'], isA<String>());
       expect(decoded['today'], '2026-10-07');
       expect(decoded['today'], isA<String>());
@@ -207,7 +207,7 @@ void main() {
       expect(legacy.containsKey('action'), isFalse);
       expect(legacy.containsKey('todos'), isFalse);
       expect(legacy['version'], isNot(HomeWidgetService.snapshotVersion));
-      expect(HomeWidgetService.snapshotVersion, 5);
+      expect(HomeWidgetService.snapshotVersion, 6);
     });
 
     test('only the three product widgets are registered', () {

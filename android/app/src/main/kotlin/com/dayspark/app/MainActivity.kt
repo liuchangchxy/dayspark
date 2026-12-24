@@ -14,16 +14,20 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
-import io.flutter.embedding.android.FlutterActivity
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+// FlutterFragmentActivity (with an AppCompat theme) is required by local_auth,
+// which shows the platform BiometricPrompt from a FragmentActivity.
+class MainActivity : FlutterFragmentActivity() {
   private val CHANNEL = "com.dayspark.app/widget_commands"
   private val CALENDAR_CHANNEL = "com.dayspark.app/system_calendar"
+  private val PRIVACY_CHANNEL = "com.dayspark.app/privacy"
   private val CALENDAR_PERMISSION_REQUEST = 4701
   private val CALENDAR_PREFS = "system_calendar"
   private val CALENDAR_REQUESTED_KEY = "requested"
@@ -55,6 +59,23 @@ class MainActivity : FlutterActivity() {
           }
         }
         "hasWidgets" -> result.success(hasWidgetInstances())
+        else -> result.notImplemented()
+      }
+    }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PRIVACY_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "setSecure" -> {
+          val secure = call.argument<Boolean>("secure") ?: false
+          mainHandler.post {
+            if (secure) {
+              window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+              window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            result.success(null)
+          }
+        }
         else -> result.notImplemented()
       }
     }

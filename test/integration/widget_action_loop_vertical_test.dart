@@ -108,7 +108,7 @@ void main() {
     ];
     expect(actionRows.any((a) => a['summary'] == 'File Expense Report'), isTrue);
     expect(actionRows.any((a) => a['summary'] == 'Morning Meditation'), isTrue);
-    expect(snapshot1['version'], 5);
+    expect(snapshot1['version'], 6);
     expect(snapshot1['today'], '2026-10-07');
     expect(snapshot1['todos'], isA<Map<String, Object?>>());
 

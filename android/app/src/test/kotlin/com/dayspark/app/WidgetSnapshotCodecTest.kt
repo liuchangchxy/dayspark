@@ -357,6 +357,43 @@ class WidgetSnapshotCodecTest {
   }
 
   @Test
+  fun `parses v6 locked placeholder without content`() {
+    val json = """
+      {
+        "version": 6,
+        "generatedAt": "2026-12-24T02:00:00.000Z",
+        "today": "2026-12-24",
+        "locked": true,
+        "action": {"timeline": [], "dueToday": [], "overdue": [], "completed": [], "counts": {"dueToday": 0, "overdue": 0, "completedToday": 0}},
+        "todos": {
+          "today": {"sixThingsCap": 0, "items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0},
+          "inbox": {"items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0},
+          "all": {"items": [], "overdue": [], "completed": [], "completedCount": 0, "total": 0}
+        },
+        "month": {"days": []},
+        "ui": {"locale": "zh", "locked": "已锁定", "lockedHint": "打开应用解锁"},
+        "theme": {"dark": false, "colors": {}}
+      }
+    """.trimIndent()
+    val snapshot = WidgetSnapshot.parse(json)
+    assertNotNull(snapshot)
+    assertEquals(6, snapshot!!.version)
+    assertTrue(snapshot.locked)
+    assertTrue(snapshot.action().timeline.isEmpty())
+    assertTrue(snapshot.todos().all.items.isEmpty())
+    assertTrue(snapshot.month()!!.days.isEmpty())
+    assertEquals("已锁定", snapshot.ui()!!.locked)
+    assertEquals("打开应用解锁", snapshot.ui()!!.lockedHint)
+  }
+
+  @Test
+  fun `unlocked v6 snapshot defaults locked to false`() {
+    val snapshot = WidgetSnapshot.parse("""{"version":6,"today":"2026-12-24"}""")
+    assertNotNull(snapshot)
+    assertFalse(snapshot!!.locked)
+  }
+
+  @Test
   fun `ui templates substitute counts and theme carries error plus warning`() {
     val snapshot = WidgetSnapshot.parse(snapshotV5Json())!!
     val ui = snapshot.ui()

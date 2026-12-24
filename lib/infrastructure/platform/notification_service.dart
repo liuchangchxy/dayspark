@@ -7,6 +7,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/security/notification_masking.dart';
 import '../../core/utils/platform_target.dart';
 import '../../data/local/database/app_database.dart';
 import '../../data/local/database/connect_flutter.dart';
@@ -334,6 +335,12 @@ class NotificationService implements NotificationGateway {
     }
   }
 
+  /// Test seam: routes a notification response through the same decoding and
+  /// callback path the plugin uses.
+  @visibleForTesting
+  void handleResponseForTest(NotificationResponse response) =>
+      _handleResponse(response);
+
   /// Handles an action delivered to the headless isolate.
   ///
   /// The headless engine may run while the app is suspended or terminated, so
@@ -364,15 +371,23 @@ class NotificationService implements NotificationGateway {
 
     final fireAt = clock().add(const Duration(hours: 1));
     final strings = await _backgroundStrings();
+    final masking = const NotificationMasking();
+    final masked = await masking.isActive();
+    final locale = await resolveAppLocale();
+    final rawTitle =
+        parent.title ??
+        (payload.parentType == 'event'
+            ? strings.eventReminder
+            : strings.todoReminder);
     final snooze = BackgroundSnooze(
       id: snoozeSlotId(reminderId),
       fireAt: fireAt,
-      title:
-          parent.title ??
-          (payload.parentType == 'event'
-              ? strings.eventReminder
-              : strings.todoReminder),
-      body: strings.snoozedReminder,
+      title: masking.title(rawTitle, active: masked, locale: locale),
+      body: masking.body(
+        strings.snoozedReminder,
+        active: masked,
+        locale: locale,
+      ),
       payload: NotificationPayload(
         parentType: payload.parentType,
         parentId: payload.parentId,

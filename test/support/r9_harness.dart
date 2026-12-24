@@ -5,6 +5,7 @@ import 'package:dayspark/domain/providers/theme_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/ui/r9/privacy/privacy_lock_gate.dart';
 import 'package:dayspark/ui/r9/shell.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart' show Value;
@@ -73,7 +74,7 @@ class _R9TestApp extends ConsumerWidget {
         );
         return MediaQuery(
           data: media.copyWith(textScaler: combined),
-          child: child ?? const SizedBox.shrink(),
+          child: PrivacyLockGate(child: child ?? const SizedBox.shrink()),
         );
       },
       home: home,
@@ -91,6 +92,7 @@ Future<AppDatabase> pumpR9App(
   Locale locale = const Locale('zh'),
   bool desktop = false,
   Map<String, Object> preferences = const {},
+  Map<String, String> secureStorage = const {},
   Map<String, String> initialQuery = const {},
   List<Override> overrides = const [],
 }) async {
@@ -100,7 +102,7 @@ Future<AppDatabase> pumpR9App(
     'calendar_view_mode': 'week',
     ...preferences,
   });
-  FlutterSecureStorage.setMockInitialValues({});
+  FlutterSecureStorage.setMockInitialValues({...secureStorage});
 
   if (desktop) {
     tester.view.physicalSize = const Size(1440, 960);

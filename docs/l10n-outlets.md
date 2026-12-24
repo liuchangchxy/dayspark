@@ -4,7 +4,7 @@
 >
 > **规矩**：新增一个会出现用户可见文字的地方，必须同时 ①登记进本表 ②被冒烟覆盖。**不在表上的出口，视为未接线。**
 
-最后更新：2026-10-07（Widget v3 Action projection ui block: overdue / missed / unplanned）
+最后更新：2026-12-24（R12 #5 隐私锁：通知遮蔽文案 + Widget v6 locked 占位）
 
 ---
 
@@ -13,8 +13,8 @@
 | # | 出口 | 文案来源 | 语言取自 | 语言切换时如何刷新 | 覆盖手段 |
 |---|---|---|---|---|---|
 | 1 | 应用内 UI | `AppLocalizations`（经 `AppStr` 之外的直接 `l.xxx`；含 D Final Shell、Action Inspector、Calendar 截止泳道，以及 Todo 安排/编辑时的 legacy recurrence 确认、来源证据、occurrence 预览与错误提示） | `MaterialApp.locale` ← `localeProvider` | 重建即生效 | `test/architecture/no_raw_text_guard_test.dart`（裸文案）+ `l10n_parity_guard_test.dart`（键对齐）+ `test/ui/widgets/todo/task_allocations_section_test.dart` |
-| 2 | 本地通知（提醒） | `loadNotificationStrings()` | `resolveNotificationLocale()`：持久化 prefs → 系统 | **`ReminderReconciler.onLocaleChanged()`**：清掉已交给 OS 的 `_applied` 条目 → `_reconcileAll(force: true)` 重排 | `test/domain/records/reminder_reconciler_test.dart` 测试 18 |
-| 3 | 桌面 / 锁屏小组件 | `WidgetUiStrings` 快照（预本地化后交给原生；v3 新增 `overdue`/`missed`/`unplanned` 出口，源自 `l.overdue`/`l.missed`/`l.unplannedInbox`） | 同上 | `home_page.dart` 监听 `localeProvider` → `_refreshHomeWidget()` | `test/infrastructure/home_widget_interactivity_test.dart` + `home_widget_service_test.dart` |
+| 2 | 本地通知（提醒） | `loadNotificationStrings()`（隐私锁启用时标题/正文替换为 `R9PrivacyStrings.notificationLockedTitle/Body`，payload 保留） | `resolveNotificationLocale()`：持久化 prefs → 系统 | **`ReminderReconciler.onLocaleChanged()`**：清掉已交给 OS 的 `_applied` 条目 → `_reconcileAll(force: true)` 重排；加密/解锁时 `PrivacyLockSurfaces` 触发 `reconcileAll()` | `test/domain/records/reminder_reconciler_test.dart` 测试 18 + `test/ui/r9/r9_privacy_lock_test.dart`（通知遮蔽） |
+| 3 | 桌面 / 锁屏小组件 | `WidgetUiStrings` 快照（预本地化后交给原生；v3 新增 `overdue`/`missed`/`unplanned` 出口，源自 `l.overdue`/`l.missed`/`l.unplannedInbox`；v6 新增 `locked`/`lockedHint`，源自 `R9PrivacyStrings.widgetLocked/widgetLockedHint`，锁定时写入无内容占位） | 同上 | `home_page.dart` 监听 `localeProvider` → `_refreshHomeWidget()`；隐私锁锁定/解锁/关闭时 `PrivacyLockSurfaces` 触发 `updateHomeWidgetProvider` | `test/infrastructure/home_widget_interactivity_test.dart` + `home_widget_service_test.dart` + `test/ui/r9/r9_privacy_lock_test.dart`（小组件锁定态） |
 | 4 | 通知动作按钮 / 渠道名 | 原生资源（Android `strings.xml` / iOS） | 系统语言，**不随 App 内切换** | 不适用（系统级，切换需改系统语言） | ⚠️ 未覆盖——见下方"已知缺口" |
 | 5 | 服务端错误 | 结构化 `{"error":{"code","message"}}`，前端按 code 查表 | 不适用（返回的是 code） | 不适用 | `_mapApiError` 走枚举 → `_errorText` 走 l10n |
 | 6 | MCP / CLI 输出 | 服务端工具描述与错误（面向 AI，非终端用户） | 不适用 | 不适用 | 不纳入本清单（读者是 AI agent） |
