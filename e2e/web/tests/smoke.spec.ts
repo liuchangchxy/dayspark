@@ -17,10 +17,14 @@ test('boots on Today and navigates the four primary tabs', async ({ page }) => {
   await expect(page.getByRole('group', { name: 'Today', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Month', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Week', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New event', exact: true })).toBeVisible();
+  // Mobile Calendar has no separate "New event" button: creating an event
+  // lives in the bottom composer bar (the floating + was retired).
+  await expect(
+    page.getByRole('button', { name: /Continue draft|Jot something down/ }),
+  ).toBeVisible();
 
   await goToTab(page, 'To-dos');
-  await expect(page.getByRole('group', { name: 'To-dos', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Select To-dos' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Unscheduled', exact: true })).toBeVisible();
 
   await goToTab(page, 'Me');
