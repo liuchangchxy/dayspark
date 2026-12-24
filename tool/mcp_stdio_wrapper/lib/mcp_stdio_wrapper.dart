@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,6 +25,102 @@ class HttpPostResult {
 }
 
 typedef HttpPoster = Future<HttpPostResult> Function(String body);
+typedef BearerPoster =
+    Future<HttpPostResult> Function(String token, String body);
+typedef RefreshPoster = Future<HttpPostResult> Function(Uri uri, String body);
+
+/// Clear, user-actionable terminal auth failure. The bridge surfaces the
+/// message as-is instead of wrapping it in an opaque internal-error shape.
+class SessionExpiredException implements Exception {
+  SessionExpiredException([this.message = 'session expired — run dayspark login']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+// Credentials are written by `dayspark login` (see tool/dayspark_cli). The
+// wrapper reads the same file so it can rotate tokens without the user
+// pasting a static bearer token into every client config.
+const String _malformedCredentials = 'malformed credentials file — run dayspark login';
+
+String? credentialsFilePath(Map<String, String> env) {
+  final explicit = env['DAYSPARK_CREDENTIALS_PATH'];
+  if (explicit != null && explicit.isNotEmpty) return explicit;
+  final home = env['DAYSPARK_HOME'];
+  if (home != null && home.isNotEmpty) return '$home/credentials.json';
+  final userHome = env['HOME'];
+  if (userHome != null && userHome.isNotEmpty) {
+    return '$userHome/.dayspark/credentials.json';
+  }
+  final profile = env['USERPROFILE'];
+  if (profile != null && profile.isNotEmpty) {
+    return '$profile/.dayspark/credentials.json';
+  }
+  return null;
+}
+
+class McpCredentials {
+  const McpCredentials({required this.accessToken, this.refreshToken});
+
+  final String accessToken;
+  final String? refreshToken;
+}
+
+Future<McpCredentials> loadCredentialsFile(String path) async {
+  final text = await File(path).readAsString();
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    throw const FormatException(_malformedCredentials);
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException(_malformedCredentials);
+  }
+  final accessToken = decoded['accessToken'];
+  if (accessToken is! String || accessToken.isEmpty) {
+    throw const FormatException(_malformedCredentials);
+  }
+  final refreshToken = decoded['refreshToken'];
+  return McpCredentials(
+    accessToken: accessToken,
+    refreshToken: refreshToken is String && refreshToken.isNotEmpty
+        ? refreshToken
+        : null,
+  );
+}
+
+// Temp file in the same directory + rename so a crash can never leave a
+// half-written credentials file. Permissions stay owner-only on POSIX.
+Future<void> writeCredentialsAtomically(
+  String path,
+  Map<String, dynamic> data,
+) async {
+  final target = File(path);
+  await target.parent.create(recursive: true);
+  final tmp = File('$path.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp');
+  try {
+    await tmp.writeAsString(jsonEncode(data), flush: true);
+    if (!Platform.isWindows) {
+      final chmod = await Process.run('chmod', <String>['600', tmp.path]);
+      if (chmod.exitCode != 0) {
+        throw FileSystemException(
+          'failed to restrict permissions on ${tmp.path}',
+        );
+      }
+    }
+    await tmp.rename(path);
+  } on Object {
+    try {
+      if (await tmp.exists()) await tmp.delete();
+    } on Object {
+      // Best-effort cleanup; the original error matters more.
+    }
+    rethrow;
+  }
+}
 
 String? envError(Map<String, String> env) {
   final url = env['DAYSPARK_MCP_URL'];
@@ -31,10 +128,142 @@ String? envError(Map<String, String> env) {
     return 'DAYSPARK_MCP_URL is required (full /mcp endpoint URL)';
   }
   final token = env['DAYSPARK_MCP_TOKEN'];
-  if (token == null || token.isEmpty) {
-    return 'DAYSPARK_MCP_TOKEN is required (bearer token for the endpoint)';
+  if (token != null && token.isNotEmpty) {
+    return null;
   }
-  return null;
+  final path = credentialsFilePath(env);
+  if (path != null && File(path).existsSync()) {
+    return null;
+  }
+  return 'DAYSPARK_MCP_TOKEN or a credentials file from dayspark login is '
+      'required${path != null ? ' ($path)' : ''}';
+}
+
+/// Posts JSON-RPC frames with a bearer token and transparently rotates the
+/// token once when the endpoint answers 401 and a refresh token is known.
+///
+/// Concurrent 401s share one in-flight refresh (single-flight); the rotated
+/// pair is written back to the credentials file before the request is
+/// retried once. A failed refresh throws [SessionExpiredException] and never
+/// loops. Without a refresh token (static `DAYSPARK_MCP_TOKEN` mode) a 401
+/// is returned unchanged.
+class RefreshingPoster {
+  RefreshingPoster({
+    required Uri endpoint,
+    required BearerPoster postWithToken,
+    required RefreshPoster postRefresh,
+    required String accessToken,
+    String? refreshToken,
+    String? credentialsPath,
+  }) : _endpoint = endpoint,
+       _postWithToken = postWithToken,
+       _postRefresh = postRefresh,
+       _accessToken = accessToken,
+       _refreshToken = refreshToken,
+       _credentialsPath = credentialsPath;
+
+  final Uri _endpoint;
+  final BearerPoster _postWithToken;
+  final RefreshPoster _postRefresh;
+  final String? _credentialsPath;
+
+  String _accessToken;
+  String? _refreshToken;
+  Future<void>? _refreshInFlight;
+
+  String get accessToken => _accessToken;
+
+  Uri get refreshUrl => Uri.parse('${_endpoint.origin}/auth/refresh');
+
+  Future<HttpPostResult> post(String body) async {
+    final usedToken = _accessToken;
+    final result = await _postWithToken(usedToken, body);
+    if (result.statusCode != 401 || _refreshToken == null) {
+      return result;
+    }
+    // Another in-flight request may already have rotated the token while
+    // this one was on the wire; retry with the fresh token without a second
+    // refresh.
+    if (_accessToken == usedToken) {
+      await _refresh();
+    }
+    final retried = await _postWithToken(_accessToken, body);
+    if (retried.statusCode == 401) {
+      throw SessionExpiredException();
+    }
+    return retried;
+  }
+
+  Future<void> _refresh() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _performRefresh().whenComplete(() {
+      _refreshInFlight = null;
+    });
+    _refreshInFlight = future;
+    return future;
+  }
+
+  Future<void> _performRefresh() async {
+    final refreshToken = _refreshToken;
+    if (refreshToken == null) {
+      throw SessionExpiredException();
+    }
+    final HttpPostResult response;
+    try {
+      response = await _postRefresh(
+        refreshUrl,
+        jsonEncode(<String, Object?>{'refreshToken': refreshToken}),
+      );
+    } on Object catch (error) {
+      throw SessionExpiredException(
+        'token refresh failed ($error) — run dayspark login',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw SessionExpiredException();
+    }
+    Map<String, dynamic>? decoded;
+    try {
+      final raw = jsonDecode(response.body);
+      if (raw is Map<String, dynamic>) decoded = raw;
+    } on FormatException {
+      decoded = null;
+    }
+    final rotatedAccess = decoded?['accessToken'];
+    final rotatedRefresh = decoded?['refreshToken'];
+    if (rotatedAccess is! String ||
+        rotatedAccess.isEmpty ||
+        rotatedRefresh is! String ||
+        rotatedRefresh.isEmpty) {
+      throw SessionExpiredException(
+        'malformed refresh response — run dayspark login',
+      );
+    }
+    _accessToken = rotatedAccess;
+    _refreshToken = rotatedRefresh;
+    await _persistCredentials();
+  }
+
+  Future<void> _persistCredentials() async {
+    final path = _credentialsPath;
+    if (path == null) return;
+    var data = <String, dynamic>{};
+    final file = File(path);
+    try {
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map<String, dynamic>) {
+          data = decoded;
+        }
+      }
+    } on Object {
+      data = <String, dynamic>{};
+    }
+    data['accessToken'] = _accessToken;
+    data['refreshToken'] = _refreshToken;
+    await writeCredentialsAtomically(path, data);
+  }
 }
 
 Map<String, Object?>? _tryDecode(String text) {
@@ -81,6 +310,13 @@ Future<void> runBridge({
     HttpPostResult result;
     try {
       result = await post(line);
+    } on SessionExpiredException catch (e) {
+      if (isRequest) {
+        writeLine(jsonEncode(_rpcError(id, e.message)));
+      } else {
+        stderr.writeln('mcp_stdio_wrapper: notification failed: ${e.message}');
+      }
+      continue;
     } on Object catch (e) {
       if (isRequest) {
         writeLine(

@@ -6,6 +6,8 @@ import 'package:dayspark_server/src/data/busy_intervals.dart';
 import 'package:dayspark_server/server.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:test/test.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 Uri _uri(String path) => Uri.parse('http://localhost$path');
 
@@ -439,6 +441,87 @@ void main() {
         expect(data['next_cursor'], isNull);
       },
     );
+
+    test(
+      'timezone moves the today bucket to the local day; default stays UTC',
+      () async {
+        tzdata.initializeTimeZones();
+        final shanghai = tz.getLocation('Asia/Shanghai');
+        final utcNow = now();
+        final localNow = tz.TZDateTime.from(utcNow, shanghai);
+        final utcDayStart = DateTime.utc(utcNow.year, utcNow.month, utcNow.day);
+        final localDayStartUtc = tz.TZDateTime(
+          shanghai,
+          localNow.year,
+          localNow.month,
+          localNow.day,
+        ).toUtc();
+        // Shanghai is UTC+8. `localOnly` falls in Shanghai's local today but
+        // outside the UTC day bucket; `utcOnly` falls in the UTC day bucket
+        // but outside Shanghai's local today.
+        final localOnly = utcNow.hour >= 16
+            ? localDayStartUtc.add(const Duration(hours: 12))
+            : localDayStartUtc.add(const Duration(hours: 4));
+        final utcOnly = utcNow.hour >= 16
+            ? utcDayStart.add(const Duration(hours: 4))
+            : utcDayStart.add(const Duration(hours: 20));
+
+        await _seed(
+          app,
+          userId,
+          'td-local-only',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'local day only',
+            'dueDate': iso(localOnly),
+            'priority': 0,
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-utc-only',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'utc day only',
+            'dueDate': iso(utcOnly),
+            'priority': 0,
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+          },
+        );
+
+        final shanghaiData = await _toolData(app, token, 'list_tasks', {
+          'filter': 'today',
+          'timezone': 'Asia/Shanghai',
+        });
+        expect(
+          (shanghaiData['tasks'] as List).map((t) => t['task_id']),
+          ['td-local-only'],
+        );
+
+        final utcData = await _toolData(app, token, 'list_tasks', {
+          'filter': 'today',
+        });
+        expect(
+          (utcData['tasks'] as List).map((t) => t['task_id']),
+          ['td-utc-only'],
+        );
+      },
+    );
+
+    test('rejects an invalid IANA timezone', () async {
+      final payload = await _toolError(app, token, 'list_tasks', {
+        'filter': 'today',
+        'timezone': 'Mars/Olympus_Mons',
+      });
+      expect(payload['code'], 'VALIDATION');
+      expect(payload['hint'], contains('Asia/Shanghai'));
+    });
 
     test('filter=inbox returns only tasks without a due date', () async {
       await _seed(

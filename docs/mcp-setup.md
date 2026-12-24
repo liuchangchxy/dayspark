@@ -7,7 +7,7 @@ DaySpark's MCP server lives **inside the self-hosted backend** (same process, sa
 
 ## 能力 / Capabilities
 
-- **18 个工具 / 18 tools** — 包含有界 recurring occurrence 查询（`list_task_occurrences`），用返回的 canonical `occurrence_id` 精确完成或重开；其余包含事件与任务读写、找空档、回收站只读等
+- **24 个工具 / 24 tools** — 包含有界 recurring occurrence 查询（`list_task_occurrences`）与 task allocation 读写，用返回的 canonical `occurrence_id` 精确完成或重开；其余包含事件与任务读写、`list_tags` / `list_calendars`、搜索、找空档、回收站只读等
 - **3 个资源 / 3 resources** — `dayspark://today`、`dayspark://overdue`、`dayspark://inbox`
 - **安全姿态** — 无永久删除工具（trash 软删=可恢复，与回收站一致）；读工具 `mcp:read`、写工具 `mcp:write` 分域授权；错误以工具结果返回并带 hint（不吐堆栈）
 
@@ -26,6 +26,26 @@ DaySpark's MCP server lives **inside the self-hosted backend** (same process, sa
 ## Claude Code 配置 / Claude Code
 
 **方式 A（推荐，stdio 桥）：**
+
+凭证文件模式（自动刷新，推荐）：先 `dayspark login` 生成 `~/.dayspark/credentials.json`（Windows 为 `%USERPROFILE%\.dayspark\credentials.json`），stdio 桥读取其中的 `accessToken` / `refreshToken`；遇到 HTTP 401 时自动向 `/auth/refresh` 轮换令牌、原子写回凭证文件并重试请求一次。
+
+```json
+{
+  "mcpServers": {
+    "dayspark": {
+      "command": "dart",
+      "args": ["run", "tool/mcp_stdio_wrapper/bin/mcp_stdio_wrapper.dart"],
+      "env": {
+        "DAYSPARK_MCP_URL": "http://localhost:8787/mcp"
+      }
+    }
+  }
+}
+```
+
+凭证定位顺序：`DAYSPARK_CREDENTIALS_PATH` → `$DAYSPARK_HOME/credentials.json` → `$HOME/.dayspark/credentials.json` → `%USERPROFILE%\.dayspark\credentials.json`。
+
+静态令牌模式（兼容，不刷新）：设置 `DAYSPARK_MCP_TOKEN` 后 bridge 只使用该令牌，401 直接报错。
 
 ```json
 {
@@ -56,7 +76,7 @@ args = ["run", "/path/to/dayspark/tool/mcp_stdio_wrapper/bin/mcp_stdio_wrapper.d
 # 或用环境变量注入（视 Codex 版本的 env 语法）
 ```
 
-（stdio 桥需要 `DAYSPARK_MCP_URL` + `DAYSPARK_MCP_TOKEN` 环境变量。）
+（stdio 桥需要 `DAYSPARK_MCP_URL`，以及 `DAYSPARK_MCP_TOKEN` 或 `dayspark login` 生成的凭证文件；凭证文件模式下令牌过期会自动刷新。）
 
 ## ChatGPT Connector / OpenAI
 
@@ -66,7 +86,7 @@ args = ["run", "/path/to/dayspark/tool/mcp_stdio_wrapper/bin/mcp_stdio_wrapper.d
 
 ## 验证 / Verify
 
-1. MCP Inspector：`npx @modelcontextprotocol/inspector` → 传输选 HTTP → URL `http://<host>:8787/mcp` → 填 Bearer → `tools/list` 应见 18 个工具
+1. MCP Inspector：`npx @modelcontextprotocol/inspector` → 传输选 HTTP → URL `http://<host>:8787/mcp` → 填 Bearer → `tools/list` 应见 24 个工具
 2. 完整手工清单（含各客户端连通、OAuth 全链路、双轨互斥）见 [docs/qa/p3-mcp-qa.md](../qa/p3-mcp-qa.md)
 
 ## 硬性约束 / Hard Rules（详见 CONSTRAINTS.md「MCP / AI 接口」）
@@ -74,4 +94,5 @@ args = ["run", "/path/to/dayspark/tool/mcp_stdio_wrapper/bin/mcp_stdio_wrapper.d
 - 日期参数：ISO 8601 + 必要处 `timezone`（IANA）；拒收无时区裸时间串
 - RRULE 必须结构化对象 `{freq, interval, ...}`，不收裸字符串
 - `get_events` 默认 now→+7 天，窗口上限 366 天
+- `list_tasks` 的 `filter=today` 按可选 `timezone`（IANA，缺省 UTC）的本地日期分桶；`overdue` / `upcoming` 仍按 UTC 瞬时比较
 - 业务错误一律 `isError` 工具结果（带 code/message/hint），绝不走 JSON-RPC error

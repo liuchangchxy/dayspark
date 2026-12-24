@@ -502,6 +502,7 @@ Future<({List<RecordRow> rows, String? nextCursor})> _collect(
   DateTime? dueTo,
   String? search,
   String? cursor,
+  String timezone = 'UTC',
   required int limit,
   required bool Function(RecordRow row) predicate,
 }) async {
@@ -517,7 +518,7 @@ Future<({List<RecordRow> rows, String? nextCursor})> _collect(
       dueOn: dueOn,
       dueFrom: dueFrom,
       dueTo: dueTo,
-      timezone: 'UTC',
+      timezone: timezone,
       search: search,
       cursor: currentCursor,
       limit: limit,
@@ -715,7 +716,8 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'list_tasks',
     description:
         'List tasks with filter (today|overdue|upcoming|inbox), status, due range and cursor pagination. '
-        'Day buckets use UTC (pass due_before/due_after for explicit ranges).',
+        'Day buckets use `timezone` (IANA, default UTC); overdue/upcoming compare UTC instants. '
+        'Pass due_before/due_after for explicit ranges.',
     readOnly: true,
     destructive: false,
     inputSchema: _objectSchema({
@@ -728,12 +730,21 @@ final List<McpTool> mcpTools = <McpTool>[
         'enum': ['open', 'completed', 'cancelled', 'any'],
         'description': 'completion filter (default: any)',
       },
+      'timezone': {
+        'type': 'string',
+        'description':
+            'IANA timezone name for local-day buckets such as filter=today '
+            '(default: UTC)',
+      },
       'due_before': {'type': 'string'},
       'due_after': {'type': 'string'},
       'limit': _limitSchema,
       'cursor': {'type': 'string'},
     }),
     handler: (ctx, args) async {
+      final timezone = args['timezone'] == null
+          ? 'UTC'
+          : parseIanaZone(args['timezone'], 'timezone');
       final now = ctx.now.toUtc();
       String? dueOn;
       DateTime? dueFrom;
@@ -744,10 +755,11 @@ final List<McpTool> mcpTools = <McpTool>[
       final filter = args['filter'] as String?;
       switch (filter) {
         case 'today':
+          final local = tz.TZDateTime.from(now, ianaLocation(timezone));
           dueOn =
-              '${now.year.toString().padLeft(4, '0')}-'
-              '${now.month.toString().padLeft(2, '0')}-'
-              '${now.day.toString().padLeft(2, '0')}';
+              '${local.year.toString().padLeft(4, '0')}-'
+              '${local.month.toString().padLeft(2, '0')}-'
+              '${local.day.toString().padLeft(2, '0')}';
         case 'upcoming':
           dueFrom = now;
         case 'overdue':
@@ -784,6 +796,7 @@ final List<McpTool> mcpTools = <McpTool>[
         dueOn: dueOn,
         dueFrom: dueFrom,
         dueTo: dueTo,
+        timezone: timezone,
         cursor: args['cursor'] as String?,
         limit: limit,
         predicate: predicate,
