@@ -273,3 +273,36 @@
 - 14 项反馈均已完成源码级只读调查，**全部状态：已调查待汇总**。
 - 本批**未修改任何产品代码**：`lib/`、`test/`、`android/`、`ios/`、`macos/`、`windows/`、`linux/`、`web/`、`server/` 均保持原样；仅新增 `docs/feedback/README.md` 与本文件。
 - 等待「Todo清单第二轮逆向结果」返回后，再统一汇总为修复计划/优先级，并按 `docs/feedback/README.md` 的状态流转更新各项。
+
+---
+
+## 复核结果（2026-12-24 晚，基线 `728d620d`）
+
+依据 `89f19a85`（`refactor: drop settings dual track, retire legacy routes, fix UI contracts`）与当前源码逐项核对：
+
+| 项 | 当前状态 | 依据 |
+| --- | --- | --- |
+| F-01 年视图迷你月历 | 已修复（待真机视觉复测） | `date_pickers.dart:146-150,633-652` 行高/月高与字号已上调 |
+| F-02 Composer chip 对齐 | 已修复 | `primitives.dart` 无 `onTap` chip 同样保留内边距 |
+| F-03 彩虹纹噪点 | 已修复（待真机复测） | `app_theme.dart:75` 改用 `InkRipple.splashFactory` |
+| F-04 主题风格圆点 | 已修复 | `89f19a85` 修正风格强调色 |
+| F-05 统计指标卡 | 已修复 | `stats_page.dart:225` 改为 `LayoutBuilder` 响应式网格 |
+| F-06 英文分段溢出 | 已修复 | `primitives.dart:425,444` 分段文本可省略 |
+| F-07 嵌套输入框边框 | 已修复 | `planning_panel.dart:193-194,641-642` 补齐 `enabledBorder/focusedBorder` |
+| F-08 手机日历重复 + 按钮 | 已修复 | `calendar_page.dart` 已移除 `_CalendarFab` |
+| F-09 导航顺序与启动页 | 部分修复 | 已加 `startupDragNote`；启动页仍为 `AppTab { action, calendar, todos }`，不含「我的」，也不与 `dockOrder` 联动（`default_tab_provider.dart:6`、`shell.dart:156`） |
+| F-10 内部文案泄漏 | 已修复 | `meHubNote` 已改写，页尾改为 `DaySpark`，不再显示 `R9.1` |
+| F-11 语言/启动页分组 | 未修复 | 仍在「外观」分组（`appearance_settings.dart:89-122`） |
+| F-12 账号与同步文案 | 已修复 | `r9_settings_strings.dart` 已说明本地优先、自托管服务器、前台同步 |
+| F-13 AI 配置双返回 | 已修复 | `settings_page.dart` 已去掉重复面包屑，`ai` section 直达 `R9AiSettings` |
+| F-14 MuMu 系统日历写入 | 已验收 | 专用本地日历 `DaySpark`（id=1）存在，事件 `111` 已写入 `content://com.android.calendar/events`；未安装 Google 组件也可写 |
+
+### 仍未做
+
+- Windows 桌面小组件（桌面悬浮窗）未实现。
+- 真机验收未闭合：物理 Android/iOS 提醒投递与冷启动、Android widget、iOS widget。
+- 后台同步未重建：同步依赖前台 SSE + 15s 轮询与手动同步。
+- 云盘同步 Provider（Google Drive/OneDrive/Dropbox/WebDAV 等）仅文档调研，未接入代码。
+- CI 未全绿：`build-linux` 缺 `libkeybinder-3.0-dev`；`build-web` e2e 找不到 `New event` 按钮；`flutter-test` Linux golden `appearance_dark_mist` 像素差 2.00%。
+- 文档冲突 L-17：`docs/DATA_CONTRACTS.md:44-45` 旧「系统日历只读」条款与 R11 双向同步并存。
+- 本轮另外修复：AI 助手「检测模型」把 OpenAI 兼容 `/models` 的 `{"data":[...]}` 当作裸数组解析导致失败（`728d620d`），已在 MuMu 上验证可列出模型、对话调用本机模型返回正确结果。
