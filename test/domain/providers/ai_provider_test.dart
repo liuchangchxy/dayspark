@@ -15,6 +15,38 @@ void main() {
     });
   });
 
+  group('parseModelIds', () {
+    test('reads the standard OpenAI list object', () {
+      expect(
+        parseModelIds({
+          'object': 'list',
+          'data': [
+            {'id': 'gpt-4o-mini'},
+            {'id': 'group/nas-deepseek'},
+          ],
+        }),
+        ['gpt-4o-mini', 'group/nas-deepseek'],
+      );
+    });
+
+    test('reads a bare list and skips entries without an id', () {
+      expect(
+        parseModelIds([
+          {'id': 'b'},
+          {'name': 'no-id'},
+          'c',
+          {'id': 'a'},
+        ]),
+        ['a', 'b'],
+      );
+    });
+
+    test('returns empty for an unrecognized payload', () {
+      expect(parseModelIds({'error': 'nope'}), isEmpty);
+      expect(parseModelIds(null), isEmpty);
+    });
+  });
+
   group('AiChatMessage', () {
     test('creates user message', () {
       final msg = AiChatMessage(role: 'user', content: 'hello');

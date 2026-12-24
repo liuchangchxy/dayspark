@@ -41,11 +41,34 @@ const kAiPresets = <AiProviderPreset>[
   AiProviderPreset(name: 'LM Studio', baseUrl: 'http://localhost:1234/v1'),
 ];
 
+/// Extract model ids from an OpenAI-compatible `/models` response.
+///
+/// The standard shape is `{"object":"list","data":[{"id":"..."}]}`, and some
+/// gateways answer with a bare `[...]` list instead.
+List<String> parseModelIds(Object? payload) {
+  final items = switch (payload) {
+    List<dynamic> list => list,
+    Map<String, dynamic> map when map['data'] is List => map['data'] as List,
+    _ => const <dynamic>[],
+  };
+  final models = <String>[];
+  for (final item in items) {
+    if (item is Map && item['id'] is String) {
+      models.add(item['id'] as String);
+    }
+  }
+  models.sort();
+  return models;
+}
+
 /// Fetch available models from an OpenAI-compatible /models endpoint.
 Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   final dio = Dio()..options.connectTimeout = const Duration(seconds: 5);
-  final resp = await dio.get<List<dynamic>>(
-    '$baseUrl/models',
+  final base = baseUrl.endsWith('/')
+      ? baseUrl.substring(0, baseUrl.length - 1)
+      : baseUrl;
+  final resp = await dio.get<dynamic>(
+    '$base/models',
     options: Options(
       headers: {
         'Authorization': 'Bearer $apiKey',
@@ -53,14 +76,7 @@ Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
       },
     ),
   );
-  final models = <String>[];
-  for (final item in resp.data ?? <dynamic>[]) {
-    final map = item as Map<String, dynamic>;
-    final id = map['id'] as String?;
-    if (id != null) models.add(id);
-  }
-  models.sort();
-  return models;
+  return parseModelIds(resp.data);
 }
 
 /// AI configuration state.
