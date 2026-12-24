@@ -73,4 +73,186 @@ void main() {
     open(next.confirmReplace(), now: DateTime(2026, 12, 8, 9, 6));
     expect(draft()!.title, '写周报');
   });
+
+  test(
+    'applyTemplate overwrites only template fields and keeps date, plan, reminders, repeat and attachments',
+    () {
+      final notifier = container.read(r9ComposerProvider.notifier);
+      final due = DateTime(2026, 12, 10, 18);
+      final planStart = DateTime(2026, 12, 10, 9);
+      final planEnd = DateTime(2026, 12, 10, 10);
+      final reminder = DateTime(2026, 12, 10, 17);
+      notifier.open(
+        const R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          title: '原草稿',
+          notes: '旧备注',
+          priority: 1,
+          tags: [1],
+          calendarId: 5,
+        ),
+        now: DateTime(2026, 12, 8, 9),
+      );
+      notifier.update(
+        (d) => d.copyWith(
+          due: due,
+          dueHasTime: true,
+          planDate: DateTime(2026, 12, 10),
+          planStart: planStart,
+          planEnd: planEnd,
+          reminders: [reminder],
+          repeatRule: 'FREQ=WEEKLY',
+          location: '会议室',
+          attachments: const [R9ComposerAttachment(fileName: 'a.pdf')],
+          manualDue: true,
+          manualPlan: true,
+        ),
+      );
+      final before = draft()!;
+
+      notifier.applyTemplate(
+        title: '模板标题',
+        notes: '模板备注',
+        priority: 3,
+        effortMinutes: 90,
+        calendarId: 7,
+        tagIds: const [2, 3],
+        subtasks: const [
+          R9DraftSubtask(title: '子任务', priority: 2, effortMinutes: 45),
+        ],
+        templateId: 11,
+        templateTitle: '周模板',
+      );
+
+      final after = draft()!;
+      expect(after.title, '模板标题');
+      expect(after.notes, '模板备注');
+      expect(after.priority, 3);
+      expect(after.effortMinutes, 90);
+      expect(after.calendarId, 7);
+      expect(after.manualCalendar, isTrue);
+      expect(after.tags, [2, 3]);
+      expect(after.subtasks, hasLength(1));
+      expect(after.subtasks.single.title, '子任务');
+      expect(after.subtasks.single.priority, 2);
+      expect(after.subtasks.single.effortMinutes, 45);
+      expect(after.appliedTemplateId, 11);
+      expect(after.appliedTemplateTitle, '周模板');
+      expect(after.suggestions, isEmpty);
+
+      expect(after.due, due);
+      expect(after.dueHasTime, isTrue);
+      expect(after.planDate, before.planDate);
+      expect(after.planStart, planStart);
+      expect(after.planEnd, planEnd);
+      expect(after.reminders, [reminder]);
+      expect(after.repeatRule, 'FREQ=WEEKLY');
+      expect(after.attachments.single.fileName, 'a.pdf');
+      expect(after.location, '会议室');
+      expect(after.manualDue, isTrue);
+      expect(after.manualPlan, isTrue);
+      expect(after.kind, R9ComposerKind.todo);
+
+      notifier.clearAppliedTemplate();
+      final cleared = draft()!;
+      expect(cleared.appliedTemplateId, isNull);
+      expect(cleared.appliedTemplateTitle, isNull);
+      expect(cleared.title, '模板标题');
+      expect(cleared.effortMinutes, 90);
+    },
+  );
+
+  test('applyTemplate keeps the calendar when none is resolved and ignores events', () {
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      const R9ComposerSeed(
+        kind: R9ComposerKind.todo,
+        title: 'T',
+        calendarId: 5,
+      ),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    notifier.applyTemplate(
+      title: '模板',
+      notes: null,
+      priority: 0,
+      effortMinutes: null,
+      calendarId: null,
+      tagIds: const [],
+      subtasks: const [],
+      templateId: 1,
+      templateTitle: '模板',
+    );
+    final todo = draft()!;
+    expect(todo.calendarId, 5);
+    expect(todo.manualCalendar, isFalse);
+    expect(todo.title, '模板');
+    expect(todo.notes, '');
+
+    notifier.open(
+      R9ComposerSeed(
+        kind: R9ComposerKind.event,
+        replace: true,
+        title: '日程',
+      ),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    final before = draft()!;
+    notifier.applyTemplate(
+      title: '模板',
+      notes: 'x',
+      priority: 3,
+      effortMinutes: 30,
+      calendarId: 9,
+      tagIds: const [1],
+      subtasks: const [R9DraftSubtask(title: 's')],
+      templateId: 2,
+      templateTitle: '模板',
+    );
+    final after = draft()!;
+    expect(after.kind, R9ComposerKind.event);
+    expect(after.title, '日程');
+    expect(after.appliedTemplateId, isNull);
+    expect(after.due, before.due);
+    expect(after.eventStart, before.eventStart);
+  });
+
+  test('hasContent and copyWith cover effort, subtasks and template binding', () {
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    expect(draft()!.hasContent, isFalse);
+    notifier.update(
+      (d) => d.copyWith(subtasks: const [R9DraftSubtask(title: '子任务')]),
+    );
+    expect(draft()!.hasContent, isTrue);
+    notifier.update(
+      (d) => d.copyWith(subtasks: const [], effortMinutes: 30),
+    );
+    expect(draft()!.hasContent, isTrue);
+    notifier.update((d) => d.copyWith(effortMinutes: null));
+    expect(draft()!.hasContent, isFalse);
+
+    notifier.update(
+      (d) => d.copyWith(
+        effortMinutes: 45,
+        appliedTemplateId: 3,
+        appliedTemplateTitle: '模板',
+      ),
+    );
+    expect(draft()!.effortMinutes, 45);
+    expect(draft()!.appliedTemplateId, 3);
+    notifier.update(
+      (d) => d.copyWith(
+        effortMinutes: null,
+        appliedTemplateId: null,
+        appliedTemplateTitle: null,
+      ),
+    );
+    expect(draft()!.effortMinutes, isNull);
+    expect(draft()!.appliedTemplateId, isNull);
+    expect(draft()!.appliedTemplateTitle, isNull);
+  });
 }

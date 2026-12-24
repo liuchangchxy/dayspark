@@ -649,6 +649,7 @@ final class R9EditorStrings {
   String get effort => zh ? '预计工作量' : 'Estimated effort';
   String get effortUnset => zh ? '未估算' : 'Not estimated';
   String get effortTitle => zh ? '预计工作量' : 'Estimated effort';
+  String get effortRowLabel => zh ? '耗时' : 'Effort';
   String get effortHint => zh
       ? '大概需要多久完成？用于按工作量排序、统计完成工作量和规划空闲时段。'
       : 'About how long will it take? Used for effort sorting, completed-effort stats and free-slot planning.';
@@ -898,6 +899,61 @@ final class R9EditorStrings {
   String metaLine(String created, String updated) =>
       zh ? '创建 $created · 更新 $updated' : 'Created $created · Updated $updated';
   String get statusSection => zh ? '状态' : 'Status';
+
+  // ── R12 #3: to-do templates ─────────────────────────────────────────────
+  String get templateLabel => zh ? '模板' : 'Template';
+  String get fromTemplate => zh ? '从模板填充' : 'Fill from template';
+  String get saveAsTemplate => zh ? '存为模板' : 'Save as template';
+  String get templatePickerTitle => zh ? '从模板填充' : 'Fill from template';
+  String get templatePickerEmptyTitle => zh ? '还没有模板' : 'No templates yet';
+  String get templatePickerEmptyBody => zh
+      ? '先在编辑待办时点「存为模板」，之后就能从这里填充。'
+      : 'Use “Save as template” while editing a to-do, then fill from it here.';
+  String get manageTemplates => zh ? '管理模板' : 'Manage templates';
+  String get saveTemplateTitle => zh ? '存为模板' : 'Save as template';
+  String get templateNameLabel => zh ? '模板名称' : 'Template name';
+  String get templateNameHint => zh ? '例如 每周复盘' : 'e.g. Weekly review';
+  String get templateNameRequired => zh ? '请填写模板名称' : 'A template name is required';
+  String get templateNameTooLong => zh
+      ? '模板名称不能超过 200 个字符'
+      : 'Template names can be at most 200 characters';
+  String get saveAsNewTemplate => zh ? '另存为新模板' : 'Save as new template';
+  String updateTemplateNamed(String name) =>
+      zh ? '更新「$name」' : 'Update “$name”';
+  String templateApplied(String name) =>
+      zh ? '已套用模板「$name」' : 'Applied template “$name”';
+  String templateSaved(String name) =>
+      zh ? '已保存模板「$name」' : 'Saved template “$name”';
+  String templateUpdated(String name) =>
+      zh ? '已更新模板「$name」' : 'Updated template “$name”';
+  String get templateSaveFailed =>
+      zh ? '模板保存失败，请重试。' : 'Could not save the template. Try again.';
+  String appliedTemplateLabel(String name) =>
+      zh ? '模板 · $name' : 'Template · $name';
+  String get confirmApplyTemplateTitle => zh ? '套用模板？' : 'Apply template?';
+  String confirmApplyTemplateBody(String name) => zh
+      ? '将用「$name」覆盖标题、备注、优先级、预计工作量、日历、标签和子任务。截止日期、计划时间、提醒和重复规则不会改变。'
+      : '“$name” will replace the title, notes, priority, estimated effort, calendar, tags and subtasks. Due date, planned time, reminders and repeat stay unchanged.';
+  String get applyTemplateAction => zh ? '套用' : 'Apply';
+  String get templateEditTitle => zh ? '编辑模板' : 'Edit template';
+  String get templateNewTitle => zh ? '新建模板' : 'New template';
+  String get templateTagsHint => zh ? '输入标签名' : 'Tag name';
+  String get templateTagAdd => zh ? '添加标签' : 'Add tag';
+  String get templateNoTags => zh ? '还没有标签' : 'No tags yet';
+  String get templateTagDuplicate =>
+      zh ? '模板里已有这个标签' : 'That tag is already in this template';
+  String get templateCalendarDefault => zh ? '默认日历' : 'Default calendar';
+  String get templateSubtasksHint =>
+      zh ? '子任务会随待办一起创建，不单独带提醒、重复或标签。' : 'Subtasks are created together with the to-do, without reminders, repeat or tags.';
+  String get templateSubtaskEmptyHint => zh ? '还没有子任务。' : 'No subtasks yet.';
+  String get templateSubtaskPriority => zh ? '优先级' : 'Priority';
+  String get templateSubtaskEffort => zh ? '预计工作量' : 'Effort';
+  String get templateSubtaskSheetTitle => zh ? '子任务' : 'Subtasks';
+  String templateTagCount(int count) =>
+      zh ? '$count 个标签' : '$count tag${count == 1 ? '' : 's'}';
+  String templateSubtaskCount(int count) =>
+      zh ? '$count 个子任务' : '$count subtask${count == 1 ? '' : 's'}';
+  String get templateLoadFailed => zh ? '模板读取失败' : 'Could not load templates';
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 

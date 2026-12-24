@@ -40,6 +40,7 @@ class R9SettingsStrings {
   String get sectionTodo => _t('待办', 'Todos');
   String get sectionCalendar => _t('日历', 'Calendars');
   String get sectionTags => _t('标签', 'Tags');
+  String get sectionTemplates => _t('待办模板', 'Todo templates');
   String get sectionData => _t('数据', 'Data');
   String get sectionNotifications => _t('通知与响铃', 'Notifications & ringing');
   String get sectionTrash => _t('回收站', 'Trash');
@@ -223,6 +224,34 @@ class R9SettingsStrings {
   String renamedTag(String name) => _t('已改名为「$name」', 'Renamed to “$name”');
   String deletedTag(String name) => _t('已删除标签「$name」', 'Deleted tag “$name”');
 
+  // ----------------------------------------------------------------- templates
+
+  String get templatesTitle => _t('待办模板', 'Todo templates');
+  String get templatesIntro => _t(
+    '模板保存标题、备注、优先级、预计工作量、日历、标签与子任务；套用时不会改变截止、计划、提醒或重复。',
+    'Templates store the title, notes, priority, estimated effort, calendar, tags and subtasks; applying one never changes the due date, planned time, reminders or repeat.',
+  );
+  String get allTemplates => _t('全部模板', 'All templates');
+  String get newTemplate => _t('新建模板', 'New template');
+  String get editTemplate => _t('编辑模板', 'Edit template');
+  String get noTemplates => _t('还没有模板', 'No templates yet');
+  String get templateEmptyHint => _t(
+    '在新建或编辑待办时点「存为模板」，之后可在这里管理。',
+    'Use “Save as template” while creating or editing a to-do; manage saved templates here.',
+  );
+  String get deleteTemplate => _t('删除模板', 'Delete template');
+  String templateDeleteBody(String name) => _t(
+    '「$name」会从模板列表移除；用它创建的待办不受影响。',
+    '“$name” will be removed from the template list; to-dos created from it stay unchanged.',
+  );
+  String deletedTemplate(String name) =>
+      _t('已删除模板「$name」', 'Deleted template “$name”');
+  String templateTagCount(int count) =>
+      _t('$count 个标签', '$count tag${count == 1 ? '' : 's'}');
+  String templateSubtaskCount(int count) =>
+      _t('$count 个子任务', '$count subtask${count == 1 ? '' : 's'}');
+  String get templateDefaultCalendarName => _t('默认日历', 'Default calendar');
+
   // -------------------------------------------------------------------- data
 
   String get dataTitle => _t('数据', 'Data');
@@ -243,8 +272,8 @@ class R9SettingsStrings {
   String get restoreBackupDesc => _t('校验后恢复当前数据', 'Validate, then restore');
   String get currentData => _t('当前数据', 'Current data');
   String get dataBackupNote => _t(
-    '备份包含待办（含计划执行与重复状态）、日程、日历、标签与回收站；附件二进制与账号令牌不包含。',
-    'Backups include todos (with planning and recurrence state), events, calendars, tags and the trash. Attachment binaries and account tokens are not included.',
+    '备份包含待办（含计划执行与重复状态）、日程、日历、标签、待办模板与回收站；附件二进制与账号令牌不包含。',
+    'Backups include todos (with planning and recurrence state), events, calendars, tags, todo templates and the trash. Attachment binaries and account tokens are not included.',
   );
   String get exportFailed => _t('导出失败，请重试。', 'Export failed. Try again.');
   String get importFailed =>
@@ -270,8 +299,8 @@ class R9SettingsStrings {
   );
   String get importResultTitle => _t('导入结果', 'Import result');
   String get restoreConfirmBody => _t(
-    '将校验这个备份并恢复其中的日历、待办、日程与标签。现有数据会保留并合并；已永久删除的回收站内容不会回来。',
-    'This backup will be validated, then its calendars, todos, events and tags restored. Existing data is kept and merged; items already permanently deleted do not come back.',
+    '将校验这个备份并恢复其中的日历、待办、日程、标签与待办模板。现有数据会保留并合并；已永久删除的回收站内容不会回来。',
+    'This backup will be validated, then its calendars, todos, events, tags and todo templates restored. Existing data is kept and merged; items already permanently deleted do not come back.',
   );
   String get restoreDone => _t('备份已恢复。', 'Backup restored.');
   String get restoreSignOutFirst => _t(
@@ -283,6 +312,7 @@ class R9SettingsStrings {
   String get remindersLabel => _t('提醒', 'Reminders');
   String get attachmentsLabel => _t('附件', 'Attachments');
   String get planningLabel => _t('计划执行', 'Planned blocks');
+  String get templatesLabel => _t('待办模板', 'Todo templates');
   String get instancesLabel => _t('重复实例', 'Recurring instances');
   String get trashLabel => _t('回收站', 'Trash');
   String get olderPackageNote => _t(

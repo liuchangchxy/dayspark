@@ -49,6 +49,7 @@ class BackupService {
     final attachments = await _db.select(_db.attachments).get();
     final allocations = await _db.select(_db.taskAllocations).get();
     final instances = await _db.select(_db.taskInstanceStates).get();
+    final templates = await _db.select(_db.todoTemplates).get();
 
     return {
       'version': 2,
@@ -216,6 +217,26 @@ class BackupService {
             },
           )
           .toList(),
+      // R12 #3: local-only to-do templates travel with the backup so the
+      // same-device restore keeps them. Missing on older backups.
+      'todoTemplates': templates
+          .map(
+            (tpl) => {
+              'id': tpl.id,
+              'title': tpl.title,
+              'notes': tpl.notes,
+              'priority': tpl.priority,
+              'effortMinutes': tpl.effortMinutes,
+              'calendarId': tpl.calendarId,
+              'tagsJson': tpl.tagsJson,
+              'subtasksJson': tpl.subtasksJson,
+              'sortOrder': tpl.sortOrder,
+              'createdAt': tpl.createdAt.toUtc().toIso8601String(),
+              'updatedAt': tpl.updatedAt.toUtc().toIso8601String(),
+              'deletedAt': tpl.deletedAt?.toUtc().toIso8601String(),
+            },
+          )
+          .toList(),
     };
   }
 
@@ -241,6 +262,7 @@ class BackupService {
       attachments: count('attachments'),
       allocations: count('taskAllocations'),
       instanceStates: count('taskInstanceStates'),
+      templates: count('todoTemplates'),
       unfinishedTodos: (data['todos'] as List<dynamic>? ?? [])
           .cast<Map<String, dynamic>>()
           .where(
@@ -373,6 +395,7 @@ class BackupService {
       final localAttachments = await _db.select(_db.attachments).get();
       final localAllocations = await _db.select(_db.taskAllocations).get();
       final localInstances = await _db.select(_db.taskInstanceStates).get();
+      final localTemplates = await _db.select(_db.todoTemplates).get();
 
       Map<String, int> bySync<T>(
         List<T> items,
@@ -437,6 +460,7 @@ class BackupService {
       final attachmentIds = {for (final row in localAttachments) row.id};
       final allocationIds = {for (final row in localAllocations) row.id};
       final instanceIds = {for (final row in localInstances) row.id};
+      final templateIds = {for (final row in localTemplates) row.id};
 
       final calendarMap = <int, int>{};
       final tagMap = <int, int>{};
@@ -807,6 +831,50 @@ class BackupService {
         }
       }
 
+      // --------------------------------------------------------- templates
+      // R12 #3: templates are local-only and have no syncId identity, so they
+      // always restore as new rows, reusing the backup id only when it is free.
+      final templateNow = DateTime.now().toUtc();
+      for (final tpl in rows('todoTemplates')) {
+        final title = (tpl['title'] as String? ?? '').trim();
+        if (title.isEmpty) continue;
+        final rawCalendarId = tpl['calendarId'];
+        final mappedCalendar = rawCalendarId is int
+            ? calendarMap[rawCalendarId]
+            : null;
+        DateTime parseTime(Object? value) => value is String
+            ? (DateTime.tryParse(value)?.toUtc() ?? templateNow)
+            : templateNow;
+        final companion = TodoTemplatesCompanion(
+          title: Value(title),
+          notes: Value(tpl['notes'] as String?),
+          priority: Value(tpl['priority'] as int? ?? 0),
+          effortMinutes: Value(
+            normalizeEffortMinutes(tpl['effortMinutes'] as int?),
+          ),
+          calendarId: Value(mappedCalendar),
+          tagsJson: Value(tpl['tagsJson'] as String? ?? '[]'),
+          subtasksJson: Value(tpl['subtasksJson'] as String? ?? '[]'),
+          sortOrder: Value(tpl['sortOrder'] as int? ?? 0),
+          createdAt: Value(parseTime(tpl['createdAt'])),
+          updatedAt: Value(parseTime(tpl['updatedAt'])),
+          deletedAt: Value(
+            tpl['deletedAt'] == null ? null : parseTime(tpl['deletedAt']),
+          ),
+        );
+        final backupId = tpl['id'];
+        if (backupId is int && templateIds.add(backupId)) {
+          await _db
+              .into(_db.todoTemplates)
+              .insert(companion.copyWith(id: Value(backupId)));
+        } else {
+          final inserted = await _db
+              .into(_db.todoTemplates)
+              .insert(companion);
+          templateIds.add(inserted);
+        }
+      }
+
       // ---------------------------------------------------------- attachments
       for (final a in rows('attachments')) {
         final backupId = a['id'] as int;
@@ -921,6 +989,7 @@ class BackupSummary {
     required this.attachments,
     required this.allocations,
     required this.instanceStates,
+    required this.templates,
     required this.unfinishedTodos,
     required this.trashItems,
   });
@@ -935,6 +1004,7 @@ class BackupSummary {
   final int attachments;
   final int allocations;
   final int instanceStates;
+  final int templates;
   final int unfinishedTodos;
   final int trashItems;
 
@@ -947,5 +1017,6 @@ class BackupSummary {
       todos == 0 &&
       tags == 0 &&
       attachments == 0 &&
-      allocations == 0;
+      allocations == 0 &&
+      templates == 0;
 }

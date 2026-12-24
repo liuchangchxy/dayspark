@@ -36,6 +36,8 @@ class R9ComposerSeed {
     this.calendarId,
     this.tags = const [],
     this.repeatRule,
+    this.effortMinutes,
+    this.subtasks = const [],
     this.more = false,
     this.capture = false,
     this.captureDate,
@@ -61,6 +63,8 @@ class R9ComposerSeed {
   final int? calendarId;
   final List<int> tags;
   final String? repeatRule;
+  final int? effortMinutes;
+  final List<R9DraftSubtask> subtasks;
   final bool more;
 
   /// R12 §6.8: quick-add entry renders the Draft as L0 capture. It is a
@@ -99,6 +103,8 @@ class R9ComposerSeed {
     calendarId: calendarId,
     tags: tags,
     repeatRule: repeatRule,
+    effortMinutes: effortMinutes,
+    subtasks: subtasks,
     more: more,
     capture: capture,
     captureDate: captureDate,
@@ -142,6 +148,10 @@ class R9ComposerDraft {
     this.reminders = const [],
     this.attachments = const [],
     this.priority = 0,
+    this.effortMinutes,
+    this.subtasks = const [],
+    this.appliedTemplateId,
+    this.appliedTemplateTitle,
     this.due,
     this.dueHasTime = false,
     this.repeatRule,
@@ -173,6 +183,15 @@ class R9ComposerDraft {
   final List<DateTime> reminders;
   final List<R9ComposerAttachment> attachments;
   final int priority;
+
+  /// R12 #3: estimated effort and unsaved subtasks carried by the draft.
+  final int? effortMinutes;
+  final List<R9DraftSubtask> subtasks;
+
+  /// The template this draft was filled from or last saved to, so "Save as
+  /// template" can offer to update it. Manual edits keep the binding.
+  final int? appliedTemplateId;
+  final String? appliedTemplateTitle;
 
   /// A deadline is a constraint; it is never implied by opening the composer.
   final DateTime? due;
@@ -217,6 +236,8 @@ class R9ComposerDraft {
       due != null ||
       planStart != null ||
       priority > 0 ||
+      effortMinutes != null ||
+      subtasks.isNotEmpty ||
       repeatRule != null ||
       location.trim().isNotEmpty ||
       manualCalendar ||
@@ -234,6 +255,10 @@ class R9ComposerDraft {
     List<DateTime>? reminders,
     List<R9ComposerAttachment>? attachments,
     int? priority,
+    Object? effortMinutes = _unset,
+    List<R9DraftSubtask>? subtasks,
+    Object? appliedTemplateId = _unset,
+    Object? appliedTemplateTitle = _unset,
     Object? due = _unset,
     bool? dueHasTime,
     Object? repeatRule = _unset,
@@ -267,6 +292,16 @@ class R9ComposerDraft {
       reminders: reminders ?? this.reminders,
       attachments: attachments ?? this.attachments,
       priority: priority ?? this.priority,
+      effortMinutes: identical(effortMinutes, _unset)
+          ? this.effortMinutes
+          : effortMinutes as int?,
+      subtasks: subtasks ?? this.subtasks,
+      appliedTemplateId: identical(appliedTemplateId, _unset)
+          ? this.appliedTemplateId
+          : appliedTemplateId as int?,
+      appliedTemplateTitle: identical(appliedTemplateTitle, _unset)
+          ? this.appliedTemplateTitle
+          : appliedTemplateTitle as String?,
       due: identical(due, _unset) ? this.due : due as DateTime?,
       dueHasTime: dueHasTime ?? this.dueHasTime,
       repeatRule: identical(repeatRule, _unset)
@@ -304,6 +339,31 @@ class R9ComposerDraft {
 }
 
 const Object _unset = Object();
+
+/// One unsaved subtask in the composer draft (R12 #3).
+class R9DraftSubtask {
+  const R9DraftSubtask({
+    required this.title,
+    this.priority = 0,
+    this.effortMinutes,
+  });
+
+  final String title;
+  final int priority;
+  final int? effortMinutes;
+
+  R9DraftSubtask copyWith({
+    String? title,
+    int? priority,
+    Object? effortMinutes = _unset,
+  }) => R9DraftSubtask(
+    title: title ?? this.title,
+    priority: priority ?? this.priority,
+    effortMinutes: identical(effortMinutes, _unset)
+        ? this.effortMinutes
+        : effortMinutes as int?,
+  );
+}
 
 /// A file the user attached but has not written yet.
 class R9ComposerAttachment {
@@ -370,6 +430,8 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       location: seed.location ?? '',
       calendarId: seed.calendarId,
       priority: seed.priority,
+      effortMinutes: seed.effortMinutes,
+      subtasks: seed.subtasks,
       due: seed.due,
       dueHasTime: seed.dueHasTime,
       planDate: seed.planStart != null ? r9Day(seed.planStart!) : null,
@@ -476,6 +538,50 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     final current = state;
     if (current == null) return;
     state = change(current);
+  }
+
+  /// R12 #3: applies a to-do template to the live draft.
+  ///
+  /// Only title, notes, priority, effortMinutes, calendar, tags and subtasks
+  /// are written. Due date, plan, reminders, repeat, attachments, location and
+  /// event times are never touched. A null [calendarId] leaves the draft's
+  /// calendar alone.
+  void applyTemplate({
+    required String title,
+    String? notes,
+    required int priority,
+    int? effortMinutes,
+    required int? calendarId,
+    required List<int> tagIds,
+    required List<R9DraftSubtask> subtasks,
+    required int templateId,
+    required String templateTitle,
+  }) {
+    final current = state;
+    if (current == null || !current.isTodo) return;
+    state = current.copyWith(
+      title: title,
+      notes: notes ?? '',
+      priority: priority,
+      effortMinutes: effortMinutes,
+      calendarId: calendarId ?? current.calendarId,
+      manualCalendar: calendarId != null ? true : current.manualCalendar,
+      tags: List.unmodifiable(tagIds),
+      subtasks: List.unmodifiable(subtasks),
+      appliedTemplateId: templateId,
+      appliedTemplateTitle: templateTitle,
+      suggestions: const [],
+    );
+  }
+
+  /// Drops the template binding without changing any draft field.
+  void clearAppliedTemplate() {
+    final current = state;
+    if (current == null) return;
+    state = current.copyWith(
+      appliedTemplateId: null,
+      appliedTemplateTitle: null,
+    );
   }
 
   void setTitle(String title) {

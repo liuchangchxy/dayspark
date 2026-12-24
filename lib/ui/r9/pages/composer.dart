@@ -4,7 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/todo_templates_provider.dart';
+import '../../../domain/records/todo_template.dart';
 import '../../../domain/utils/default_calendar.dart';
+import '../../../domain/utils/effort.dart';
 import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
@@ -18,6 +21,8 @@ import '../state.dart';
 import '../tokens.dart';
 import 'editors.dart';
 import 'pickers/date_pickers.dart';
+import 'settings/settings_common.dart';
+import 'templates.dart';
 
 /// The one draft surface for a to-do and an event, ported from
 /// `composer.js`. The desktop instance is an inline card in the workspace's
@@ -389,6 +394,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   List<Widget> _fullChips(BuildContext context, R9ComposerDraft draft) {
     final tags = ref.watch(r9TagsProvider);
     final tagById = {for (final tag in tags) tag.id: tag};
+    final l = R9EditorStrings.of(context);
     final chips = <Widget>[
       for (final id in draft.tags)
         if (tagById[id] != null)
@@ -399,6 +405,12 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
               (d) => d.copyWith(tags: [...d.tags]..remove(id)),
             ),
           ),
+      if (draft.appliedTemplateTitle != null)
+        R9Chip(
+          label: l.appliedTemplateLabel(draft.appliedTemplateTitle!),
+          icon: Icons.bookmarks_outlined,
+          onRemove: _notifier.clearAppliedTemplate,
+        ),
     ];
     if (draft.isTodo) {
       chips.addAll([
@@ -433,13 +445,38 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
       chips.add(_eventTimeChip(context, draft));
     }
     chips.add(_remindersChip(context, draft));
-    chips.addAll(_summaryChips(draft));
+    chips.addAll(_summaryChips(context, draft));
     if (draft.fromSearch) chips.add(_fromSearchChip());
     return chips;
   }
 
-  List<Widget> _summaryChips(R9ComposerDraft draft) {
+  List<Widget> _summaryChips(BuildContext context, R9ComposerDraft draft) {
+    final l = R9EditorStrings.of(context);
     final chips = <Widget>[];
+    if (draft.appliedTemplateTitle != null) {
+      chips.add(
+        _summaryChip(
+          icon: Icons.bookmarks_outlined,
+          label: l.appliedTemplateLabel(draft.appliedTemplateTitle!),
+        ),
+      );
+    }
+    if (draft.isTodo && draft.effortMinutes != null) {
+      chips.add(
+        _summaryChip(
+          icon: Icons.schedule,
+          label: '${l.effortTitle} ${l.effortText(draft.effortMinutes)}',
+        ),
+      );
+    }
+    if (draft.isTodo && draft.subtasks.isNotEmpty) {
+      chips.add(
+        _summaryChip(
+          icon: Icons.checklist,
+          label: l.templateSubtaskCount(draft.subtasks.length),
+        ),
+      );
+    }
     if (draft.isTodo && draft.priority > 0) {
       chips.add(
         _summaryChip(
@@ -679,6 +716,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
 
   Widget _more(BuildContext context, R9ComposerDraft draft) {
     final ds = context.r9;
+    final l = R9EditorStrings.of(context);
     final calendars = ref.watch(r9CalendarsProvider);
     return Container(
       margin: const EdgeInsets.only(top: 2),
@@ -794,6 +832,102 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
                 ],
               ),
             ),
+          if (draft.isTodo) ...[
+            _moreRow(
+              context,
+              icon: Icons.bookmarks_outlined,
+              label: l.templateLabel,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      draft.appliedTemplateTitle ?? l.fromTemplate,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: R9Type.micro.copyWith(
+                        fontSize: 12,
+                        color: ds.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 11, color: ds.primary),
+                ],
+              ),
+              onTap: () => _pickTemplate(context, draft),
+            ),
+            _moreRow(
+              context,
+              icon: Icons.bookmark_add_outlined,
+              label: l.save,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l.saveAsTemplate,
+                    style: R9Type.micro.copyWith(
+                      fontSize: 12,
+                      color: ds.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 11, color: ds.primary),
+                ],
+              ),
+              onTap: () => _saveTemplate(context, draft),
+            ),
+            _moreRow(
+              context,
+              icon: Icons.schedule,
+              label: l.effortRowLabel,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      l.effortText(draft.effortMinutes),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: R9Type.micro.copyWith(
+                        fontSize: 12,
+                        color: ds.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 11, color: ds.primary),
+                ],
+              ),
+              onTap: () => _pickEffort(context, draft),
+            ),
+            _moreRow(
+              context,
+              icon: Icons.checklist,
+              label: l.subtasks,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      draft.subtasks.isEmpty
+                          ? l.addSubtask
+                          : l.templateSubtaskCount(draft.subtasks.length),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: R9Type.micro.copyWith(
+                        fontSize: 12,
+                        color: ds.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 11, color: ds.primary),
+                ],
+              ),
+              onTap: () => _editSubtasks(context, draft),
+            ),
+          ],
           Padding(
             // `.mrow.col` only adds 2px above its key; the 9px column gap
             // already separates it from the priority row.
@@ -1092,6 +1226,196 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
       final message = R9EditorStrings.of(context).filePickFailed;
       if (mounted) _toast(context, message);
     }
+  }
+
+  Future<void> _pickTemplate(
+    BuildContext context,
+    R9ComposerDraft draft,
+  ) async {
+    await showR9TemplatePickerSheet(
+      context,
+      ref,
+      onPick: (template) {
+        _applyTemplate(context, template);
+      },
+      onManage: () {
+        ref.read(r9ComposerOpenProvider.notifier).state = false;
+        ref
+            .read(r9WorkspaceProvider.notifier)
+            .openOverlay(
+              R9Overlay.settings,
+              settingsSection: R9SettingsSection.templates.name,
+            );
+      },
+    );
+  }
+
+  Future<void> _applyTemplate(
+    BuildContext context,
+    TodoTemplate template,
+  ) async {
+    final current = ref.read(r9ComposerProvider);
+    if (current == null || !current.isTodo) return;
+    final l = R9EditorStrings.of(context);
+    final templateNotes = template.notes ?? '';
+    final titleDiffers =
+        current.title.trim().isNotEmpty &&
+        current.title.trim() != template.title.trim();
+    final notesDiffer =
+        current.notes.trim().isNotEmpty &&
+        current.notes.trim() != templateNotes.trim();
+    if (titleDiffers || notesDiffer) {
+      final confirmed = await r9Confirm(
+        context,
+        title: l.confirmApplyTemplateTitle,
+        body: l.confirmApplyTemplateBody(template.title),
+        confirmLabel: l.applyTemplateAction,
+        cancelLabel: l.cancel,
+      );
+      if (!confirmed || !context.mounted) return;
+    }
+    final tags = ref.read(r9TagsProvider);
+    final tagIdByName = {for (final tag in tags) tag.name: tag.id};
+    final tagIds = <int>[];
+    for (final name in decodeTemplateTags(template.tagsJson)) {
+      final id = tagIdByName[name];
+      if (id != null && !tagIds.contains(id)) tagIds.add(id);
+    }
+    final calendars = ref.read(r9CalendarsProvider);
+    final rawCalendarId = template.calendarId;
+    int? resolvedCalendarId;
+    if (rawCalendarId != null && calendars.containsKey(rawCalendarId)) {
+      resolvedCalendarId = rawCalendarId;
+    } else if (calendars.isNotEmpty) {
+      resolvedCalendarId = _defaultCalendarId(calendars);
+    }
+    final subtasks = [
+      for (final s in decodeTemplateSubtasks(template.subtasksJson))
+        R9DraftSubtask(
+          title: s.title,
+          priority: s.priority,
+          effortMinutes: s.effortMinutes,
+        ),
+    ];
+    _notifier.applyTemplate(
+      title: template.title,
+      notes: template.notes,
+      priority: template.priority,
+      effortMinutes: normalizeEffortMinutes(template.effortMinutes),
+      calendarId: resolvedCalendarId,
+      tagIds: tagIds,
+      subtasks: subtasks,
+      templateId: template.id,
+      templateTitle: template.title,
+    );
+    final applied = ref.read(r9ComposerProvider);
+    if (applied != null) {
+      _title.value = TextEditingValue(
+        text: applied.title,
+        selection: TextSelection.collapsed(offset: applied.title.length),
+      );
+      _syncedTitle = applied.title;
+      _notes.text = applied.notes;
+      _syncedNotes = applied.notes;
+    }
+    if (context.mounted) _toast(context, l.templateApplied(template.title));
+  }
+
+  Future<void> _saveTemplate(
+    BuildContext context,
+    R9ComposerDraft draft,
+  ) async {
+    final l = R9EditorStrings.of(context);
+    final result = await showR9SaveTemplateDialog(
+      context,
+      ref,
+      draft: draft,
+      appliedTemplateId: draft.appliedTemplateId,
+      appliedTemplateTitle: draft.appliedTemplateTitle,
+    );
+    if (result == null ||
+        result.choice == R9SaveTemplateChoice.cancel ||
+        !context.mounted) {
+      return;
+    }
+    final name = result.title.trim();
+    if (name.isEmpty) return;
+    final tags = ref.read(r9TagsProvider);
+    final tagNameById = {for (final tag in tags) tag.id: tag.name};
+    final tagNames = [
+      for (final id in draft.tags)
+        if (tagNameById[id] != null) tagNameById[id]!,
+    ];
+    final subtasks = <TodoTemplateSubtask>[
+      for (final s in draft.subtasks)
+        if (s.title.trim().isNotEmpty)
+          TodoTemplateSubtask(
+            title: s.title.trim(),
+            priority: s.priority,
+            effortMinutes: normalizeEffortMinutes(s.effortMinutes),
+          ),
+    ];
+    final notes = draft.notes.trim().isEmpty ? null : draft.notes;
+    try {
+      if (result.choice == R9SaveTemplateChoice.updateExisting &&
+          draft.appliedTemplateId != null) {
+        await ref.read(updateTodoTemplateProvider)(
+          draft.appliedTemplateId!,
+          title: name,
+          notes: notes,
+          priority: draft.priority,
+          effortMinutes: normalizeEffortMinutes(draft.effortMinutes),
+          calendarId: draft.calendarId,
+          tagNames: tagNames,
+          subtasks: subtasks,
+        );
+        _notifier.update((d) => d.copyWith(appliedTemplateTitle: name));
+        if (context.mounted) _toast(context, l.templateUpdated(name));
+      } else {
+        final id = await ref.read(createTodoTemplateProvider)(
+          title: name,
+          notes: notes,
+          priority: draft.priority,
+          effortMinutes: normalizeEffortMinutes(draft.effortMinutes),
+          calendarId: draft.calendarId,
+          tagNames: tagNames,
+          subtasks: subtasks,
+        );
+        _notifier.update(
+          (d) => d.copyWith(appliedTemplateId: id, appliedTemplateTitle: name),
+        );
+        if (context.mounted) _toast(context, l.templateSaved(name));
+      }
+    } catch (error) {
+      debugPrint('r9 composer: save template failed: $error');
+      if (context.mounted) _toast(context, l.templateSaveFailed);
+    }
+  }
+
+  Future<void> _pickEffort(
+    BuildContext context,
+    R9ComposerDraft draft,
+  ) async {
+    final picked = await showR9EffortPicker(
+      context,
+      initial: draft.effortMinutes,
+    );
+    if (picked == null || !mounted) return;
+    _notifier.update(
+      (d) => d.copyWith(effortMinutes: picked == 0 ? null : picked),
+    );
+  }
+
+  Future<void> _editSubtasks(
+    BuildContext context,
+    R9ComposerDraft draft,
+  ) async {
+    final result = await showR9DraftSubtaskSheet(
+      context,
+      initial: draft.subtasks,
+    );
+    if (result == null || !mounted) return;
+    _notifier.update((d) => d.copyWith(subtasks: result));
   }
 
   Future<void> _pickCalendar(

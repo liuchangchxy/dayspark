@@ -12,10 +12,12 @@ import 'tables/sync_outbox_table.dart';
 import 'tables/task_allocations_table.dart';
 import 'tables/task_instance_states_table.dart';
 import 'tables/system_calendar_links_table.dart';
+import 'tables/todo_templates_table.dart';
 
 import 'daos/calendars_dao.dart';
 import 'daos/events_dao.dart';
 import 'daos/todos_dao.dart';
+import 'daos/todo_templates_dao.dart';
 
 part 'app_database.g.dart';
 
@@ -89,8 +91,9 @@ String _quoteIdentifier(String name) => '"${name.replaceAll('"', '""')}"';
     TaskAllocations,
     TaskInstanceStates,
     SystemCalendarLinks,
+    TodoTemplates,
   ],
-  daos: [CalendarsDao, EventsDao, TodosDao],
+  daos: [CalendarsDao, EventsDao, TodosDao, TodoTemplatesDao],
 )
 class AppDatabase extends _$AppDatabase {
   /// Creates a database with a given [executor]. Used by:
@@ -104,7 +107,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -334,6 +337,11 @@ class AppDatabase extends _$AppDatabase {
         'CREATE INDEX IF NOT EXISTS system_calendar_links_system_event_id '
         'ON system_calendar_links (system_event_id)',
       );
+    }
+    if (from < 23) {
+      // R12 #3: local-only reusable to-do templates. Additive; every existing
+      // row keeps its data.
+      await m.createTable(todoTemplates);
     }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {
@@ -663,4 +671,6 @@ class AppDatabase extends _$AppDatabase {
   EventsDao get eventsDao => EventsDao(this);
   @override
   TodosDao get todosDao => TodosDao(this);
+  @override
+  TodoTemplatesDao get todoTemplatesDao => TodoTemplatesDao(this);
 }

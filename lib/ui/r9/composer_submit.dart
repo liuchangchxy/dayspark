@@ -14,6 +14,7 @@ import '../../domain/records/record_scope.dart';
 import '../../domain/records/todo_recurrence.dart';
 import '../../domain/utils/default_calendar.dart';
 import '../../domain/utils/due_semantics.dart';
+import '../../domain/utils/effort.dart';
 import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
 import 'data.dart';
@@ -271,6 +272,7 @@ Future<R9ComposerCreated> _createTodo(
         description: draft.notes.trim().isEmpty ? null : draft.notes.trim(),
         rrule: draft.repeatRule,
         recurrenceSpec: spec,
+        effortMinutes: normalizeEffortMinutes(draft.effortMinutes),
       );
       await _writeAssociations(
         ref,
@@ -282,6 +284,21 @@ Future<R9ComposerCreated> _createTodo(
         stagedFiles: stagedFiles,
         uploaded: uploaded,
       );
+      // R12 #3: template subtasks become real child to-dos in the same
+      // transaction. They inherit the parent calendar and carry no reminders,
+      // repeat rule, tags or attachments of their own.
+      for (final subtask in draft.subtasks) {
+        final subtaskTitle = subtask.title.trim();
+        if (subtaskTitle.isEmpty) continue;
+        await ref.read(createTodoProvider)(
+          calendarId: calendarId,
+          summary: subtaskTitle,
+          priority: subtask.priority,
+          status: 'NEEDS-ACTION',
+          effortMinutes: normalizeEffortMinutes(subtask.effortMinutes),
+          parentId: id,
+        );
+      }
       if (draft.hasPlan && writePlan) {
         planDropped = !await _writePlan(ref, id, draft);
       }

@@ -12,6 +12,7 @@ import 'settings/data_settings.dart';
 import 'settings/notification_settings.dart';
 import 'settings/settings_common.dart';
 import 'settings/tag_settings.dart';
+import 'settings/template_settings.dart';
 import 'settings/todo_settings.dart';
 import 'settings/trash_settings.dart';
 
@@ -220,6 +221,8 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9CalendarSettings();
       case R9SettingsSection.tags:
         return const R9TagSettings();
+      case R9SettingsSection.templates:
+        return const R9TemplateSettingsPage();
       case R9SettingsSection.data:
         return const R9DataSettings();
       case R9SettingsSection.notifications:

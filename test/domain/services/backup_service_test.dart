@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show Value;
 
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/records/todo_template.dart';
+import 'package:dayspark/domain/records/writers/todo_template_writer.dart';
 import 'package:dayspark/domain/services/attachment_files.dart';
 import 'package:dayspark/domain/services/backup_service.dart';
 
@@ -754,5 +756,184 @@ void main() {
     final legacyRestored = (await db.select(db.todos).get()).single;
     expect(legacyRestored.summary, 'Estimate 45');
     expect(legacyRestored.effortMinutes, isNull);
+  });
+
+  test('todo templates survive a backup round trip and remap their calendar', () async {
+    final sourceCal = await db
+        .into(db.calendars)
+        .insert(
+          CalendarsCompanion.insert(
+            name: 'Source calendar',
+            syncId: const Value('cal-source'),
+          ),
+        );
+    final activeId = await TodoTemplateWriter.create(
+      db,
+      title: '周复盘',
+      notes: '总结本周',
+      priority: 2,
+      effortMinutes: 90,
+      calendarId: sourceCal,
+      tagNames: const ['工作', '复盘'],
+      subtasks: const [
+        TodoTemplateSubtask(title: '列提纲', priority: 1, effortMinutes: 30),
+      ],
+      sortOrder: 4,
+    );
+    final deletedId = await TodoTemplateWriter.create(
+      db,
+      title: '已删模板',
+      calendarId: sourceCal,
+    );
+    await TodoTemplateWriter.softDelete(db, deletedId);
+
+    final exported = await service.exportData();
+    final rawTemplates = exported['todoTemplates'] as List<dynamic>;
+    expect(rawTemplates, hasLength(2));
+    final exportedActive = rawTemplates
+        .cast<Map<String, dynamic>>()
+        .firstWhere((row) => row['id'] == activeId);
+    expect(exportedActive['title'], '周复盘');
+    expect(exportedActive['calendarId'], sourceCal);
+    expect(exportedActive['priority'], 2);
+    expect(exportedActive['effortMinutes'], 90);
+    expect(decodeTemplateTags(exportedActive['tagsJson'] as String), [
+      '复盘',
+      '工作',
+    ]);
+    expect(exportedActive['subtasksJson'], contains('列提纲'));
+    expect(exportedActive['sortOrder'], 4);
+    expect(exportedActive['deletedAt'], isNull);
+    expect(BackupService.inspect(exported).templates, 2);
+
+    final jsonString = jsonEncode(exported);
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    final blockerCal = await db
+        .into(db.calendars)
+        .insert(
+          CalendarsCompanion.insert(
+            name: 'Unrelated',
+            syncId: const Value('cal-other'),
+          ),
+        );
+    await service.restoreFromJson(jsonString);
+
+    // The target already occupies id 1, so the source calendar lands on a new
+    // local id and the template follows the remapped calendar.
+    final restoredCal = await (db.select(
+      db.calendars,
+    )..where((c) => c.syncId.equals('cal-source'))).getSingle();
+    expect(restoredCal.id, isNot(blockerCal));
+
+    final templates = await db.todoTemplatesDao.listAll();
+    expect(templates, hasLength(2));
+    final active = templates.firstWhere((t) => t.title == '周复盘');
+    expect(active.calendarId, restoredCal.id);
+    expect(active.notes, '总结本周');
+    expect(active.priority, 2);
+    expect(active.effortMinutes, 90);
+    expect(decodeTemplateTags(active.tagsJson), ['复盘', '工作']);
+    expect(decodeTemplateSubtasks(active.subtasksJson).single.title, '列提纲');
+    expect(active.sortOrder, 4);
+    expect(active.deletedAt, isNull);
+    final deleted = templates.firstWhere((t) => t.title == '已删模板');
+    expect(deleted.deletedAt, isNotNull);
+    expect(deleted.calendarId, restoredCal.id);
+  });
+
+  test('restoring templates into occupied ids appends new rows', () async {
+    await TodoTemplateWriter.create(db, title: 'Backup template');
+    final jsonString = await service.exportJson();
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    final localId = await TodoTemplateWriter.create(db, title: 'Local template');
+    expect(localId, 1);
+
+    await service.restoreFromJson(jsonString);
+
+    final templates = await db.todoTemplatesDao.listAll();
+    expect(templates.map((t) => t.title).toList(), [
+      'Local template',
+      'Backup template',
+    ]);
+    expect(templates.first.id, 1);
+    expect(templates.last.id, isNot(1));
+  });
+
+  test('a backup without todoTemplates restores and keeps local templates', () async {
+    await TodoTemplateWriter.create(db, title: '本地模板');
+    final legacy = Map<String, dynamic>.from(await service.exportData())
+      ..remove('todoTemplates');
+    await TodoTemplateWriter.create(db, title: '之后加的模板');
+
+    final summary = BackupService.inspect(legacy);
+    expect(summary.templates, 0);
+
+    await service.restoreFromJson(jsonEncode(legacy));
+    final titles = (await db.todoTemplatesDao.listAll())
+        .map((t) => t.title)
+        .toList();
+    expect(titles, containsAll(['本地模板', '之后加的模板']));
+  });
+
+  test('template rows with a missing calendar or missing fields restore safely', () async {
+    final json = jsonEncode({
+      'version': 2,
+      'exportedAt': DateTime.utc(2026, 12, 1).toIso8601String(),
+      'calendars': <dynamic>[],
+      'todoTemplates': [
+        {
+          'id': 1,
+          'title': 'Orphan',
+          'notes': 'kept',
+          'priority': 1,
+          'effortMinutes': 0,
+          'calendarId': 42,
+          'tagsJson': '["b","a"]',
+          'subtasksJson': '[]',
+          'sortOrder': 3,
+          'createdAt': '2026-12-01T00:00:00.000Z',
+          'updatedAt': '2026-12-02T00:00:00.000Z',
+          'deletedAt': null,
+        },
+        {'id': 2, 'title': 'Minimal'},
+      ],
+    });
+
+    await service.restoreFromJson(json);
+
+    final rows = await db.todoTemplatesDao.listAll();
+    expect(rows, hasLength(2));
+    final orphan = rows.firstWhere((r) => r.title == 'Orphan');
+    expect(orphan.calendarId, isNull);
+    expect(orphan.notes, 'kept');
+    expect(orphan.priority, 1);
+    expect(orphan.effortMinutes, isNull);
+    expect(orphan.tagsJson, '["b","a"]');
+    expect(orphan.sortOrder, 3);
+    expect(orphan.deletedAt, isNull);
+    final minimal = rows.firstWhere((r) => r.title == 'Minimal');
+    expect(minimal.notes, isNull);
+    expect(minimal.priority, 0);
+    expect(minimal.effortMinutes, isNull);
+    expect(minimal.calendarId, isNull);
+    expect(minimal.tagsJson, '[]');
+    expect(minimal.subtasksJson, '[]');
+    expect(minimal.sortOrder, 0);
+  });
+
+  test('a backup with only templates is not empty and reports the count', () {
+    final summary = BackupService.inspect({
+      'version': 2,
+      'todoTemplates': [
+        {'title': 'A'},
+        {'title': 'B'},
+      ],
+    });
+    expect(summary.templates, 2);
+    expect(summary.isEmpty, isFalse);
   });
 }

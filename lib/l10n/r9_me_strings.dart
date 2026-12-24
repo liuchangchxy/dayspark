@@ -23,6 +23,7 @@ extension R9MeStrings on R9SettingsStrings {
   String get meSystemCalendarValue => tr('叠加与同步', 'Overlay & sync');
   String get meEntryCalendar => tr('日历', 'Calendars');
   String get meEntryTags => tr('标签', 'Tags');
+  String get meEntryTemplates => tr('待办模板', 'Todo templates');
   String get meEntryTrash => tr('回收站', 'Trash');
   String get meEntryAppearance => tr('外观', 'Appearance');
   String get meEntryTodo => tr('待办', 'Todos');

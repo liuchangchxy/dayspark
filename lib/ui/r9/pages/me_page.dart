@@ -8,6 +8,7 @@ import '../../../domain/providers/sync_client_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
 import '../../../domain/providers/theme_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
+import '../../../domain/providers/todo_templates_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../l10n/r9_strings.dart';
 import '../../../l10n/r9_me_strings.dart';
@@ -38,6 +39,7 @@ class R9MePage extends ConsumerWidget {
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final calendars = ref.watch(calendarsProvider).valueOrNull ?? const [];
+    final templates = ref.watch(todoTemplatesProvider).valueOrNull ?? const [];
     final tags = ref.watch(tagsProvider).valueOrNull ?? const [];
     final deletedTodos =
         ref.watch(deletedTodosProvider).valueOrNull ?? const [];
@@ -123,6 +125,12 @@ class R9MePage extends ConsumerWidget {
             label: s.meEntryTags,
             value: s.meCount(tags.length),
             onTap: () => openSection(R9SettingsSection.tags),
+          ),
+          _MeEntry(
+            icon: Icons.bookmarks_outlined,
+            label: s.meEntryTemplates,
+            value: s.meCount(templates.length),
+            onTap: () => openSection(R9SettingsSection.templates),
           ),
           _MeEntry(
             icon: Icons.delete_outline,

@@ -282,6 +282,8 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
               value: '${summary.todos} (${summary.unfinishedTodos})',
             ),
             R9Field(label: s.statTags, value: '${summary.tags}'),
+            if (summary.templates > 0)
+              R9Field(label: s.templatesLabel, value: '${summary.templates}'),
             R9Field(label: s.remindersLabel, value: '${summary.reminders}'),
             R9Field(label: s.attachmentsLabel, value: '${summary.attachments}'),
             R9Field(label: s.planningLabel, value: '${summary.allocations}'),
