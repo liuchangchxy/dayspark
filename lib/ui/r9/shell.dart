@@ -31,6 +31,7 @@ import 'pages/ai_page.dart';
 import 'pages/stats_page.dart';
 import 'pages/system_calendar_page.dart';
 import 'pages/calendar_page.dart';
+import 'pages/capture.dart';
 import 'pages/composer.dart';
 import 'pages/detail_page.dart';
 import 'pages/me_page.dart';
@@ -40,6 +41,7 @@ import 'pages/settings_page.dart';
 import 'pages/today_page.dart';
 import 'pages/todo_page.dart';
 import 'primitives.dart';
+import 'quick_add.dart';
 import 'state.dart';
 import 'tokens.dart';
 
@@ -206,28 +208,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       }
     }
 
-    final composer = query['composer'];
-    if (composer != null) {
-      final due = _r9ParseInstant(query['due']);
-      openR9Composer(
-        ref,
-        R9ComposerSeed(
-          kind: composer == 'event'
-              ? R9ComposerKind.event
-              : R9ComposerKind.todo,
-          date: date ?? (due == null ? null : r9Day(due)),
-          start: _r9ParseInstant(query['start']),
-          end: _r9ParseInstant(query['end']),
-          allDay: query['allDay'] == 'true',
-          title: query['summary'],
-          notes: query['notes'],
-          location: query['location'],
-          calendarId: int.tryParse(query['calendarId'] ?? ''),
-          due: due,
-          dueHasTime: query['dueHasTime'] == 'true',
-          fresh: query['fresh'] == 'true' || first,
-        ),
-      );
+    if (query['composer'] != null) {
+      r9OpenComposerFromQuery(ref, query, first: first);
     }
   }
 
@@ -419,6 +401,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final draft = ref.watch(r9ComposerProvider);
     final open = ref.watch(r9ComposerOpenProvider);
     final composerVisible = draft != null && open;
+    final captureVisible = composerVisible && draft.capture;
+    final fullComposerVisible = composerVisible && !draft.capture;
 
     final workspaceView = switch (workspace.overlay) {
       R9Overlay.settings => R9SettingsPage(
@@ -538,7 +522,11 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
                       _dock(context, ref, workspace.view),
                   ],
                 ),
-                if (!desktop && composerVisible)
+                if (captureVisible)
+                  Positioned.fill(
+                    child: R9CaptureSurface(mobile: !desktop),
+                  ),
+                if (!desktop && fullComposerVisible)
                   const Positioned.fill(child: R9ComposerSurface(mobile: true)),
                 // `.search-ov{position:fixed;inset:0}` covers the top bar as
                 // well; mounting it at the root keeps the panel's 12vh offset
@@ -589,9 +577,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final draft = ref.read(r9ComposerProvider);
     final composerOpen = draft != null && ref.read(r9ComposerOpenProvider);
     if (composerOpen) {
-      // Same semantics as the composer's minimize control: keep the draft,
-      // hide the surface, and return to Search when it was opened from there.
-      ref.read(r9ComposerOpenProvider.notifier).state = false;
+      if (draft.capture) {
+        // Capture cancel keeps a resumed live draft and discards an untouched
+        // L0 draft; the surface closes either way.
+        cancelR9Capture(ref);
+      } else {
+        // Same semantics as the composer's minimize control: keep the draft,
+        // hide the surface, and return to Search when it was opened from there.
+        ref.read(r9ComposerOpenProvider.notifier).state = false;
+      }
       if (draft.fromSearch && ref.read(r9SearchProvider).returnPending) {
         notifier.reopenSearch();
       }
@@ -927,7 +921,11 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       } else if (workspace.hasViewHistory) {
         notifier.popView();
       } else if (composerOpen) {
-        ref.read(r9ComposerOpenProvider.notifier).state = false;
+        if (draft.capture) {
+          cancelR9Capture(ref);
+        } else {
+          ref.read(r9ComposerOpenProvider.notifier).state = false;
+        }
       }
       return KeyEventResult.handled;
     }

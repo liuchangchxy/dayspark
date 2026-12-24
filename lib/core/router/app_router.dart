@@ -57,6 +57,21 @@ String _initialLocationFromPlatform() {
 @visibleForTesting
 String? legacyRedirectForTest(Uri uri) => _legacyRedirect(uri);
 
+/// Initial query for the standalone `/quick-add` page. Marks quick-add entries
+/// so the shell renders the L0 capture tier for plain Todo links, while
+/// advanced query fields still open L2 with every value preserved.
+Map<String, String> quickAddInitialQuery(Map<String, String> params) {
+  final isEvent = params['type'] == 'event';
+  final hasComposer = params.containsKey('composer');
+  return {
+    ...params,
+    'composer': hasComposer
+        ? params['composer']!
+        : (isEvent ? 'event' : 'todo'),
+    if (!hasComposer) 'quickAdd': '1',
+  };
+}
+
 abstract final class AppRouter {
   static final GoRouter router = GoRouter(
     initialLocation: _initialLocationFromPlatform(),
@@ -79,18 +94,11 @@ abstract final class AppRouter {
       GoRoute(
         path: '/quick-add',
         name: 'quickAdd',
-        pageBuilder: (context, state) {
-          final params = Map<String, String>.from(state.uri.queryParameters);
-          final isEvent = params['type'] == 'event';
-          return _page(
-            R9AppShell(
-              initialQuery: {
-                ...params,
-                'composer': isEvent ? 'event' : 'todo',
-              },
-            ),
-          );
-        },
+        pageBuilder: (context, state) => _page(
+          R9AppShell(
+            initialQuery: quickAddInitialQuery(state.uri.queryParameters),
+          ),
+        ),
       ),
     ],
   );

@@ -34,6 +34,11 @@ class R9ComposerSeed {
     this.due,
     this.dueHasTime = false,
     this.calendarId,
+    this.tags = const [],
+    this.repeatRule,
+    this.more = false,
+    this.capture = false,
+    this.captureDate,
     this.fromSearch = false,
     this.fresh = false,
     this.replace = false,
@@ -54,6 +59,16 @@ class R9ComposerSeed {
   final DateTime? due;
   final bool dueHasTime;
   final int? calendarId;
+  final List<int> tags;
+  final String? repeatRule;
+  final bool more;
+
+  /// R12 §6.8: quick-add entry renders the Draft as L0 capture. It is a
+  /// presentation tier on the same Draft, never a second form.
+  final bool capture;
+
+  /// The landing date shown read-only in L0; null means unscheduled.
+  final DateTime? captureDate;
   final bool fromSearch;
 
   /// True when the caller means "start over", as opposed to merely reopening.
@@ -82,6 +97,11 @@ class R9ComposerSeed {
     due: due,
     dueHasTime: dueHasTime,
     calendarId: calendarId,
+    tags: tags,
+    repeatRule: repeatRule,
+    more: more,
+    capture: capture,
+    captureDate: captureDate,
     fromSearch: fromSearch,
     fresh: fresh,
     replace: true,
@@ -133,6 +153,9 @@ class R9ComposerDraft {
     this.eventAllDay = false,
     this.location = '',
     this.more = false,
+    this.capture = false,
+    this.captureResumed = false,
+    this.captureDate,
     this.fromSearch = false,
     this.suggestions = const [],
     this.manualDue = false,
@@ -168,6 +191,12 @@ class R9ComposerDraft {
   final String location;
 
   final bool more;
+
+  /// R12 §6.8 L0 capture tier. [captureResumed] marks that the entry found a
+  /// live draft with content; L0 must not overwrite it and offers「继续编辑」.
+  final bool capture;
+  final bool captureResumed;
+  final DateTime? captureDate;
   final bool fromSearch;
   final List<R9Suggestion> suggestions;
   final bool manualDue;
@@ -216,6 +245,9 @@ class R9ComposerDraft {
     bool? eventAllDay,
     String? location,
     bool? more,
+    bool? capture,
+    bool? captureResumed,
+    Object? captureDate = _unset,
     bool? fromSearch,
     List<R9Suggestion>? suggestions,
     bool? manualDue,
@@ -256,6 +288,11 @@ class R9ComposerDraft {
       eventAllDay: eventAllDay ?? this.eventAllDay,
       location: location ?? this.location,
       more: more ?? this.more,
+      capture: capture ?? this.capture,
+      captureResumed: captureResumed ?? this.captureResumed,
+      captureDate: identical(captureDate, _unset)
+          ? this.captureDate
+          : captureDate as DateTime?,
       fromSearch: fromSearch ?? this.fromSearch,
       suggestions: suggestions ?? this.suggestions,
       manualDue: manualDue ?? this.manualDue,
@@ -341,6 +378,12 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       eventStart: start,
       eventEnd: normalizedEnd,
       eventAllDay: seed.allDay,
+      tags: seed.tags,
+      repeatRule: seed.repeatRule,
+      more: seed.more,
+      capture: seed.capture,
+      captureResumed: false,
+      captureDate: seed.captureDate,
       fromSearch: seed.fromSearch,
       manualDue: seed.due != null,
       manualPlan: seed.planStart != null,
@@ -358,8 +401,12 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       state = _seed(seed, now: now);
       return;
     }
-    if (existing != null && seed.fresh && existing.hasContent) return;
-    if (existing != null && !seed.fresh) {
+    // R12 §6.8: capture never replaces a live draft, even if the caller
+    // marked it fresh. It resumes instead and shows the continue-draft entry.
+    final wantsFresh = seed.fresh && !seed.capture;
+    if (existing != null && wantsFresh && existing.hasContent) return;
+    if (existing != null && !wantsFresh) {
+      final hadContent = existing.hasContent;
       var next = existing.copyWith(origin: seed.origin);
       if (seed.title != null && next.title.isEmpty) {
         next = next.copyWith(title: seed.title);
@@ -372,12 +419,49 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       }
       // A calendar slot only fills a draft that is still empty: it must never
       // overwrite an interval the user already set.
-      if (seed.planStart != null && !next.hasContent && !next.hasPlan) {
+      if (seed.planStart != null && !hadContent && !next.hasPlan) {
         next = next.copyWith(
           planDate: r9Day(seed.planStart!),
           planStart: seed.planStart,
           planEnd: seed.planEnd,
           manualPlan: true,
+        );
+      }
+      if (seed.more && !next.more) {
+        next = next.copyWith(more: true);
+      }
+      if (seed.capture) {
+        next = next.copyWith(
+          capture: true,
+          captureResumed: hadContent,
+          captureDate: seed.captureDate,
+        );
+        if (!hadContent) {
+          if (next.due == null && seed.due != null) {
+            next = next.copyWith(
+              due: seed.due,
+              dueHasTime: seed.dueHasTime,
+              manualDue: true,
+            );
+          }
+          if (next.priority == 0 && seed.priority > 0) {
+            next = next.copyWith(priority: seed.priority);
+          }
+          if (next.tags.isEmpty && seed.tags.isNotEmpty) {
+            next = next.copyWith(tags: seed.tags);
+          }
+          if (next.repeatRule == null && seed.repeatRule != null) {
+            next = next.copyWith(repeatRule: seed.repeatRule);
+          }
+          if (next.notes.isEmpty && (seed.notes ?? '').isNotEmpty) {
+            next = next.copyWith(notes: seed.notes);
+          }
+        }
+      } else if (next.capture || next.captureResumed || next.captureDate != null) {
+        next = next.copyWith(
+          capture: false,
+          captureResumed: false,
+          captureDate: null,
         );
       }
       state = next;
@@ -535,6 +619,32 @@ void openR9Composer(WidgetRef ref, R9ComposerSeed seed) {
   ref.read(r9ComposerOpenProvider.notifier).state = true;
   final workspace = ref.read(r9WorkspaceProvider.notifier);
   workspace.closeOverlay();
+}
+
+/// Opens the L0 capture surface on the same single Draft.
+void openR9Capture(WidgetRef ref, R9ComposerSeed seed) {
+  openR9Composer(ref, seed);
+}
+
+/// R12 §6.8 L0 cancel: a resumed live draft survives; an untouched capture
+/// draft is discarded. Either way the surface closes.
+void cancelR9Capture(WidgetRef ref) {
+  if (!ref.read(r9ComposerOpenProvider)) return;
+  final draft = ref.read(r9ComposerProvider);
+  if (draft != null && draft.captureResumed) {
+    ref
+        .read(r9ComposerProvider.notifier)
+        .update(
+          (d) => d.copyWith(
+            capture: false,
+            captureResumed: false,
+            captureDate: null,
+          ),
+        );
+  } else {
+    ref.read(r9ComposerProvider.notifier).close();
+  }
+  ref.read(r9ComposerOpenProvider.notifier).state = false;
 }
 
 R9ComposerOrigin r9ComposerOriginFor(R9View view) => switch (view) {

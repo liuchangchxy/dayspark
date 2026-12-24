@@ -2,24 +2,14 @@ import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:timezone/timezone.dart' as tz;
 
 import '../../../data/local/database/app_database.dart';
-import '../../../domain/providers/attachments_provider.dart';
-import '../../../domain/providers/database_provider.dart';
-import '../../../domain/providers/events_provider.dart';
-import '../../../domain/providers/reminders_provider.dart';
-import '../../../domain/providers/tags_provider.dart';
-import '../../../domain/providers/task_allocations_provider.dart';
-import '../../../domain/providers/todos_provider.dart';
-import '../../../domain/records/record_scope.dart';
-import '../../../domain/records/todo_recurrence.dart';
 import '../../../domain/utils/default_calendar.dart';
-import '../../../domain/utils/due_semantics.dart';
 import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
+import '../composer_submit.dart';
 import '../data.dart';
 import '../feedback.dart';
 import '../format.dart';
@@ -151,6 +141,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
                   ),
                 ),
               ),
+              _moreOptionsRow(context, draft),
               _foot(context, draft),
             ],
           ),
@@ -379,6 +370,23 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   }
 
   Widget _chips(BuildContext context, R9ComposerDraft draft) {
+    final chips = draft.more
+        ? _fullChips(context, draft)
+        : _simpleChips(context, draft);
+    return Padding(
+      // `.cd-chips{padding:0 12px 10px}` / mobile 16px gutters, `.chip` gap 5.
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        0,
+        widget.mobile ? 16 : 12,
+        10,
+      ),
+      child: Wrap(spacing: 5, runSpacing: 5, children: chips),
+    );
+  }
+
+  /// L2: every field control. Values are always editable here.
+  List<Widget> _fullChips(BuildContext context, R9ComposerDraft draft) {
     final tags = ref.watch(r9TagsProvider);
     final tagById = {for (final tag in tags) tag.id: tag};
     final chips = <Widget>[
@@ -392,167 +400,280 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
             ),
           ),
     ];
-
     if (draft.isTodo) {
-      final due = draft.due;
-      final dueLabel = due == null
-          ? null
-          : '${r9RelativeDay(due, r9Day(DateTime.now()))}'
-                '${draft.dueHasTime ? ' ${r9Clock(due)}' : ''}';
-      chips.add(
-        R9Chip(
-          label: dueLabel == null ? r9s.setDue : r9s.dueChip(dueLabel),
-          icon: R9Icons.deadline,
-          selected: due != null,
-          onTap: () => _pickDue(context, draft),
-        ),
-      );
-      final plan = draft.planStart;
-      chips.add(
-        R9Chip(
-          label: plan == null
-              ? r9s.scheduleTime
-              : r9s.planChip(
-                  '${r9RelativeDay(plan, r9Day(DateTime.now()))} ${r9Clock(plan)}',
-                ),
-          icon: R9Icons.plan,
-          selected: plan != null,
-          onTap: () => _pickPlan(context, draft),
-        ),
-      );
-      chips.add(
-        PopupMenuButton<int>(
-          tooltip: r9s.priority,
-          onSelected: (value) => _notifier.update(
-            (d) => d.copyWith(priority: value, manualPlan: d.manualPlan),
-          ),
-          itemBuilder: (context) => [
-            PopupMenuItem(value: 0, height: 38, child: Text(r9s.noPriority)),
-            PopupMenuItem(value: 1, height: 38, child: Text(r9s.low)),
-            PopupMenuItem(value: 2, height: 38, child: Text(r9s.medium)),
-            PopupMenuItem(value: 3, height: 38, child: Text(r9s.high)),
-          ],
-          child: R9Chip(
-            // composer.js `draftChips`: the chip always names the current level —
-            // `无优先级` / `低` / `中` / `高` — and wears the shared flag glyph.
-            label: draft.priority == 0
-                ? r9s.noPriority
-                : r9PriorityLabel(draft.priority),
-            icon: r9PriorityIcon(draft.priority),
-            selected: draft.priority > 0,
-            tone: draft.priority >= 3
-                ? R9ChipTone.danger
-                : draft.priority == 2
-                ? R9ChipTone.warn
-                : null,
-          ),
-        ),
-      );
-      chips.add(
-        R9Chip(
-          label: draft.repeatRule == null
-              ? r9s.setRepeat
-              : r9RepeatLabel(draft.repeatRule),
-          icon: R9Icons.repeat,
-          selected: draft.repeatRule != null,
-          onTap: () => _pickRepeat(context, draft),
-        ),
-      );
+      chips.addAll([
+        _deadlineChip(context, draft),
+        _scheduleChip(context, draft),
+        _priorityChip(draft),
+        _repeatChip(context, draft),
+      ]);
     } else {
-      final start = draft.eventStart;
-      final end = draft.eventEnd;
-      final lastDay = end == null
-          ? null
-          : r9Day(end.subtract(const Duration(minutes: 1)));
-      final timeLabel = draft.eventAllDay
-          ? start == null
-                ? r9s.allDay
-                : lastDay != null && !r9SameDay(start, lastDay)
-                ? r9s.allDayRange(
-                    r9RelativeDay(start, r9Day(DateTime.now())),
-                    r9Md(lastDay),
-                  )
-                : '${r9RelativeDay(start, r9Day(DateTime.now()))} ${r9s.allDay}'
-          : start == null || end == null
-          ? r9s.noTime
-          : '${r9RelativeDay(start, r9Day(DateTime.now()))} '
-                '${r9Clock(start)}–${r9Clock(end)}'
-                '${r9SameDay(start, end) ? '' : ' +1'}';
+      chips.addAll([
+        _eventTimeChip(context, draft),
+        _locationChip(context, draft),
+        _repeatChip(context, draft),
+      ]);
+    }
+    chips.add(_tagsPickerChip(context, draft));
+    chips.add(_remindersChip(context, draft));
+    chips.add(_attachmentsChip(draft));
+    if (draft.fromSearch) chips.add(_fromSearchChip());
+    return chips;
+  }
+
+  /// L1: only the three main chips (Todo: deadline, plan, reminder; Event:
+  /// time, reminder). Any filled advanced field stays visible as a read-only
+  /// summary chip that opens L2 (R12 §6.8 clause 6).
+  List<Widget> _simpleChips(BuildContext context, R9ComposerDraft draft) {
+    final chips = <Widget>[];
+    if (draft.isTodo) {
+      chips.add(_deadlineChip(context, draft));
+      chips.add(_scheduleChip(context, draft));
+    } else {
+      chips.add(_eventTimeChip(context, draft));
+    }
+    chips.add(_remindersChip(context, draft));
+    chips.addAll(_summaryChips(draft));
+    if (draft.fromSearch) chips.add(_fromSearchChip());
+    return chips;
+  }
+
+  List<Widget> _summaryChips(R9ComposerDraft draft) {
+    final chips = <Widget>[];
+    if (draft.isTodo && draft.priority > 0) {
       chips.add(
-        R9Chip(
-          label: timeLabel,
-          icon: R9Icons.event,
-          selected: true,
-          onTap: () => _pickEventTime(context, draft),
+        _summaryChip(
+          icon: r9PriorityIcon(draft.priority),
+          label: '${r9s.priority} ${r9PriorityLabel(draft.priority)}',
         ),
       );
+    }
+    if (draft.repeatRule != null) {
       chips.add(
-        R9Chip(
-          label: draft.location.trim().isEmpty
-              ? r9s.setLocation
-              : draft.location.trim(),
-          icon: Icons.place_outlined,
-          selected: draft.location.trim().isNotEmpty,
-          onTap: () => _pickLocation(context, draft),
-        ),
-      );
-      chips.add(
-        R9Chip(
-          label: draft.repeatRule == null
-              ? r9s.setRepeat
-              : r9RepeatLabel(draft.repeatRule),
+        _summaryChip(
           icon: R9Icons.repeat,
-          selected: draft.repeatRule != null,
-          onTap: () => _pickRepeat(context, draft),
+          label: '${r9s.setRepeat} ${r9RepeatLabel(draft.repeatRule)}',
         ),
       );
     }
-
-    chips.add(
-      R9Chip(
-        label: draft.tags.isEmpty
-            ? r9s.setTags
-            : r9s.tagCount(draft.tags.length),
-        icon: Icons.sell_outlined,
-        selected: draft.tags.isNotEmpty,
-        onTap: () => _pickTags(context, draft),
-      ),
-    );
-    chips.add(
-      R9Chip(
-        label: draft.reminders.isEmpty
-            ? r9s.setReminders
-            : r9s.reminderCount(draft.reminders.length),
-        icon: R9Icons.reminder,
-        selected: draft.reminders.isNotEmpty,
-        onTap: () => _pickReminders(context, draft),
-      ),
-    );
-    chips.add(
-      R9Chip(
-        label: draft.attachments.isEmpty
-            ? r9s.setAttachments
-            : r9s.attachmentCount(draft.attachments.length),
-        icon: Icons.attach_file,
-        selected: draft.attachments.isNotEmpty,
-        onTap: () => _addAttachment(draft),
-      ),
-    );
-    if (draft.fromSearch) {
+    if (draft.tags.isNotEmpty) {
       chips.add(
-        R9Chip(label: r9s.fromSearch, icon: Icons.search, selected: true),
+        _summaryChip(
+          icon: Icons.sell_outlined,
+          label: r9s.tagCount(draft.tags.length),
+        ),
       );
     }
+    if (draft.attachments.isNotEmpty) {
+      chips.add(
+        _summaryChip(
+          icon: Icons.attach_file,
+          label: r9s.attachmentCount(draft.attachments.length),
+        ),
+      );
+    }
+    if (draft.notes.trim().isNotEmpty) {
+      chips.add(_summaryChip(icon: Icons.subject, label: r9s.notes));
+    }
+    if (draft.location.trim().isNotEmpty) {
+      chips.add(
+        _summaryChip(
+          icon: Icons.place_outlined,
+          label: '${r9s.setLocation} ${draft.location.trim()}',
+        ),
+      );
+    }
+    if (draft.calendarId != null) {
+      final calendars = ref.watch(r9CalendarsProvider);
+      if (calendars.isNotEmpty) {
+        chips.add(
+          _summaryChip(
+            icon: Icons.folder_outlined,
+            label:
+                '${r9s.calendar} ${r9CalendarName(calendars, draft.calendarId)}',
+          ),
+        );
+      }
+    }
+    return chips;
+  }
 
-    return Padding(
-      // `.cd-chips{padding:0 12px 10px}` / mobile 16px gutters, `.chip` gap 5.
-      padding: EdgeInsets.fromLTRB(
-        widget.mobile ? 16 : 12,
-        0,
-        widget.mobile ? 16 : 12,
-        10,
+  Widget _summaryChip({required IconData icon, required String label}) {
+    return R9Chip(
+      label: label,
+      icon: icon,
+      selected: false,
+      onTap: () => _notifier.update((d) => d.copyWith(more: true)),
+    );
+  }
+
+  Widget _deadlineChip(BuildContext context, R9ComposerDraft draft) {
+    final due = draft.due;
+    final dueLabel = due == null
+        ? null
+        : '${r9RelativeDay(due, r9Day(DateTime.now()))}'
+              '${draft.dueHasTime ? ' ${r9Clock(due)}' : ''}';
+    return R9Chip(
+      label: dueLabel == null ? r9s.setDue : r9s.dueChip(dueLabel),
+      icon: R9Icons.deadline,
+      selected: due != null,
+      onTap: () => _pickDue(context, draft),
+    );
+  }
+
+  Widget _scheduleChip(BuildContext context, R9ComposerDraft draft) {
+    final plan = draft.planStart;
+    return R9Chip(
+      label: plan == null
+          ? r9s.scheduleTime
+          : r9s.planChip(
+              '${r9RelativeDay(plan, r9Day(DateTime.now()))} ${r9Clock(plan)}',
+            ),
+      icon: R9Icons.plan,
+      selected: plan != null,
+      onTap: () => _pickPlan(context, draft),
+    );
+  }
+
+  Widget _priorityChip(R9ComposerDraft draft) {
+    return PopupMenuButton<int>(
+      tooltip: r9s.priority,
+      onSelected: (value) => _notifier.update(
+        (d) => d.copyWith(priority: value, manualPlan: d.manualPlan),
       ),
-      child: Wrap(spacing: 5, runSpacing: 5, children: chips),
+      itemBuilder: (context) => [
+        PopupMenuItem(value: 0, height: 38, child: Text(r9s.noPriority)),
+        PopupMenuItem(value: 1, height: 38, child: Text(r9s.low)),
+        PopupMenuItem(value: 2, height: 38, child: Text(r9s.medium)),
+        PopupMenuItem(value: 3, height: 38, child: Text(r9s.high)),
+      ],
+      child: R9Chip(
+        // composer.js `draftChips`: the chip always names the current level —
+        // `无优先级` / `低` / `中` / `高` — and wears the shared flag glyph.
+        label: draft.priority == 0
+            ? r9s.noPriority
+            : r9PriorityLabel(draft.priority),
+        icon: r9PriorityIcon(draft.priority),
+        selected: draft.priority > 0,
+        tone: draft.priority >= 3
+            ? R9ChipTone.danger
+            : draft.priority == 2
+            ? R9ChipTone.warn
+            : null,
+      ),
+    );
+  }
+
+  Widget _repeatChip(BuildContext context, R9ComposerDraft draft) {
+    return R9Chip(
+      label: draft.repeatRule == null
+          ? r9s.setRepeat
+          : r9RepeatLabel(draft.repeatRule),
+      icon: R9Icons.repeat,
+      selected: draft.repeatRule != null,
+      onTap: () => _pickRepeat(context, draft),
+    );
+  }
+
+  Widget _eventTimeChip(BuildContext context, R9ComposerDraft draft) {
+    final start = draft.eventStart;
+    final end = draft.eventEnd;
+    final lastDay = end == null
+        ? null
+        : r9Day(end.subtract(const Duration(minutes: 1)));
+    final timeLabel = draft.eventAllDay
+        ? start == null
+              ? r9s.allDay
+              : lastDay != null && !r9SameDay(start, lastDay)
+              ? r9s.allDayRange(
+                  r9RelativeDay(start, r9Day(DateTime.now())),
+                  r9Md(lastDay),
+                )
+              : '${r9RelativeDay(start, r9Day(DateTime.now()))} ${r9s.allDay}'
+        : start == null || end == null
+        ? r9s.noTime
+        : '${r9RelativeDay(start, r9Day(DateTime.now()))} '
+              '${r9Clock(start)}–${r9Clock(end)}'
+              '${r9SameDay(start, end) ? '' : ' +1'}';
+    return R9Chip(
+      label: timeLabel,
+      icon: R9Icons.event,
+      selected: true,
+      onTap: () => _pickEventTime(context, draft),
+    );
+  }
+
+  Widget _locationChip(BuildContext context, R9ComposerDraft draft) {
+    return R9Chip(
+      label: draft.location.trim().isEmpty
+          ? r9s.setLocation
+          : draft.location.trim(),
+      icon: Icons.place_outlined,
+      selected: draft.location.trim().isNotEmpty,
+      onTap: () => _pickLocation(context, draft),
+    );
+  }
+
+  Widget _tagsPickerChip(BuildContext context, R9ComposerDraft draft) {
+    return R9Chip(
+      label: draft.tags.isEmpty ? r9s.setTags : r9s.tagCount(draft.tags.length),
+      icon: Icons.sell_outlined,
+      selected: draft.tags.isNotEmpty,
+      onTap: () => _pickTags(context, draft),
+    );
+  }
+
+  Widget _remindersChip(BuildContext context, R9ComposerDraft draft) {
+    return R9Chip(
+      label: draft.reminders.isEmpty
+          ? r9s.setReminders
+          : r9s.reminderCount(draft.reminders.length),
+      icon: R9Icons.reminder,
+      selected: draft.reminders.isNotEmpty,
+      onTap: () => _pickReminders(context, draft),
+    );
+  }
+
+  Widget _attachmentsChip(R9ComposerDraft draft) {
+    return R9Chip(
+      label: draft.attachments.isEmpty
+          ? r9s.setAttachments
+          : r9s.attachmentCount(draft.attachments.length),
+      icon: Icons.attach_file,
+      selected: draft.attachments.isNotEmpty,
+      onTap: () => _addAttachment(draft),
+    );
+  }
+
+  Widget _fromSearchChip() {
+    return R9Chip(label: r9s.fromSearch, icon: Icons.search, selected: true);
+  }
+
+  /// L1/L2 display toggle. Collapsing only hides the「更多」area; values stay
+  /// on the Draft untouched (R12 §6.8 clause 7).
+  Widget _moreOptionsRow(BuildContext context, R9ComposerDraft draft) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(widget.mobile ? 8 : 4, 0, widget.mobile ? 8 : 4, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: ds.ink2,
+          ),
+          onPressed: () => _notifier.update((d) => d.copyWith(more: !d.more)),
+          child: Text(
+            draft.more ? r9s.collapseMore : r9s.moreOptions,
+            style: R9Type.meta.copyWith(
+              color: ds.ink2,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1128,366 +1249,60 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   Future<void> _submit() async {
     final draft = ref.read(r9ComposerProvider);
     if (draft == null || _submitting) return;
-    final title = draft.title.trim();
-    if (title.isEmpty) {
+    if (draft.title.trim().isEmpty) {
       _toast(context, r9s.composerTitleRequired);
       _titleFocus.requestFocus();
       return;
     }
-    final calendars = ref.read(r9CalendarsProvider);
-    final calendarId =
-        draft.calendarId ??
-        (calendars.isEmpty ? null : _defaultCalendarId(calendars));
-    if (calendarId == null) {
-      _toast(context, r9s.noCalendarYet);
-      return;
-    }
     setState(() => _submitting = true);
     try {
-      if (draft.isTodo) {
-        // Before anything is written, check whether the requested plan lands
-        // on a real instance of the repeat rule. Silently dropping it after
-        // the save told the user too late; they should choose.
-        var writePlan = true;
-        if (draft.hasPlan && draft.repeatRule != null) {
-          final anchor = draft.due ?? r9Day(DateTime.now());
-          final spec = _buildTodoSpec(draft, anchor);
-          if (spec != null && !_planFallsOnOccurrence(spec, draft.planStart!)) {
-            if (!mounted) return;
-            final saveWithoutPlan = await _confirmPlanOutsideRule();
-            if (saveWithoutPlan == null) return;
-            writePlan = !saveWithoutPlan;
-          }
-        }
-        await _createTodo(draft, title, calendarId, writePlan: writePlan);
-      } else {
-        await _createEvent(draft, title, calendarId);
+      final result = await submitR9ComposerDraft(
+        context: context,
+        ref: ref,
+        draft: draft,
+      );
+      if (!mounted) return;
+      final failure = result.failure;
+      switch (failure) {
+        case null:
+          final created = result.created!;
+          // The composer surface unmounts the moment the draft closes, so
+          // capture the workspace notifier before that: the toast's action
+          // outlives this widget and must not read a disposed `ref`.
+          final workspace = ref.read(r9WorkspaceProvider.notifier);
+          ref.read(r9ComposerProvider.notifier).close();
+          ref.read(r9ComposerOpenProvider.notifier).state = false;
+          _toast(
+            context,
+            created.planDropped
+                ? '${r9s.added(created.title)} · ${r9s.planOutsideRule}'
+                : r9s.added(created.title),
+            action: SnackBarAction(
+              label: r9s.viewAction,
+              onPressed: () => created.isTodo
+                  ? workspace.openTodo(created.id)
+                  : workspace.openEvent(created.id),
+            ),
+          );
+        case R9ComposerSubmitFailure.titleRequired:
+          _toast(context, r9s.composerTitleRequired);
+          _titleFocus.requestFocus();
+        case R9ComposerSubmitFailure.noCalendar:
+          _toast(context, r9s.noCalendarYet);
+        case R9ComposerSubmitFailure.eventEndAfterStart:
+          _toast(context, r9s.eventEndAfterStart);
+        case R9ComposerSubmitFailure.cancelled:
+          break;
+        case R9ComposerSubmitFailure.writeFailed:
+          _toast(context, r9s.saveFailed(result.error ?? ''));
       }
-    } catch (error) {
-      debugPrint('r9 composer: write failed: $error');
-      if (mounted) _toast(context, r9s.saveFailed(error));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
-  Future<bool?> _confirmPlanOutsideRule() {
-    return showDialog<bool>(
-      context: context,
-      barrierColor: context.r9.scrim,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: dialogContext.r9.surface,
-        title: Text(r9s.planRuleMismatchTitle, style: R9Type.sheetTitle),
-        content: Text(
-          r9s.planOutsideRule,
-          style: R9Type.body.copyWith(color: dialogContext.r9.muted),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(r9s.adjustPlan),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(r9s.saveWithoutPlan),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// True when the plan's day is an occurrence of [spec].
-  bool _planFallsOnOccurrence(RecurrenceSpec spec, DateTime planStart) {
-    try {
-      ensureTodoRecurrenceTimeZonesInitialized();
-      final day = r9Day(planStart);
-      final nextDay = r9AddDays(day, 1);
-      final RecurrenceWindow window;
-      if (spec.anchor.valueType == RecurrenceValueType.date) {
-        window = LocalDateWindow(
-          startInclusive: LocalDate(day.year, day.month, day.day),
-          endExclusive: LocalDate(nextDay.year, nextDay.month, nextDay.day),
-        );
-      } else {
-        window = InstantWindow(
-          startInclusive: day.toUtc(),
-          endExclusive: nextDay.toUtc(),
-        );
-      }
-      return const RecurrenceEngine()
-          .expand(spec, window: window, limit: 1)
-          .isNotEmpty;
-    } catch (error) {
-      // An unreadable rule is reported by the editor, not silently treated as
-      // "the plan is fine"; keep the plan only when the rule cannot be checked.
-      debugPrint('r9 composer: plan/rule check failed: $error');
-      return true;
-    }
-  }
-
   int? _defaultCalendarId(Map<int, Calendar> calendars) =>
       resolveDefaultCalendar(calendars.values)?.id;
-
-  RecurrenceSpec? _buildTodoSpec(R9ComposerDraft draft, DateTime anchor) {
-    final rule = draft.repeatRule;
-    if (rule == null) return null;
-    ensureTodoRecurrenceTimeZonesInitialized();
-    final local = anchor.toLocal();
-    final dateOnly = !draft.dueHasTime;
-    return RecurrenceSpec.parse(
-      anchor: RecurrenceAnchor(
-        source: RecurrenceAnchorSource.due,
-        value: dateOnly
-            ? LocalDate(local.year, local.month, local.day)
-            : LocalDateTime(
-                local.year,
-                local.month,
-                local.day,
-                local.hour,
-                local.minute,
-                0,
-              ),
-      ),
-      timeZone: tz.local.name,
-      rrule: rule,
-    );
-  }
-
-  /// Reads every staged attachment before the transaction opens: a source
-  /// file that has disappeared must fail the save while the draft is still
-  /// intact, never halfway through the write.
-  Future<List<List<int>>> _resolveAttachmentBytes(R9ComposerDraft draft) async {
-    final stage = ref.read(stageAttachmentProvider);
-    return [
-      for (final attachment in draft.attachments)
-        await stage(
-          bytes: attachment.bytes,
-          sourcePath: attachment.sourcePath,
-          fileName: attachment.fileName,
-        ),
-    ];
-  }
-
-  Future<void> _createTodo(
-    R9ComposerDraft draft,
-    String title,
-    int calendarId, {
-    bool writePlan = true,
-  }) async {
-    final anchor = draft.due ?? r9Day(DateTime.now());
-    final spec = _buildTodoSpec(draft, anchor);
-    final due = draft.due == null
-        ? null
-        : dueValueFor(draft.due, withTime: draft.dueHasTime);
-    final bytes = await _resolveAttachmentBytes(draft);
-    final stagedFiles = <String?>[];
-    final uploaded = <({int id, List<int>? bytes})>[];
-    final db = ref.read(databaseProvider);
-    late final int id;
-    var planDropped = !writePlan && draft.hasPlan;
-    try {
-      // §P0: one transaction owns the to-do, its tags, reminders, attachments
-      // and plan. A failure leaves none of them behind, so a retry cannot
-      // duplicate a half-written record.
-      await RecordScope.run(db, (tx) async {
-        id = await ref.read(createTodoProvider)(
-          calendarId: calendarId,
-          summary: title,
-          priority: draft.priority,
-          status: 'NEEDS-ACTION',
-          dueDate: due,
-          dueHasTime: due == null
-              ? null
-              : dueKindFor(due, withTime: draft.dueHasTime),
-          description: draft.notes.trim().isEmpty ? null : draft.notes.trim(),
-          rrule: draft.repeatRule,
-          recurrenceSpec: spec,
-        );
-        await _writeAssociations(
-          tx,
-          id,
-          draft,
-          parentType: 'todo',
-          bytes: bytes,
-          stagedFiles: stagedFiles,
-          uploaded: uploaded,
-        );
-        if (draft.hasPlan && writePlan) {
-          planDropped = !await _writePlan(id, draft);
-        }
-      });
-    } catch (error) {
-      await ref.read(discardStagedFilesProvider)(stagedFiles);
-      rethrow;
-    }
-    // Blobs leave the transaction once the rows are committed. A deferred
-    // upload is not a failed save: the to-do exists and must not be retried.
-    try {
-      await ref.read(uploadAttachmentsProvider)(uploaded);
-    } catch (error) {
-      debugPrint('r9 composer: attachment upload deferred: $error');
-    }
-    Todo? todo;
-    try {
-      todo = await (db.select(
-        db.todos,
-      )..where((row) => row.id.equals(id))).getSingleOrNull();
-    } catch (error) {
-      debugPrint('r9 composer: reading back the new todo failed: $error');
-    }
-    if (!mounted) return;
-    // The composer surface unmounts the moment the draft closes, so capture
-    // the workspace notifier before that: the toast's action outlives this
-    // widget and must not read a disposed `ref`.
-    final workspace = ref.read(r9WorkspaceProvider.notifier);
-    final todoId = todo?.id;
-    ref.read(r9ComposerProvider.notifier).close();
-    ref.read(r9ComposerOpenProvider.notifier).state = false;
-    _toast(
-      context,
-      planDropped
-          ? '${r9s.added(title)} · ${r9s.planOutsideRule}'
-          : r9s.added(title),
-      action: todoId == null
-          ? null
-          : SnackBarAction(
-              label: r9s.viewAction,
-              onPressed: () => workspace.openTodo(todoId),
-            ),
-    );
-  }
-
-  Future<void> _createEvent(
-    R9ComposerDraft draft,
-    String title,
-    int calendarId,
-  ) async {
-    final start = draft.eventStart ?? DateTime.now();
-    final end = draft.eventEnd ?? start.add(const Duration(hours: 1));
-    if (!draft.eventAllDay && !end.isAfter(start)) {
-      _toast(context, r9s.eventEndAfterStart);
-      return;
-    }
-    final bytes = await _resolveAttachmentBytes(draft);
-    final stagedFiles = <String?>[];
-    final uploaded = <({int id, List<int>? bytes})>[];
-    final db = ref.read(databaseProvider);
-    late final int id;
-    try {
-      await RecordScope.run(db, (tx) async {
-        id = await ref.read(createEventProvider)(
-          calendarId: calendarId,
-          summary: title,
-          startDt: draft.eventAllDay ? r9Day(start) : start,
-          // `eventEnd` already holds an exclusive midnight for an all-day
-          // range (the event-time picker and the seed both produce it). Adding
-          // another day here made every all-day event one day too long.
-          endDt: draft.eventAllDay ? r9Day(end) : end,
-          isAllDay: draft.eventAllDay,
-          description: draft.notes.trim().isEmpty ? null : draft.notes.trim(),
-          location: draft.location.trim().isEmpty
-              ? null
-              : draft.location.trim(),
-          rrule: draft.repeatRule,
-        );
-        await _writeAssociations(
-          tx,
-          id,
-          draft,
-          parentType: 'event',
-          bytes: bytes,
-          stagedFiles: stagedFiles,
-          uploaded: uploaded,
-        );
-      });
-    } catch (error) {
-      await ref.read(discardStagedFilesProvider)(stagedFiles);
-      rethrow;
-    }
-    try {
-      await ref.read(uploadAttachmentsProvider)(uploaded);
-    } catch (error) {
-      debugPrint('r9 composer: attachment upload deferred: $error');
-    }
-    if (!mounted) return;
-    final workspace = ref.read(r9WorkspaceProvider.notifier);
-    ref.read(r9ComposerProvider.notifier).close();
-    ref.read(r9ComposerOpenProvider.notifier).state = false;
-    _toast(
-      context,
-      r9s.added(title),
-      action: SnackBarAction(
-        label: r9s.viewAction,
-        onPressed: () => workspace.openEvent(id),
-      ),
-    );
-  }
-
-  Future<void> _writeAssociations(
-    RecordScope tx,
-    int id,
-    R9ComposerDraft draft, {
-    required String parentType,
-    required List<List<int>> bytes,
-    required List<String?> stagedFiles,
-    required List<({int id, List<int>? bytes})> uploaded,
-  }) async {
-    for (final tagId in draft.tags) {
-      if (parentType == 'todo') {
-        await ref.read(addTagToTodoProvider)(todoId: id, tagId: tagId);
-      } else {
-        await ref.read(addTagToEventProvider)(eventId: id, tagId: tagId);
-      }
-    }
-    for (final time in draft.reminders) {
-      await ref.read(createReminderProvider)(
-        parentType: parentType,
-        parentId: id,
-        triggerTime: time,
-      );
-    }
-    final insertRow = ref.read(insertAttachmentRowProvider);
-    for (var index = 0; index < draft.attachments.length; index++) {
-      final attachment = draft.attachments[index];
-      final stage = await insertRow(
-        tx,
-        parentType: parentType,
-        parentId: id,
-        fileName: attachment.fileName,
-        mimeType: attachment.mimeType,
-        data: bytes[index],
-        onFileWritten: stagedFiles.add,
-      );
-      uploaded.add((id: stage.id, bytes: bytes[index]));
-    }
-  }
-
-  /// Writes the plan. A recurring to-do must name the real occurrence it
-  /// serves; if the chosen interval misses every instance the plan is dropped
-  /// and the caller says so — nothing is written against a fake occurrence.
-  Future<bool> _writePlan(int todoId, R9ComposerDraft draft) async {
-    final start = draft.planStart;
-    final end = draft.planEnd;
-    if (start == null || end == null) return false;
-    final db = ref.read(databaseProvider);
-    final todo = await (db.select(
-      db.todos,
-    )..where((row) => row.id.equals(todoId))).getSingleOrNull();
-    if (todo == null) return false;
-    String? occurrenceId;
-    if (r9TodoRecurring(todo)) {
-      final occurrence = r9OccurrenceOn(todo, start);
-      if (occurrence == null) return false;
-      occurrenceId = occurrence.occurrenceId;
-    }
-    await ref.read(createTaskAllocationProvider)(
-      todoId: todoId,
-      startAt: start,
-      endAt: end,
-      occurrenceId: occurrenceId,
-    );
-    return true;
-  }
 
   void _toast(BuildContext context, String message, {SnackBarAction? action}) {
     final messenger = ScaffoldMessenger.maybeOf(context);

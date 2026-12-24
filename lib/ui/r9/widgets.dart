@@ -906,7 +906,7 @@ class R9ComposerSlot extends ConsumerWidget {
     // keeps the quiet bar underneath; rendering the inline card here too
     // produced a second composer behind the sheet.
     final mobile = MediaQuery.sizeOf(context).width < R9Size.desktopBreakpoint;
-    if (!mobile && draft != null && open) {
+    if (!mobile && draft != null && open && !draft.capture) {
       return const R9ComposerSurface(mobile: false);
     }
     return R9ComposerBar(

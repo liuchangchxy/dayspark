@@ -1,0 +1,563 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../domain/providers/home_widget_provider.dart';
+import '../../../l10n/r9_strings.dart';
+import '../composer_draft.dart';
+import '../composer_submit.dart';
+import '../feedback.dart';
+import '../format.dart';
+import '../primitives.dart';
+import '../tokens.dart';
+
+/// R12 §6.8 L0 极速捕获. It is a deliberately minimal projection of the one
+/// Draft: a read-only landing label, one focused title field, an optional NLP
+/// hint, save, and "more options". It never shows the full Composer's chips.
+/// Success closes immediately and refreshes widgets; failure keeps the input
+/// and offers an inline retry.
+class R9CaptureSurface extends ConsumerStatefulWidget {
+  const R9CaptureSurface({super.key, required this.mobile});
+
+  final bool mobile;
+
+  @override
+  ConsumerState<R9CaptureSurface> createState() => _R9CaptureSurfaceState();
+}
+
+class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
+  final _title = TextEditingController();
+  final _titleFocus = FocusNode();
+  bool _submitting = false;
+  String? _error;
+  String? _syncedTitle;
+
+  R9ComposerNotifier get _notifier => ref.read(r9ComposerProvider.notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = ref.read(r9ComposerProvider);
+    final initialTitle = draft?.title ?? '';
+    _title.value = TextEditingValue(
+      text: initialTitle,
+      selection: TextSelection.collapsed(offset: initialTitle.length),
+    );
+    _syncedTitle = _title.text;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _titleFocus.requestFocus();
+      _title.selection = TextSelection.collapsed(offset: _title.text.length);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_titleFocus.hasFocus) return;
+        _title.selection = TextSelection.collapsed(offset: _title.text.length);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _titleFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final draft = ref.watch(r9ComposerProvider);
+    if (draft == null) return const SizedBox.shrink();
+    if (!_titleFocus.hasFocus && draft.title != _syncedTitle) {
+      _title.text = draft.title;
+      _syncedTitle = draft.title;
+    }
+    final ds = context.r9;
+    final card = Container(
+      constraints: BoxConstraints(
+        maxWidth: widget.mobile ? double.infinity : 420,
+        maxHeight: widget.mobile
+            ? MediaQuery.sizeOf(context).height * 0.92
+            : double.infinity,
+      ),
+      decoration: BoxDecoration(
+        color: ds.surface,
+        borderRadius: widget.mobile
+            ? const BorderRadius.vertical(top: Radius.circular(R9Size.r7))
+            : BorderRadius.circular(R9Size.r6),
+        border: Border.all(color: ds.line),
+        boxShadow: R9Shadows.two(context),
+      ),
+      child: Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+        },
+        child: Actions(
+          actions: {
+            DismissIntent: CallbackAction<DismissIntent>(
+              onInvoke: (_) {
+                _cancel();
+                return null;
+              },
+            ),
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _head(context),
+              if (draft.captureResumed) _resumeDraft(context),
+              _landing(context, draft),
+              _titleField(context),
+              if (_dueSuggestion(draft) != null)
+                _nlpHint(context, draft, _dueSuggestion(draft)!),
+              if (_error != null) _errorRow(context, _error!),
+              _foot(context),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!widget.mobile) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _cancel,
+              child: Container(color: ds.scrim),
+            ),
+          ),
+          Align(
+            alignment: Alignment.center,
+            child: Padding(padding: const EdgeInsets.all(24), child: card),
+          ),
+        ],
+      );
+    }
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: _cancel,
+            child: Container(color: ds.scrim),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: card,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _head(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        widget.mobile ? 2 : 8,
+        widget.mobile ? 8 : 6,
+        2,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              r9s.captureTitle,
+              style: R9Type.sheetTitle.copyWith(color: ds.ink),
+            ),
+          ),
+          R9IconButton(
+            icon: Icons.close,
+            iconSize: 14,
+            tooltip: r9s.close,
+            onPressed: _cancel,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resumeDraft(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: widget.mobile ? 16 : 12),
+      child: Semantics(
+        button: true,
+        label: r9s.captureContinueDraft,
+        child: ExcludeSemantics(
+          child: InkWell(
+            onTap: _continueDraft,
+            borderRadius: BorderRadius.circular(R9Size.r3),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.edit_note, size: 15, color: ds.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      r9s.captureContinueDraft,
+                      style: R9Type.meta.copyWith(color: ds.primary),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, size: 15, color: ds.primary),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _landing(BuildContext context, R9ComposerDraft draft) {
+    final ds = context.r9;
+    final label = _landingLabel(draft);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        2,
+        widget.mobile ? 16 : 12,
+        8,
+      ),
+      child: Semantics(
+        container: true,
+        label: '${r9s.captureLandingLabel} $label',
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              Text(
+                '${r9s.captureLandingLabel}：',
+                style: R9Type.micro.copyWith(color: ds.muted),
+              ),
+              Flexible(
+                child: Text(
+                  label,
+                  style: R9Type.meta.copyWith(
+                    color: ds.ink2,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _landingLabel(R9ComposerDraft draft) {
+    final date = draft.captureDate;
+    if (date == null) return r9s.unplanned;
+    final today = r9Day(DateTime.now());
+    if (r9SameDay(date, today)) return r9s.captureLandingToday(r9Md(today));
+    return r9s.captureLandingSelected(r9Md(date));
+  }
+
+  Widget _titleField(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        0,
+        widget.mobile ? 16 : 12,
+        6,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: ds.line)),
+        ),
+        child: TextField(
+          controller: _title,
+          focusNode: _titleFocus,
+          autofocus: true,
+          maxLines: 1,
+          textInputAction: TextInputAction.done,
+          style: R9Type.composerInput.copyWith(
+            fontSize: widget.mobile ? 16 : 15,
+            color: ds.ink,
+          ),
+          decoration: InputDecoration(
+            isCollapsed: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            hintText: r9s.composerTodoHint,
+            hintStyle: R9Type.composerInput.copyWith(
+              fontSize: widget.mobile ? 16 : 15,
+              color: ds.faint,
+            ),
+            border: InputBorder.none,
+          ),
+          onChanged: (value) {
+            _syncedTitle = value;
+            _notifier.setTitle(value);
+          },
+          onSubmitted: (_) => _submit(),
+        ),
+      ),
+    );
+  }
+
+  R9Suggestion? _dueSuggestion(R9ComposerDraft draft) {
+    if (draft.suggestions.isEmpty) return null;
+    final nlp = draft.suggestions.first.result;
+    if (nlp.dateError != null || nlp.timeError != null) return null;
+    if (!nlp.isUsable) return null;
+    for (final suggestion in draft.suggestions) {
+      if (suggestion.action == R9SuggestionAction.due) return suggestion;
+    }
+    return null;
+  }
+
+  String _suggestionTarget(R9Suggestion suggestion) {
+    final nlp = suggestion.result;
+    final date = nlp.date;
+    final parts = <String>[];
+    if (date != null) {
+      parts.add(r9RelativeDay(date, r9Day(DateTime.now())));
+    }
+    if (nlp.hasTime) {
+      parts.add('${r9Two(nlp.hour!)}:${r9Two(nlp.minute ?? 0)}');
+    }
+    return parts.join(' ');
+  }
+
+  Widget _nlpHint(
+    BuildContext context,
+    R9ComposerDraft draft,
+    R9Suggestion suggestion,
+  ) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        0,
+        widget.mobile ? 16 : 12,
+        4,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+        decoration: BoxDecoration(
+          color: ds.warnSoft,
+          borderRadius: BorderRadius.circular(R9Size.r3),
+        ),
+        child: Wrap(
+          spacing: 2,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Icon(Icons.auto_awesome_outlined, size: 12, color: ds.warn),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                r9s.captureNlpDetected(_suggestionTarget(suggestion)),
+                style: R9Type.micro.copyWith(color: ds.warn),
+              ),
+            ),
+            _nlpButton(
+              context,
+              r9s.captureSetDue,
+              onTap: () => _notifier.applySuggestion(suggestion),
+            ),
+            _nlpButton(context, r9s.nlpIgnore, onTap: _notifier.dismissSuggestions),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _nlpButton(
+    BuildContext context,
+    String label, {
+    required VoidCallback onTap,
+  }) {
+    final ds = context.r9;
+    return TextButton(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: ds.ink2,
+        textStyle: R9Type.micro,
+      ),
+      onPressed: onTap,
+      child: Text(label, style: R9Type.micro.copyWith(color: ds.ink2)),
+    );
+  }
+
+  Widget _errorRow(BuildContext context, String message) {
+    final ds = context.r9;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 16 : 12,
+        0,
+        widget.mobile ? 16 : 12,
+        4,
+      ),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(9, 2, 2, 2),
+        decoration: BoxDecoration(
+          color: ds.dangerSoft,
+          borderRadius: BorderRadius.circular(R9Size.r3),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                message,
+                style: R9Type.micro.copyWith(color: ds.danger),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                foregroundColor: ds.danger,
+              ),
+              onPressed: _submitting ? null : _submit,
+              child: Text(
+                r9s.retry,
+                style: R9Type.meta.copyWith(
+                  color: ds.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _foot(BuildContext context) {
+    final ds = context.r9;
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 8 : 4,
+        4,
+        widget.mobile ? 16 : 12,
+        widget.mobile ? 10 + MediaQuery.paddingOf(context).bottom : 10,
+      ),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: ds.lineSoft)),
+      ),
+      child: Row(
+        children: [
+          TextButton(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: ds.ink2,
+            ),
+            onPressed: _upgrade,
+            child: Text(
+              r9s.moreOptions,
+              style: R9Type.meta.copyWith(
+                color: ds.ink2,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const Spacer(),
+          R9Button(
+            label: _submitting ? r9s.adding : r9s.save,
+            variant: R9ButtonVariant.primary,
+            height: 48,
+            onPressed: _submitting ? null : _submit,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _cancel() => cancelR9Capture(ref);
+
+  /// Upgrades L0 to L1 on the same Draft without touching the title or the
+  /// NLP suggestions (R12 §6.8 clause 8).
+  void _upgrade() {
+    _notifier.update(
+      (d) => d.copyWith(
+        capture: false,
+        captureResumed: false,
+        captureDate: null,
+        more: false,
+      ),
+    );
+  }
+
+  /// Returns to the existing live draft at the tier it was opened in.
+  void _continueDraft() {
+    _notifier.update(
+      (d) => d.copyWith(
+        capture: false,
+        captureResumed: false,
+        captureDate: null,
+      ),
+    );
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final draft = ref.read(r9ComposerProvider);
+    if (draft == null) return;
+    final title = draft.title.trim();
+    if (title.isEmpty) {
+      _toast(context, r9s.composerTitleRequired);
+      _titleFocus.requestFocus();
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final updateWidget = ref.read(updateHomeWidgetProvider);
+    try {
+      final result = await submitR9ComposerDraft(
+        context: context,
+        ref: ref,
+        draft: draft,
+      );
+      if (!mounted) return;
+      final failure = result.failure;
+      switch (failure) {
+        case null:
+          // A successful L0 closes immediately and refreshes widgets; it never
+          // jumps into the full Composer.
+          ref.read(r9ComposerProvider.notifier).close();
+          ref.read(r9ComposerOpenProvider.notifier).state = false;
+          unawaited(updateWidget());
+        case R9ComposerSubmitFailure.titleRequired:
+          _toast(context, r9s.composerTitleRequired);
+          _titleFocus.requestFocus();
+        case R9ComposerSubmitFailure.noCalendar:
+          setState(() => _error = r9s.noCalendarYet);
+        case R9ComposerSubmitFailure.eventEndAfterStart:
+          setState(() => _error = r9s.eventEndAfterStart);
+        case R9ComposerSubmitFailure.cancelled:
+          break;
+        case R9ComposerSubmitFailure.writeFailed:
+          // Failure keeps the draft/input intact and offers an inline retry.
+          setState(() => _error = r9s.saveFailedRetry);
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _toast(BuildContext context, String message) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showR9SnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+}

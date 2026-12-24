@@ -286,6 +286,21 @@ class R9Strings {
       : 'The unsubmitted content will be lost, and it will not be kept when the composer closes.';
   String get draftDiscarded => zh ? '草稿已放弃' : 'Draft discarded';
   String get composerTitleRequired => zh ? '先写一个标题' : 'Add a title first';
+  String get captureTitle => zh ? '快速记录' : 'Quick capture';
+  String get captureLandingLabel => zh ? '落点' : 'Landing';
+  String captureLandingToday(String date) =>
+      zh ? '今天 · $date' : 'Today · $date';
+  String captureLandingSelected(String date) =>
+      zh ? '选定日 · $date' : 'Selected · $date';
+  String get captureContinueDraft =>
+      zh ? '有未完成草稿 · 继续编辑' : 'Draft in progress · Continue editing';
+  String captureNlpDetected(String label) =>
+      zh ? '识别到「$label」' : 'Detected “$label”';
+  String get captureSetDue => zh ? '设为截止' : 'Set deadline';
+  String get moreOptions => zh ? '更多选项 ›' : 'More options ›';
+  String get collapseMore => zh ? '收起更多' : 'Collapse more';
+  String get saveFailedRetry =>
+      zh ? '保存失败，请重试' : 'Save failed. Retry.';
   String get viewAction => zh ? '查看' : 'View';
   String get eventEndAfterStart =>
       zh ? '日程结束需要晚于开始' : 'An event must end after it starts';

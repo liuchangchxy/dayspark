@@ -98,7 +98,7 @@ Action 页实际分区：
 
 真实能力：
 
-- Quick Add：单行输入，回车创建，默认使用第一个日历、`priority=0`、`NEEDS-ACTION`；
+- Quick Add：单行输入，回车创建，默认使用 Default Calendar、`priority=0`、`NEEDS-ACTION`；
 - 完成 / 恢复完成；重复 Todo 在勾选时弹出 occurrence 选择器；
 - deadline（`dueDate`）、start date、priority、description；
 - recurring Todo（`rrule` / `recurrenceRule` / 实例状态）；
@@ -676,8 +676,8 @@ v5 不再输出：
 Quick Add surface 要求：
 
 - 只显示一个自动聚焦的单行输入框；
-- 顶部显示落点：`今天` 或 `收件箱`（由来源模式决定，不在 surface 内改日期）；
-- 回车/保存 → 调 `createTodoProvider`，`calendarId` 用第一个日历，`priority=0`，`status=NEEDS-ACTION`，`dueDate` 按落点；
+- 顶部显示落点：`今天 · M月d日`、`未安排` 或 选定日（由来源决定，只读，不在 surface 内改日期）；
+- 回车/保存 → 调 `createTodoProvider`，`calendarId` 用 Default Calendar（`resolveDefaultCalendar`，与 R9.1 §6.1/§6.8 一致；禁止 `calendars.first`），`priority=0`，`status=NEEDS-ACTION`，`dueDate` 按落点（`date=YYYY-MM-DD` → 该日日期-only；无 `date` → 无 Due）；
 - 成功后立即关闭 surface；
 - 失败时保留输入并显示“保存失败，请重试”；
 - 不进入完整 Todo 表单，不出现优先级、tag、重复、提醒等字段。
