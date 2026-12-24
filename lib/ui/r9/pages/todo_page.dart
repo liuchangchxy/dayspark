@@ -5,9 +5,11 @@ import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/action_projection_provider.dart';
 import '../../../domain/providers/calendar_view_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
+import '../../../domain/providers/todo_batch_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
+import '../../../domain/records/writers/todo_batch_writer.dart';
 import '../../../l10n/r9_calendar_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
@@ -24,11 +26,231 @@ import 'planning_panel.dart';
 import 'pickers/date_pickers.dart';
 import 'sheets.dart';
 
-class TodoPage extends ConsumerWidget {
+class TodoPage extends ConsumerStatefulWidget {
   const TodoPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TodoPage> createState() => _TodoPageState();
+}
+
+class _TodoPageState extends ConsumerState<TodoPage> {
+  /// R12 #4: long-press / header-button multi-selection over this page.
+  bool _selectionMode = false;
+  final Set<int> _selected = <int>{};
+
+  /// The selectable todo ids in the current mode/list; virtual recurring
+  /// instance rows are deliberately absent.
+  Set<int> _selectableIds = const <int>{};
+  int _lockedInstanceCount = 0;
+
+  bool get _allSelected =>
+      _selectableIds.isNotEmpty &&
+      _selectableIds.every(_selected.contains);
+
+  void _enterSelection([int? initialId]) {
+    setState(() {
+      _selectionMode = true;
+      _selected.clear();
+      if (initialId != null && _selectableIds.contains(initialId)) {
+        _selected.add(initialId);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    if (!_selectionMode && _selected.isEmpty) return;
+    setState(() {
+      _selectionMode = false;
+      _selected.clear();
+    });
+  }
+
+  void _toggleSelected(int id) {
+    if (!_selectableIds.contains(id)) return;
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      if (_allSelected) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(_selectableIds);
+      }
+    });
+  }
+
+  bool _rowSelectable(Todo todo, String? occurrenceId, {bool done = false}) {
+    if (done || r9TodoDone(todo) || r9TodoCancelled(todo)) return false;
+    return occurrenceId == null;
+  }
+
+  /// Records one rendered row for the current build: a virtual recurring
+  /// instance row is never selectable (it has no single stored row to batch
+  /// write), so it only feeds the "instances can't be selected" hint.
+  bool _noteRow(Todo todo, String? occurrenceId, {bool done = false}) {
+    if (occurrenceId != null && !done) _lockedInstanceCount++;
+    final selectable = _rowSelectable(todo, occurrenceId, done: done);
+    if (selectable) _selectableIds.add(todo.id);
+    return selectable;
+  }
+
+  String _skipDetails(TodoBatchResult result) {
+    final recurring = result.skippedFor(TodoBatchSkipReason.recurringSeries);
+    final invalidDate = result.skippedFor(TodoBatchSkipReason.startAfterDue);
+    final other = result.skippedCount - recurring - invalidDate;
+    final parts = <String>[
+      if (recurring > 0) r9s.batchSkippedRecurring(recurring),
+      if (invalidDate > 0) r9s.batchSkippedInvalidDate(invalidDate),
+      if (other > 0) r9s.batchSkippedOther(other),
+    ];
+    return r9s.batchSkippedSummary(parts);
+  }
+
+  /// One batch action produces exactly one snackbar: the summary, the optional
+  /// skipped count and the single Undo action all live in that one message.
+  void _showBatchFeedback(
+    ScaffoldMessengerState? messenger,
+    ProviderContainer container,
+    TodoBatchResult result, {
+    required String successMessage,
+  }) {
+    if (result.changedCount == 0) {
+      final message = result.skippedCount > 0
+          ? _skipDetails(result)
+          : r9s.batchNothingChanged;
+      messenger?.showR9SnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    final message = result.skippedCount > 0
+        ? r9s.batchResultWithSkips(successMessage, _skipDetails(result))
+        : successMessage;
+    final undo = result.undo;
+    messenger?.showR9SnackBar(
+      SnackBar(
+        content: Text(message),
+        action: undo == null
+            ? null
+            : SnackBarAction(
+                label: r9s.undo,
+                onPressed: () async {
+                  try {
+                    await container.read(undoTodoBatchProvider)(undo);
+                  } catch (error) {
+                    debugPrint('r9 todo batch: undo failed: $error');
+                    messenger.showR9SnackBar(
+                      SnackBar(content: Text(r9s.batchFailed)),
+                    );
+                  }
+                },
+              ),
+      ),
+    );
+  }
+
+  Future<void> _runBatch(
+    BuildContext context,
+    Future<TodoBatchResult> Function(ProviderContainer container) run, {
+    required String Function(TodoBatchResult result) successMessage,
+  }) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final result = await run(container);
+      if (!mounted) return;
+      _exitSelection();
+      _showBatchFeedback(
+        messenger,
+        container,
+        result,
+        successMessage: successMessage(result),
+      );
+    } catch (error) {
+      debugPrint('r9 todo batch: action failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.batchFailed)));
+    }
+  }
+
+  Future<void> _batchComplete(BuildContext context) async {
+    if (_selected.isEmpty) return;
+    final ids = _selected.toList();
+    await _runBatch(
+      context,
+      (container) => container.read(batchCompleteTodosProvider)(ids),
+      successMessage: (result) => r9s.batchCompleted(result.changedCount),
+    );
+  }
+
+  Future<void> _batchDelete(BuildContext context) async {
+    if (_selected.isEmpty) return;
+    final count = _selected.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(r9s.batchDeleteTitle(count)),
+        content: Text(r9s.batchDeleteBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(r9s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(r9s.batchDeleteConfirm),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final ids = _selected.toList();
+    await _runBatch(
+      context,
+      (container) => container.read(batchDeleteTodosProvider)(ids),
+      successMessage: (result) => r9s.batchDeleted(result.changedCount),
+    );
+  }
+
+  Future<void> _batchSetDue(BuildContext context) async {
+    if (_selected.isEmpty) return;
+    final picked = await showR9DuePicker(
+      context,
+      initial: const R9DueValue.none(),
+      base: r9Day(DateTime.now()),
+    );
+    if (picked == null || !context.mounted) return;
+    final ids = _selected.toList();
+    await _runBatch(
+      context,
+      (container) => container.read(batchSetDueTodosProvider)(
+        ids,
+        dueDate: picked.date,
+        dueHasTime: picked.hasTime,
+      ),
+      successMessage: (result) => r9s.batchDueChanged(result.changedCount),
+    );
+  }
+
+  Future<void> _batchSetCalendar(BuildContext context) async {
+    if (_selected.isEmpty) return;
+    final picked = await showR9CalendarPicker(context, ref, selected: null);
+    if (picked == null || !context.mounted) return;
+    final ids = _selected.toList();
+    await _runBatch(
+      context,
+      (container) => container.read(batchSetCalendarTodosProvider)(
+        ids,
+        calendarId: picked,
+      ),
+      successMessage: (result) => r9s.batchCalendarChanged(result.changedCount),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final workspace = ref.watch(r9WorkspaceProvider);
     final today = r9Day(ref.watch(r9ClockProvider));
     final browse = workspace.browseDate;
@@ -108,6 +330,9 @@ class TodoPage extends ConsumerWidget {
         if (todo.syncId != null && todo.syncId!.isNotEmpty) todo.syncId!: todo,
     };
 
+    // Selection scope is derived from the rows this build actually renders.
+    _selectableIds = <int>{};
+    _lockedInstanceCount = 0;
     final body = switch (workspace.todoMode) {
       R9TodoMode.unscheduled => _unscheduledList(
         context,
@@ -149,6 +374,12 @@ class TodoPage extends ConsumerWidget {
         todoBySync: todoBySync,
       ),
     };
+
+    // Drop selections that are no longer part of the rendered selectable set
+    // (e.g. after a refresh or a mode switch).
+    if (_selected.isNotEmpty) {
+      _selected.removeWhere((id) => !_selectableIds.contains(id));
+    }
 
     // The prototype gives each mode its own measure: 820 for All and Due, 760
     // for Unscheduled, 860 on narrow desktop, and a phone keeps the full width.
@@ -244,24 +475,34 @@ class TodoPage extends ConsumerWidget {
       // tabs do not travel with the rows.
       return Column(
         children: [
-          R9MobilePageHeader(
-            title: r9s.todo,
-            actions: [
-              R9IconButton(
-                icon: Icons.search,
-                size: R9Size.touchTarget,
-                iconSize: 18,
-                tooltip: r9s.search,
-                onPressed: () {
-                  ref.read(r9SearchProvider.notifier).open(R9View.todo);
-                  ref
-                      .read(r9WorkspaceProvider.notifier)
-                      .openOverlay(R9Overlay.search);
-                },
-              ),
-            ],
-          ),
-          _mobileFilters(context, ref, workspace),
+          if (_selectionMode)
+            _selectionBar(context)
+          else
+            R9MobilePageHeader(
+              title: r9s.todo,
+              actions: [
+                R9IconButton(
+                  icon: Icons.checklist,
+                  size: R9Size.touchTarget,
+                  iconSize: 18,
+                  tooltip: r9s.select,
+                  onPressed: _selectableIds.isEmpty ? null : _enterSelection,
+                ),
+                R9IconButton(
+                  icon: Icons.search,
+                  size: R9Size.touchTarget,
+                  iconSize: 18,
+                  tooltip: r9s.search,
+                  onPressed: () {
+                    ref.read(r9SearchProvider.notifier).open(R9View.todo);
+                    ref
+                        .read(r9WorkspaceProvider.notifier)
+                        .openOverlay(R9Overlay.search);
+                  },
+                ),
+              ],
+            ),
+          if (!_selectionMode) _mobileFilters(context, ref, workspace),
           if (workspace.todoMode == R9TodoMode.due)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -291,6 +532,7 @@ class TodoPage extends ConsumerWidget {
 
     return Column(
       children: [
+        if (_selectionMode) _selectionBar(context),
         Expanded(
           child: Align(
             alignment: Alignment.topCenter,
@@ -302,6 +544,106 @@ class TodoPage extends ConsumerWidget {
         ),
         R9ComposerSlot(origin: R9ComposerOrigin.todo, fallbackDate: browse),
       ],
+    );
+  }
+
+  /// R12 #4 selection action bar: count, select all/none, the four batch
+  /// actions and an explicit exit back to the normal completion checks.
+  Widget _selectionBar(BuildContext context) {
+    final ds = context.r9;
+    final count = _selected.length;
+    final hasSelection = count > 0;
+    final all = _allSelected;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(
+        context.r9Desktop ? 30 : 12,
+        8,
+        context.r9Desktop ? 30 : 12,
+        8,
+      ),
+      decoration: BoxDecoration(
+        color: ds.primary.withValues(alpha: 0.06),
+        border: Border(bottom: BorderSide(color: ds.lineSoft)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              R9IconButton(
+                icon: Icons.close,
+                size: R9Size.touchTarget,
+                iconSize: 18,
+                tooltip: r9s.exitSelection,
+                onPressed: _exitSelection,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      r9s.selectedCount(count),
+                      style: R9Type.body.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: ds.ink,
+                      ),
+                    ),
+                    if (_lockedInstanceCount > 0)
+                      Text(
+                        r9s.batchLockedHint(_lockedInstanceCount),
+                        style: R9Type.meta.copyWith(color: ds.muted),
+                      ),
+                  ],
+                ),
+              ),
+              R9Button(
+                label: all ? r9s.deselectAll : r9s.selectAll,
+                small: true,
+                variant: R9ButtonVariant.ghost,
+                onPressed: _selectableIds.isEmpty ? null : _toggleSelectAll,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              R9Button(
+                label: r9s.batchComplete,
+                small: true,
+                icon: Icons.check,
+                onPressed: hasSelection ? () => _batchComplete(context) : null,
+              ),
+              R9Button(
+                label: r9s.batchDelete,
+                small: true,
+                variant: R9ButtonVariant.danger,
+                icon: Icons.delete_outline,
+                onPressed: hasSelection ? () => _batchDelete(context) : null,
+              ),
+              R9Button(
+                label: r9s.batchSetDue,
+                small: true,
+                icon: Icons.event_outlined,
+                onPressed: hasSelection ? () => _batchSetDue(context) : null,
+              ),
+              R9Button(
+                label: r9s.batchSetCalendar,
+                small: true,
+                icon: Icons.calendar_today_outlined,
+                onPressed: hasSelection
+                    ? () => _batchSetCalendar(context)
+                    : null,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -346,6 +688,15 @@ class TodoPage extends ConsumerWidget {
               style: R9Type.meta.copyWith(color: ds.muted),
             ),
           ),
+          R9Button(
+            label: r9s.select,
+            small: true,
+            icon: Icons.checklist,
+            onPressed: _selectionMode || _selectableIds.isEmpty
+                ? null
+                : _enterSelection,
+          ),
+          const SizedBox(width: 8),
           R9Button(
             label: r9s.filter,
             small: true,
@@ -924,6 +1275,7 @@ class TodoPage extends ConsumerWidget {
 
     Widget pinnedRow(R9RecentDone record) {
       final todo = todoById[record.todoId]!;
+      final selectable = _noteRow(todo, record.occurrence, done: true);
       return R9TodoRow(
         todo: todo,
         today: today,
@@ -933,6 +1285,11 @@ class TodoPage extends ConsumerWidget {
         completedAt: record.surfaceDate,
         showDue: false,
         compact: !context.r9Desktop,
+        selectionMode: _selectionMode,
+        selected: _selected.contains(todo.id),
+        selectable: selectable,
+        onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+        onLongPress: selectable ? () => _enterSelection(todo.id) : null,
         onToggle: () => _toggle(
           context,
           ref,
@@ -967,6 +1324,11 @@ class TodoPage extends ConsumerWidget {
       final doneState = rowOccurrenceId == null
           ? null
           : r9InstanceCompleted(state);
+      final selectable = _noteRow(
+        todo,
+        rowOccurrenceId,
+        done: neutral ? false : (doneState ?? false),
+      );
       return R9TodoRow(
         todo: todo,
         today: today,
@@ -980,6 +1342,11 @@ class TodoPage extends ConsumerWidget {
             : r9OccurrenceHasTime(rowOccurrence),
         done: neutral ? false : doneState,
         neutral: neutral,
+        selectionMode: _selectionMode,
+        selected: _selected.contains(todo.id),
+        selectable: selectable,
+        onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+        onLongPress: selectable ? () => _enterSelection(todo.id) : null,
         // A skipped instance has no deadline to report; the next live
         // occurrence will supply one.
         showDue: skipped ? false : null,
@@ -1087,19 +1454,29 @@ class TodoPage extends ConsumerWidget {
           count: done.length,
           workspace: workspace,
           fallbackOpen: false,
-          render: (todo) => R9TodoRow(
-            todo: todo,
-            today: today,
-            calendars: calendars,
-            done: true,
-            compact: !context.r9Desktop,
-            completedAt: todo.completedAt,
-            showDue: false,
-            plannedAt: null,
-            onToggle: () => _toggle(context, ref, todo, null, done: true),
-            onOpen: () =>
-                ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),
-          ),
+          render: (todo) {
+            final selectable = _noteRow(todo, null, done: true);
+            return R9TodoRow(
+              todo: todo,
+              today: today,
+              calendars: calendars,
+              done: true,
+              compact: !context.r9Desktop,
+              completedAt: todo.completedAt,
+              showDue: false,
+              plannedAt: null,
+              selectionMode: _selectionMode,
+              selected: _selected.contains(todo.id),
+              selectable: selectable,
+              onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+              onLongPress: selectable
+                  ? () => _enterSelection(todo.id)
+                  : null,
+              onToggle: () => _toggle(context, ref, todo, null, done: true),
+              onOpen: () =>
+                  ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),
+            );
+          },
         ),
     ];
     if (children.isEmpty) {
@@ -1243,80 +1620,131 @@ class TodoPage extends ConsumerWidget {
 
     final groupOpen = workspace.groupOpen('todo:due:done', fallback: false);
 
+    Widget dueRow(Todo todo, String? occurrenceId) {
+      final selectable = _noteRow(todo, occurrenceId);
+      return R9TodoRow(
+        todo: todo,
+        today: today,
+        calendars: calendars,
+        occurrenceId: occurrenceId,
+        // An instance prints ITS date and clock, never the series anchor.
+        // Rebuilding `browse + series hour` lost the instance's timezone
+        // and made a DATE series look like it had a clock.
+        occurrenceDue: occurrenceId == null
+            ? null
+            : r9OccurrenceDue(r9OccurrenceOn(todo, browse)!),
+        occurrenceHasTime: occurrenceId == null
+            ? null
+            : r9OccurrenceHasTime(r9OccurrenceOn(todo, browse)!),
+        done: false,
+        compact: !context.r9Desktop,
+        selectionMode: _selectionMode,
+        selected: _selected.contains(todo.id),
+        selectable: selectable,
+        onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+        onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+        plannedAt: _plannedAt(
+          allocationMap[todo.id],
+          occurrenceId: occurrenceId,
+          recurring: r9TodoRecurring(todo),
+        ),
+        onToggle: () => _toggle(
+          context,
+          ref,
+          todo,
+          occurrenceId,
+          done: false,
+          group: 'today',
+          surface: browse,
+        ),
+        onOpen: () => ref
+            .read(r9WorkspaceProvider.notifier)
+            .openTodo(todo.id, occurrence: occurrenceId),
+        onArrange: () => showArrangeSheet(
+          context,
+          ref,
+          todo: todo,
+          occurrenceId: occurrenceId,
+          date: browse,
+        ),
+        onDelete: occurrenceId == null
+            ? () => _delete(context, ref, todo)
+            : () => _skipInstance(context, ref, todo, occurrenceId),
+        deleteLabel: occurrenceId == null
+            ? r9s.deleteWholeSeries
+            : r9s.skipThisOccurrence,
+      );
+    }
+
+    Widget pinnedRow(R9RecentDone record) {
+      final todo = todoById[record.todoId]!;
+      final selectable = _noteRow(todo, record.occurrence, done: true);
+      return R9TodoRow(
+        todo: todo,
+        today: today,
+        calendars: calendars,
+        occurrenceId: record.occurrence,
+        done: true,
+        completedAt: record.surfaceDate,
+        showDue: false,
+        compact: !context.r9Desktop,
+        selectionMode: _selectionMode,
+        selected: _selected.contains(todo.id),
+        selectable: selectable,
+        onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+        onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+        onToggle: () => _toggle(
+          context,
+          ref,
+          todoById[record.todoId]!,
+          record.occurrence,
+          done: true,
+          group: record.group,
+          surface: browse,
+        ),
+        onOpen: () => ref
+            .read(r9WorkspaceProvider.notifier)
+            .openTodo(record.todoId, occurrence: record.occurrence),
+      );
+    }
+
+    Widget doneRow(Todo todo, String? occurrenceId) {
+      final selectable = _noteRow(todo, occurrenceId, done: true);
+      return R9TodoRow(
+        todo: todo,
+        today: today,
+        calendars: calendars,
+        occurrenceId: occurrenceId,
+        done: true,
+        showDue: false,
+        compact: !context.r9Desktop,
+        completedAt: todo.completedAt,
+        selectionMode: _selectionMode,
+        selected: _selected.contains(todo.id),
+        selectable: selectable,
+        onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+        onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+        onToggle: () => _toggle(
+          context,
+          ref,
+          todo,
+          occurrenceId,
+          done: true,
+          group: 'today',
+          surface: browse,
+        ),
+        onOpen: () => ref
+            .read(r9WorkspaceProvider.notifier)
+            .openTodo(todo.id, occurrence: occurrenceId),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (todo, occurrenceId, _) in rows)
-          R9TodoRow(
-            todo: todo,
-            today: today,
-            calendars: calendars,
-            occurrenceId: occurrenceId,
-            // An instance prints ITS date and clock, never the series anchor.
-            // Rebuilding `browse + series hour` lost the instance's timezone
-            // and made a DATE series look like it had a clock.
-            occurrenceDue: occurrenceId == null
-                ? null
-                : r9OccurrenceDue(r9OccurrenceOn(todo, browse)!),
-            occurrenceHasTime: occurrenceId == null
-                ? null
-                : r9OccurrenceHasTime(r9OccurrenceOn(todo, browse)!),
-            done: false,
-            compact: !context.r9Desktop,
-            plannedAt: _plannedAt(
-              allocationMap[todo.id],
-              occurrenceId: occurrenceId,
-              recurring: r9TodoRecurring(todo),
-            ),
-            onToggle: () => _toggle(
-              context,
-              ref,
-              todo,
-              occurrenceId,
-              done: false,
-              group: 'today',
-              surface: browse,
-            ),
-            onOpen: () => ref
-                .read(r9WorkspaceProvider.notifier)
-                .openTodo(todo.id, occurrence: occurrenceId),
-            onArrange: () => showArrangeSheet(
-              context,
-              ref,
-              todo: todo,
-              occurrenceId: occurrenceId,
-              date: browse,
-            ),
-            onDelete: occurrenceId == null
-                ? () => _delete(context, ref, todo)
-                : () => _skipInstance(context, ref, todo, occurrenceId),
-            deleteLabel: occurrenceId == null
-                ? r9s.deleteWholeSeries
-                : r9s.skipThisOccurrence,
-          ),
-        for (final record in pinned)
-          R9TodoRow(
-            todo: todoById[record.todoId]!,
-            today: today,
-            calendars: calendars,
-            occurrenceId: record.occurrence,
-            done: true,
-            completedAt: record.surfaceDate,
-            showDue: false,
-            compact: !context.r9Desktop,
-            onToggle: () => _toggle(
-              context,
-              ref,
-              todoById[record.todoId]!,
-              record.occurrence,
-              done: true,
-              group: record.group,
-              surface: browse,
-            ),
-            onOpen: () => ref
-                .read(r9WorkspaceProvider.notifier)
-                .openTodo(record.todoId, occurrence: record.occurrence),
-          ),
+          dueRow(todo, occurrenceId),
+        for (final record in pinned) pinnedRow(record),
         if (done.isNotEmpty) ...[
           const SizedBox(height: 2),
           R9GroupHeader(
@@ -1329,28 +1757,7 @@ class TodoPage extends ConsumerWidget {
           ),
           if (groupOpen)
             for (final (todo, occurrenceId) in done)
-              R9TodoRow(
-                todo: todo,
-                today: today,
-                calendars: calendars,
-                occurrenceId: occurrenceId,
-                done: true,
-                showDue: false,
-                compact: !context.r9Desktop,
-                completedAt: todo.completedAt,
-                onToggle: () => _toggle(
-                  context,
-                  ref,
-                  todo,
-                  occurrenceId,
-                  done: true,
-                  group: 'today',
-                  surface: browse,
-                ),
-                onOpen: () => ref
-                    .read(r9WorkspaceProvider.notifier)
-                    .openTodo(todo.id, occurrence: occurrenceId),
-              ),
+              doneRow(todo, occurrenceId),
         ],
       ],
     );
@@ -1408,6 +1815,11 @@ class TodoPage extends ConsumerWidget {
         ? r9OccurrenceOn(todo, today)
         : null;
     final occurrenceId = occurrence?.occurrenceId;
+    final selectable = _noteRow(
+      todo,
+      occurrenceId,
+      done: r9TodoDone(todo) || r9TodoCancelled(todo),
+    );
     return R9TodoRow(
       todo: todo,
       today: today,
@@ -1418,6 +1830,11 @@ class TodoPage extends ConsumerWidget {
           ? null
           : r9OccurrenceHasTime(occurrence),
       compact: !context.r9Desktop,
+      selectionMode: _selectionMode,
+      selected: _selected.contains(todo.id),
+      selectable: selectable,
+      onSelect: selectable ? () => _toggleSelected(todo.id) : null,
+      onLongPress: selectable ? () => _enterSelection(todo.id) : null,
       plannedAt: _plannedAt(
         allocationMap[todo.id],
         occurrenceId: occurrenceId,

@@ -38,6 +38,11 @@ class R9TodoRow extends ConsumerWidget {
     this.onArrange,
     this.onDelete,
     this.deleteLabel,
+    this.selectionMode = false,
+    this.selected = false,
+    this.selectable = true,
+    this.onSelect,
+    this.onLongPress,
   });
 
   final Todo todo;
@@ -75,6 +80,15 @@ class R9TodoRow extends ConsumerWidget {
   /// instance; a series-level row keeps "Move to trash". The default keeps
   /// every existing row unchanged.
   final String? deleteLabel;
+
+  /// R12 #4 multi-selection: when [selectionMode] is true the check becomes a
+  /// selection toggle and the row's menus/tap-to-open yield to selection.
+  /// A virtual recurring instance row is drawn dimmed and cannot be selected.
+  final bool selectionMode;
+  final bool selected;
+  final bool selectable;
+  final VoidCallback? onSelect;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -130,7 +144,23 @@ class R9TodoRow extends ConsumerWidget {
     final content = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        if (!neutral || onToggle != null)
+        if (selectionMode)
+          if (selectable && onSelect != null)
+            R9Check(
+              done: selected,
+              onTap: onSelect,
+              semanticLabel: selected
+                  ? r9s.deselectTodo(todo.summary)
+                  : r9s.selectTodo(todo.summary),
+            )
+          else
+            SizedBox(
+              width: R9Size.checkHit,
+              child: Center(
+                child: Icon(Icons.block, size: 13, color: ds.faint),
+              ),
+            )
+        else if (!neutral || onToggle != null)
           R9Check(
             done: isDone,
             onTap: onToggle,
@@ -146,7 +176,12 @@ class R9TodoRow extends ConsumerWidget {
           const SizedBox(width: R9Size.checkHit),
         Expanded(
           child: InkWell(
-            onTap: onOpen,
+            onTap: selectionMode
+                ? (selectable ? onSelect : null)
+                : onOpen,
+            onLongPress: selectionMode
+                ? null
+                : (selectable ? onLongPress : null),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(
@@ -237,9 +272,11 @@ class R9TodoRow extends ConsumerWidget {
           ),
         // mobile.js `mRow`: the square on the right is the arrange action; the
         // deadline itself now lives under the row's meta line.
-        if (compact && onArrange != null)
+        if (!selectionMode && compact && onArrange != null)
           R9IconButton(icon: R9Icons.plan, iconSize: 17, onPressed: onArrange),
-        if (!compact && (onArrange != null || onDelete != null))
+        if (!selectionMode &&
+            !compact &&
+            (onArrange != null || onDelete != null))
           PopupMenuButton<R9RowMenuAction>(
             tooltip: r9s.more,
             padding: EdgeInsets.zero,
@@ -283,6 +320,9 @@ class R9TodoRow extends ConsumerWidget {
       ),
       margin: EdgeInsets.zero,
       decoration: BoxDecoration(
+        color: selectionMode && selected
+            ? ds.primary.withValues(alpha: 0.07)
+            : Colors.transparent,
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
       child: Material(
@@ -290,6 +330,9 @@ class R9TodoRow extends ConsumerWidget {
         child: InkWell(
           hoverColor: ds.free,
           onTap: null,
+          onLongPress: selectionMode
+              ? null
+              : (selectable ? onLongPress : null),
           child: Padding(
             padding: EdgeInsets.only(right: compact ? 0 : 4),
             child: content,

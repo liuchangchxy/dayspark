@@ -118,6 +118,50 @@ class R9Strings {
   String dueOn(String date) => zh ? '$date 截止' : 'Due $date';
   String moreItems(int count) => zh ? '还有 $count 项' : '$count more';
 
+  // ── To-do batch selection (R12 #4) ───────────────────────────────────────
+  String get select => zh ? '多选' : 'Select';
+  String get exitSelection => zh ? '退出多选' : 'Exit selection';
+  String selectedCount(int count) => zh ? '已选 $count 项' : '$count selected';
+  String get selectAll => zh ? '全选' : 'Select all';
+  String get deselectAll => zh ? '取消全选' : 'Clear selection';
+  String selectTodo(String summary) => zh ? '选择 $summary' : 'Select $summary';
+  String deselectTodo(String summary) =>
+      zh ? '取消选择 $summary' : 'Deselect $summary';
+  String batchLockedHint(int count) =>
+      zh ? '$count 项重复实例不可选' : '$count repeating instances can’t be selected';
+  String get batchComplete => zh ? '完成' : 'Complete';
+  String get batchDelete => zh ? '删除' : 'Delete';
+  String get batchSetDue => zh ? '改截止日期' : 'Change due date';
+  String get batchSetCalendar => zh ? '改日历' : 'Change calendar';
+  String batchDeleteTitle(int count) => zh
+      ? '把 $count 项移到回收站？'
+      : 'Move $count items to trash?';
+  String get batchDeleteBody => zh
+      ? '可以从回收站恢复，也可以立即撤销。'
+      : 'You can restore them from trash or undo right away.';
+  String get batchDeleteConfirm => zh ? '移到回收站' : 'Move to trash';
+  String batchCompleted(int count) =>
+      zh ? '已完成 $count 项' : 'Completed $count';
+  String batchDeleted(int count) =>
+      zh ? '已移到回收站 $count 项' : 'Moved $count to trash';
+  String batchDueChanged(int count) =>
+      zh ? '已改截止日期 $count 项' : 'Changed due date for $count';
+  String batchCalendarChanged(int count) =>
+      zh ? '已改日历 $count 项' : 'Changed calendar for $count';
+  String batchSkippedRecurring(int count) =>
+      zh ? '跳过 $count 项重复系列' : 'Skipped $count recurring';
+  String batchSkippedInvalidDate(int count) =>
+      zh ? '跳过 $count 项（开始晚于截止）' : 'Skipped $count (start after due)';
+  String batchSkippedOther(int count) =>
+      zh ? '跳过 $count 项' : 'Skipped $count';
+  String batchSkippedSummary(List<String> parts) =>
+      zh ? '已跳过：${parts.join('、')}' : 'Skipped: ${parts.join(', ')}';
+  String batchResultWithSkips(String result, String skipped) =>
+      zh ? '$result；$skipped' : '$result; $skipped';
+  String get batchNothingChanged =>
+      zh ? '没有可更改的记录' : 'Nothing was changed';
+  String get batchFailed => zh ? '批量操作失败，请重试' : 'Batch action failed. Try again.';
+
   // ── Today ────────────────────────────────────────────────────────────────
   String get dataLoadError => zh ? '数据暂时无法读取' : 'Data is unavailable';
   String get recurrenceLoadError => zh
