@@ -1,0 +1,20 @@
+name: tmp-golden
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-flutter
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: flutter test --update-goldens test/ui/r9/r9_golden_test.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-goldens
+          path: test/ui/r9/goldens/linux/*.png
