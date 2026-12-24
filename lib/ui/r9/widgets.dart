@@ -97,6 +97,9 @@ class R9TodoRow extends ConsumerWidget {
     final calColor = r9CalendarColor(calendars, todo.calendarId, context);
     final showCalendarName = ref.watch(todoShowCalendarProvider);
     final showDueDate = showDue ?? ref.watch(todoShowDueProvider);
+    final isAgent = ref.watch(
+      r9AgentTodoIdsProvider.select((ids) => ids.contains(todo.id)),
+    );
     // §13.5.3: how close a bounded series is to its end. Display only.
     final endInfo = r9TodoRecurring(todo)
         ? ref.watch(
@@ -220,6 +223,10 @@ class R9TodoRow extends ConsumerWidget {
                                   ),
                         ),
                       ),
+                      if (isAgent) ...[
+                        const SizedBox(width: 6),
+                        const R9AgentBadge(),
+                      ],
                     ],
                   ),
                   if (meta.isNotEmpty) ...[

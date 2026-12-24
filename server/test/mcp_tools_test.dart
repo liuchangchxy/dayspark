@@ -1831,27 +1831,27 @@ void main() {
   });
 
   group('relations (§23)', () {
-    test('tags are entities and can be replaced or cleared', () async {
+    test('tags are entities and keep the reserved Agent lane', () async {
       final created = await _toolData(app, token, 'create_task', {
         'title': 'Tagged task',
         'tags': ['home', 'ai'],
       });
       final id = (created['task'] as Map)['task_id'] as String;
-      expect((created['task'] as Map)['tags'], ['home', 'ai']);
+      expect((created['task'] as Map)['tags'], ['home', 'ai', agentTagName]);
 
       await _toolData(app, token, 'update_task', {
         'task_id': id,
         'tags': ['home'],
       });
       var task = await _toolData(app, token, 'get_task', {'task_id': id});
-      expect((task['task'] as Map)['tags'], ['home']);
+      expect((task['task'] as Map)['tags'], ['home', agentTagName]);
 
       await _toolData(app, token, 'update_task', {
         'task_id': id,
         'tags': <String>[],
       });
       task = await _toolData(app, token, 'get_task', {'task_id': id});
-      expect((task['task'] as Map)['tags'], isEmpty);
+      expect((task['task'] as Map)['tags'], [agentTagName]);
     });
 
     test('a reminder is a record, not a payload scalar', () async {
@@ -1955,7 +1955,7 @@ void main() {
       final id = task['task_id'] as String;
       expect(task['title'], 'AI task');
       expect(task['priority'], 3);
-      expect(task['tags'], ['home', 'ai']);
+      expect(task['tags'], ['home', 'ai', agentTagName]);
 
       final row = await _row(app, userId, id);
       final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
@@ -1972,7 +1972,7 @@ void main() {
       final tagNames = await _toolData(app, token, 'list_tags', {});
       expect([
         for (final tag in tagNames['tags'] as List) tag['name'],
-      ], containsAll(['home', 'ai']));
+      ], containsAll(['home', 'ai', agentTagName]));
       expect(payload['completedAt'], isNull);
     });
 

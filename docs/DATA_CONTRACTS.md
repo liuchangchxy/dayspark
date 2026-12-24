@@ -65,6 +65,7 @@
 ## MCP 与 AI 写入
 
 - 服务端 MCP 读写与正式领域、同步及账号授权共用数据；读写 scope 分开校验。工具定义、输入和响应的精确 wire 格式以服务端 MCP 实现及其测试为准，不以工具数量作为契约。不得提供绕过回收站和同步语义的物理删除接口。
+- Agent 任务通道使用保留标签 `Agent`（常量见 `packages/dayspark_contracts` 的 `agentTagName`/`agentTagColor`）：经 MCP 创建或改写标签的 Todo 必须保留该标签，供用户在列表徽标、详情与标签筛选中区分 Agent 任务与人类任务；子任务通过 `parent_id` 建立父子关系（同步载荷 `parentSyncId`）。本地 MCP shuttle 对新建但未带该标签的 Todo 兜底补打，并修正标签颜色。
 - 安排、调整、取消、列出 Allocation 是明确的独立操作。重复 Todo 必须显式提供有效 occurrence ID，普通 Todo 不得传入该 ID。新增安排不覆盖已有安排；修改必须指定目标。自动化排程默认检查 Event occurrence 和有效 Allocation 冲突，仅调用方显式允许冲突才可覆盖；调整时排除自身，并在写入时重新校验。
 - 支持幂等键的写入：相同键与相同请求重放返回稳定结果；同键不同请求拒绝，重放判定先于会被首次写入改变的状态校验。客户端 AI 使用确定性忙闲计算，模型不作为忙闲真值；用户明确选择事项、实例和时段并确认后才写入，不能后台自主批量排程。AI 的“安排”提议必须按目标 Todo 的 `effortMinutes`（缺失按 60 分钟）从本地 Event、有效 Allocation 与已启用系统日历事件计算空档；Apply 前重新校验目标时段仍空闲，冲突则该项失败且不写 Allocation。
 

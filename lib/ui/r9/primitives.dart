@@ -1,8 +1,52 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../l10n/r9_strings.dart';
 import 'tokens.dart';
+
+/// The Agent tag colour, lifted for dark paper like calendar colours.
+Color r9AgentColor(BuildContext context) {
+  final raw = agentTagColor.replaceAll('#', '').trim();
+  final value = int.tryParse(raw, radix: 16);
+  final base = value == null ? const Color(0xFF7C3AED) : Color(0xFF000000 | value);
+  if (!context.r9Dark) return base;
+  final hsl = HSLColor.fromColor(base);
+  return hsl.withLightness((hsl.lightness + 0.18).clamp(0.0, 0.82)).toColor();
+}
+
+/// Small pill marking an agent-written task in lists and details, matching
+/// the reserved [agentTagName] tag so it reads apart from user tasks.
+class R9AgentBadge extends StatelessWidget {
+  const R9AgentBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = r9AgentColor(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.smart_toy_outlined, size: 10, color: color),
+          const SizedBox(width: 3),
+          Text(
+            agentTagName,
+            style: R9Type.micro.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// The prototype's visual primitives (button, chip, segmented control, switch,
 /// field, check, badge, dashed box). They are deliberately small and flat:

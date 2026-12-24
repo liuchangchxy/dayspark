@@ -2023,7 +2023,8 @@ final List<McpTool> mcpTools = <McpTool>[
         'Create a task. due is ISO 8601 with explicit timezone. tags become tag '
         'entities, reminder becomes a reminder record, and calendar takes a name '
         'from list_calendars. Supports startDate, parent_id and structured '
-        'recurrence.',
+        'recurrence. Tasks written by agents should carry the reserved tag '
+        "'Agent' so the user can tell them apart from their own tasks.",
     readOnly: false,
     destructive: false,
     inputSchema: _objectSchema(
@@ -2108,28 +2109,29 @@ final List<McpTool> mcpTools = <McpTool>[
       );
       // §23: tags and reminders are records in their own right. They are
       // written after the task exists because both point at its record id.
-      if (args['tags'] is List) {
-        await replaceTags(
-          ctx.db,
-          ctx.userId,
-          ctx.notifySeq,
-          parentType: 'todo',
-          parentSyncId: created!.id,
-          names: (args['tags'] as List).whereType<String>(),
-        );
-      }
+      // Even without caller tags, replaceTags keeps the reserved Agent tag.
+      await replaceTags(
+        ctx.db,
+        ctx.userId,
+        ctx.notifySeq,
+        parentType: 'todo',
+        parentSyncId: created!.id,
+        names: args['tags'] is List
+            ? (args['tags'] as List).whereType<String>()
+            : const <String>[],
+      );
       if (reminder != null) {
         await replaceReminder(
           ctx.db,
           ctx.userId,
           ctx.notifySeq,
           parentType: 'todo',
-          parentSyncId: created!.id,
+          parentSyncId: created.id,
           triggerTime: reminder,
         );
       }
       return <String, Object?>{
-        'task': await _taskJsonFor(ctx, created!),
+        'task': await _taskJsonFor(ctx, created),
         'op': await _opJson(result),
       };
     },
@@ -2516,7 +2518,8 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'batch_create_tasks',
     description:
         'Create many tasks in one call (Todoist-style batch). Each item may carry its own '
-        'idempotency_key; schema validation runs before any write.',
+        'idempotency_key; schema validation runs before any write. Tasks written by agents '
+        "should carry the reserved tag 'Agent'.",
     readOnly: false,
     destructive: false,
     inputSchema: _objectSchema(
@@ -2594,21 +2597,21 @@ final List<McpTool> mcpTools = <McpTool>[
             result.serverRecord!.id,
             type: 'todo',
           );
-          if (item['tags'] is List) {
-            await replaceTags(
-              ctx.db,
-              ctx.userId,
-              ctx.notifySeq,
-              parentType: 'todo',
-              parentSyncId: row!.id,
-              names: (item['tags'] as List).whereType<String>(),
-            );
-          }
+          await replaceTags(
+            ctx.db,
+            ctx.userId,
+            ctx.notifySeq,
+            parentType: 'todo',
+            parentSyncId: row!.id,
+            names: item['tags'] is List
+                ? (item['tags'] as List).whereType<String>()
+                : const <String>[],
+          );
           created++;
           results.add(<String, Object?>{
             'index': i,
             'status': result.status.name,
-            'task': await _taskJsonFor(ctx, row!),
+            'task': await _taskJsonFor(ctx, row),
           });
         } on McpToolException catch (e) {
           failed++;

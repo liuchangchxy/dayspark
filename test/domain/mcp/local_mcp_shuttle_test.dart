@@ -119,11 +119,17 @@ void main() {
     expect(milk.dueDate?.toUtc(), DateTime.utc(2026, 12, 25, 10));
 
     final tags = await db.select(db.tags).get();
-    expect(tags.map((tag) => tag.name), contains('shopping'));
+    expect(tags.map((tag) => tag.name), containsAll(<String>['shopping', 'Agent']));
+    final agentTag = tags.singleWhere((tag) => isAgentTagName(tag.name));
+    expect(agentTag.color, agentTagColor);
     final links = await db.select(db.todoTags).get();
     expect(
       links.where((link) => link.todoId == milk.id),
-      hasLength(1),
+      hasLength(2),
+    );
+    expect(
+      links.any((link) => link.todoId == milk.id && link.tagId == agentTag.id),
+      isTrue,
     );
     final reminders = await db.select(db.reminders).get();
     expect(reminders.single.parentId, milk.id);
@@ -143,6 +149,38 @@ void main() {
       (after['tasks'] as List).map((task) => (task as Map)['title']),
       contains('Buy milk'),
     );
+  });
+
+  test('parent_id creates a real subtask and both carry the Agent tag',
+      () async {
+    final parent = await callTool('create_task', <String, Object?>{
+      'title': 'Ship feature',
+      'tags': <String>['work'],
+    });
+    final parentTask = parent['task'] as Map;
+    final parentId = parentTask['task_id'] as String;
+    expect(parentTask['tags'], ['work', agentTagName]);
+
+    final child = await callTool('create_task', <String, Object?>{
+      'title': 'Write tests',
+      'parent_id': parentId,
+    });
+    final childId = (child['task'] as Map)['task_id'] as String;
+    expect((child['task'] as Map)['parent_id'], parentId);
+
+    final rows = await db.select(db.todos).get();
+    final parentRow = rows.singleWhere((todo) => todo.syncId == parentId);
+    final childRow = rows.singleWhere((todo) => todo.syncId == childId);
+    expect(childRow.parentId, parentRow.id);
+
+    final agentTag = (await db.select(db.tags).get())
+        .singleWhere((tag) => isAgentTagName(tag.name));
+    expect(agentTag.color, agentTagColor);
+    final linkedTodoIds = (await db.select(db.todoTags).get())
+        .where((link) => link.tagId == agentTag.id)
+        .map((link) => link.todoId)
+        .toSet();
+    expect(linkedTodoIds, containsAll(<int>[parentRow.id, childRow.id]));
   });
 
   test('complete, reopen, update and trash round-trip onto app rows', () async {

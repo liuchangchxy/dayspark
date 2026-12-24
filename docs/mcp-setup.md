@@ -34,6 +34,19 @@ Discovery file overrides: `DAYSPARK_LOCAL_MCP_DISCOVERY`, then `$DAYSPARK_HOME/l
 - **3 个资源 / 3 resources** — `dayspark://today`、`dayspark://overdue`、`dayspark://inbox`
 - **安全姿态** — 无永久删除工具（trash 软删=可恢复，与回收站一致）；读工具 `mcp:read`、写工具 `mcp:write` 分域授权；错误以工具结果返回并带 hint（不吐堆栈）
 
+## Agent 任务通道 / Agent task lane
+
+Agent 通过 MCP 写入的任务会带上保留标签 `Agent`（紫色），应用在任务列表和详情中显示 `Agent` 徽标，并可在筛选面板按该标签筛选，因此人类任务与 Agent 任务一眼可分。Agent 创建或改写任务标签时无法去掉该标签；旧版创建路径漏打的标签由本地 shuttle 自动补齐。
+
+大任务及其子任务：先用 `create_task` 建父任务（`tags: ["Agent"]`），再用返回的 `task_id` 作为 `parent_id` 建子任务；子任务在任务详情页显示为可勾选的子任务，不会混入顶层列表。
+
+```json
+{"name": "create_task", "arguments": {"title": "发布前验收", "tags": ["Agent"], "description": "来自 Agent 的跟进清单"}}
+{"name": "create_task", "arguments": {"title": "真机验证提醒响铃", "parent_id": "<父任务 task_id>", "tags": ["Agent"]}}
+```
+
+本机 Agent 的全局写入规则由 Magpie Library 的共享 instructions 提供；其他机器可在对应 Agent 的全局规则中写明同样的约定。
+
 ## 自托管后端模式（多设备 / 远程）/ Self-hosted server mode
 
 1. 部署 DaySpark 后端并可从 Agent 访问（本机或 NAS）→ 见 [DEPLOY.md](DEPLOY.md)

@@ -218,7 +218,7 @@ Future<String> _ensureTag(
     type: RecordType.tag,
     fields: {
       'name': name,
-      'color': '#6B7280',
+      'color': isAgentTagName(name) ? agentTagColor : '#6B7280',
       'createdAt': isoZ(now),
       'updatedAt': isoZ(now),
     },
@@ -228,6 +228,8 @@ Future<String> _ensureTag(
 
 /// Makes [names] the exact tag set of one record: missing ones are created and
 /// linked, extra links are tombstoned. Passing an empty list clears them.
+/// Todo tag writes always keep the reserved [agentTagName] tag because MCP is
+/// the agent lane; the UI's own tag writers do not pass through here.
 Future<void> replaceTags(
   AppDatabase db,
   String userId,
@@ -241,6 +243,9 @@ Future<void> replaceTags(
     final name = raw.trim();
     if (name.isEmpty || desired.contains(name)) continue;
     desired.add(name);
+  }
+  if (parentType == 'todo' && !desired.contains(agentTagName)) {
+    desired.add(agentTagName);
   }
 
   final current = await loadRelations(

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -353,6 +354,7 @@ class _TodoDetailBody extends ConsumerWidget {
         const <Attachment>[];
     final tags =
         ref.watch(todoTagsProvider(todo.id)).valueOrNull ?? const <Tag>[];
+    final isAgentTodo = tags.any((tag) => isAgentTagName(tag.name));
     final allPlans =
         ref.watch(taskAllocationsForTodoProvider(todo.id)).valueOrNull ??
         const <TaskAllocation>[];
@@ -480,6 +482,11 @@ class _TodoDetailBody extends ConsumerWidget {
                       ),
                     ),
                   ),
+                  if (isAgentTodo)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 17, left: 8),
+                      child: R9AgentBadge(),
+                    ),
                   if (scopeThis)
                     Padding(
                       padding: const EdgeInsets.only(top: 18, left: 8),
@@ -2991,12 +2998,24 @@ class _TagsRow extends StatelessWidget {
         runSpacing: 5,
         children: [
           for (final tag in tags)
-            R9Chip(
-              label: tag.name,
-              large: mobile,
-              leading: R9Dot(color: r9ColorFromHex(tag.color), size: 6),
-              onRemove: onRemove == null ? null : () => onRemove!(tag),
-            ),
+            if (isAgentTagName(tag.name))
+              R9Chip(
+                label: tag.name,
+                large: mobile,
+                leading: Icon(
+                  Icons.smart_toy_outlined,
+                  size: 12,
+                  color: r9AgentColor(context),
+                ),
+                onRemove: onRemove == null ? null : () => onRemove!(tag),
+              )
+            else
+              R9Chip(
+                label: tag.name,
+                large: mobile,
+                leading: R9Dot(color: r9ColorFromHex(tag.color), size: 6),
+                onRemove: onRemove == null ? null : () => onRemove!(tag),
+              ),
         ],
       ),
     );

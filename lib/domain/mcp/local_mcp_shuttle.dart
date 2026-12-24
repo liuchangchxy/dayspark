@@ -424,7 +424,72 @@ class LocalMcpShuttle {
           debugPrint('local mcp: requeue failed ${row.id}: $error');
         }
       }
+      await _ensureAgentTagForCreatedTodos(changed, projection);
     });
+  }
+
+  /// Every task created through MCP belongs to the agent lane. Server-side
+  /// `replaceTags` can only tag what the caller asked for; this guarantees
+  /// the reserved [agentTagName] tag on new todos in the app database even
+  /// when an agent forgets to pass `tags: ['Agent']`.
+  Future<void> _ensureAgentTagForCreatedTodos(
+    List<srv.RecordRow> changed,
+    _Projection projection,
+  ) async {
+    final createdSyncIds = <String>[
+      for (final row in changed)
+        if (row.type == RecordType.todo.wireName &&
+            !row.deleted &&
+            !projection.before.containsKey(row.id))
+          row.id,
+    ];
+    if (createdSyncIds.isEmpty) return;
+
+    var agentTag = await (appDb.select(
+      appDb.tags,
+    )..where((t) => t.name.equals(agentTagName))).getSingleOrNull();
+    if (agentTag == null) {
+      final id = await appDb
+          .into(appDb.tags)
+          .insert(
+            TagsCompanion.insert(
+              name: agentTagName,
+              color: const Value(agentTagColor),
+            ),
+          );
+      await SyncOutbox.enqueueUpsert(appDb, RecordType.tag, id);
+      agentTag = await (appDb.select(
+        appDb.tags,
+      )..where((t) => t.id.equals(id))).getSingle();
+    } else if (agentTag.color != agentTagColor) {
+      final tagId = agentTag.id;
+      await (appDb.update(appDb.tags)..where((t) => t.id.equals(tagId))).write(
+        TagsCompanion(color: Value(agentTagColor)),
+      );
+      await SyncOutbox.enqueueUpsert(appDb, RecordType.tag, tagId);
+    }
+    final tagId = agentTag.id;
+
+    for (final syncId in createdSyncIds) {
+      final todo = await (appDb.select(
+        appDb.todos,
+      )..where((t) => t.syncId.equals(syncId))).getSingleOrNull();
+      if (todo == null || todo.deletedAt != null) continue;
+      final link = await (appDb.select(appDb.todoTags)..where(
+            (t) => t.todoId.equals(todo.id) & t.tagId.equals(tagId),
+          ))
+          .getSingleOrNull();
+      if (link != null) continue;
+      await appDb
+          .into(appDb.todoTags)
+          .insert(TodoTagsCompanion.insert(todoId: todo.id, tagId: tagId));
+      await SyncOutbox.enqueueTagAssociationUpsert(
+        appDb,
+        parentType: 'todo',
+        parentId: todo.id,
+        tagId: tagId,
+      );
+    }
   }
 
   /// Keeps the app's sync bookkeeping honest after an MCP write: the row's

@@ -1,16 +1,17 @@
+import 'package:dayspark/domain/providers/calendar_view_provider.dart';
+import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/providers/events_provider.dart';
+import 'package:dayspark/domain/providers/task_allocations_provider.dart';
+import 'package:dayspark/domain/providers/tags_provider.dart';
+import 'package:dayspark/domain/records/todo_occurrence.dart';
+import 'package:dayspark/domain/sync/sync_engine.dart';
+import 'package:dayspark/domain/utils/recurring_event_helper.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/local/database/app_database.dart';
-import '../../domain/providers/calendar_view_provider.dart';
-import '../../domain/providers/database_provider.dart';
-import '../../domain/providers/events_provider.dart';
-import '../../domain/providers/task_allocations_provider.dart';
-import '../../domain/providers/tags_provider.dart';
-import '../../domain/records/todo_occurrence.dart';
-import '../../domain/sync/sync_engine.dart';
-import '../../domain/utils/recurring_event_helper.dart';
 import '../../domain/models/calendar_event_adapter.dart';
 import '../../l10n/r9_strings.dart';
 import 'format.dart';
@@ -83,6 +84,21 @@ final r9TagsProvider = Provider<List<Tag>>((ref) {
 
 final r9TodoTagMapProvider = Provider<Map<int, Set<int>>>((ref) {
   return ref.watch(todoTagIdsMapProvider).valueOrNull ?? const {};
+});
+
+/// Todo ids carrying the reserved Agent tag, so every list row can mark
+/// agent-written tasks next to the user's own ones.
+final r9AgentTodoIdsProvider = Provider<Set<int>>((ref) {
+  final agentTagIds = <int>{
+    for (final tag in ref.watch(r9TagsProvider))
+      if (isAgentTagName(tag.name)) tag.id,
+  };
+  if (agentTagIds.isEmpty) return const <int>{};
+  final map = ref.watch(r9TodoTagMapProvider);
+  return <int>{
+    for (final entry in map.entries)
+      if (entry.value.any(agentTagIds.contains)) entry.key,
+  };
 });
 
 Color r9ColorFromHex(String? hex, {Color fallback = const Color(0xFF5F7183)}) {
