@@ -22,7 +22,7 @@ jobs:
       - uses: ./.github/actions/setup-flutter
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libkeybinder-3.0-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libkeybinder-3.0-dev libayatana-appindicator3-dev
       - run: flutter pub get
       - run: flutter build linux --release
       - run: tool/check_glibc_version.sh --require build/linux/x64/release/bundle/
