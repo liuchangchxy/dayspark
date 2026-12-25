@@ -1564,6 +1564,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
       case CalendarViewMode.week:
         final grid = _TimeGrid(
           key: ValueKey('week-${days.first.millisecondsSinceEpoch}'),
+          storageKey: PageStorageKey(
+            'calendar-grid-week-${days.first.millisecondsSinceEpoch}',
+          ),
           days: days,
           browse: browse,
           today: today,
@@ -1618,6 +1621,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
       case CalendarViewMode.day:
         final grid = _TimeGrid(
           key: ValueKey('day-${browse.millisecondsSinceEpoch}'),
+          storageKey: PageStorageKey(
+            'calendar-grid-day-${browse.millisecondsSinceEpoch}',
+          ),
           days: [browse],
           browse: browse,
           today: today,
@@ -3015,6 +3021,7 @@ class _WeekStrip extends StatelessWidget {
 class _TimeGrid extends StatefulWidget {
   const _TimeGrid({
     super.key,
+    required this.storageKey,
     required this.days,
     required this.browse,
     required this.today,
@@ -3029,6 +3036,12 @@ class _TimeGrid extends StatefulWidget {
     required this.onDrop,
     required this.onResize,
   });
+
+  /// Persists the time grid's vertical scroll offset across page switches
+  /// (leaving Calendar for another view and returning). It is scoped to the
+  /// shown period so a new week or day still starts at [_TimeGridState
+  /// ._initialOffset].
+  final PageStorageKey<String> storageKey;
 
   /// Mobile Week draws a 7-day strip that already names the selected day, so
   /// the single-day grid below it drops its own header (`mobile.js` prints one
@@ -3142,6 +3155,7 @@ class _TimeGridState extends State<_TimeGrid> {
           ),
         Expanded(
           child: SingleChildScrollView(
+            key: widget.storageKey,
             controller: _controller,
             child: SizedBox(
               height: 24 * _hourHeight,
@@ -4316,6 +4330,11 @@ class _AgendaPanel extends StatelessWidget {
           if (scrollable)
             Expanded(
               child: ListView(
+                // Desktop Month's agenda rail is rebuilt when the user leaves
+                // and returns to Calendar; keep its scroll offset per day.
+                key: PageStorageKey(
+                  'calendar-agenda-${day.millisecondsSinceEpoch}',
+                ),
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
                 children: [body],
               ),

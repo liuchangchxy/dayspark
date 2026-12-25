@@ -16,6 +16,9 @@ Future<AppDatabase> launchDaySpark(PatrolIntegrationTester $) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.clear();
   await prefs.setString('app_locale', 'en');
+  // First-run onboarding is covered by widget tests; these native flows start
+  // on the workspace like an install that already saw the guide.
+  await prefs.setBool('r9_onboarding_seen', true);
 
   // Same pre-condition as `main()`: timezone data must be ready before the
   // reminder reconciler schedules anything through the real plugin.

@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rrule/rrule.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -640,9 +641,21 @@ void main() {
     test('end cuts a todo series and an event series together', () async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
+      // The to-do series declares Asia/Shanghai as its zone, so "today" for
+      // its cutoff is the zone's calendar date, not the host's (a UTC runner
+      // in the evening is already on the next day in Shanghai).
+      final zoneNow = tz.TZDateTime.from(
+        now.toUtc(),
+        tz.getLocation('Asia/Shanghai'),
+      );
+      final seriesToday = DateTime(zoneNow.year, zoneNow.month, zoneNow.day);
       final todoId = await createSeries(
         summary: 'Date series',
-        start: DateTime(today.year, today.month, today.day - 2),
+        start: DateTime(
+          seriesToday.year,
+          seriesToday.month,
+          seriesToday.day - 2,
+        ),
         dueHasTime: false,
         rule: 'FREQ=DAILY',
       );
@@ -674,12 +687,16 @@ void main() {
       expect(outcome.failed, 0);
       expect(outcome.deleted, 0);
       String two(int value) => value.toString().padLeft(2, '0');
-      final yesterday = DateTime(today.year, today.month, today.day - 1);
+      final seriesYesterday = DateTime(
+        seriesToday.year,
+        seriesToday.month,
+        seriesToday.day - 1,
+      );
       final todo = await readTodo(todoId);
       final spec = TodoRecurrence.fromTodo(todo).spec!;
       expect(
         spec.rule.canonical,
-        'FREQ=DAILY;UNTIL=${yesterday.year.toString().padLeft(4, '0')}${two(yesterday.month)}${two(yesterday.day)}',
+        'FREQ=DAILY;UNTIL=${seriesYesterday.year.toString().padLeft(4, '0')}${two(seriesYesterday.month)}${two(seriesYesterday.day)}',
       );
       expect(todo.deletedAt, isNull);
       final event = await readEvent(eventId);

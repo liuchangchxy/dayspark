@@ -1718,8 +1718,11 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
               )
             : Text(message),
         // SnackBar.action accepts only one SnackBarAction; multiple actions
-        // live inside content so both Undo and View stay reachable.
+        // live inside content so both Undo and View stay reachable. The
+        // close affordance follows the actionable window: with the actions
+        // inline there is no `action` for the snackbar to infer it from.
         action: allActions.length == 1 ? allActions.single : null,
+        showCloseIcon: allActions.length > 1 ? true : null,
         behavior: SnackBarBehavior.floating,
         duration: allActions.isNotEmpty
             ? const Duration(seconds: 6)

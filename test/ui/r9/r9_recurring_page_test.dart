@@ -14,6 +14,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../helpers/test_database.dart';
 import '../../support/r9_harness.dart';
@@ -25,9 +27,24 @@ import '../../support/r9_harness.dart';
 /// providers, writers and in-memory database. Seeds are anchored relative to
 /// the real "now" because the writers stamp their cutoff from the system clock.
 void main() {
+  tzdata.initializeTimeZones();
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final tomorrow = DateTime(now.year, now.month, now.day + 1);
+  // The seeded daily to-do series declares Asia/Shanghai as its zone, and the
+  // product evaluates its next occurrence and "end series" cutoff in that
+  // zone. On a host whose local date differs from Shanghai's (a UTC CI runner
+  // in the evening), host-local "today" is the wrong anchor for the series.
+  final zoneNow = tz.TZDateTime.from(
+    now.toUtc(),
+    tz.getLocation('Asia/Shanghai'),
+  );
+  final seriesToday = DateTime(zoneNow.year, zoneNow.month, zoneNow.day);
+  final seriesYesterday = DateTime(
+    seriesToday.year,
+    seriesToday.month,
+    seriesToday.day - 1,
+  );
 
   Future<AppDatabase> pumpPage(
     WidgetTester tester, {
@@ -69,15 +86,22 @@ void main() {
     return db;
   }
 
-  /// A date-only daily series that started two days ago, so its next
-  /// occurrence is always today.
+  /// A date-only daily series that started two days ago (in the series' own
+  /// zone), so its next occurrence is always the zone's today.
   Future<int> seedDailyTodo(
     AppDatabase db, {
     String summary = 'Morning pills',
     String rule = 'FREQ=DAILY;COUNT=7',
   }) async {
     final cal = (await db.select(db.calendars).get()).first.id;
-    final start = DateTime(today.year, today.month, today.day - 2);
+    // Anchored on the Asia/Shanghai calendar date: the row's due date is a
+    // civil date, and the zone's date is what next-occurrence and the end
+    // cutoff read.
+    final start = DateTime(
+      seriesToday.year,
+      seriesToday.month,
+      seriesToday.day - 2,
+    );
     final spec = RecurrenceSpec.parse(
       anchor: RecurrenceAnchor(
         source: RecurrenceAnchorSource.due,
@@ -203,7 +227,7 @@ void main() {
     expect(eventRow, findsOneWidget);
 
     final l = R9EditorStrings(const Locale('en'));
-    final todayText = l.monthDayYear(today);
+    final todayText = l.monthDayYear(seriesToday);
     final tomorrowText = l.monthDayYear(tomorrow);
 
     final todoTexts = tester
@@ -325,9 +349,9 @@ void main() {
 
     final todo = await readTodo(db, todoId);
     expect(todo.deletedAt, isNull);
-    // Date-only daily series: the cutoff is yesterday (today is still ahead).
-    final yesterday = DateTime(today.year, today.month, today.day - 1);
-    expect(todo.rrule, 'FREQ=DAILY;UNTIL=${dateStamp(yesterday)}');
+    // Date-only daily series in Asia/Shanghai: the cutoff is the day before
+    // the zone's today (today is still ahead in the series' own zone).
+    expect(todo.rrule, 'FREQ=DAILY;UNTIL=${dateStamp(seriesYesterday)}');
     expect(find.text('Series ended; history kept'), findsOneWidget);
     expect(find.text('ENDED'), findsWidgets);
     expect(
@@ -430,10 +454,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final yesterday = DateTime(today.year, today.month, today.day - 1);
     expect(
       (await readTodo(db, todoId)).rrule,
-      'FREQ=DAILY;UNTIL=${dateStamp(yesterday)}',
+      'FREQ=DAILY;UNTIL=${dateStamp(seriesYesterday)}',
     );
     expect(
       (await readEvent(db, eventId)).rrule,
@@ -554,7 +577,7 @@ void main() {
     expect(texts, contains('每天'));
     expect(
       texts,
-      contains('下次: ${l.monthDayYear(today)} · 结束: 共 7 次'),
+      contains('下次: ${l.monthDayYear(seriesToday)} · 结束: 共 7 次'),
     );
     expect(texts, contains('暂停'));
     expect(texts, contains('结束系列'));
