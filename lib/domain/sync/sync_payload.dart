@@ -146,6 +146,9 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     parentSyncId = parent?.syncId;
   }
   final calSyncId = await ensureCalendarSyncId(db, t.calendarId);
+  // R9.1 §53: both keys always travel; a null judgement forces the reason
+  // to null, and malformed local values read as "not judged".
+  final aiAutonomy = normalizeAiAutonomyRead(t.aiAutonomy);
   return <String, Object?>{
     'calendarId': t.calendarId,
     'calendarSyncId': calSyncId,
@@ -178,6 +181,11 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     'spaceId': t.spaceId ?? personalSpaceSlug,
     'createdBy': t.createdBy ?? 'human',
     'lastModifiedBy': t.lastModifiedBy ?? 'human',
+    // R9.1 §53: AI autonomy judgement and its one-line reason.
+    'aiAutonomy': aiAutonomy,
+    'aiAutonomyReason': aiAutonomy == null
+        ? null
+        : normalizeAiAutonomyReasonRead(t.aiAutonomyReason),
     ...TodoRecurrence.fromTodo(t).toJson(),
   };
 }

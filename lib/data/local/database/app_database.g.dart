@@ -1876,6 +1876,28 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     requiredDuringInsert: false,
     defaultValue: const Constant('human'),
   );
+  static const VerificationMeta _aiAutonomyMeta = const VerificationMeta(
+    'aiAutonomy',
+  );
+  @override
+  late final GeneratedColumn<String> aiAutonomy = GeneratedColumn<String>(
+    'ai_autonomy',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _aiAutonomyReasonMeta = const VerificationMeta(
+    'aiAutonomyReason',
+  );
+  @override
+  late final GeneratedColumn<String> aiAutonomyReason = GeneratedColumn<String>(
+    'ai_autonomy_reason',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1911,6 +1933,8 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     spaceId,
     createdBy,
     lastModifiedBy,
+    aiAutonomy,
+    aiAutonomyReason,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2168,6 +2192,21 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         ),
       );
     }
+    if (data.containsKey('ai_autonomy')) {
+      context.handle(
+        _aiAutonomyMeta,
+        aiAutonomy.isAcceptableOrUnknown(data['ai_autonomy']!, _aiAutonomyMeta),
+      );
+    }
+    if (data.containsKey('ai_autonomy_reason')) {
+      context.handle(
+        _aiAutonomyReasonMeta,
+        aiAutonomyReason.isAcceptableOrUnknown(
+          data['ai_autonomy_reason']!,
+          _aiAutonomyReasonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2309,6 +2348,14 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         DriftSqlType.string,
         data['${effectivePrefix}last_modified_by'],
       ),
+      aiAutonomy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ai_autonomy'],
+      ),
+      aiAutonomyReason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ai_autonomy_reason'],
+      ),
     );
   }
 
@@ -2370,6 +2417,14 @@ class Todo extends DataClass implements Insertable<Todo> {
   /// Provenance: human | agent.
   final String? createdBy;
   final String? lastModifiedBy;
+
+  /// R9.1 §53: whether an AI agent can finish this task on its own
+  /// (`autonomous` | `human_required`); null means not judged.
+  final String? aiAutonomy;
+
+  /// R9.1 §53: optional one-line reason beside the judgement (1–500 chars
+  /// after trim). Forced to null whenever [aiAutonomy] is null.
+  final String? aiAutonomyReason;
   const Todo({
     required this.id,
     required this.calendarId,
@@ -2404,6 +2459,8 @@ class Todo extends DataClass implements Insertable<Todo> {
     this.spaceId,
     this.createdBy,
     this.lastModifiedBy,
+    this.aiAutonomy,
+    this.aiAutonomyReason,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2489,6 +2546,12 @@ class Todo extends DataClass implements Insertable<Todo> {
     if (!nullToAbsent || lastModifiedBy != null) {
       map['last_modified_by'] = Variable<String>(lastModifiedBy);
     }
+    if (!nullToAbsent || aiAutonomy != null) {
+      map['ai_autonomy'] = Variable<String>(aiAutonomy);
+    }
+    if (!nullToAbsent || aiAutonomyReason != null) {
+      map['ai_autonomy_reason'] = Variable<String>(aiAutonomyReason);
+    }
     return map;
   }
 
@@ -2572,6 +2635,12 @@ class Todo extends DataClass implements Insertable<Todo> {
       lastModifiedBy: lastModifiedBy == null && nullToAbsent
           ? const Value.absent()
           : Value(lastModifiedBy),
+      aiAutonomy: aiAutonomy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(aiAutonomy),
+      aiAutonomyReason: aiAutonomyReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(aiAutonomyReason),
     );
   }
 
@@ -2628,6 +2697,8 @@ class Todo extends DataClass implements Insertable<Todo> {
       spaceId: serializer.fromJson<String?>(json['spaceId']),
       createdBy: serializer.fromJson<String?>(json['createdBy']),
       lastModifiedBy: serializer.fromJson<String?>(json['lastModifiedBy']),
+      aiAutonomy: serializer.fromJson<String?>(json['aiAutonomy']),
+      aiAutonomyReason: serializer.fromJson<String?>(json['aiAutonomyReason']),
     );
   }
   @override
@@ -2675,6 +2746,8 @@ class Todo extends DataClass implements Insertable<Todo> {
       'spaceId': serializer.toJson<String?>(spaceId),
       'createdBy': serializer.toJson<String?>(createdBy),
       'lastModifiedBy': serializer.toJson<String?>(lastModifiedBy),
+      'aiAutonomy': serializer.toJson<String?>(aiAutonomy),
+      'aiAutonomyReason': serializer.toJson<String?>(aiAutonomyReason),
     };
   }
 
@@ -2712,6 +2785,8 @@ class Todo extends DataClass implements Insertable<Todo> {
     Value<String?> spaceId = const Value.absent(),
     Value<String?> createdBy = const Value.absent(),
     Value<String?> lastModifiedBy = const Value.absent(),
+    Value<String?> aiAutonomy = const Value.absent(),
+    Value<String?> aiAutonomyReason = const Value.absent(),
   }) => Todo(
     id: id ?? this.id,
     calendarId: calendarId ?? this.calendarId,
@@ -2766,6 +2841,10 @@ class Todo extends DataClass implements Insertable<Todo> {
     lastModifiedBy: lastModifiedBy.present
         ? lastModifiedBy.value
         : this.lastModifiedBy,
+    aiAutonomy: aiAutonomy.present ? aiAutonomy.value : this.aiAutonomy,
+    aiAutonomyReason: aiAutonomyReason.present
+        ? aiAutonomyReason.value
+        : this.aiAutonomyReason,
   );
   Todo copyWithCompanion(TodosCompanion data) {
     return Todo(
@@ -2834,6 +2913,12 @@ class Todo extends DataClass implements Insertable<Todo> {
       lastModifiedBy: data.lastModifiedBy.present
           ? data.lastModifiedBy.value
           : this.lastModifiedBy,
+      aiAutonomy: data.aiAutonomy.present
+          ? data.aiAutonomy.value
+          : this.aiAutonomy,
+      aiAutonomyReason: data.aiAutonomyReason.present
+          ? data.aiAutonomyReason.value
+          : this.aiAutonomyReason,
     );
   }
 
@@ -2872,7 +2957,9 @@ class Todo extends DataClass implements Insertable<Todo> {
           ..write('serverRev: $serverRev, ')
           ..write('spaceId: $spaceId, ')
           ..write('createdBy: $createdBy, ')
-          ..write('lastModifiedBy: $lastModifiedBy')
+          ..write('lastModifiedBy: $lastModifiedBy, ')
+          ..write('aiAutonomy: $aiAutonomy, ')
+          ..write('aiAutonomyReason: $aiAutonomyReason')
           ..write(')'))
         .toString();
   }
@@ -2912,6 +2999,8 @@ class Todo extends DataClass implements Insertable<Todo> {
     spaceId,
     createdBy,
     lastModifiedBy,
+    aiAutonomy,
+    aiAutonomyReason,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2949,7 +3038,9 @@ class Todo extends DataClass implements Insertable<Todo> {
           other.serverRev == this.serverRev &&
           other.spaceId == this.spaceId &&
           other.createdBy == this.createdBy &&
-          other.lastModifiedBy == this.lastModifiedBy);
+          other.lastModifiedBy == this.lastModifiedBy &&
+          other.aiAutonomy == this.aiAutonomy &&
+          other.aiAutonomyReason == this.aiAutonomyReason);
 }
 
 class TodosCompanion extends UpdateCompanion<Todo> {
@@ -2986,6 +3077,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
   final Value<String?> spaceId;
   final Value<String?> createdBy;
   final Value<String?> lastModifiedBy;
+  final Value<String?> aiAutonomy;
+  final Value<String?> aiAutonomyReason;
   const TodosCompanion({
     this.id = const Value.absent(),
     this.calendarId = const Value.absent(),
@@ -3020,6 +3113,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.spaceId = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.lastModifiedBy = const Value.absent(),
+    this.aiAutonomy = const Value.absent(),
+    this.aiAutonomyReason = const Value.absent(),
   });
   TodosCompanion.insert({
     this.id = const Value.absent(),
@@ -3055,6 +3150,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.spaceId = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.lastModifiedBy = const Value.absent(),
+    this.aiAutonomy = const Value.absent(),
+    this.aiAutonomyReason = const Value.absent(),
   }) : calendarId = Value(calendarId),
        summary = Value(summary);
   static Insertable<Todo> custom({
@@ -3091,6 +3188,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Expression<String>? spaceId,
     Expression<String>? createdBy,
     Expression<String>? lastModifiedBy,
+    Expression<String>? aiAutonomy,
+    Expression<String>? aiAutonomyReason,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -3132,6 +3231,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       if (spaceId != null) 'space_id': spaceId,
       if (createdBy != null) 'created_by': createdBy,
       if (lastModifiedBy != null) 'last_modified_by': lastModifiedBy,
+      if (aiAutonomy != null) 'ai_autonomy': aiAutonomy,
+      if (aiAutonomyReason != null) 'ai_autonomy_reason': aiAutonomyReason,
     });
   }
 
@@ -3169,6 +3270,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Value<String?>? spaceId,
     Value<String?>? createdBy,
     Value<String?>? lastModifiedBy,
+    Value<String?>? aiAutonomy,
+    Value<String?>? aiAutonomyReason,
   }) {
     return TodosCompanion(
       id: id ?? this.id,
@@ -3208,6 +3311,8 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       spaceId: spaceId ?? this.spaceId,
       createdBy: createdBy ?? this.createdBy,
       lastModifiedBy: lastModifiedBy ?? this.lastModifiedBy,
+      aiAutonomy: aiAutonomy ?? this.aiAutonomy,
+      aiAutonomyReason: aiAutonomyReason ?? this.aiAutonomyReason,
     );
   }
 
@@ -3323,6 +3428,12 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     if (lastModifiedBy.present) {
       map['last_modified_by'] = Variable<String>(lastModifiedBy.value);
     }
+    if (aiAutonomy.present) {
+      map['ai_autonomy'] = Variable<String>(aiAutonomy.value);
+    }
+    if (aiAutonomyReason.present) {
+      map['ai_autonomy_reason'] = Variable<String>(aiAutonomyReason.value);
+    }
     return map;
   }
 
@@ -3361,7 +3472,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
           ..write('serverRev: $serverRev, ')
           ..write('spaceId: $spaceId, ')
           ..write('createdBy: $createdBy, ')
-          ..write('lastModifiedBy: $lastModifiedBy')
+          ..write('lastModifiedBy: $lastModifiedBy, ')
+          ..write('aiAutonomy: $aiAutonomy, ')
+          ..write('aiAutonomyReason: $aiAutonomyReason')
           ..write(')'))
         .toString();
   }
@@ -11483,6 +11596,8 @@ typedef $$TodosTableCreateCompanionBuilder =
       Value<String?> spaceId,
       Value<String?> createdBy,
       Value<String?> lastModifiedBy,
+      Value<String?> aiAutonomy,
+      Value<String?> aiAutonomyReason,
     });
 typedef $$TodosTableUpdateCompanionBuilder =
     TodosCompanion Function({
@@ -11519,6 +11634,8 @@ typedef $$TodosTableUpdateCompanionBuilder =
       Value<String?> spaceId,
       Value<String?> createdBy,
       Value<String?> lastModifiedBy,
+      Value<String?> aiAutonomy,
+      Value<String?> aiAutonomyReason,
     });
 
 final class $$TodosTableReferences
@@ -11747,6 +11864,16 @@ class $$TodosTableFilterComposer extends Composer<_$AppDatabase, $TodosTable> {
 
   ColumnFilters<String> get lastModifiedBy => $composableBuilder(
     column: $table.lastModifiedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiAutonomy => $composableBuilder(
+    column: $table.aiAutonomy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiAutonomyReason => $composableBuilder(
+    column: $table.aiAutonomyReason,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11993,6 +12120,16 @@ class $$TodosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get aiAutonomy => $composableBuilder(
+    column: $table.aiAutonomy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get aiAutonomyReason => $composableBuilder(
+    column: $table.aiAutonomyReason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$CalendarsTableOrderingComposer get calendarId {
     final $$CalendarsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -12152,6 +12289,16 @@ class $$TodosTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get aiAutonomy => $composableBuilder(
+    column: $table.aiAutonomy,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get aiAutonomyReason => $composableBuilder(
+    column: $table.aiAutonomyReason,
+    builder: (column) => column,
+  );
+
   $$CalendarsTableAnnotationComposer get calendarId {
     final $$CalendarsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -12292,6 +12439,8 @@ class $$TodosTableTableManager
                 Value<String?> spaceId = const Value.absent(),
                 Value<String?> createdBy = const Value.absent(),
                 Value<String?> lastModifiedBy = const Value.absent(),
+                Value<String?> aiAutonomy = const Value.absent(),
+                Value<String?> aiAutonomyReason = const Value.absent(),
               }) => TodosCompanion(
                 id: id,
                 calendarId: calendarId,
@@ -12326,6 +12475,8 @@ class $$TodosTableTableManager
                 spaceId: spaceId,
                 createdBy: createdBy,
                 lastModifiedBy: lastModifiedBy,
+                aiAutonomy: aiAutonomy,
+                aiAutonomyReason: aiAutonomyReason,
               ),
           createCompanionCallback:
               ({
@@ -12363,6 +12514,8 @@ class $$TodosTableTableManager
                 Value<String?> spaceId = const Value.absent(),
                 Value<String?> createdBy = const Value.absent(),
                 Value<String?> lastModifiedBy = const Value.absent(),
+                Value<String?> aiAutonomy = const Value.absent(),
+                Value<String?> aiAutonomyReason = const Value.absent(),
               }) => TodosCompanion.insert(
                 id: id,
                 calendarId: calendarId,
@@ -12397,6 +12550,8 @@ class $$TodosTableTableManager
                 spaceId: spaceId,
                 createdBy: createdBy,
                 lastModifiedBy: lastModifiedBy,
+                aiAutonomy: aiAutonomy,
+                aiAutonomyReason: aiAutonomyReason,
               ),
           withReferenceMapper: (p0) => p0
               .map(

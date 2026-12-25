@@ -393,6 +393,18 @@ class SyncApplier {
         : (optionalString(payload['rrule']) == null
               ? TodoRecurrence.none()
               : TodoRecurrence.unknownLegacy());
+    // R9.1 §53: absent keys (older server / snapshot) keep the local
+    // judgement; present keys win by field-level LWW. A judgement that reads
+    // as null (not judged) forces the reason to null, and a malformed or
+    // overlong reason reads as no reason instead of failing the pull.
+    final aiAutonomy = payload.containsKey('aiAutonomy')
+        ? normalizeAiAutonomyRead(payload['aiAutonomy'])
+        : normalizeAiAutonomyRead(existing?.aiAutonomy);
+    final aiAutonomyReason = aiAutonomy == null
+        ? null
+        : payload.containsKey('aiAutonomyReason')
+        ? normalizeAiAutonomyReasonRead(payload['aiAutonomyReason'])
+        : normalizeAiAutonomyReasonRead(existing?.aiAutonomyReason);
     final companion = TodosCompanion(
       calendarId: Value(
         await resolveCalendarId(
@@ -443,6 +455,8 @@ class SyncApplier {
       icsUid: payload.containsKey('icsUid')
           ? Value(optionalString(payload['icsUid']))
           : Value(existing?.icsUid),
+      aiAutonomy: Value(aiAutonomy),
+      aiAutonomyReason: Value(aiAutonomyReason),
       syncId: Value(record.id),
       serverRev: Value(record.rev),
     );

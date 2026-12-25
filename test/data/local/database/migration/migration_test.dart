@@ -400,6 +400,12 @@ Future<void> _runAndVerify(File file) async {
     expect(await tableExists('import_checkpoints'), true);
     expect(await db.select(db.importCheckpoints).get(), isEmpty);
 
+    // v26: AI autonomy judgement columns; legacy rows stay unjudged.
+    expect(todoCols, contains('ai_autonomy'));
+    expect(todoCols, contains('ai_autonomy_reason'));
+    expect(legacyTodo.aiAutonomy, isNull);
+    expect(legacyTodo.aiAutonomyReason, isNull);
+
     // v8: accounts table gone; v5: sync_queue gone
     expect(await tableExists('accounts'), false);
     expect(await tableExists('sync_queue'), false);
@@ -1057,7 +1063,7 @@ class _V9ProbeDatabase extends AppDatabase {
 
 void main() {
   group('Database migration', () {
-    test('v1 → v25 full migration preserves data integrity', () async {
+    test('v1 → v26 full migration preserves data integrity', () async {
       final file = _createV1Database();
       try {
         await _runAndVerify(file);
@@ -1067,13 +1073,13 @@ void main() {
     });
 
     test(
-      'v11 → v25 marks legacy recurrence without inferring timezone or inventing instance state',
+      'v11 → v26 marks legacy recurrence without inferring timezone or inventing instance state',
       () async {
         final file = _createV11Database();
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 25);
+            expect(db.schemaVersion, 26);
             final todos = await (db.select(
               db.todos,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1137,10 +1143,10 @@ void main() {
       },
     );
 
-    test('fresh database at v25 initializes correctly', () async {
+    test('fresh database at v26 initializes correctly', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       try {
-        expect(db.schemaVersion, 25);
+        expect(db.schemaVersion, 26);
         expect(db.migration.onCreate, isNotNull);
         expect(db.migration.onUpgrade, isNotNull);
 
@@ -1165,7 +1171,7 @@ void main() {
     });
 
     test(
-      'physical v16 with user_version 9 upgrades to v25 and preserves data',
+      'physical v16 with user_version 9 upgrades to v26 and preserves data',
       () async {
         final file = _createV16Database();
         try {
@@ -1245,7 +1251,7 @@ void main() {
             await db.close();
           }
 
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
           expect(_allocationFingerprints(file), allocationsBefore);
         } finally {
           if (await file.exists()) await file.delete();
@@ -1261,14 +1267,14 @@ void main() {
         final firstDump = _dump(file);
         await _openAndClose(file);
         expect(_dump(file), firstDump);
-        expect(_userVersion(file), 25);
+        expect(_userVersion(file), 26);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
     test(
-      'a complete physical v25 schema with a stale marker repairs only the marker',
+      'a complete physical v26 schema with a stale marker repairs only the marker',
       () async {
         final file = _createV16Database();
         try {
@@ -1279,7 +1285,7 @@ void main() {
           for (final marker in [9, 12]) {
             _setUserVersion(file, marker);
             await _openAndClose(file);
-            expect(_userVersion(file), 25);
+            expect(_userVersion(file), 26);
             expect(_dump(file), before);
           }
         } finally {
@@ -1305,19 +1311,19 @@ void main() {
           await db.close();
         }
 
-        expect(_userVersion(file), 25);
+        expect(_userVersion(file), 26);
         expect(_dump(file), before);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
-    test('genuine v9 upgrades to v25 and marks legacy recurrence', () async {
+    test('genuine v9 upgrades to v26 and marks legacy recurrence', () async {
       final file = _createLegacyDatabase(9);
       try {
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 25);
+          expect(db.schemaVersion, 26);
           final todos = await (db.select(
             db.todos,
           )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1335,7 +1341,7 @@ void main() {
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 25);
+        expect(_userVersion(file), 26);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1348,7 +1354,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 25);
+            expect(db.schemaVersion, 26);
             final allocations = await (db.select(
               db.taskAllocations,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1362,7 +1368,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1378,7 +1384,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 25);
+            expect(db.schemaVersion, 26);
             final allocations = await db.select(db.taskAllocations).get();
             expect(allocations, hasLength(1));
             final allocation = allocations.single;
@@ -1405,7 +1411,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1445,7 +1451,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1567,7 +1573,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1593,14 +1599,14 @@ void main() {
         final summariesBefore = _todoSummaries(file);
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 25);
+          expect(db.schemaVersion, 26);
           final todos = await db.select(db.todos).get();
           expect(todos, hasLength(6));
           expect(todos.every((row) => row.effortMinutes == null), isTrue);
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 25);
+        expect(_userVersion(file), 26);
         expect(_todoSummaries(file), summariesBefore);
       } finally {
         if (await file.exists()) await file.delete();
@@ -1787,7 +1793,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 25);
+            expect(db.schemaVersion, 26);
             final spaces = await db.select(db.spaces).get();
             expect(
               spaces.map((space) => space.slug).toSet(),
@@ -1902,7 +1908,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 25);
+            expect(db.schemaVersion, 26);
             expect(await _tableExists(db, 'import_checkpoints'), isTrue);
             expect(await db.select(db.importCheckpoints).get(), isEmpty);
             final todos = await db.select(db.todos).get();
@@ -1921,7 +1927,70 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 25);
+          expect(_userVersion(file), 26);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'physical v25 upgrades to v26 by adding ai_autonomy columns without touching data',
+      () async {
+        final file = File(
+          '${Directory.systemTemp.path}/test_migrate_v25_'
+          '${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        try {
+          final seed = AppDatabase.forExecutor(NativeDatabase(file));
+          final calendar = await seed.select(seed.calendars).getSingle();
+          await seed
+              .into(seed.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calendar.id,
+                  summary: 'Keep me across v26',
+                  description: const Value('notes stay'),
+                  effortMinutes: const Value(45),
+                  spaceId: const Value('personal'),
+                  createdBy: const Value('agent'),
+                  syncId: const Value('todo-v25-sync'),
+                ),
+              );
+          await seed.close();
+
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('ALTER TABLE todos DROP COLUMN ai_autonomy');
+            raw.execute('ALTER TABLE todos DROP COLUMN ai_autonomy_reason');
+            raw.execute('PRAGMA user_version = 25');
+          } finally {
+            raw.dispose();
+          }
+          final summariesBefore = _todoSummaries(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 26);
+            final todos = await db.select(db.todos).get();
+            expect(todos, hasLength(1));
+            final todo = todos.single;
+            expect(todo.summary, 'Keep me across v26');
+            expect(todo.description, 'notes stay');
+            expect(todo.effortMinutes, 45);
+            expect(todo.spaceId, 'personal');
+            expect(todo.createdBy, 'agent');
+            expect(todo.syncId, 'todo-v25-sync');
+            // Old rows stay unjudged; nothing guesses a judgement.
+            expect(todo.aiAutonomy, isNull);
+            expect(todo.aiAutonomyReason, isNull);
+            expect(await _tableExists(db, 'import_checkpoints'), isTrue);
+            expect(await db.select(db.importCheckpoints).get(), isEmpty);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 26);
+          expect(_todoSummaries(file), summariesBefore);
         } finally {
           if (await file.exists()) await file.delete();
         }

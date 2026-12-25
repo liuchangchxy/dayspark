@@ -115,7 +115,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -374,6 +374,12 @@ class AppDatabase extends _$AppDatabase {
         'CREATE UNIQUE INDEX IF NOT EXISTS import_checkpoints_source_calendar '
         'ON import_checkpoints (source_hash, calendar_id)',
       );
+    }
+    if (from < 26) {
+      // R9.1 §53: AI autonomy judgement on todos. Existing rows stay NULL
+      // (not judged) — nothing guesses a judgement for old todos.
+      await _addColumnIfMissing(m, todos, todos.aiAutonomy);
+      await _addColumnIfMissing(m, todos, todos.aiAutonomyReason);
     }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {

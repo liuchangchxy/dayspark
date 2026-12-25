@@ -2,7 +2,13 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
-import 'package:dayspark_contracts/dayspark_contracts.dart' show isBuiltInSpaceSlug, normalizeSpaceSlug, personalSpaceSlug;
+import 'package:dayspark_contracts/dayspark_contracts.dart'
+    show
+        isBuiltInSpaceSlug,
+        normalizeAiAutonomyRead,
+        normalizeAiAutonomyReasonRead,
+        normalizeSpaceSlug,
+        personalSpaceSlug;
 
 import '../../data/local/database/app_database.dart';
 import 'attachment_files.dart';
@@ -144,6 +150,9 @@ class BackupService {
               'spaceId': t.spaceId,
               'createdBy': t.createdBy,
               'lastModifiedBy': t.lastModifiedBy,
+              // R9.1 §53: AI autonomy judgement and its one-line reason.
+              'aiAutonomy': t.aiAutonomy,
+              'aiAutonomyReason': t.aiAutonomyReason,
               'deletedAt': t.deletedAt?.toUtc().toIso8601String(),
               'syncId': t.syncId,
               'icsUid': t.icsUid,
@@ -689,6 +698,12 @@ class BackupService {
         final mappedCalendar = calendarMap[t['calendarId'] as int];
         if (mappedCalendar == null) continue;
         final syncId = t['syncId'] as String?;
+        // R9.1 §53: read-boundary tolerant; an unjudged task has no reason,
+        // and older backups without the keys restore as null.
+        final aiAutonomy = normalizeAiAutonomyRead(t['aiAutonomy']);
+        final aiAutonomyReason = aiAutonomy == null
+            ? null
+            : normalizeAiAutonomyReasonRead(t['aiAutonomyReason']);
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
@@ -747,6 +762,8 @@ class BackupService {
           ),
           createdBy: Value(t['createdBy'] as String? ?? 'human'),
           lastModifiedBy: Value(t['lastModifiedBy'] as String? ?? 'human'),
+          aiAutonomy: Value(aiAutonomy),
+          aiAutonomyReason: Value(aiAutonomyReason),
           // Parent links are remapped after every todo exists.
           parentId: const Value(null),
         );

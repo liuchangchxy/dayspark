@@ -758,6 +758,112 @@ void main() {
     expect(legacyRestored.effortMinutes, isNull);
   });
 
+  test('aiAutonomy and reason survive a backup round trip and old backups restore null', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Agent can finish',
+        aiAutonomy: const Value('autonomous'),
+        aiAutonomyReason: const Value('  local tests only  '),
+        syncId: const Value('todo-autonomy-sync'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Unjudged',
+        syncId: const Value('todo-unjudged-sync'),
+      ),
+    );
+
+    final jsonString = await service.exportJson();
+    final exported = jsonDecode(jsonString) as Map<String, dynamic>;
+    final exportedTodos = (exported['todos'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    final exportedJudged = exportedTodos.singleWhere(
+      (t) => t['syncId'] == 'todo-autonomy-sync',
+    );
+    expect(exportedJudged['aiAutonomy'], 'autonomous');
+    expect(exportedJudged['aiAutonomyReason'], '  local tests only  ');
+    final exportedUnjudged = exportedTodos.singleWhere(
+      (t) => t['syncId'] == 'todo-unjudged-sync',
+    );
+    expect(exportedUnjudged.containsKey('aiAutonomy'), isTrue);
+    expect(exportedUnjudged['aiAutonomy'], isNull);
+    expect(exportedUnjudged.containsKey('aiAutonomyReason'), isTrue);
+    expect(exportedUnjudged['aiAutonomyReason'], isNull);
+
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonString);
+
+    final restored = await db.select(db.todos).get();
+    final judged = restored.singleWhere((t) => t.syncId == 'todo-autonomy-sync');
+    expect(judged.aiAutonomy, 'autonomous');
+    expect(judged.aiAutonomyReason, 'local tests only');
+    final unjudged = restored.singleWhere(
+      (t) => t.syncId == 'todo-unjudged-sync',
+    );
+    expect(unjudged.aiAutonomy, isNull);
+    expect(unjudged.aiAutonomyReason, isNull);
+
+    // A backup written before the fields existed has no such keys.
+    final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
+    for (final todo in (decoded['todos'] as List<dynamic>)) {
+      final map = todo as Map<String, dynamic>;
+      map.remove('aiAutonomy');
+      map.remove('aiAutonomyReason');
+    }
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+
+    final legacyRestored = await db.select(db.todos).get();
+    expect(legacyRestored, hasLength(2));
+    for (final todo in legacyRestored) {
+      expect(todo.aiAutonomy, isNull);
+      expect(todo.aiAutonomyReason, isNull);
+    }
+  });
+
+  test('restore tolerates malformed aiAutonomy values and drops the reason with it', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Source',
+        aiAutonomy: const Value('human_required'),
+        aiAutonomyReason: const Value('needs a real device'),
+        syncId: const Value('todo-malformed-sync'),
+      ),
+    );
+    final decoded = jsonDecode(await service.exportJson()) as Map<String, dynamic>;
+    final todo = (decoded['todos'] as List<dynamic>).cast<Map<String, dynamic>>().single;
+    // Unknown token: not judged, so the reason must not survive on its own.
+    todo['aiAutonomy'] = 'probably_autonomous';
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+    var restored = (await db.select(db.todos).get()).single;
+    expect(restored.aiAutonomy, isNull);
+    expect(restored.aiAutonomyReason, isNull);
+
+    // Valid judgement with an overlong reason: reason reads as no reason.
+    todo['aiAutonomy'] = ' human_required ';
+    todo['aiAutonomyReason'] = 'x' * 501;
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+    restored = (await db.select(db.todos).get()).single;
+    expect(restored.aiAutonomy, 'human_required');
+    expect(restored.aiAutonomyReason, isNull);
+  });
+
   test('todo templates survive a backup round trip and remap their calendar', () async {
     final sourceCal = await db
         .into(db.calendars)

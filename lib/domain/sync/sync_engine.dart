@@ -326,6 +326,7 @@ class SyncEngine {
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
             SyncCapability.todoEffortV1,
+            SyncCapability.todoAiAutonomyV1,
             SyncCapability.spaceV1,
           ],
         ),
