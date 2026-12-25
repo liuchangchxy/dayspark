@@ -955,7 +955,7 @@ class _SearchItem {
         fallback: const Color(0xFF5F7183),
       ),
       occurrence: null,
-      occurrenceStart: recurring ? null : r9Day(start),
+      occurrenceStart: null,
     );
   }
 

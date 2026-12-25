@@ -328,9 +328,12 @@ Color r9PriorityTone(DsColors colors, int level) => switch (level) {
   _ => colors.ink3,
 };
 
-/// Importance also has a shape, not only a colour: a high-priority item wears
-/// the filled flag, medium/low the outline. That keeps "important" legible
-/// beside the clock/red treatment that means "overdue" and keeps the two from
-/// being read as the same signal.
-IconData r9PriorityIcon(int level) =>
-    level >= 3 ? Icons.flag : Icons.outlined_flag;
+/// Importance also has a shape, not only a colour: high wears the filled flag,
+/// medium a half-flag, low the outline. That keeps "important" legible beside
+/// the clock/red treatment that means "overdue" and keeps the two from being
+/// read as the same signal.
+IconData r9PriorityIcon(int level) => switch (level) {
+  3 => Icons.flag,
+  2 => Icons.flag_outlined,
+  _ => Icons.outlined_flag,
+};

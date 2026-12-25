@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/shortcuts_provider.dart';
 import '../../../domain/providers/todo_templates_provider.dart';
+import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_template.dart';
 import '../../../domain/utils/default_calendar.dart';
 import '../../../domain/utils/effort.dart';
@@ -1643,6 +1645,9 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
           // capture the workspace notifier before that: the toast's action
           // outlives this widget and must not read a disposed `ref`.
           final workspace = ref.read(r9WorkspaceProvider.notifier);
+          final deleteTodo = ref.read(deleteTodoProvider);
+          final deleteEvent = ref.read(deleteEventProvider);
+          final undoLabel = R9EditorStrings.of(context).undo;
           ref.read(r9ComposerProvider.notifier).close();
           ref.read(r9ComposerOpenProvider.notifier).state = false;
           _toast(
@@ -1650,12 +1655,20 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
             created.planDropped
                 ? '${r9s.added(created.title)} · ${r9s.planOutsideRule}'
                 : r9s.added(created.title),
-            action: SnackBarAction(
-              label: r9s.viewAction,
-              onPressed: () => created.isTodo
-                  ? workspace.openTodo(created.id)
-                  : workspace.openEvent(created.id),
-            ),
+            actions: [
+              SnackBarAction(
+                label: undoLabel,
+                onPressed: () => created.isTodo
+                    ? deleteTodo(created.id)
+                    : deleteEvent(created.id),
+              ),
+              SnackBarAction(
+                label: r9s.viewAction,
+                onPressed: () => created.isTodo
+                    ? workspace.openTodo(created.id)
+                    : workspace.openEvent(created.id),
+              ),
+            ],
           );
         case R9ComposerSubmitFailure.titleRequired:
           _toast(context, r9s.composerTitleRequired);
@@ -1677,14 +1690,40 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   int? _defaultCalendarId(Map<int, Calendar> calendars) =>
       resolveDefaultCalendar(calendars.values)?.id;
 
-  void _toast(BuildContext context, String message, {SnackBarAction? action}) {
+  void _toast(
+    BuildContext context,
+    String message, {
+    SnackBarAction? action,
+    List<SnackBarAction> actions = const [],
+  }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     messenger?.hideCurrentSnackBar();
+    final allActions = <SnackBarAction>[
+      if (action != null) action,
+      ...actions,
+    ];
     messenger?.showR9SnackBar(
       SnackBar(
-        content: Text(message),
-        action: action,
+        content: allActions.length > 1
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Expanded(child: Text(message)),
+                  for (final item in allActions)
+                    TextButton(
+                      onPressed: item.onPressed,
+                      child: Text(item.label),
+                    ),
+                ],
+              )
+            : Text(message),
+        // SnackBar.action accepts only one SnackBarAction; multiple actions
+        // live inside content so both Undo and View stay reachable.
+        action: allActions.length == 1 ? allActions.single : null,
         behavior: SnackBarBehavior.floating,
+        duration: allActions.isNotEmpty
+            ? const Duration(seconds: 6)
+            : const Duration(seconds: 2),
       ),
     );
   }

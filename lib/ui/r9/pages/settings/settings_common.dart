@@ -40,7 +40,7 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.spaces => s.sectionSpaces,
     R9SettingsSection.templates => s.sectionTemplates,
     R9SettingsSection.data => s.sectionData,
-    R9SettingsSection.notifications => s.sectionNotifications,
+    R9SettingsSection.notifications => s.sectionNotificationsNav,
     R9SettingsSection.privacy => s.sectionPrivacy,
     R9SettingsSection.trash => s.sectionTrash,
     R9SettingsSection.about => s.sectionAbout,

@@ -744,6 +744,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           tabs,
           const SizedBox(width: 14),
           Expanded(
+            flex: 2,
             child: Text(
               count,
               maxLines: 1,
@@ -761,14 +762,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           ),
           const SizedBox(width: 8),
           R9Button(
-            label: r9s.filter,
-            small: true,
-            icon: Icons.filter_alt_outlined,
-            onPressed: () => showFilterSheet(context, ref),
-          ),
-          const SizedBox(width: 8),
-          R9Button(
-            label: '${r9s.toSchedule} $unscheduledCount',
+            label: r9s.unplannedCount(unscheduledCount),
             small: true,
             icon: R9Icons.plan,
             onPressed: () => _openPlanning(context, ref),
@@ -777,6 +771,12 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       ),
     );
   }
+
+  /// One source of truth for whether a filter is active on the todo page.
+  bool _hasActiveFilter(R9Workspace workspace) =>
+      workspace.calendarFilterId != null ||
+      workspace.tagFilterId != null ||
+      workspace.spaceFilter != null;
 
   /// mobile.js `.m-filters`: the three modes stretched across the width with a
   /// single 44px filter button on the right, hairline below. Unlike desktop,
@@ -873,11 +873,6 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       }
       return count;
     }
-
-    final filtered =
-        workspace.calendarFilterId != null ||
-        workspace.tagFilterId != null ||
-        workspace.spaceFilter != null;
 
     if (!context.r9Desktop) {
       // mobile.js `.m-rail`: date title (no chevron), the five-day strip, and
@@ -1035,7 +1030,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
               const SizedBox(width: 4),
               R9Button(
-                label: filtered ? r9s.filtered : r9s.filter,
+                label: _hasActiveFilter(workspace) ? r9s.filtered : r9s.filter,
                 small: true,
                 variant: R9ButtonVariant.ghost,
                 icon: Icons.filter_alt_outlined,

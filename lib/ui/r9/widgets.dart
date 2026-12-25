@@ -212,13 +212,26 @@ class R9TodoRow extends ConsumerWidget {
                       if (todo.priority > 0) ...[
                         Tooltip(
                           message: r9PriorityLabel(todo.priority),
-                          child: Icon(
-                            r9PriorityIcon(todo.priority),
-                            size: 15,
-                            color: r9PriorityTone(ds, todo.priority),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                r9PriorityIcon(todo.priority),
+                                size: 15,
+                                color: r9PriorityTone(ds, todo.priority),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                r9PriorityLabel(todo.priority),
+                                style: R9Type.micro.copyWith(
+                                  color: r9PriorityTone(ds, todo.priority),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 6),
                       ],
                       if (r9TodoPinned(todo)) ...[
                         Tooltip(
@@ -234,6 +247,7 @@ class R9TodoRow extends ConsumerWidget {
                         const SizedBox(width: 4),
                       ],
                       Expanded(
+                        flex: 8,
                         child: Text(
                           todo.summary,
                           maxLines: 2,
@@ -253,7 +267,11 @@ class R9TodoRow extends ConsumerWidget {
                       ),
                       if (isAgent) ...[
                         const SizedBox(width: 6),
-                        const R9AgentBadge(),
+                        Flexible(
+                          flex: 1,
+                          fit: FlexFit.loose,
+                          child: const R9AgentBadge(),
+                        ),
                       ],
                     ],
                   ),

@@ -88,7 +88,9 @@ class R9Strings {
   String get allTodos => zh ? '全部' : 'All';
   String get due => zh ? '截止' : 'Due';
   String get filter => zh ? '筛选' : 'Filter';
-  String get toSchedule => zh ? '待安排' : 'To schedule';
+  String get toSchedule => zh ? '安排未完成' : 'Plan unscheduled';
+  String unplannedCount(int count) =>
+      zh ? '未安排 $count' : 'Unscheduled $count';
   String get backToToday => zh ? '回今天' : 'Back to today';
   String get prevWeek => zh ? '上一周' : 'Previous week';
   String get nextWeek => zh ? '下一周' : 'Next week';
@@ -192,11 +194,11 @@ class R9Strings {
   String get missedRecurring => zh ? '遗漏的重复待办' : 'Missed repeats';
   String get nothingPlanned => zh ? '今天还没有安排' : 'Nothing planned yet';
   String get todayEmptyBodyWide => zh
-      ? '日程、计划执行和截止会按时间出现在这里。从左栏挑一件安排，或直接在下方创建。'
-      : 'Events, plans and deadlines appear here in time order. Pick one from the left, or create something below.';
+      ? '日程、计划执行和截止会按时间出现在这里。去未安排里挑一件安排到今天。'
+      : 'Events, plans and deadlines appear here in time order. Pick one from Unscheduled and plan it for today.';
   String get noDueToday => zh
-      ? '今天没有截止的事项。空白是今天的一部分。'
-      : 'Nothing is due today. Blank space is part of today.';
+      ? '今天没有截止的待办。去未安排里挑一件。'
+      : 'Nothing is due today. Pick one from Unscheduled.';
 
   /// Desktop Today's left column opens with this zone label (today.js `.zone`).
   String get attentionZone => zh ? '需要处理' : 'Needs attention';
@@ -250,8 +252,8 @@ class R9Strings {
       : 'Nothing is waiting to be placed. Drag or rearrange existing plans in the calendar.';
   String get noMatchingTodos => zh ? '还没有匹配的待办' : 'No matching to-dos';
   String get noMatchingBody => zh
-      ? '清除筛选，或从下方创建器新建一条。'
-      : 'Clear the filters, or create one with the bar below.';
+      ? '清除筛选，查看其余待办。'
+      : 'Clear the filters to see your other to-dos.';
   String noDueOn(String date) => zh ? '$date 没有截止' : 'Nothing due on $date';
   String get noDueOnBody => zh
       ? '截止是约束，不是每天必须有事。换一天，或创建一条带截止的待办。'

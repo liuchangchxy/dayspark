@@ -648,6 +648,8 @@ final class R9EditorStrings {
       zh ? '已添加子任务「$title」' : 'Added subtask “$title”';
   String subtaskRemoved(String title) =>
       zh ? '已删除子任务「$title」' : 'Deleted subtask “$title”';
+  String subtaskCompleted(String title) =>
+      zh ? '已完成子任务「$title」' : 'Completed subtask “$title”';
   String get subtaskEmptyTitle => zh ? '子任务需要标题' : 'A subtask needs a title';
   String get carryOverSubtasks => zh ? '结转未完成' : 'Carry over unfinished';
   String get carryOverTitle => zh ? '结转未完成子任务' : 'Carry over unfinished subtasks';

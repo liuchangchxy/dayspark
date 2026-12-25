@@ -258,7 +258,7 @@ class TodayPage extends ConsumerWidget {
     required Map<int, Todo> pinnedTodo,
   }) {
     final left = Container(
-      width: (MediaQuery.sizeOf(context).width * 0.29).clamp(360.0, 440.0),
+      width: (MediaQuery.sizeOf(context).width * 0.30).clamp(400.0, 480.0),
       decoration: BoxDecoration(
         border: Border(right: BorderSide(color: context.r9.line)),
       ),

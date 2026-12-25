@@ -47,6 +47,9 @@ class R9SettingsStrings {
   String get sectionTemplates => _t('待办模板', 'Todo templates');
   String get sectionData => _t('数据', 'Data');
   String get sectionNotifications => _t('通知与响铃', 'Notifications & ringing');
+  /// Short label for the desktop settings left column, where the full English
+  /// name crowds the 212px rail. The section heading keeps the full name.
+  String get sectionNotificationsNav => _t('通知与响铃', 'Notifications');
   String get sectionPrivacy => _t('隐私与安全', 'Privacy & security');
   String get sectionTrash => _t('回收站', 'Trash');
   String get sectionAbout => _t('关于', 'About');

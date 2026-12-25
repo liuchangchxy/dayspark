@@ -199,43 +199,48 @@ class _AccentChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
-    return Material(
-      color: selected ? ds.surface : Colors.transparent,
-      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-      child: InkWell(
-        onTap: onTap,
+    return Tooltip(
+      message: label,
+      child: Material(
+        color: selected ? ds.surface : Colors.transparent,
         borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-        child: Container(
-          // `.ac-grid button` is 34px on desktop; the ≤999px rule raises it
-          // to a 48px-tall cell on phones.
-          height: context.r9Desktop ? 34 : 48,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            // The ring is a shadow behind the chip, so the box needs its own
-            // fill; without it the shadow shows through the whole cell.
-            color: selected ? ds.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-            border: Border.all(color: selected ? ds.ink : ds.line),
-            // `.ac-grid button.on` adds `box-shadow: 0 0 0 1px var(--ink)`
-            // on top of the border, so the chosen chip reads as a 2px ring.
-            boxShadow: selected
-                ? [BoxShadow(color: ds.ink, spreadRadius: 1)]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              R9Dot(color: color, size: 14),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: R9Type.micro.copyWith(
-                  fontSize: 11.5,
-                  color: selected ? ds.ink : ds.ink2,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ],
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+          child: Container(
+            // `.ac-grid button` is 34px on desktop; the ≤999px rule raises it
+            // to a 48px-tall cell on phones.
+            height: context.r9Desktop ? 34 : 48,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              // The ring is a shadow behind the chip, so the box needs its own
+              // fill; without it the shadow shows through the whole cell.
+              color: selected ? ds.surface : Colors.transparent,
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+              border: Border.all(color: selected ? ds.ink : ds.line),
+              // `.ac-grid button.on` adds `box-shadow: 0 0 0 1px var(--ink)`
+              // on top of the border, so the chosen chip reads as a 2px ring.
+              boxShadow: selected
+                  ? [BoxShadow(color: ds.ink, spreadRadius: 1)]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                R9Dot(color: color, size: 14),
+                if (!context.r9Desktop) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: R9Type.micro.copyWith(
+                      fontSize: 11.5,
+                      color: selected ? ds.ink : ds.ink2,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

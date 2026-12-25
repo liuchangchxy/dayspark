@@ -1197,12 +1197,28 @@ class _TodoDetailBody extends ConsumerWidget {
   }
 
   Future<void> _toggle(BuildContext context, WidgetRef ref, bool done) async {
-    await toggleTodoCompletion(
+    final result = await toggleTodoCompletion(
       context,
       ref,
       todo: todo,
       completed: !done,
       occurrenceId: occurrenceId,
+    );
+    if (!result.changed || !context.mounted) return;
+    final l = R9EditorStrings.of(context);
+    final undoOccurrenceId = result.occurrenceId;
+    _showUndoSnack(
+      context,
+      done ? r9s.markedIncomplete(todo.summary) : r9s.completedNamed(todo.summary),
+      l.undo,
+      () => unawaited(
+        ref.read(toggleTodoProvider)(
+          id: todo.id,
+          isCompleted: done,
+          occurrenceId: undoOccurrenceId,
+          undo: true,
+        ),
+      ),
     );
   }
 
@@ -2139,11 +2155,23 @@ class _EventDetailFooter extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          // English footer labels ("Change time" + "Delete this occurrence")
+          // outgrow a 400px pane; scale the action group down instead of
+          // letting the RenderFlex overflow.
+          final scaledActions = Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ),
+            ),
+          );
           if (scope == null || constraints.maxWidth >= 420) {
             return Row(
               children: [
-                ...actions,
-                const Spacer(),
+                scaledActions,
                 if (scope != null) ...[scope, const SizedBox(width: 4)],
                 menu,
               ],
@@ -2155,7 +2183,7 @@ class _EventDetailFooter extends StatelessWidget {
             children: [
               Align(alignment: Alignment.centerRight, child: scope),
               const SizedBox(height: 6),
-              Row(children: [...actions, const Spacer(), menu]),
+              Row(children: [scaledActions, menu]),
             ],
           );
         },
@@ -2236,7 +2264,7 @@ class _EventDetailBody extends ConsumerWidget {
 
     final recurring = event.rrule != null && event.rrule!.isNotEmpty;
     final isOccurrence = recurring && occurrenceStart != null;
-    final start = occurrenceStart ?? event.start;
+    final start = (recurring ? occurrenceStart : null) ?? event.start;
     final duration = event.end.difference(event.start);
     final end = start.add(duration);
     final color =
@@ -2563,11 +2591,14 @@ class _EventDetailBody extends ConsumerWidget {
   }
 
   Future<void> _edit(BuildContext context, WidgetRef ref) async {
+    final recurring = event.rrule != null && event.rrule!.isNotEmpty;
     await showEventEditor(
       context,
       ref,
       event: event,
-      occurrenceStart: occurrenceStart,
+      occurrenceStart: recurring && occurrenceStart != null
+          ? occurrenceStart
+          : null,
     );
   }
 
@@ -2589,7 +2620,8 @@ class _EventDetailBody extends ConsumerWidget {
   }
 
   Future<void> _changeTime(BuildContext context, WidgetRef ref) async {
-    final start = occurrenceStart ?? event.start;
+    final recurring = event.rrule != null && event.rrule!.isNotEmpty;
+    final start = (recurring ? occurrenceStart : null) ?? event.start;
     final value = await showR9EventTimePicker(
       context,
       start: start,
@@ -3645,10 +3677,26 @@ class _SubtasksSection extends ConsumerWidget {
                   done: r9TodoDone(subtask),
                   semanticLabel: l.subtaskCheck(subtask.summary),
                   onTap: () async {
+                    final oldDone = r9TodoDone(subtask);
                     try {
                       await ref.read(toggleTodoProvider)(
                         id: subtask.id,
-                        isCompleted: !r9TodoDone(subtask),
+                        isCompleted: !oldDone,
+                      );
+                      if (!context.mounted) return;
+                      _showUndoSnack(
+                        context,
+                        oldDone
+                            ? r9s.markedIncomplete(subtask.summary)
+                            : l.subtaskCompleted(subtask.summary),
+                        l.undo,
+                        () => unawaited(
+                          ref.read(toggleTodoProvider)(
+                            id: subtask.id,
+                            isCompleted: oldDone,
+                            undo: true,
+                          ),
+                        ),
                       );
                     } catch (error) {
                       debugPrint('r9 detail: toggle subtask failed: $error');
