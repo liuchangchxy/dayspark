@@ -31,7 +31,7 @@
 - **窄桌面 Planning 抽屉（SPEC §10.3，`e998399c`）**：1000–1179 宽桌面日历的 Planning 由挤压式栏位改为右侧覆盖抽屉（遮罩点击、关闭按钮、Planning 开关与 Esc 均可关闭），1180–1439 维持固定 272px 栏；同时修英文窄桌面日历头 compact 阈值（`< R9Size.narrowDesktop`）消除 60px 溢出。
 - **验证**：CI run 51859519542 全部 job 通过（flutter-test 1441 项、build-android/build-linux/build-web/build-windows、Android Patrol e2e 3/3）；本地 `dart analyze lib test` 零 issue、`python tool/check_whitespace.py` clean。真实桌面视觉与真机验收仍由用户进行。
 
-### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，未推送，待真实桌面/真机验收）
+### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，已推送，待真实桌面/真机验收）
 
 - R13-1…R13-7 七项已在分支提交并由主线程复核，DaySpark 对应子任务已标 COMPLETED；`dart analyze lib test` 零 issue，`flutter test --no-pub` 1390 项全绿。
 - 关键批次：`1cd72d43` R13-3 AI 开关/单配置入口、R13-5 页头紧凑标题与英文溢出、待办空间筛选入工作区；`479bf56f` R13-2 搜索事件时间、R13-6 撤销、R13-4 优先级与单筛选；`dc61ed20` R13-1 单一“今天”时钟、跨零点 Today 事件过滤、browseDate 跟随跨日与冷启动回今天；`fbb7549e` R13-7 手机周总览/日视图新建时段、周/日初滚、composer 草稿持久化；`c02e610d` R13-4 P2-5 特大字号与 1600 宽标题、子任务短元信息、生命周期观察改为 WidgetsBindingObserver；`76132552` R13-5 英文日抽屉溢出与手机日头不截断回归测试。
