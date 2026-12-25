@@ -120,6 +120,10 @@ void main() {
 
       await $.platform.mobile.pressHome();
       await $.platform.mobile.openApp();
+      // `openApp` re-delivers the launch intent (singleTop) and the slow CI
+      // emulator can take several seconds to re-render the resumed page; give
+      // the resumed frame a moment before the visibility waits.
+      await $.pump(const Duration(seconds: 1));
       await $('Local notifications available').waitUntilVisible();
       await $('Granted').waitUntilVisible();
 
