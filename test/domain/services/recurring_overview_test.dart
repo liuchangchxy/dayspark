@@ -357,6 +357,50 @@ void main() {
       expect(overview.items.single.nextOccurrence, isNull);
     });
 
+    test('a bounded date series is judged ended by its own zone, not the host', () {
+      // 2026-12-02 21:30 UTC is already 2026-12-03 05:30 in Asia/Shanghai.
+      // The series was cut at 2026-12-02 (the zone's last occurrence before
+      // "today" in Shanghai); on a host already on Dec 3 it is ended, and on a
+      // UTC host still on Dec 2 it must be ended too — the zone's date is what
+      // the end-series cutoff used.
+      final todo = knownTodo(
+        anchor: RecurrenceAnchor(
+          source: RecurrenceAnchorSource.due,
+          value: LocalDate(2026, 12, 1),
+        ),
+        rule: 'FREQ=DAILY;UNTIL=20261202',
+      );
+      final overview = buildRecurringOverview(
+        todos: [todo],
+        instanceStates: const [],
+        events: const [],
+        now: DateTime.utc(2026, 12, 2, 21, 30),
+      );
+      expect(overview.items.single.status, RecurringStatus.ended);
+      expect(overview.items.single.nextOccurrence, isNull);
+    });
+
+    test('a date series is still active while its zone has not reached the next day', () {
+      // 2026-12-02 15:30 UTC is 23:30 on Dec 2 in Asia/Shanghai: the series is
+      // due today in its zone, so it is still active even on a host whose
+      // local date has already rolled over to Dec 3 (e.g. a host east of the
+      // series' zone).
+      final todo = knownTodo(
+        anchor: RecurrenceAnchor(
+          source: RecurrenceAnchorSource.due,
+          value: LocalDate(2026, 12, 1),
+        ),
+        rule: 'FREQ=DAILY;COUNT=3',
+      );
+      final overview = buildRecurringOverview(
+        todos: [todo],
+        instanceStates: const [],
+        events: const [],
+        now: DateTime.utc(2026, 12, 2, 15, 30),
+      );
+      expect(overview.items.single.status, RecurringStatus.active);
+    });
+
     test('a CANCELLED series is paused and can be resumed or ended', () {
       final todo = knownTodo(
         status: 'CANCELLED',

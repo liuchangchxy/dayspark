@@ -423,8 +423,16 @@ bool _isOccurrencePast(
 ) {
   final local = _seriesOccurrenceLocal(occurrence, spec);
   if (spec.anchor.valueType == RecurrenceValueType.date) {
-    final today = DateTime(now.year, now.month, now.day);
-    return local.isBefore(today);
+    // The series lives in its own zone: "today" for a finished date series is
+    // the zone's civil date, the same date the next-occurrence search and the
+    // end-series cutoff use. Comparing against the host's local date would
+    // keep a series active until the host reaches the zone's next day.
+    final today = _nowNominalInZone(spec, now);
+    final todayDate = switch (today) {
+      LocalDate date => DateTime(date.year, date.month, date.day),
+      LocalDateTime value => DateTime(value.year, value.month, value.day),
+    };
+    return local.isBefore(todayDate);
   }
   return !local.isAfter(now);
 }
