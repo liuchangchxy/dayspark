@@ -62,9 +62,9 @@ class R9AppShell extends ConsumerStatefulWidget {
   ConsumerState<R9AppShell> createState() => _R9AppShellState();
 }
 
-class _R9AppShellState extends ConsumerState<R9AppShell> {
+class _R9AppShellState extends ConsumerState<R9AppShell>
+    with WidgetsBindingObserver {
   Timer? _ticker;
-  AppLifecycleListener? _lifecycle;
   bool _applied = false;
   SharedTextIntake? _sharedIntake;
 
@@ -90,7 +90,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     }
 
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) => refreshClock());
-    _lifecycle = AppLifecycleListener(onResume: refreshClock);
+    // WidgetsBindingObserver instead of AppLifecycleListener: the latter
+    // asserts on shortened lifecycle sequences (inactive → paused) that tests
+    // and some platforms emit without the intermediate hidden state.
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _applyInitial();
       _wireNativeEntryPoints();
@@ -117,9 +120,20 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final now = DateTime.now();
+      final current = ref.read(r9ClockProvider);
+      if (now.isAfter(current)) {
+        ref.read(r9ClockProvider.notifier).state = now;
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _ticker?.cancel();
-    _lifecycle?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     // Only clear the singleton if this shell is still its owner; a newer
     // shell may already have replaced the callbacks.
     final service = NotificationService();

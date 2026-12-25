@@ -206,33 +206,13 @@ class R9TodoRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // R13-4 P2-5: the title owns the full row width; the
+                  // priority flag, Agent pill and meta move to the lines below
+                  // so a large text scale or a narrow left column never
+                  // squeezes the title into a one-word column.
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (todo.priority > 0) ...[
-                        Tooltip(
-                          message: r9PriorityLabel(todo.priority),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                r9PriorityIcon(todo.priority),
-                                size: 15,
-                                color: r9PriorityTone(ds, todo.priority),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                r9PriorityLabel(todo.priority),
-                                style: R9Type.micro.copyWith(
-                                  color: r9PriorityTone(ds, todo.priority),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
                       if (r9TodoPinned(todo)) ...[
                         Tooltip(
                           message: r9TodoPinnedTop(todo)
@@ -247,7 +227,6 @@ class R9TodoRow extends ConsumerWidget {
                         const SizedBox(width: 4),
                       ],
                       Expanded(
-                        flex: 8,
                         child: Text(
                           todo.summary,
                           maxLines: 2,
@@ -265,31 +244,76 @@ class R9TodoRow extends ConsumerWidget {
                                   ),
                         ),
                       ),
-                      if (isAgent) ...[
-                        const SizedBox(width: 6),
-                        Flexible(
-                          flex: 1,
-                          fit: FlexFit.loose,
-                          child: const R9AgentBadge(),
-                        ),
-                      ],
                     ],
                   ),
-                  if (meta.isNotEmpty) ...[
+                  if (meta.isNotEmpty || isAgent || todo.priority > 0) ...[
                     const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        R9Dot(color: calColor, size: 5),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            meta.join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: R9Type.meta.copyWith(color: ds.muted),
-                          ),
-                        ),
-                      ],
+                    // R13-4 P2-5: the flags wrap onto a second line instead of
+                    // overflowing a narrow/large-text row; the calendar meta
+                    // keeps whatever width is left and ellipsises.
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final priorityWidth = todo.priority > 0 ? 67.0 : 0.0;
+                        const badgeReserve = 70.0;
+                        final metaWidth =
+                            (box.maxWidth -
+                                    priorityWidth -
+                                    (isAgent ? badgeReserve : 0.0) -
+                                    16)
+                                .clamp(0.0, double.infinity)
+                                .toDouble();
+                        return Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (todo.priority > 0)
+                              Tooltip(
+                                message: r9PriorityLabel(todo.priority),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      r9PriorityIcon(todo.priority),
+                                      size: 15,
+                                      color: r9PriorityTone(ds, todo.priority),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      r9PriorityLabel(todo.priority),
+                                      style: R9Type.micro.copyWith(
+                                        color: r9PriorityTone(ds, todo.priority),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (meta.isNotEmpty)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  R9Dot(color: calColor, size: 5),
+                                  const SizedBox(width: 4),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: metaWidth,
+                                    ),
+                                    child: Text(
+                                      meta.join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: R9Type.meta.copyWith(
+                                        color: ds.muted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (isAgent) const R9AgentBadge(),
+                          ],
+                        );
+                      },
                     ),
                   ],
                   // mobile.js `mRow`: the phone row stacks the deadline under

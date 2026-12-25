@@ -569,12 +569,12 @@ final class R9EditorStrings {
   /// `.section-h .ct` over 计划执行 on an occurrence: `仅 12/6 这一次`.
   String planHeadOccurrence(String day) => zh ? '仅 $day 这一次' : 'Only $day';
 
-  /// `.sub-row .w3`: a subtask's meta — `子待办 · 继承「学习」`.
+  /// `.sub-row .w3`: a subtask's meta — `继承 · 学习`（R13-4 P2-5 缩短）.
   String subtaskMeta(String calendar) =>
-      zh ? '子待办 · 继承「$calendar」' : 'Subtask · inherits “$calendar”';
+      zh ? '继承 · $calendar' : 'Inherits · $calendar';
   String subtaskMetaRepeating(String rule, String calendar) => zh
-      ? '重复子待办 · $rule · 继承「$calendar」'
-      : 'Repeating subtask · $rule · inherits “$calendar”';
+      ? '继承 · $calendar · $rule'
+      : 'Inherits · $calendar · $rule';
 
   /// The `.ok-note` under the subtask list.
   String get subtaskInheritNote => zh

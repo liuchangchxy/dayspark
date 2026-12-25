@@ -3703,6 +3703,9 @@ class _SubtasksSection extends ConsumerWidget {
                     }
                   },
                 ),
+                // R13-4 P2-5: the title keeps two lines and the trailing × stays
+                // fixed at the row end; the inherited-calendar meta moves under
+                // the title instead of competing for the same horizontal space.
                 Expanded(
                   child: InkWell(
                     onTap: () => ref
@@ -3710,34 +3713,34 @@ class _SubtasksSection extends ConsumerWidget {
                         .openTodo(subtask.id),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
-                      child: Text(
-                        subtask.summary,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: R9Type.body.copyWith(
-                          fontSize: 12.5,
-                          color: r9TodoDone(subtask) ? ds.faint : ds.ink,
-                          decoration: r9TodoDone(subtask)
-                              ? TextDecoration.lineThrough
-                              : null,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            subtask.summary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: R9Type.body.copyWith(
+                              fontSize: 12.5,
+                              color: r9TodoDone(subtask) ? ds.faint : ds.ink,
+                              decoration: r9TodoDone(subtask)
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _subtaskMeta(subtask),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: R9Type.micro.copyWith(
+                              fontSize: 10.5,
+                              color: ds.faint,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
-                ),
-                // `.sub-row .w3`: a 10.5px faint meta trailing the title —
-                // `子待办 · 继承「日历」` or the repeating variant, which names
-                // its own rule (detail.js sub-row).
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    _subtaskMeta(subtask),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: R9Type.micro.copyWith(
-                      fontSize: 10.5,
-                      color: ds.faint,
                     ),
                   ),
                 ),
