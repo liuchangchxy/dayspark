@@ -36,6 +36,7 @@ class WindowsDesktopShellService
   bool _quitting = false;
   VoidCallback? _onCaptureRequested;
   VoidCallback? _onCaptureDismissed;
+  VoidCallback? _onAddDesktopWidget;
   Future<void> Function()? _onQuit;
   HotKey? _captureHotKey;
   bool _captureActive = false;
@@ -50,11 +51,13 @@ class WindowsDesktopShellService
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
+    VoidCallback? onAddDesktopWidget,
   }) async {
     if (!isWindows || _initialized) return;
     _initialized = true;
     _onCaptureRequested = onCaptureRequested;
     _onCaptureDismissed = onCaptureDismissed;
+    _onAddDesktopWidget = onAddDesktopWidget;
     _onQuit = onQuit;
     try {
       await windowManager.ensureInitialized();
@@ -88,6 +91,12 @@ class WindowsDesktopShellService
             key: 'quick_capture',
             label: l10n.trayQuickCapture,
             onClick: (_) => _onCaptureRequested?.call(),
+          ),
+          MenuItem(
+            key: 'add_desktop_widget',
+            label: l10n.trayAddDesktopWidget,
+            disabled: _onAddDesktopWidget == null,
+            onClick: (_) => _onAddDesktopWidget?.call(),
           ),
           MenuItem.separator(),
           MenuItem(

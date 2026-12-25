@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dayspark/core/utils/platform_target.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 
 /// Whether the Windows desktop floating widget (桌面悬浮窗) is enabled.
 /// Device-local: never synced with an account.
@@ -17,6 +18,18 @@ const String kDesktopWidgetEnabledPrefKey = 'desktop_widget_enabled';
 const String kDesktopWidgetStatePrefKey = 'desktop_widget_state';
 
 const String kPrimaryDesktopWidgetId = 'primary';
+
+/// Registered instance ids in slot order. Slot 0 is the primary window; each
+/// further slot is placed one step to the left on first run.
+const List<String> kDesktopWidgetInstanceIds = [
+  kPrimaryDesktopWidgetId,
+  'secondary-1',
+  'secondary-2',
+];
+
+/// P3-1: the desktop keeps at most three floating panels (mirrors the
+/// benchmark's "up to 3 list widgets").
+const int kDesktopWidgetMaxInstances = 3;
 
 const Size kDesktopWidgetDefaultSize = Size(320, 420);
 const Size kDesktopWidgetMinSize = Size(260, 200);
@@ -36,7 +49,9 @@ class DesktopWidgetInstance {
     this.visible = true,
   });
 
-  factory DesktopWidgetInstance.defaults({String id = kPrimaryDesktopWidgetId}) {
+  factory DesktopWidgetInstance.defaults({
+    String id = kPrimaryDesktopWidgetId,
+  }) {
     return DesktopWidgetInstance(
       id: id,
       x: 0,
@@ -133,6 +148,25 @@ class DesktopWidgetState {
 
   DesktopWidgetInstance? get primary => byId(kPrimaryDesktopWidgetId);
 
+  /// Instances the user wants on screen (`visible` flag on).
+  List<DesktopWidgetInstance> get visibleInstances => [
+    for (final instance in instances)
+      if (instance.visible) instance,
+  ];
+
+  /// True while every slot in [kDesktopWidgetInstanceIds] is already taken.
+  bool get isAtCapacity => instances.length >= kDesktopWidgetMaxInstances;
+
+  /// First registered instance id not present in [instances], or null when
+  /// every slot is taken.
+  String? nextInstanceId() {
+    if (isAtCapacity) return null;
+    for (final id in kDesktopWidgetInstanceIds) {
+      if (byId(id) == null) return id;
+    }
+    return null;
+  }
+
   /// Replaces the instance with the same id, or appends a new one.
   DesktopWidgetState upsert(DesktopWidgetInstance instance) {
     final next = <DesktopWidgetInstance>[];
@@ -147,6 +181,17 @@ class DesktopWidgetState {
     }
     if (!replaced) next.add(instance);
     return DesktopWidgetState(instances: List.unmodifiable(next));
+  }
+
+  /// Drops the instance with [id]; returns the same state when absent.
+  DesktopWidgetState remove(String id) {
+    if (byId(id) == null) return this;
+    return DesktopWidgetState(
+      instances: List.unmodifiable([
+        for (final instance in instances)
+          if (instance.id != id) instance,
+      ]),
+    );
   }
 
   Map<String, Object?> toJson() => {
@@ -213,14 +258,41 @@ Rect clampDesktopWidgetBounds(
   return Rect.fromLTWH(x, y, width, height);
 }
 
+/// Placement slot of [id] inside [kDesktopWidgetInstanceIds]; unknown ids use
+/// slot 0 so they still get the plain bottom-right default.
+int desktopWidgetSlotFor(String id) {
+  final index = kDesktopWidgetInstanceIds.indexOf(id);
+  return index < 0 ? 0 : index;
+}
+
 /// Bottom-right placement inside [workArea] for a first-run window.
 Rect defaultDesktopWidgetBounds(
   Rect workArea, {
   Size size = kDesktopWidgetDefaultSize,
   double margin = 16,
 }) {
+  return defaultDesktopWidgetBoundsForSlot(
+    workArea,
+    0,
+    size: size,
+    margin: margin,
+  );
+}
+
+/// Bottom-right placement inside [workArea] for instance slot [slot]. Slot 0
+/// is the plain bottom-right default; each further slot steps left by one
+/// window width plus [margin] so added panels do not sit exactly on top of
+/// each other. [clampDesktopWidgetBounds] keeps every slot reachable on small
+/// work areas.
+Rect defaultDesktopWidgetBoundsForSlot(
+  Rect workArea,
+  int slot, {
+  Size size = kDesktopWidgetDefaultSize,
+  double margin = 16,
+}) {
+  final step = size.width + margin;
   final desired = Rect.fromLTWH(
-    workArea.right - size.width - margin,
+    workArea.right - size.width - margin - slot * step,
     workArea.bottom - size.height - margin,
     size.width,
     size.height,
@@ -229,15 +301,20 @@ Rect defaultDesktopWidgetBounds(
 }
 
 /// Resolves the remembered window bounds for [id], restoring the last saved
-/// geometry (clamped to [workArea]) or falling back to the bottom-right
-/// default when nothing usable was stored.
+/// geometry (clamped to [workArea]) or falling back to the slot's default
+/// placement when nothing usable was stored.
 Rect restoreDesktopWidgetBounds(
   DesktopWidgetState state,
   Rect workArea, {
   String id = kPrimaryDesktopWidgetId,
 }) {
   final saved = state.byId(id);
-  if (saved == null) return defaultDesktopWidgetBounds(workArea);
+  if (saved == null) {
+    return defaultDesktopWidgetBoundsForSlot(
+      workArea,
+      desktopWidgetSlotFor(id),
+    );
+  }
   return clampDesktopWidgetBounds(saved.bounds, workArea);
 }
 
@@ -246,13 +323,35 @@ Rect restoreDesktopWidgetBounds(
 /// platform.
 final desktopWidgetSupportedProvider = Provider<bool>((ref) => isWindows);
 
+/// Resolves the primary display's work area (logical pixels) used to place
+/// the floating panels. The real app asks `screen_retriever`; tests override
+/// it with a fixed rect so placement never depends on the test host display.
+final desktopWidgetWorkAreaProvider = Provider<Future<Rect> Function()>((ref) {
+  return () async {
+    try {
+      final display = await screenRetriever.getPrimaryDisplay();
+      final position = display.visiblePosition;
+      final size = display.visibleSize;
+      if (position != null && size != null) {
+        return position & size;
+      }
+      return Rect.fromLTWH(0, 0, display.size.width, display.size.height);
+    } on Object catch (error) {
+      debugPrint('desktop_widget: display lookup failed: $error');
+      return const Rect.fromLTWH(0, 0, 1280, 720);
+    }
+  };
+});
+
 /// Reads the persisted widget state. SharedPreferences is only written by the
 /// main engine (single writer); the floating window engine reads geometry over
 /// the method channel instead.
 Future<DesktopWidgetState> readDesktopWidgetState() async {
   try {
     final prefs = await SharedPreferences.getInstance();
-    return DesktopWidgetState.decode(prefs.getString(kDesktopWidgetStatePrefKey));
+    return DesktopWidgetState.decode(
+      prefs.getString(kDesktopWidgetStatePrefKey),
+    );
   } on Object catch (error) {
     debugPrint('desktop_widget: read state failed: $error');
     return DesktopWidgetState.empty;
@@ -302,4 +401,78 @@ class DesktopWidgetEnabledNotifier extends Notifier<bool> {
 final desktopWidgetEnabledProvider =
     NotifierProvider<DesktopWidgetEnabledNotifier, bool>(
       DesktopWidgetEnabledNotifier.new,
+    );
+
+/// The live instance list (geometry, pin, visible). The runtime writes it
+/// after native bounds / pin / close reports and after list edits; the
+/// Settings entry watches it for the instance rows. Every change is written
+/// through to `desktop_widget_state`, so a restart restores each window.
+class DesktopWidgetStateNotifier extends Notifier<DesktopWidgetState> {
+  bool _loaded = false;
+  Future<DesktopWidgetState>? _loading;
+
+  @override
+  DesktopWidgetState build() {
+    Future.microtask(loaded);
+    return DesktopWidgetState.empty;
+  }
+
+  /// Synchronous view of the list for callbacks that arrive between
+  /// notifications.
+  DesktopWidgetState get current => state;
+
+  bool get isLoaded => _loaded;
+
+  /// Loads the persisted list once and returns the current state. Repeated
+  /// callers share the same future.
+  Future<DesktopWidgetState> loaded() {
+    if (_loaded) return Future.value(state);
+    return _loading ??= _load();
+  }
+
+  Future<DesktopWidgetState> _load() async {
+    final restored = await readDesktopWidgetState();
+    if (!_loaded) {
+      _loaded = true;
+      state = restored;
+      ref.read(desktopWidgetLoadedProvider.notifier).markLoaded();
+    }
+    return state;
+  }
+
+  /// Replaces the list and persists it. No-op when the encoded value is
+  /// unchanged so a no-op sync never rewrites SharedPreferences.
+  Future<void> replace(DesktopWidgetState next) async {
+    _loaded = true;
+    _loading = null;
+    if (next.encode() == state.encode()) return;
+    state = next;
+    await writeDesktopWidgetState(next);
+  }
+
+  Future<void> upsert(DesktopWidgetInstance instance) =>
+      replace(state.upsert(instance));
+
+  Future<void> remove(String id) => replace(state.remove(id));
+}
+
+final desktopWidgetStateProvider =
+    NotifierProvider<DesktopWidgetStateNotifier, DesktopWidgetState>(
+      DesktopWidgetStateNotifier.new,
+    );
+
+/// True once the persisted instance list has been read. Settings watches it
+/// so the instance rows appear as soon as the list is known.
+class DesktopWidgetLoadedNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void markLoaded() {
+    if (!state) state = true;
+  }
+}
+
+final desktopWidgetLoadedProvider =
+    NotifierProvider<DesktopWidgetLoadedNotifier, bool>(
+      DesktopWidgetLoadedNotifier.new,
     );

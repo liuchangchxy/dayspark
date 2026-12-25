@@ -560,7 +560,15 @@ void DesktopWidgetManager::OnHostCall(
     return;
   }
   if (method == "hide") {
-    HideAll();
+    // P3-1: `hide {id}` closes one floating panel; a bare `hide` hides all.
+    const std::string id =
+        args == nullptr ? std::string() : MapString(*args, "id", "");
+    if (id.empty()) {
+      HideAll();
+    } else {
+      auto it = windows_.find(id);
+      if (it != windows_.end()) it->second->Hide();
+    }
     result->Success();
     return;
   }

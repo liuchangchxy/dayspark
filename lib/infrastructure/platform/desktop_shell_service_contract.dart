@@ -42,11 +42,13 @@ abstract interface class DesktopShellService {
 
   /// [onCaptureDismissed] fires when the compact L0 window loses focus; the
   /// capture surface treats it like Esc (cancel the capture and restore the
-  /// main window).
+  /// main window). [onAddDesktopWidget] is the tray's "Add desktop widget"
+  /// item (P3-1); it adds one floating panel and turns the widget on.
   Future<void> initialize({
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
+    VoidCallback? onAddDesktopWidget,
   });
 
   Future<bool> isMainWindowVisible();
@@ -82,6 +84,7 @@ class NoopDesktopShellService implements DesktopShellService {
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
+    VoidCallback? onAddDesktopWidget,
   }) async {}
 
   @override

@@ -50,6 +50,7 @@ class _FakeDesktopShell implements DesktopShellService {
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
+    VoidCallback? onAddDesktopWidget,
   }) async {
     this.onCaptureRequested = onCaptureRequested;
     this.onCaptureDismissed = onCaptureDismissed;

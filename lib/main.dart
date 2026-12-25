@@ -36,6 +36,8 @@ import 'infrastructure/platform/notification_service.dart';
 import 'ui/r9/desktop_capture.dart';
 import 'ui/r9/desktop_widget/desktop_widget_entry.dart'
     show runDesktopWidgetEntry;
+import 'ui/r9/desktop_widget/desktop_widget_runtime.dart'
+    show desktopWidgetRuntimeProvider;
 import 'ui/r9/privacy/privacy_lock_gate.dart';
 
 /// Entrypoint for the Windows floating desktop widget's own Flutter engine
@@ -140,6 +142,12 @@ void main() async {
       },
       onCaptureDismissed: () {
         container.read(r9DesktopCaptureModeProvider.notifier).dismissByBlur();
+      },
+      onAddDesktopWidget: () {
+        // P3-1: the tray's "Add desktop widget" adds one floating panel (or
+        // re-shows the next free slot) and turns the widget switch on.
+        final runtime = container.read(desktopWidgetRuntimeProvider);
+        unawaited(runtime.addInstance());
       },
       onQuit: shutdownCore,
     ),

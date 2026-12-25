@@ -46,7 +46,9 @@ abstract interface class DesktopWidgetHostService {
     required bool locked,
   });
 
-  Future<void> hide();
+  /// Hides one floating window when [id] is given (P3-1 multi-instance), or
+  /// every floating window when it is omitted.
+  Future<void> hide({String? id});
 
   Future<bool> isVisible();
 
@@ -75,7 +77,7 @@ class NoopDesktopWidgetHostService implements DesktopWidgetHostService {
   }) async {}
 
   @override
-  Future<void> hide() async {}
+  Future<void> hide({String? id}) async {}
 
   @override
   Future<bool> isVisible() async => false;

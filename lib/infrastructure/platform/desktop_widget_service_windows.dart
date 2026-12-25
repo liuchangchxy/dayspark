@@ -95,10 +95,13 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
   }
 
   @override
-  Future<void> hide() async {
+  Future<void> hide({String? id}) async {
     if (!isWindows) return;
     try {
-      await desktopWidgetHostChannel.invokeMethod<void>('hide');
+      await desktopWidgetHostChannel.invokeMethod<void>(
+        'hide',
+        id == null ? null : {'id': id},
+      );
     } on MissingPluginException {
       // Ignored.
     } on PlatformException catch (error) {

@@ -21,9 +21,17 @@ class R9DesktopWidgetStrings {
     'Pin a to-do panel on the desktop to complete tasks and quick-add new ones.',
   );
   String get note => _t(
-    '悬浮窗只保存在本机，不随账号同步。位置、尺寸和置顶状态会被记住；启用隐私锁时悬浮窗只显示锁定占位。',
-    'The panel is stored on this device only. Its position, size and pin state are remembered; with the privacy lock on it shows only a locked placeholder.',
+    '悬浮窗只保存在本机，不随账号同步。最多 3 个悬浮窗，各自记住位置、尺寸和置顶状态；启用隐私锁时悬浮窗只显示锁定占位。',
+    'Panels are stored on this device only. Up to three panels are kept, each remembering its own position, size and pin state; with the privacy lock on they show only a locked placeholder.',
   );
+  String get addInstance => _t('添加悬浮窗', 'Add panel');
+  String get instanceLimit => _t('已达 3 个上限', 'All 3 panels added');
+  String get showInstance => _t('显示悬浮窗', 'Show panel');
+  String get hideInstance => _t('隐藏悬浮窗', 'Hide panel');
+  String get removeInstance => _t('移除悬浮窗', 'Remove panel');
+
+  String instanceLabel(int number) =>
+      _t('悬浮窗 $number', 'Panel $number');
 
   String get title => _t('今日待办', 'Today');
   String get overdue => _t('已逾期', 'Overdue');

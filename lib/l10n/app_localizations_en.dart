@@ -880,5 +880,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trayQuickCapture => 'Quick capture';
 
   @override
+  String get trayAddDesktopWidget => 'Add desktop widget';
+
+  @override
   String get trayQuit => 'Quit';
 }
