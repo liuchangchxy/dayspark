@@ -24,6 +24,17 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
 
 ## 历史决策流
 
+### [2026-12-24→2026-12-26] Windows 桌面悬浮窗按 P3-1 增强为最多 3 个实例
+- **触发背景**：基准报告 P3-1（Todo清单多实例/置顶/托盘窗口管理 vs DaySpark 单实例悬浮窗）；待办 `01a2a829-45ce` 为 AI 可自主项，前置「实现 Windows 桌面悬浮窗」已完成（R10 桌面小组件）。
+- **核心决策**：
+  1. 实例 id 固定槽位 `primary`/`secondary-1`/`secondary-2`，上限 3；新实例默认向左错开（`defaultDesktopWidgetBoundsForSlot`），并沿用主屏工作区 clamp。
+  2. 状态模型沿用已有 `desktop_widget_state` JSON v1，不升版本：`desktopWidgetStateProvider` 成为唯一写入者，`DesktopWidgetRuntime` 汇总开关、列表、原生回调并按实例差异 show/hide；关闭或移除只影响对应实例，最后一个可见实例关闭/移除才关总开关。
+  3. 托盘「添加桌面小组件」经 `DesktopShellService.initialize(onAddDesktopWidget:)` 调 `DesktopWidgetRuntime.addInstance()`，无提示、满 3 个不加；`hide` 通道向后兼容（无参=全部，带 id=单个）。
+  4. 原生窗口/引擎沿用 `DesktopWidgetManager` 既有 `map<string, window>`，无需新协议；悬浮窗引擎按 `instanceId` 启动，仍走独立 SQLite 连接与领域写入器。
+- **裁定 → 判错的代价**：上限 3 与向左错开是 AI 按基准报告默认值代拍；若用户希望更多实例或不同摆放，只需调整 `kDesktopWidgetMaxInstances`/`kDesktopWidgetInstanceIds` 与 `defaultDesktopWidgetBoundsForSlot` 一处常量/函数，回退成本低；原生托盘与多窗口实机交互未在无头环境验证，需真实 Windows 桌面验收。
+- **对应 SPEC 章节**：R9.1_SPEC §52（P3-1 多实例增强）
+- **影响范围**：`lib/domain/providers/desktop_widget_provider.dart`、`lib/ui/r9/desktop_widget/desktop_widget_runtime.dart`、`lib/ui/r9/pages/settings/desktop_widget_settings.dart`、`lib/infrastructure/platform/desktop_widget_service_{contract,windows}.dart`、`lib/infrastructure/platform/desktop_shell_service_{contract,windows}.dart`、`lib/l10n/r9_desktop_widget_strings.dart`、`lib/l10n/app_{zh,en}.arb` 与 `app_localizations*.dart`、`lib/main.dart`、`windows/runner/desktop_widget_window.cpp`；测试 `r9_desktop_widget_runtime_test.dart`、`r9_desktop_widget_settings_test.dart`。
+
 ### [2026-12-26] 桌面/手机入口一致性默认方案与窄桌面 Planning 抽屉
 - **触发背景**：R13 实机对比报告与桌面/手机一致性排查发现 6 处入口/行为差异；用户在 2026-12-26 明确授权 AI 按推荐默认值决定产品项并落实（PR #145）。
 - **核心决策**：

@@ -31,6 +31,13 @@
 - **窄桌面 Planning 抽屉（SPEC §10.3，`e998399c`）**：1000–1179 宽桌面日历的 Planning 由挤压式栏位改为右侧覆盖抽屉（遮罩点击、关闭按钮、Planning 开关与 Esc 均可关闭），1180–1439 维持固定 272px 栏；同时修英文窄桌面日历头 compact 阈值（`< R9Size.narrowDesktop`）消除 60px 溢出。
 - **验证**：CI run 51859519542 全部 job 通过（flutter-test 1441 项、build-android/build-linux/build-web/build-windows、Android Patrol e2e 3/3）；本地 `dart analyze lib test` 零 issue、`python tool/check_whitespace.py` clean。真实桌面视觉与真机验收仍由用户进行。
 
+### 2026-12-26 P3-1 桌面小组件增强：多实例 / 位置尺寸记忆 / 置顶 / 托盘快速添加（分支 `t3/fix-todo-space-filter-r13`，PR #145，`ee3276cf`）
+
+- **来源**：基准报告 P3-1（`docs/research/r10/DAYSPARK_TODO_BENCHMARK_REPORT.md`），待办 `01a2a829-45ce` 与父任务 `01a2a829-4370`；仅 Windows 桌面端。
+- **实现**：最多 3 个悬浮窗实例（`primary`、`secondary-1`、`secondary-2`；`kDesktopWidgetMaxInstances = 3`），新增槽位默认在 primary 左侧错开一个窗口宽加边距；每个实例的位置/尺寸/置顶/可见状态独立持久化到 `desktop_widget_state`（`desktopWidgetStateProvider` 为唯一写入者），启动按主屏工作区 clamp 并恢复；`alwaysOnTop` 回调按 id 写回本实例；关闭单个悬浮窗只隐藏该实例，最后一个可见实例关闭才关总开关；`hide` 原生通道支持可选 `{id}`（无参仍隐藏全部）；托盘菜单新增「添加桌面小组件 / Add desktop widget」（`trayAddDesktopWidget`，`DesktopShellService.initialize(onAddDesktopWidget:)`，`main.dart` 调用 `DesktopWidgetRuntime.addInstance()`）；设置 · 通用「桌面小组件」在开关下列出实例（显示/隐藏单实例、移除、添加按钮，满 3 个时禁用并显示「已达 3 个上限」）。
+- **规范**：R9.1_SPEC §52 更新为 P3-1 多实例版本；文案在 `r9_desktop_widget_strings.dart` 与 ARB 新键 `trayAddDesktopWidget`（中/英及生成文件手动同步）。
+- **验证**：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1457 项全绿（新增 `r9_desktop_widget_runtime_test.dart` 13 项、`r9_desktop_widget_settings_test.dart` 3 项）；`python tool/check_whitespace.py` clean；`flutter build windows --debug` 成功（停止旧 Debug 进程 pid 39780 后重建；旧进程正是本 worktree 的 Debug exe，重建后已重新启动，pid 45756，本地 MCP 26 工具可用）。原生托盘点击与多窗口实机交互未在无头环境验证，待真实 Windows 桌面验收。
+
 ### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，已推送，待真实桌面/真机验收）
 
 - R13-1…R13-7 七项已在分支提交并由主线程复核，DaySpark 对应子任务已标 COMPLETED；`dart analyze lib test` 零 issue，`flutter test --no-pub` 1390 项全绿。
