@@ -1,0 +1,142 @@
+import 'package:dayspark/ui/r9/composer_draft.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// R13 P2-8: a half-written composer draft must survive a forced stop.
+/// Persistence lives in SharedPreferences so a fresh ProviderContainer (a new
+/// process after relaunch) restores the same draft with the surface closed.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'draft writes, restores in a new container, and clears on close',
+    () async {
+      final first = ProviderContainer();
+      addTearDown(first.dispose);
+      final notifier = first.read(r9ComposerProvider.notifier);
+      notifier.open(
+        const R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          origin: R9ComposerOrigin.today,
+          title: '写一半',
+        ),
+        now: DateTime(2026, 12, 26, 9),
+      );
+      notifier.update(
+        (d) => d.copyWith(
+          notes: '备注草稿',
+          priority: 2,
+          effortMinutes: 45,
+          due: DateTime(2026, 12, 28),
+          dueHasTime: true,
+          planDate: DateTime(2026, 12, 27),
+          planStart: DateTime(2026, 12, 27, 10),
+          planEnd: DateTime(2026, 12, 27, 11),
+          tags: const [1, 2],
+          reminders: [DateTime(2026, 12, 27, 9)],
+          location: '会议室',
+          repeatRule: 'FREQ=WEEKLY',
+          manualDue: true,
+          manualPlan: true,
+          manualCalendar: true,
+          calendarId: 3,
+        ),
+      );
+      notifier.setTitle('写一半的待办，明天 10:00');
+      // Let the async persistence run to completion.
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('r9_composer_draft'), isNotNull);
+
+      // A fresh container has no in-memory state: build() restores from disk.
+      final second = ProviderContainer();
+      addTearDown(second.dispose);
+      // build() returns null synchronously; restore completes on a microtask.
+      expect(second.read(r9ComposerProvider), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final restored = second.read(r9ComposerProvider);
+      expect(
+        restored,
+        isNotNull,
+        reason: 'restart should restore a non-empty draft',
+      );
+      expect(restored!.title, '写一半的待办，明天 10:00');
+      expect(restored.notes, '备注草稿');
+      expect(restored.kind, R9ComposerKind.todo);
+      expect(restored.priority, 2);
+      expect(restored.effortMinutes, 45);
+      expect(restored.due, DateTime(2026, 12, 28));
+      expect(restored.dueHasTime, isTrue);
+      expect(restored.planStart, DateTime(2026, 12, 27, 10));
+      expect(restored.planEnd, DateTime(2026, 12, 27, 11));
+      expect(restored.tags, [1, 2]);
+      expect(restored.reminders, [DateTime(2026, 12, 27, 9)]);
+      expect(restored.location, '会议室');
+      expect(restored.repeatRule, 'FREQ=WEEKLY');
+      expect(restored.manualDue, isTrue);
+      expect(restored.manualPlan, isTrue);
+      expect(restored.manualCalendar, isTrue);
+      expect(restored.calendarId, 3);
+      expect(second.read(r9ComposerOpenProvider), isFalse);
+      expect(restored.capture, isFalse);
+      expect(restored.captureResumed, isFalse);
+
+      // Read again after the restore microtask completes.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final afterRestore = second.read(r9ComposerProvider);
+      expect(afterRestore, isNotNull);
+      second.read(r9ComposerProvider.notifier).close();
+      await Future<void>.delayed(Duration.zero);
+      expect(prefs.getString('r9_composer_draft'), isNull);
+      final third = ProviderContainer();
+      addTearDown(third.dispose);
+      expect(third.read(r9ComposerProvider), isNull);
+    },
+  );
+
+  test('empty drafts and malformed JSON are silently ignored', () async {
+    final empty = ProviderContainer();
+    addTearDown(empty.dispose);
+    empty
+        .read(r9ComposerProvider.notifier)
+        .open(
+          const R9ComposerSeed(kind: R9ComposerKind.todo),
+          now: DateTime(2026, 12, 26, 9),
+        );
+    await Future<void>.delayed(Duration.zero);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('r9_composer_draft'), isNull);
+
+    await prefs.setString('r9_composer_draft', '{not json');
+    final broken = ProviderContainer();
+    addTearDown(broken.dispose);
+    expect(broken.read(r9ComposerProvider), isNull);
+    expect(broken.read(r9ComposerOpenProvider), isFalse);
+
+    await prefs.setString('r9_composer_draft', '{"kind":"unknown"}');
+    final badKind = ProviderContainer();
+    addTearDown(badKind.dispose);
+    expect(badKind.read(r9ComposerProvider), isNull);
+  });
+
+  test(
+    'plain unit tests without a SharedPreferences mock do not throw',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(r9ComposerProvider.notifier);
+      notifier.open(
+        const R9ComposerSeed(kind: R9ComposerKind.event, title: '无 mock 草稿'),
+        now: DateTime(2026, 12, 26, 9),
+      );
+      notifier.close();
+      await Future<void>.delayed(Duration.zero);
+      notifier.update((d) => d.copyWith(title: 'ignored'));
+      expect(container.read(r9ComposerProvider), isNull);
+    },
+  );
+}
