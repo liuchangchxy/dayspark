@@ -64,6 +64,7 @@ class R9AppShell extends ConsumerStatefulWidget {
 
 class _R9AppShellState extends ConsumerState<R9AppShell> {
   Timer? _ticker;
+  AppLifecycleListener? _lifecycle;
   bool _applied = false;
   SharedTextIntake? _sharedIntake;
 
@@ -78,10 +79,18 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     super.initState();
     _launchSearchQuery = widget.initialQuery['q'];
     _aiStartInChat = widget.initialQuery['aimode'] == 'chat';
-    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+    void refreshClock() {
       if (!mounted) return;
-      ref.read(r9ClockProvider.notifier).state = DateTime.now();
-    });
+      final now = DateTime.now();
+      final current = ref.read(r9ClockProvider);
+      // A test may pin the clock to a future instant; never move it backwards.
+      if (now.isAfter(current)) {
+        ref.read(r9ClockProvider.notifier).state = now;
+      }
+    }
+
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) => refreshClock());
+    _lifecycle = AppLifecycleListener(onResume: refreshClock);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _applyInitial();
       _wireNativeEntryPoints();
@@ -110,6 +119,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _lifecycle?.dispose();
     // Only clear the singleton if this shell is still its owner; a newer
     // shell may already have replaced the callbacks.
     final service = NotificationService();
@@ -1026,7 +1036,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             origin: r9ComposerOriginFor(origin),
             date: origin == R9View.calendar
                 ? workspace.browseDate
-                : r9Day(DateTime.now()),
+                : r9Day(ref.read(r9ClockProvider)),
             fresh: true,
           ),
         );

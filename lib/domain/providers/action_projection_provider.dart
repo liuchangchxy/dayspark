@@ -9,6 +9,7 @@ import 'package:dayspark/domain/providers/todos_ui_prefs_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/records/todo_series.dart';
 import 'package:dayspark/domain/services/action_projection_query.dart';
+import 'package:dayspark/ui/r9/state.dart' show r9ClockProvider;
 
 class RecurringExpansionError {
   final Todo todo;
@@ -80,8 +81,12 @@ class ActionProjectionData {
       recurrenceExpansionErrors.isEmpty;
 }
 
+/// The Action projection's civil date, derived from the single shared clock
+/// `r9ClockProvider` so a midnight rollover advances it without a restart.
+/// Existing callers may still `.overrideWith` a fixed day; assigning `.state`
+/// directly pins a fixed day until the clock crosses another day.
 final actionDateProvider = StateProvider<DateTime>((ref) {
-  final now = DateTime.now();
+  final now = ref.watch(r9ClockProvider);
   return DateTime(now.year, now.month, now.day);
 });
 

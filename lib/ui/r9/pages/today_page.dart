@@ -25,6 +25,14 @@ import '../tokens.dart';
 import '../widgets.dart';
 import 'sheets.dart';
 
+/// True when a timed block has any part on [today]. Used before building a
+/// timeline entry so a stale block from a previous day can never be clipped to
+/// 00:00 and misreported as "正在进行".
+bool r9AgendaIntersectsDay(DateTime start, DateTime end, DateTime today) {
+  final day = r9Day(today);
+  return !r9Day(end).isBefore(day) && r9Day(start).isBefore(r9AddDays(day, 1));
+}
+
 class TodayPage extends ConsumerWidget {
   const TodayPage({super.key});
 
@@ -235,7 +243,7 @@ class TodayPage extends ConsumerWidget {
 
   Widget _composer(BuildContext context, WidgetRef ref) => R9ComposerSlot(
     origin: R9ComposerOrigin.today,
-    fallbackDate: r9Day(DateTime.now()),
+    fallbackDate: r9Day(ref.read(r9ClockProvider)),
   );
 
   Widget _desktop(
@@ -330,11 +338,20 @@ class TodayPage extends ConsumerWidget {
     final overdueInstances = instances
         .where((item) => r9OccurrenceOverdue(item.occurrence, today))
         .toList();
-    final allDay = events.where((event) => event.isAllDay).toList();
+    final allDay = events
+        .where((event) => event.isAllDay && r9Day(event.end).isAfter(today))
+        .toList();
     final items = <_AgendaEntry>[
       for (final event in events)
-        if (!event.isAllDay) _AgendaEntry.event(event, today),
-      for (final item in allocations) _AgendaEntry.allocation(item, today),
+        if (!event.isAllDay && r9AgendaIntersectsDay(event.start, event.end, today))
+          _AgendaEntry.event(event, today),
+      for (final item in allocations)
+        if (r9AgendaIntersectsDay(
+          item.allocation.startAt.toLocal(),
+          item.allocation.endAt.toLocal(),
+          today,
+        ))
+          _AgendaEntry.allocation(item, today),
       // A deadline is an instant: it is drawn on the timeline as a point row,
       // never as a thirty-minute block and never as "running now".
       for (final todo in due)
@@ -1329,11 +1346,20 @@ class TodayPage extends ConsumerWidget {
   }) {
     final now = ref.watch(r9ClockProvider);
     final nowMin = r9Minutes(now);
-    final allDay = events.where((event) => event.isAllDay).toList();
+    final allDay = events
+        .where((event) => event.isAllDay && r9Day(event.end).isAfter(today))
+        .toList();
     final items = <_AgendaEntry>[
       for (final event in events)
-        if (!event.isAllDay) _AgendaEntry.event(event, today),
-      for (final item in allocations) _AgendaEntry.allocation(item, today),
+        if (!event.isAllDay && r9AgendaIntersectsDay(event.start, event.end, today))
+          _AgendaEntry.event(event, today),
+      for (final item in allocations)
+        if (r9AgendaIntersectsDay(
+          item.allocation.startAt.toLocal(),
+          item.allocation.endAt.toLocal(),
+          today,
+        ))
+          _AgendaEntry.allocation(item, today),
       // A deadline is an instant: it is drawn on the timeline as a point row,
       // never as a thirty-minute block and never as "running now".
       for (final todo in due)
@@ -1783,7 +1809,7 @@ class _AgendaEntry {
 
   /// A block that began before today is clipped to 00:00; one that runs past
   /// midnight is clipped to 24:00. Today's timeline draws today, not the
-  /// record's whole span.
+  /// record's whole span. Callers only pass entries intersecting [today].
   int get startMin =>
       r9Day(start).isBefore(r9Day(today)) ? 0 : r9Minutes(start);
 
@@ -1797,7 +1823,13 @@ class _AgendaEntry {
       event?.calendarId ?? allocation?.todo.calendarId ?? dueTodo?.calendarId;
 
   /// A due row is never "currently running": it names one minute, not a span.
-  bool contains(int minute) => !isDue && minute >= startMin && minute < endMin;
+  /// An entry from before today is not running either — its clipped 00:00 slot
+  /// must never be mistaken for a live event.
+  bool contains(int minute) =>
+      !isDue &&
+      !r9Day(end).isBefore(r9Day(today)) &&
+      minute >= startMin &&
+      minute < endMin;
 
   String get title =>
       event?.title ?? allocation?.todo.summary ?? dueTodo!.summary;

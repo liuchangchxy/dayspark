@@ -1,7 +1,6 @@
 import 'dart:io' show Platform;
 
 import 'package:dayspark/data/local/database/app_database.dart';
-import 'package:dayspark/domain/providers/action_projection_provider.dart';
 import 'package:dayspark/ui/r9/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,7 +37,6 @@ void main() {
       preferences: preferences,
       overrides: [
         r9ClockProvider.overrideWith((ref) => fixedNow),
-        actionDateProvider.overrideWith((ref) => fixedNow),
       ],
     );
     final calendarId = (await db.select(db.calendars).get()).first.id;

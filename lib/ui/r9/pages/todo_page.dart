@@ -563,7 +563,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
             ),
           ),
-          R9ComposerSlot(origin: R9ComposerOrigin.todo, fallbackDate: browse),
+          R9ComposerSlot(
+            origin: R9ComposerOrigin.todo,
+            fallbackDate: browse.isBefore(today) ? today : browse,
+          ),
         ],
       );
     }

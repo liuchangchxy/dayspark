@@ -188,22 +188,50 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
   bool _disposed = false;
+  DateTime? _lastToday;
+  bool _browsedThisSession = false;
+  bool _restored = false;
 
   @override
   R9Workspace build() {
     ref.onDispose(() => _disposed = true);
-    final now = DateTime.now();
-    final initial = R9Workspace(browseDate: r9Day(now));
+    // Keep this listener alive for the notifier's lifetime; the clock update
+    // itself does not change workspace state, only the rollover reaction does.
+    ref.listen<DateTime>(r9ClockProvider, (_, now) => _onClockChanged(now));
+    final today = r9Day(ref.read(r9ClockProvider));
+    _lastToday = today;
+    _browsedThisSession = false;
+    _restored = false;
+    final initial = R9Workspace(browseDate: today);
     Future.microtask(_restore);
     return initial;
+  }
+
+  /// Advances the remembered browse date when a real day boundary passes and
+  /// the user was still on the previous "today". An explicitly browsed date
+  /// (or one restored from a different day) stays untouched.
+  void _onClockChanged(DateTime now) {
+    final today = r9Day(now);
+    final previous = _lastToday;
+    _lastToday = today;
+    if (previous == null || !today.isAfter(previous) || !_restored) return;
+    if (!r9SameDay(state.browseDate, previous) && _browsedThisSession) return;
+    final current = state;
+    if (!r9SameDay(current.browseDate, previous)) return;
+    final rail = current.railStart;
+    final nextRail = rail != null && r9SameDay(rail, r9AddDays(previous, -1))
+        ? r9AddDays(today, -1)
+        : rail;
+    state = current.copyWith(browseDate: today, railStart: nextRail);
+    _persist();
   }
 
   Future<void> _restore() async {
     try {
       if (_disposed) return;
-      final initial = state;
       final prefs = await SharedPreferences.getInstance();
-      if (_disposed || !identical(state, initial)) return;
+      if (_disposed) return;
+      final today = r9Day(ref.read(r9ClockProvider));
       final browse = prefs.getInt(_prefsBrowse);
       final rail = prefs.getInt(_prefsRail);
       final mode = prefs.getInt(_prefsMode);
@@ -213,10 +241,18 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
       final startView = parseStartView(prefs.getString(defaultTabPrefKey));
+      _browsedThisSession =
+          browse != null &&
+          r9Day(DateTime.fromMillisecondsSinceEpoch(browse)) != today;
       var next = state.copyWith(dockOrder: dockOrder, startView: startView);
       if (browse != null) {
+        final restored = r9Day(DateTime.fromMillisecondsSinceEpoch(browse));
+        // Only a browse date saved on the previous civil day is a stale
+        // "today"; an older saved date was an explicit past-day choice.
         next = next.copyWith(
-          browseDate: r9Day(DateTime.fromMillisecondsSinceEpoch(browse)),
+          browseDate: restored.isBefore(r9AddDays(today, -1))
+              ? restored
+              : (restored.isBefore(today) ? today : restored),
         );
       }
       if (rail != null) {
@@ -234,6 +270,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
         next = next.copyWith(spaceFilter: space);
       }
       if (planOpen != null) next = next.copyWith(planOpen: planOpen);
+      _restored = true;
       state = next;
     } catch (error) {
       debugPrint('workspace: restore failed: $error');
@@ -404,6 +441,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   }
 
   void setBrowseDate(DateTime date) {
+    _browsedThisSession = true;
     final day = r9Day(date);
     final start = state.railStart;
     // Keep the remembered week when the new day is still inside it; only
@@ -420,9 +458,11 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   }
 
   void resetRailToToday() {
+    _browsedThisSession = false;
+    final today = r9Day(ref.read(r9ClockProvider));
     state = state.copyWith(
-      browseDate: r9Day(DateTime.now()),
-      railStart: r9AddDays(r9Day(DateTime.now()), -1),
+      browseDate: today,
+      railStart: r9AddDays(today, -1),
     );
     _persist();
   }
@@ -648,5 +688,8 @@ final r9SearchProvider = NotifierProvider<R9SearchNotifier, R9SearchState>(
   R9SearchNotifier.new,
 );
 
-/// Minute clock shared by Now cards, the top-bar clock and timeline now-lines.
+/// Single source of "now" for the R9 workspace: Now cards, the top-bar clock,
+/// timeline now-lines, today's Action projection and the browse-date rollover.
+/// The shell's 30s ticker and resume hook write this provider; nothing else
+/// reads `DateTime.now()` directly for today's date.
 final r9ClockProvider = StateProvider<DateTime>((ref) => DateTime.now());
