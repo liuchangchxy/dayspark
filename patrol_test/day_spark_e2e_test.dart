@@ -88,6 +88,19 @@ void main() {
       await $('Notifications & ringing').scrollTo();
       await $('Notifications & ringing').tap();
       await $('Local notifications available').waitUntilVisible();
+
+      // SPEC §15.8: launch never shows a permission prompt; Settings shows the
+      // real OS answer. A fresh emulator has not granted notifications yet, so
+      // go through the in-app rationale -> system prompt flow. A device that
+      // already granted notifications shows Granted straight away.
+      if (!$('Granted').exists) {
+        await $('Request notification permission').scrollTo();
+        await $('Request notification permission').tap();
+        await $('Turn on notifications so reminders arrive')
+            .waitUntilVisible();
+        await $('Allow notifications').tap();
+        await grantNotificationPermission($);
+      }
       await $('Granted').waitUntilVisible();
 
       if (Platform.isAndroid) {

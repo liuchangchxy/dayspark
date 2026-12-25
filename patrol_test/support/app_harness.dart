@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,16 +45,33 @@ Future<AppDatabase> launchDaySpark(PatrolIntegrationTester $) async {
   );
   await $.pumpAndSettle();
 
-  // The shipped app asks for notification permission from
-  // NotificationService.init(). Grant it through the real system dialog on
-  // first launch; later runs may already have the permission. Slow CI
-  // emulators can take more than four seconds to show the native dialog after
-  // the Flutter frame settles, so wait long enough to see it before giving up.
+  // The app no longer prompts for notifications at launch: SPEC §15.8 says
+  // the system prompt must only follow the in-app rationale in Settings, so
+  // nothing is expected to appear here. Slow emulators can still put an
+  // unrelated dialog (e.g. a lingering permission prompt) over the app; grant
+  // it when one is already visible without waiting for it to appear.
   if (await $.platform.mobile.isPermissionDialogVisible(
-    timeout: const Duration(seconds: 15),
+    timeout: const Duration(seconds: 1),
   )) {
     await $.platform.mobile.grantPermissionWhenInUse();
     await $.pumpAndSettle();
   }
   return db;
+}
+
+/// Grants Android's runtime notification permission through the real system
+/// prompt that the Settings rationale leads to, then waits for the page to
+/// re-read the OS answer. Android 13+ prompts; older devices report enabled
+/// without a dialog. No-op on iOS (the macOS-verified Darwin path asks in
+/// `requestPermission` after the same rationale).
+Future<void> grantNotificationPermission(PatrolIntegrationTester $) async {
+  if (Platform.isAndroid) {
+    await $.pump(const Duration(milliseconds: 300));
+    if (await $.platform.mobile.isPermissionDialogVisible(
+      timeout: const Duration(seconds: 10),
+    )) {
+      await $.platform.mobile.grantPermissionWhenInUse();
+      await $.pumpAndSettle();
+    }
+  }
 }
