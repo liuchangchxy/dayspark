@@ -25,6 +25,12 @@ class SyncCapability {
 
   /// Explicit space registry and task space/provenance fields.
   static const spaceV1 = 'space_v1';
+
+  /// Optional `aiAutonomy` / `aiAutonomyReason` judgement on to-dos: whether
+  /// an AI agent can finish the task on its own or the human must take part.
+  /// Pushes that carry the fields must declare it; older clients keep syncing
+  /// every other field unchanged.
+  static const todoAiAutonomyV1 = 'todo_ai_autonomy_v1';
 }
 
 class SyncCapabilitiesResponse {

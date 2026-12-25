@@ -1,6 +1,6 @@
 # MCP Setup Guide / MCP 服务器配置教程
 
-DaySpark 桌面应用（Windows / macOS / Linux）**内置本机 MCP 服务器**：应用运行时在 `127.0.0.1` 的随机端口提供与自托管后端相同的 25 个工具和 3 个资源，直接读写应用自己的数据库——**只有一份数据，不需要另起服务器，也不需要登录**。Agent 的写入会立刻出现在桌面应用里。
+DaySpark 桌面应用（Windows / macOS / Linux）**内置本机 MCP 服务器**：应用运行时在 `127.0.0.1` 的随机端口提供与自托管后端相同的 26 个工具和 3 个资源，直接读写应用自己的数据库——**只有一份数据，不需要另起服务器，也不需要登录**。Agent 的写入会立刻出现在桌面应用里。
 The desktop app (Windows / macOS / Linux) **ships a built-in local MCP server** backed by the app's own database: one data source, no separate server and no login. Changes made by an agent appear live in the app.
 
 自托管后端仍保留同一套 MCP 端点，用于多设备同步、移动端和远程 Connector 场景（见下文“自托管后端模式”）。
@@ -30,7 +30,7 @@ Discovery file overrides: `DAYSPARK_LOCAL_MCP_DISCOVERY`, then `$DAYSPARK_HOME/l
 
 ## 能力 / Capabilities
 
-- **25 个工具 / 25 tools** — 包含 `list_spaces`、有界 recurring occurrence 查询（`list_task_occurrences`）与 task allocation 读写，用返回的 canonical `occurrence_id` 精确完成或重开；其余包含事件与任务读写、`list_tags` / `list_calendars`、搜索、找空档、回收站只读等
+- **26 个工具 / 26 tools**（新增只读 `claim_next_task`） — 包含 `list_spaces`、有界 recurring occurrence 查询（`list_task_occurrences`）与 task allocation 读写，用返回的 canonical `occurrence_id` 精确完成或重开；其余包含事件与任务读写、`list_tags` / `list_calendars`、搜索、找空档、回收站只读等
 - **3 个资源 / 3 resources** — `dayspark://today`、`dayspark://overdue`、`dayspark://inbox`
 - **安全姿态** — 无永久删除工具（trash 软删=可恢复，与回收站一致）；读工具 `mcp:read`、写工具 `mcp:write` 分域授权；错误以工具结果返回并带 hint（不吐堆栈）
 
@@ -46,6 +46,17 @@ Agent 通过 MCP 写入的任务会带上保留标签 `Agent`（紫色），应�
 ```
 
 本机 Agent 的全局写入规则由 Magpie Library 的共享 instructions 提供；其他机器可在对应 Agent 的全局规则中写明同样的约定。
+
+### AI 可自主 / 需人类参与判定 / AI autonomy judgement
+
+Agent 写入或改写 todo 时，用 `ai_autonomy`（`autonomous` = AI 可自主完成；`human_required` = 需人类参与；`null` 清除）与 `ai_autonomy_reason`（一句话理由）标注该任务能否由 AI 独立完成；`create_task`、`update_task`、`batch_create_tasks` 均接受这两个参数，`taskJson` 输出 `ai_autonomy` / `ai_autonomy_reason`。应用在任务行、详情与筛选面板显示并允许人类修改。
+
+AI 清 todo 的循环：反复调用只读工具 `claim_next_task`，直到返回 `task: null`。它只给出会话空间内 open 且 `autonomous` 的待办（高优先级、近截止优先），并在 `skipped` 里列出 `human_required` 项及理由；Agent 只 `complete_task` 返回的自主项，对 `skipped` 只向用户说明，不调用 `complete_task`。
+
+```json
+{"name": "create_task", "arguments": {"title": "修复导出按钮溢出", "tags": ["Agent"], "ai_autonomy": "autonomous", "ai_autonomy_reason": "代码与测试在本机即可完成"}}
+{"name": "claim_next_task", "arguments": {}}
+```
 
 ### Agent 任务描述模板（六字段）
 

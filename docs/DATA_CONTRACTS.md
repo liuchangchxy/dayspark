@@ -54,6 +54,13 @@
 - 重复事项统一展开为未来 90 天内最多 60 个单次实例逐条写入并映射（不写系统 RRULE），实例级回写不改系列规则。
 - 系统端修改或删除回写到 DaySpark 时走既有领域写入器（EventWriter / TaskAllocationWriter）与 outbox，保持同步、回收站与 Undo 语义；失败逐条记录并可重试。
 
+### AI 可自主 / 需人类参与判定（2026-12-26）
+
+- Todo 新增可空字段 `aiAutonomy`（`autonomous` | `human_required` | `null` = 未判定）与 `aiAutonomyReason`（可空，trim 后 1–500 字符）。规范化为 `null` 的判定必须同时把理由置 `null`；非字符串或未知 token 的判定、非字符串或超长理由在写入边界按 `VALIDATION` 拒绝，读边界（旧载荷/旧本机行）按“未判定”容错。未知 token 不得被猜测或映射到最近值。
+- 同步：字段级 LWW；客户端 outbox 以既有 Todo 字段级 LWW 发送这两个字段，推送声明能力 `todo_ai_autonomy_v1`；推送携带 `aiAutonomy` 或 `aiAutonomyReason` 但未声明该能力时按 `VALIDATION` 拒绝。旧客户端忽略未知载荷字段，旧服务端按普通字段合并保留。MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `ai_autonomy` 与 `ai_autonomy_reason`；`ai_autonomy: null` 清除判定与理由。`taskJson` 输出 `ai_autonomy` 与 `ai_autonomy_reason`。备份导出/恢复携带两字段，旧备份缺失时恢复为 `null`。
+- AI 清 todo：MCP `claim_next_task` 是只读工具，仅返回会话空间内 status 为 NEEDS-ACTION、未删除、非重复（`rrule == null`）且 `aiAutonomy == autonomous` 的待办，按优先级降序、截止时间升序（无截止在后）、创建时间升序、record id 升序排列。返回 `task`（无可自主项时为 `null`）与 `skipped`（会话空间内其余 open 的 `human_required` 项 id/标题/理由）。工具不写库、不改状态、不产生 outbox。
+- 本机人工整理遗留：2026-12-26 对本机 54 条 open 任务一次性追加标签 `AI可自主` / `需人类参与` 并在描述追加 `【AI/人类 判定】` 行；该标签只是历史整理标记，不是正式字段，不参与筛选，也不得被当作 `aiAutonomy` 的替代。
+
 ## 提醒投递与系统通知
 
 - 提醒的领域规则是「相对父记录参考时间的提前/延后量」：`trigger = 父参考时间 − offset`。提醒行保存这条显式规则（`offsetSeconds`）与它此刻的绝对投影；父行改期、提醒改写与跨设备同步三者的到达顺序不得改变最终时刻。只有没有显式规则的历史行才按当前父/提醒二元组推断。
@@ -84,9 +91,10 @@
 ### 本地数据库升级与版本标记
 
 - `user_version` 只是提示，物理 schema 才是真值：Drift 把任何版本差（包括降级）都当 upgrade 并在回调后重写 `user_version`，旧构建曾把已是 v16 的物理结构标回 v9。打开现有库且 `user_version != schemaVersion` 时先核对物理 schema（目标表、列名、列可空性、主键、声明类型与期望索引定义）：严格等于当前目标时只修版本标记、不跑 DDL；物理结构等于已知旧版本时执行带存在性守卫的幂等迁移链；缺失之外若还有多余对象或不匹配项则 fail closed；`user_version > schemaVersion` 拒绝打开且不改标记、不执行 DDL。
-- 迁移 DDL 与 `PRAGMA user_version` 必须在同一事务提交，任一步失败整体回滚；迁移后按同一套「缺失、多余、不匹配」校验复验，不通过即回滚。迁移链 v1–v25 的每一步必须幂等：`CREATE TABLE/INDEX IF NOT EXISTS`，增删列前查 `PRAGMA table_info`；v11 仅当 `task_allocations` 缺 `todo_sync_id`/`occurrence_id`/`sync_id`/`server_rev` 时才重建，重建复制旧表所有现存列（缺失的新列填 NULL/默认值），存在未知列或遗留 `task_allocations_v10` 时 fail closed，不得丢弃其中的数据；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL` 的行，不覆盖已有 recurrence 状态；v20 的 `offset_seconds` 回填只补 NULL。
+- 迁移 DDL 与 `PRAGMA user_version` 必须在同一事务提交，任一步失败整体回滚；迁移后按同一套「缺失、多余、不匹配」校验复验，不通过即回滚。迁移链 v1–v26 的每一步必须幂等：`CREATE TABLE/INDEX IF NOT EXISTS`，增删列前查 `PRAGMA table_info`；v11 仅当 `task_allocations` 缺 `todo_sync_id`/`occurrence_id`/`sync_id`/`server_rev` 时才重建，重建复制旧表所有现存列（缺失的新列填 NULL/默认值），存在未知列或遗留 `task_allocations_v10` 时 fail closed，不得丢弃其中的数据；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL` 的行，不覆盖已有 recurrence 状态；v20 的 `offset_seconds` 回填只补 NULL。
 - v24 引入显式空间与来源：创建 `spaces` 表并写入内置 `personal`/`shared`，为 Todo 增加 `space_id`（默认 `personal`）与 `created_by`/`last_modified_by`（默认 `human`），为 TaskAllocation 增加同两列；把旧 `project:<slug>` 标签转换为项目空间并迁移对应任务的 `space_id`（带 `Agent` 标签的旧任务识别为 `agent` 来源），移除旧项目标签关联后入队相应同步操作。所有新增时间列使用整数秒时间戳；v11 的 `task_allocations` 重建目标列白名单包含新增来源列。迁移测试覆盖 v10/v11 等历史版本直达 v24 及物理 v23 升级。
 - v25 引入本机导入检查点表 `import_checkpoints`：列 `id`、`source_hash`、`format`、`source_name`、`calendar_id`、`total_rows`、`row_start`（默认 0）、`row_end`（默认 0）、`sync_ids_json`（默认 `'[]'`）、`completed`（默认 false）、`created_at`、`updated_at`，唯一索引 `import_checkpoints_source_calendar (source_hash, calendar_id)`。该表只存本机，不进备份 ZIP、不进同步 outbox，也不参与跨设备合并。迁移 v24→v25 只建表与索引，不改动已有数据；迁移测试覆盖 v24→v25 物理升级保留数据。
+- v26 引入 Todo 的 AI 自主判定：为 `todos` 增加可空 `ai_autonomy` 与 `ai_autonomy_reason` 两列（旧行保持 NULL = 未判定，不回填、不猜测）；迁移 v25→v26 只增列、不改动已有数据；迁移测试覆盖 v25→v26 物理升级保留数据。
 - Excel/CSV 导入的幂等契约（S-09）：有效行规范化为 `canonicalJson` 后 `sourceHash = SHA-256(各行按文件顺序以 \n 连接)`；行身份 `icsUid = dayspark-import-<contentHash 前 32 位>-<occurrence>-c<calendarId>@dayspark`；检查点以 `(sourceHash, calendarId)` 为键记录 `[0, rowEnd)` 已提交行范围与已入 outbox 的 `todoSyncId`/`subtaskSyncIds`/`reminderSyncIds`。每行写入与检查点推进同事务提交；同一文件重复导入产生 0 新行、0 新 outbox 操作；检查点不覆盖（改了文件）时按 `icsUid` 跳过已有内容。导入产生的 Todo、子任务、提醒、标签与标签关联全部走既有 outbox 记录类型，payload 与手工创建一致。
 - xlsx 导出（P3-5）：`TabularExportService.exportXlsx` 输出单表「待办清单」，表头 `标题/日期/时间/提醒/描述/优先级/状态/工作量/标签/子任务`；只导出未删除的父待办，子任务折入父行、标签 `;` 连接、跨日提醒写 `提前 N 分钟`。导出是只读投影，不写 outbox、不改检查点；与导入器互逆，导出文件可再导入。
 - 数据层对降级抛出 `DatabaseDowngradeException`，对混合、多余或不匹配 schema 抛出 `DatabaseSchemaMismatchException`，不得把失败伪装成空结果。降级拒绝只对包含该修复的构建生效；旧构建仍可能把标记写小，新构建通过物理 schema 核对自愈；升级后不要再用旧构建打开该库。
