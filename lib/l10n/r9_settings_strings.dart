@@ -818,6 +818,10 @@ class R9SettingsStrings {
     'Connect an OpenAI-compatible Chat Completions endpoint. The key stays in this device’s secure storage.',
   );
   String get enableAi => _t('启用 AI 助手', 'Enable AI assistant');
+  String get aiToggleScope => _t(
+    '控制范围：在线生成与在线对话（云端模型）',
+    'Scope: online generation & online chat (cloud model)',
+  );
   String get aiConfigTitle => _t('接口与模型', 'Endpoint & model');
   String get providerLabel => _t('提供方', 'Provider');
   String get customProvider => _t('自定义接口', 'Custom endpoint');
@@ -852,8 +856,8 @@ class R9SettingsStrings {
     'The saved key never leaves this device. Clearing the configuration removes the key, endpoint and model together.',
   );
   String get aiToggleNote => _t(
-    '保存配置会自动开启 AI 助手。关闭只停用 AI 生成与对话，桌面顶栏和手机页头的入口仍保留，可随时打开配置重新启用。',
-    'Saving a configuration turns the AI assistant on automatically. Turning it off only pauses generation and chat; the entry stays in the desktop top bar and mobile page headers so the configuration can be re-enabled at any time.',
+    '本地规则提案始终可用，离线也能生成；关闭只停用云端生成与在线对话，桌面顶栏和手机页头的全局 AI 入口仍保留，可随时打开配置。保存配置会自动开启。',
+    'Local rule proposals always work, even offline; turning it off only stops cloud generation and online chat, and the global AI entry stays in the desktop top bar and mobile page headers so configuration is always reachable. Saving a configuration turns it on automatically.',
   );
 
   // ------------------------------------------------------------------ spaces

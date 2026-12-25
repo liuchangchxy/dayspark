@@ -401,4 +401,83 @@ void main() {
     expect(find.textContaining('A title is required'), findsOneWidget);
     expect(await db.select(db.todos).get(), isEmpty);
   });
+
+  r9TestWidgets('switch off: online shows off while local rules still propose', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'));
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+    await tester.pumpAndSettle();
+    expect(find.text('Local rules available · Online off'), findsOneWidget);
+
+    // Chat is the gated layer.
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Online chat is off'), findsOneWidget);
+
+    // Proposals keep working without the switch, offline.
+    await tester.tap(find.text('Proposals'));
+    await tester.pumpAndSettle();
+    await generate(tester, 'Write the paper tomorrow at 3pm');
+    expect(find.text('Review proposal'), findsOneWidget);
+  });
+
+  r9TestWidgets('one configure entry per mode, never two at once', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    await openAi(tester);
+
+    // Proposal mode: only the bottom "Configure" button; no tune icon.
+    expect(find.byIcon(Icons.tune), findsNothing);
+    expect(find.byTooltip('Configure'), findsOneWidget);
+
+    // Chat mode while off: only the empty-state settings action; no tune icon.
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.tune), findsNothing);
+    expect(find.byTooltip('Configure'), findsNothing);
+    expect(find.text('Open AI settings'), findsOneWidget);
+
+    await tester.tap(find.text('Open AI settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
+  });
+
+  r9TestWidgets('mobile shows one AI title and one configure entry', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      preferences: const {'feature_aiAssistant': true},
+      secureStorage: const {
+        'ai_api_key': 'sk-test',
+        'ai_base_url': 'https://api.example.com/v1',
+        'ai_model': 'demo-model',
+      },
+    );
+
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI assistant'), findsOneWidget);
+    expect(find.byIcon(Icons.tune), findsNothing);
+    expect(find.byTooltip('Configure'), findsOneWidget);
+    expect(
+      find.text('Local rules available · Online connected'),
+      findsOneWidget,
+    );
+
+    // Ready chat keeps its single configure entry in the header.
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Configure'), findsOneWidget);
+    expect(find.byIcon(Icons.tune), findsOneWidget);
+    expect(find.text('Local rules available · Online connected'), findsOneWidget);
+  });
 }

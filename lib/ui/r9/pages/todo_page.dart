@@ -42,7 +42,6 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   /// R12 #4: long-press / header-button multi-selection over this page.
   bool _selectionMode = false;
   final Set<int> _selected = <int>{};
-  String? _spaceFilter;
 
   /// The selectable todo ids in the current mode/list; virtual recurring
   /// instance rows are deliberately absent.
@@ -498,8 +497,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             stateMap,
             todos: uniqueActive,
           ),
-        _spaceFilterBar(context, ref),
-        if (workspace.calendarFilterId != null || workspace.tagFilterId != null)
+        _spaceFilterBar(context, ref, workspace),
+        if (workspace.calendarFilterId != null ||
+            workspace.tagFilterId != null ||
+            workspace.spaceFilter != null)
           _filterLine(context, ref, workspace, calendars),
         body,
       ],
@@ -874,7 +875,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     }
 
     final filtered =
-        workspace.calendarFilterId != null || workspace.tagFilterId != null;
+        workspace.calendarFilterId != null ||
+        workspace.tagFilterId != null ||
+        workspace.spaceFilter != null;
 
     if (!context.r9Desktop) {
       // mobile.js `.m-rail`: date title (no chevron), the five-day strip, and
@@ -1102,7 +1105,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     return space.name;
   }
 
-  Widget _spaceFilterBar(BuildContext context, WidgetRef ref) {
+  Widget _spaceFilterBar(
+    BuildContext context,
+    WidgetRef ref,
+    R9Workspace workspace,
+  ) {
     final r9s = R9Strings();
     final spaces =
         ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
@@ -1118,16 +1125,19 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         children: [
           _SpaceFilterChip(
             label: r9s.allSpaces,
-            selected: _spaceFilter == null,
+            selected: workspace.spaceFilter == null,
             color: ds.muted,
-            onTap: () => setState(() => _spaceFilter = null),
+            onTap: () =>
+                ref.read(r9WorkspaceProvider.notifier).setSpaceFilter(null),
           ),
           for (final space in spaces)
             _SpaceFilterChip(
               label: _spaceLabel(space),
-              selected: _spaceFilter == space.slug,
+              selected: workspace.spaceFilter == space.slug,
               color: r9ColorFromHex(space.color),
-              onTap: () => setState(() => _spaceFilter = space.slug),
+              onTap: () => ref
+                  .read(r9WorkspaceProvider.notifier)
+                  .setSpaceFilter(space.slug),
             ),
         ],
       ),
@@ -1149,12 +1159,31 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     for (final candidate in tags) {
       if (candidate.id == workspace.tagFilterId) tag = candidate;
     }
+    SpaceRecord? space;
+    final spaces = ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    if (workspace.spaceFilter != null) {
+      for (final candidate in spaces) {
+        if (candidate.slug == workspace.spaceFilter) space = candidate;
+      }
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
           Text(r9s.filter, style: R9Type.meta.copyWith(color: ds.muted)),
           const SizedBox(width: 8),
+          if (workspace.spaceFilter != null)
+            R9Chip(
+              label: space != null ? _spaceLabel(space) : workspace.spaceFilter!,
+              leading: R9Dot(
+                color: space != null
+                    ? r9ColorFromHex(space.color)
+                    : ds.muted,
+                size: 6,
+              ),
+              onRemove: () =>
+                  ref.read(r9WorkspaceProvider.notifier).setSpaceFilter(null),
+            ),
           if (calendar != null)
             R9Chip(
               label: calendar.name,
@@ -2095,8 +2124,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     R9Workspace workspace,
     Map<int, Set<int>> tagMap,
   ) {
-    if (_spaceFilter != null &&
-        (todo.spaceId ?? personalSpaceSlug) != _spaceFilter) {
+    if (workspace.spaceFilter != null &&
+        (todo.spaceId ?? personalSpaceSlug) != workspace.spaceFilter) {
       return false;
     }
     if (workspace.calendarFilterId != null &&

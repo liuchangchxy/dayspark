@@ -39,6 +39,7 @@ class R9Workspace {
     this.lastEventOccurrence = const {},
     this.calendarFilterId,
     this.tagFilterId,
+    this.spaceFilter,
     this.settingsSection,
     this.planOpen = true,
     this.expandedGroups = const {},
@@ -78,6 +79,11 @@ class R9Workspace {
   final Map<int, DateTime> lastEventOccurrence;
   final int? calendarFilterId;
   final int? tagFilterId;
+
+  /// Space slug the to-do list is narrowed to (null = all spaces). It lives
+  /// here rather than in the page's State so opening a detail or switching
+  /// tabs never silently resets the user's filter.
+  final String? spaceFilter;
 
   /// Which settings section the overlay opens on. External entries (Me → About)
   /// set this; the settings page itself keeps its own live section after that.
@@ -119,6 +125,7 @@ class R9Workspace {
     Map<int, DateTime>? lastEventOccurrence,
     Object? calendarFilterId = _unset,
     Object? tagFilterId = _unset,
+    Object? spaceFilter = _unset,
     Object? settingsSection = _unset,
     bool? planOpen,
     Map<String, bool>? expandedGroups,
@@ -151,6 +158,9 @@ class R9Workspace {
       tagFilterId: identical(tagFilterId, _unset)
           ? this.tagFilterId
           : tagFilterId as int?,
+      spaceFilter: identical(spaceFilter, _unset)
+          ? this.spaceFilter
+          : spaceFilter as String?,
       settingsSection: identical(settingsSection, _unset)
           ? this.settingsSection
           : settingsSection as String?,
@@ -174,6 +184,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsMode = 'r9_workspace_todo_mode';
   static const _prefsCalendar = 'r9_workspace_calendar_filter';
   static const _prefsTag = 'r9_workspace_tag_filter';
+  static const _prefsSpace = 'r9_workspace_space_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
   bool _disposed = false;
@@ -198,6 +209,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final mode = prefs.getInt(_prefsMode);
       final calendarId = prefs.getInt(_prefsCalendar);
       final tagId = prefs.getInt(_prefsTag);
+      final space = prefs.getString(_prefsSpace);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
       final startView = parseStartView(prefs.getString(defaultTabPrefKey));
@@ -217,6 +229,9 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       }
       if (calendarId != null || tagId != null) {
         next = next.copyWith(calendarFilterId: calendarId, tagFilterId: tagId);
+      }
+      if (space != null && space.isNotEmpty) {
+        next = next.copyWith(spaceFilter: space);
       }
       if (planOpen != null) next = next.copyWith(planOpen: planOpen);
       state = next;
@@ -250,6 +265,12 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           await prefs.remove(_prefsTag);
         } else {
           await prefs.setInt(_prefsTag, tagId);
+        }
+        final space = snapshot.spaceFilter;
+        if (space == null || space.isEmpty) {
+          await prefs.remove(_prefsSpace);
+        } else {
+          await prefs.setString(_prefsSpace, space);
         }
         await prefs.setBool(_prefsPlanOpen, snapshot.planOpen);
         await prefs.setString(
@@ -529,8 +550,19 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     _persist();
   }
 
+  void setSpaceFilter(String? slug) {
+    final next = (slug == null || slug.isEmpty) ? null : slug;
+    if (state.spaceFilter == next) return;
+    state = state.copyWith(spaceFilter: next);
+    _persist();
+  }
+
   void clearFilter() {
-    state = state.copyWith(calendarFilterId: null, tagFilterId: null);
+    state = state.copyWith(
+      calendarFilterId: null,
+      tagFilterId: null,
+      spaceFilter: null,
+    );
     _persist();
   }
 

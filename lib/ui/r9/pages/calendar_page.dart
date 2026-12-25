@@ -1722,42 +1722,89 @@ class _CalendarHeader extends StatelessWidget {
     CalendarViewMode.day => strings.dayTitle(browse),
   };
 
+  /// Narrow desktop header: the weekday and unit spaces drop so the date
+  /// still fits beside the view switch and filter.
+  String get _titleCompact => switch (mode) {
+    CalendarViewMode.month => strings.monthYearCompact(browse),
+    CalendarViewMode.week => _title,
+    CalendarViewMode.day => strings.dayTitleCompact(browse),
+  };
+
   /// mobile.js: `S.mobCalView === 'month' ? DS.monthLabel(browse)
   /// : U.md(browse) + ' 周' + U.wd(browse)`. Week and Day both name the
   /// selected day, not a range — the strip under the title already shows
   /// which seven days are on screen.
-  String get _mobileTitle => mode == CalendarViewMode.month
+  String get _mobileTitleFull => mode == CalendarViewMode.month
       ? strings.monthYear(browse)
       : strings.dayTitle(browse);
 
-  @override
-  Widget build(BuildContext context) {
+  /// Compact phone header forms used when the full title would ellipsise.
+  String get _mobileTitleCompact => mode == CalendarViewMode.month
+      ? strings.monthYearCompact(browse)
+      : strings.dayTitleCompact(browse);
+
+  static const double _titleChrome = 5 + 11; // gap + expand chevron
+
+  bool _titleFits(
+    BuildContext context,
+    String label,
+    TextStyle style,
+    double availableWidth,
+    double horizontalPadding,
+  ) {
+    final effective = DefaultTextStyle.of(context).style.merge(style);
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: effective),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    )..layout();
+    return painter.width + horizontalPadding + _titleChrome <=
+        availableWidth + 0.5;
+  }
+
+  Widget _titleButton(
+    BuildContext context,
+    String label,
+    TextStyle style, {
+    double horizontalPadding = 4,
+    double chevronSize = 13,
+  }) {
     final ds = context.r9;
-    final title = InkWell(
+    return InkWell(
       onTap: onPickDate,
       borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: 6,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(
               child: Text(
-                _title,
+                label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: R9Type.rowTitle.copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: ds.ink,
-                ),
+                style: style,
               ),
             ),
             const SizedBox(width: 5),
-            Icon(Icons.expand_more, size: 13, color: ds.faint),
+            Icon(Icons.expand_more, size: chevronSize, color: ds.faint),
           ],
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final titleStyle = R9Type.rowTitle.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      color: ds.ink,
     );
     final previous = R9IconButton(
       icon: Icons.chevron_left,
@@ -1831,32 +1878,11 @@ class _CalendarHeader extends StatelessWidget {
       // mobile.js `.m-cal-title h1`: the phone title is 19px, tabular, with
       // the chevron; the header carries a clock (回到今天) and a filter, while
       // creating an event lives in the floating + (`.m-fab`).
-      final mobileTitle = InkWell(
-        onTap: onPickDate,
-        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  _mobileTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: R9Type.rowTitle.copyWith(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w600,
-                    color: ds.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Icon(Icons.expand_more, size: 11, color: ds.faint),
-            ],
-          ),
-        ),
+      final mobileStyle = R9Type.rowTitle.copyWith(
+        fontSize: 19,
+        fontWeight: FontWeight.w600,
+        color: ds.ink,
+        fontFeatures: const [FontFeature.tabularFigures()],
       );
       // mobile.js `.m-top` (56px) + `.m-calbar` (2px 10px 8px): the title,
       // clock and filter share one band; ‹ tabs › sit on the row beneath.
@@ -1878,7 +1904,30 @@ class _CalendarHeader extends StatelessWidget {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: mobileTitle,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            // Prefer the full spaced date while it fits; fall
+                            // back to the compact form so a narrow phone keeps
+                            // the whole date instead of “2026 年 …”.
+                            final full = _mobileTitleFull;
+                            final label = _titleFits(
+                                  context,
+                                  full,
+                                  mobileStyle,
+                                  constraints.maxWidth,
+                                  12,
+                                )
+                                ? full
+                                : _mobileTitleCompact;
+                            return _titleButton(
+                              context,
+                              label,
+                              mobileStyle,
+                              horizontalPadding: 6,
+                              chevronSize: 11,
+                            );
+                          },
+                        ),
                       ),
                     ),
                     R9Button(
@@ -1948,44 +1997,76 @@ class _CalendarHeader extends StatelessWidget {
       );
     }
 
-    return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 26),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: ds.line)),
-      ),
-      child: Row(
-        children: [
-          // calendar.js `cal-nav` order: ‹ · title · › · 今天.
-          previous,
-          const SizedBox(width: 2),
-          SizedBox(width: 220, child: title),
-          const SizedBox(width: 2),
-          next,
-          const SizedBox(width: 4),
-          todayButton,
-          const Spacer(),
-          segmented,
-          const SizedBox(width: 8),
-          filter,
-          const SizedBox(width: 8),
-          Visibility(
-            visible: planToggle != null,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child:
-                planToggle ??
-                R9Button(
-                  label: '${strings.planning} $unscheduledCount',
-                  small: true,
-                  icon: R9Icons.plan,
-                  onPressed: onTogglePlan,
-                ),
+    // The desktop toolbar must survive the English labels beside the 400px
+    // detail pane. Below 1100px (drawer open at 1180-1440 or a narrow
+    // desktop) it tightens: compact date, icon-only Today / calendar filter,
+    // smaller gutter — so the view switch and + never overflow.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 1100;
+        final titleLabel = compact ? _titleCompact : _title;
+        final titleWidth = compact ? 148.0 : 220.0;
+        final todayAction = compact
+            ? R9IconButton(
+                icon: Icons.today_outlined,
+                tooltip: strings.today,
+                size: 36,
+                iconSize: 16,
+                onPressed: atToday ? null : onToday,
+              )
+            : todayButton;
+        final filterAction = compact
+            ? R9IconButton(
+                icon: Icons.filter_alt_outlined,
+                tooltip: filterTooltip,
+                size: 36,
+                iconSize: 16,
+                onPressed: onFilter,
+              )
+            : filter;
+        return Container(
+          height: 58,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 26),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: ds.line)),
           ),
-          add,
-        ],
-      ),
+          child: Row(
+            children: [
+              // calendar.js `cal-nav` order: ‹ · title · › · 今天.
+              previous,
+              const SizedBox(width: 2),
+              SizedBox(
+                width: titleWidth,
+                child: _titleButton(context, titleLabel, titleStyle),
+              ),
+              const SizedBox(width: 2),
+              next,
+              const SizedBox(width: 4),
+              todayAction,
+              const Spacer(),
+              segmented,
+              SizedBox(width: compact ? 4 : 8),
+              filterAction,
+              SizedBox(width: compact ? 4 : 8),
+              Visibility(
+                visible: planToggle != null,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child:
+                    planToggle ??
+                    R9Button(
+                      label: '${strings.planning} $unscheduledCount',
+                      small: true,
+                      icon: R9Icons.plan,
+                      onPressed: onTogglePlan,
+                    ),
+              ),
+              add,
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -19,8 +19,8 @@ extension R9AiStrings on R9Strings {
       ? '清空后本轮对话不可恢复。'
       : 'This conversation cannot be recovered after clearing.';
   String get aiChatNeedEnable => zh
-      ? 'AI 助手当前未启用。到 AI 配置里打开开关并填写模型配置后即可对话。'
-      : 'The AI assistant is off. Enable it in AI configuration and add a model configuration to chat.';
+      ? '在线对话当前已关闭。到 AI 配置里打开「启用 AI 助手」开关（控制范围：在线生成与在线对话）并填写模型配置后即可对话；本地规则提案不受影响，始终可用。'
+      : 'Online chat is off. Turn on the “Enable AI assistant” switch in AI configuration (scope: online generation and online chat) and add a model configuration to chat; local rule proposals always work regardless.';
   String get aiChatNeedConfig => zh
       ? '还没有模型配置。填写 Base URL、API Key 与模型后即可对话。'
       : 'No model configured yet. Add a base URL, API key and model to start chatting.';
@@ -42,6 +42,19 @@ extension R9AiStrings on R9Strings {
   String get aiGenerate => zh ? '生成提案' : 'Generate proposal';
   String get aiConfig => zh ? '配置' : 'Configure';
   String get aiConfigTitle => zh ? '模型配置' : 'Model settings';
+  String get aiStatusLocal => zh ? '本地规则可用' : 'Local rules available';
+  String get aiStatusOnlineConnected => zh ? '在线已连接' : 'Online connected';
+  String get aiStatusOnlineNeedConfig => zh ? '在线待配置' : 'Online needs setup';
+  String get aiStatusOnlineOff => zh ? '在线已关闭' : 'Online off';
+
+  /// One status line naming both layers: local rules always work; the online
+  /// layer follows the feature switch and endpoint configuration.
+  String aiStatusLine({required bool enabled, required bool configured}) {
+    final online = !enabled
+        ? aiStatusOnlineOff
+        : (configured ? aiStatusOnlineConnected : aiStatusOnlineNeedConfig);
+    return '$aiStatusLocal · $online';
+  }
   String get aiHistory => zh ? '提案记录' : 'Proposal history';
   String get aiNoProposals => zh ? '还没有提案' : 'No proposals yet';
   String get aiNoProposalsBody => zh

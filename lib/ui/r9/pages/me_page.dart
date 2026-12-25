@@ -156,6 +156,20 @@ class R9MePage extends ConsumerWidget {
         ],
       ),
       (
+        // Appearance is its own first-level group so it is not buried inside
+        // 偏好 next to 通用 (R13-5; R9.1_SPEC §16).
+        s.mePersonalizeGroup,
+        [
+          _MeEntry(
+            icon: Icons.palette_outlined,
+            label: s.meEntryAppearance,
+            value:
+                '${s.styleName(style.zhName, style.enName)} · ${s.accentName(accent.zhName, accent.enName)}',
+            onTap: () => openSection(R9SettingsSection.appearance),
+          ),
+        ],
+      ),
+      (
         s.mePrefsGroup,
         [
           _MeEntry(
@@ -163,13 +177,6 @@ class R9MePage extends ConsumerWidget {
             label: s.meEntryGeneral,
             value: s.meGeneralLabel,
             onTap: () => openSection(R9SettingsSection.general),
-          ),
-          _MeEntry(
-            icon: Icons.palette_outlined,
-            label: s.meEntryAppearance,
-            value:
-                '${s.styleName(style.zhName, style.enName)} · ${s.accentName(accent.zhName, accent.enName)}',
-            onTap: () => openSection(R9SettingsSection.appearance),
           ),
           _MeEntry(
             icon: Icons.checklist,

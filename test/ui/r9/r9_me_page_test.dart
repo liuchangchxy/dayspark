@@ -123,4 +123,41 @@ void main() {
     expect(find.text('Account & sync'), findsWidgets);
     expect(find.text('Server'), findsOneWidget);
   });
+
+  r9TestWidgets('AI row reflects the online layer state', (tester) async {
+    await pumpR9App(tester, locale: const Locale('en'));
+    await openMe(tester);
+
+    // Off: local stays available, online is off — never a bare "On".
+    expect(find.text('Online off · local available'), findsOneWidget);
+    expect(find.text('On'), findsNothing);
+  });
+
+  r9TestWidgets('Appearance is a first-level Me entry, not under Preferences', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'));
+    await openMe(tester);
+
+    // Appearance has its own caption group, and that group sits above the
+    // Preferences caption (where General lives) instead of beside General.
+    await scrollTo(tester, 'PERSONALIZATION');
+    expect(find.text('PERSONALIZATION'), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
+    final appearanceY = tester.getTopLeft(find.text('Appearance')).dy;
+    final personalizationY = tester.getTopLeft(find.text('PERSONALIZATION')).dy;
+    expect(appearanceY, greaterThan(personalizationY));
+
+    await scrollTo(tester, 'PREFERENCES');
+    expect(find.text('PREFERENCES'), findsOneWidget);
+    final generalY = tester.getTopLeft(find.text('General')).dy;
+    final prefsY = tester.getTopLeft(find.text('PREFERENCES')).dy;
+    expect(generalY, greaterThan(prefsY));
+
+    await scrollTo(tester, 'Appearance');
+    await tester.tap(find.text('Appearance').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
+    expect(find.text('THEME STYLE'), findsOneWidget);
+  });
 }

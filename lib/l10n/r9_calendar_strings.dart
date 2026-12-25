@@ -152,6 +152,7 @@ class R9CalendarStrings {
   // mobile.js `mobileDay`: blank hours are real actions on the phone too.
   String get blankSlots => _t('空白时段', 'Blank hours');
   String get blankSlotsHint => _t('点空白时段新建', 'Tap a blank hour to create');
+  String get newTimeBlock => _t('新建时段', 'New time block');
 
   // core.js `U.md` / `DS.monthLabel`: Chinese dates keep the spaces around the
   // units ("12 月 7 日", "2026 年 12 月"), exactly like the rest of R9.1.
@@ -161,6 +162,17 @@ class R9CalendarStrings {
 
   String monthDay(DateTime date) => zh
       ? '${date.month} 月 ${date.day} 日'
+      : DateFormat.MMMd(locale.toString()).format(date);
+
+  /// Compact phone header forms: the unit spaces and the weekday (already
+  /// printed by the agenda head below) are dropped so the title never
+  /// ellipsises on a narrow phone.
+  String monthYearCompact(DateTime date) => zh
+      ? '${date.year}年${date.month}月'
+      : DateFormat.yMMM(locale.toString()).format(date);
+
+  String dayTitleCompact(DateTime date) => zh
+      ? '${date.month}月${date.day}日'
       : DateFormat.MMMd(locale.toString()).format(date);
 
   String weekdayShort(DateTime date) =>
