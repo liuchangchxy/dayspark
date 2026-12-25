@@ -13,7 +13,7 @@
 #include <optional>
 #include <string>
 
-// One frameless, always-on-top desktop floating widget window (桌面悬浮窗)
+// One frameless, always-on-top desktop floating widget window.
 // hosting its own Flutter engine running the `desktopWidgetMain` entrypoint.
 //
 // The window has an independent Win32 window class and WndProc (the main
@@ -49,7 +49,7 @@ class DesktopWidgetWindow {
   void Refresh();
 
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
-                                  LPARAM lparam) noexcept;
+                                  LPARAM lparam);
 
  private:
   LRESULT MessageHandler(HWND window, UINT message, WPARAM wparam,

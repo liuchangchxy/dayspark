@@ -20,7 +20,7 @@
 
 - **可自定义快捷键（R12 P3）**：桌面设置 → 通用新增「应用内快捷键」录制页；`N` / `E` / `Ctrl/Cmd+K` / `Esc` 可改、冲突与非法组合拒绝、本机持久化、恢复默认；顶栏搜索徽标与搜索页提示按平台显示 `Ctrl+K` / `⌘K`；修正输入框焦点判定（`EditableTextState` 祖先）避免输入时误触发。规范 R9.1_SPEC §50；测试 `shortcuts_provider_test.dart`、`r9_shortcuts_settings_test.dart`。
 - **重复任务统一管理页（R12 P3）**：我的 → 管理 → 「重复管理」列出全部重复待办与日程，按进行中/已暂停/需要确认/已结束分组，支持暂停、恢复、结束系列（确认后保留历史）与批量暂停/恢复/结束（逐项事务，失败项保留）；旧版未确认规则只读。规范 R9.1_SPEC §51；测试 `recurring_overview_test.dart`、`recurring_provider_test.dart`、`r9_recurring_page_test.dart`。批量改期未实现（进入单系列编辑器）。
-- **Windows 桌面悬浮窗（R10 桌面小组件）**：设置 → 通用开关；原生 Win32 无边框置顶窗口 + 第二 Flutter 引擎（`windows/runner/desktop_widget_window.{h,cpp}`，入口 `desktopWidgetMain`），显示今日/逾期/今日完成、勾选完成、快速添加、置顶、缩放、隐私锁占位与「打开 DaySpark」；位置尺寸置顶状态本机持久化，模型预留多实例（P3-1）。规范 R9.1_SPEC §52；测试 `desktop_widget_provider_test.dart`。**原生 C++ 尚未编译、未在真实桌面启动**，见下方已知问题。
+- **Windows 桌面悬浮窗（R10 桌面小组件）**：设置 → 通用开关；原生 Win32 无边框置顶窗口 + 第二 Flutter 引擎（`windows/runner/desktop_widget_window.{h,cpp}`，入口 `desktopWidgetMain`），显示今日/逾期/今日完成、勾选完成、快速添加、置顶、缩放、隐私锁占位与「打开 DaySpark」；位置尺寸置顶状态本机持久化，模型预留多实例（P3-1）。规范 R9.1_SPEC §52；测试 `desktop_widget_provider_test.dart`。**已在本机编译并在真实桌面实测**：首帧在视图按最终尺寸创建后不呈现（空白）已改为视图初始小 1px 触发 reparent 后的 WM_SIZE；`windowManager.setSkipTaskbar` 因未调用 `waitUntilReadyToShow` 空指针崩溃（退出码 139）已在 `desktop_shell_service_windows.dart` 补齐初始化；同时修复设置页 `R9SettingsScroll` 无控制器 `Scrollbar` 的滚动异常。实测通过：开关显示/隐藏、快速添加、勾选完成、置顶、拖动、右下角缩放、关闭、重开恢复位置尺寸、打开主窗口、主/小组件数据同步（完成数 52→53）。
 - **桌面/手机一致性**：桌面设置左栏 AI 的 Esc/返回回到 AI 页；手机 Me/Today/Calendar 与桌面 Today 补滚动位置恢复键（`PageStorageKey`）；搜索排序补 `id` 稳定次序，消除同秒并列时的偶发顺序漂移。排查发现的其余差异（桌面 stats/systemCalendar 入口、手机 Spaces 入口、窄桌面 Planning 抽屉、桌面 Me 可达性、手机 Todo 待安排/行菜单、桌面 Calendar 滚动键）记录为 `dayspark` 子任务，本批未实现。
 - **Windows Toast 冷启动注册**：runner `main.cpp` 启动时写入 `HKCU\Software\Classes\CLSID\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}\LocalServer32 = "<exe>" -ToastActivated`；通知响应在壳层未就绪时缓冲、就绪后投递（`notification_pending_launch_test.dart`）。
 - **macOS Widget 打开链接**：`WidgetLinks.todo/event/detail` 携带 `occurrence` / `occurrenceStart`，与 Dart `widgetDeepLinkLocation` 对齐（仅代码核对，macOS 未构建）。
@@ -98,7 +98,7 @@
 - **平台实测**：Android widget 启动器布局、iOS 通知冷启动及 widget / Quick Add 交互仍需真机或模拟器证据；Windows Android 验收与 APK 构建优先派到 Windows 环境；旧 CI 或构建通过不代表这些交互已验收。
 - **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android（MuMu Android 15）已验证排期/回读/替换/取消、精确闹钟（`RTC_WAKEUP`，`exactAllowReason=policy_permission`）与真实投递（`dumpsys notification` 可见标题、正文与动作），详见 [CONSTRAINTS](CONSTRAINTS.md)「Android 真机（MuMu）验证记录」。**仍未验收**：设备重启后提醒恢复（MuMu 对清单接收器跳过 `BOOT_COMPLETED` 派发，属模拟器策略限制，需真机复验）、iOS 真机投递与冷启动、通知动作点击写入、权限撤回/时区变化/跨 DST 真机行为。
 - **跨设备同步**：多人/多设备的冲突与离线合并仍以服务器与真实账号环境为准；本机验证覆盖的是状态显示与失败提示，不等同于同步语义全链路验收。
-- **Windows 桌面悬浮窗**：Dart 侧（provider/service/runtime/第二引擎入口/测试）已通过 analyze 与单测；原生 `windows/runner/desktop_widget_window.{h,cpp}`、`flutter_window.cpp`、`CMakeLists.txt` 与 `main.cpp` 的 Toast 激活器注册尚未在本机完成 `flutter build windows` 编译与真实桌面启动验证；第二引擎的 `path_provider_windows`/`shared_preferences_windows` 注册与共享 SQLite 并发写也未实测。
+- **Windows 桌面悬浮窗（剩余项）**：本机真实桌面已验证显示/隐藏、快速添加、勾选完成、置顶、拖动、缩放、关闭、重开恢复、打开主窗口与主/小组件数据同步；**未验证**：隐私锁开启时的锁定占位（需先设 PIN）、多显示器/不同 DPI 切换下的位置校正、第二引擎的 `path_provider_windows`/`shared_preferences_windows` 插件注册（本机 debug 构建下均正常工作，但 release 构建未实测）、高并发写下的 SQLite 锁竞争。P3-1 多实例/托盘快速添加仍为待办。
 - **后台同步**：后台同步仍未重建（见 [START_HERE](START_HERE.md)），当前同步依赖前台触发与手动 Sync Now。
 
 Phase 3 / PR #123 的差异清单与阶段证据（`docs/evidence/r9.1-phase3-*`、`docs/evidence/r9.1-integration/`）是历史资料，不再作为当前验收清单；其中仍然真实的缺陷已并入上述问题域。其他历史待办保留在 [历史路线图](archive/baseline-2026-12/ROADMAP-legacy.md)，状态可能过期。

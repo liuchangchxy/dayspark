@@ -58,6 +58,9 @@ class WindowsDesktopShellService
     _onQuit = onQuit;
     try {
       await windowManager.ensureInitialized();
+      // Creates the ITaskbarList3 used by setSkipTaskbar; without this the
+      // first setSkipTaskbar call dereferences a null taskbar and crashes.
+      await windowManager.waitUntilReadyToShow();
       windowManager.addListener(this);
       // Closing the main window hides it to the tray instead of exiting.
       await windowManager.setPreventClose(true);

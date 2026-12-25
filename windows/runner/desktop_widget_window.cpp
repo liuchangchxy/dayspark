@@ -53,7 +53,7 @@ bool MapBool(const flutter::EncodableMap& map, const char* key,
              bool fallback) {
   const auto* value = MapValue(map, key);
   if (value == nullptr) return fallback;
-  if (const auto* flag = std::get_if<bool>(value)) return *flag;
+  if (const bool* flag = std::get_if<bool>(value)) return *flag;
   return fallback;
 }
 
@@ -61,12 +61,12 @@ double MapDouble(const flutter::EncodableMap& map, const char* key,
                  double fallback) {
   const auto* value = MapValue(map, key);
   if (value == nullptr) return fallback;
-  if (const auto* number = std::get_if<double>(value)) return *number;
-  if (const auto* small = std::get_if<int32_t>(value)) {
-    return static_cast<double>(*small);
+  if (const double* number = std::get_if<double>(value)) return *number;
+  if (const int32_t* int_value = std::get_if<int32_t>(value)) {
+    return static_cast<double>(*int_value);
   }
-  if (const auto* large = std::get_if<int64_t>(value)) {
-    return static_cast<double>(*large);
+  if (const int64_t* long_value = std::get_if<int64_t>(value)) {
+    return static_cast<double>(*long_value);
   }
   return fallback;
 }
@@ -75,7 +75,7 @@ std::string MapString(const flutter::EncodableMap& map, const char* key,
                       const std::string& fallback) {
   const auto* value = MapValue(map, key);
   if (value == nullptr) return fallback;
-  if (const auto* text = std::get_if<std::string>(value)) return *text;
+  if (const std::string* text = std::get_if<std::string>(value)) return *text;
   return fallback;
 }
 
@@ -158,7 +158,13 @@ bool DesktopWidgetWindow::CreateWindowAndEngine() {
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint(kEntrypoint);
   project.set_dart_entrypoint_arguments({id_});
-  controller_ = std::make_unique<flutter::FlutterViewController>(pw, ph, project);
+  // The view's render surface is bound to the view HWND while it is still
+  // parented to the embedder's message-only window; it only becomes
+  // presentable after the view is reparented into this window and receives a
+  // real WM_SIZE (which recreates the surface). Create the view one pixel
+  // smaller so LayoutChild's MoveWindow always triggers that resize path.
+  controller_ = std::make_unique<flutter::FlutterViewController>(
+      std::max(1, pw - 1), std::max(1, ph - 1), project);
   if (controller_ == nullptr || controller_->engine() == nullptr ||
       controller_->view() == nullptr) {
     controller_.reset();

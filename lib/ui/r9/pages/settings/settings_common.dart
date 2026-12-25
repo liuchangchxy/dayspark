@@ -83,7 +83,7 @@ const List<String> r9SettingsColors = [
 ];
 
 /// A scrollable settings body, capped at a readable measure on wide windows.
-class R9SettingsScroll extends StatelessWidget {
+class R9SettingsScroll extends StatefulWidget {
   const R9SettingsScroll({
     super.key,
     required this.children,
@@ -94,6 +94,22 @@ class R9SettingsScroll extends StatelessWidget {
   final double maxWidth;
 
   @override
+  State<R9SettingsScroll> createState() => _R9SettingsScrollState();
+}
+
+class _R9SettingsScrollState extends State<R9SettingsScroll> {
+  // A desktop ListView is not attached to the PrimaryScrollController, so a
+  // controller-less Scrollbar would throw while scrolling. Own the controller
+  // and share it between the Scrollbar and the ListView.
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final desktop = context.r9Desktop;
     // `.set-body` is `padding:24px 30px 28px`; the phone's `.set-inner-m` is
@@ -101,17 +117,19 @@ class R9SettingsScroll extends StatelessWidget {
     // measures instead of a tighter custom gutter.
     final gutter = desktop ? 30.0 : 16.0;
     return Scrollbar(
+      controller: _controller,
       child: ListView(
+        controller: _controller,
         padding: EdgeInsets.fromLTRB(gutter, desktop ? 18 : 14, gutter, 36),
         children: [
           Align(
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
+              constraints: BoxConstraints(maxWidth: widget.maxWidth),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
+                children: widget.children,
               ),
             ),
           ),

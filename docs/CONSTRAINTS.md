@@ -898,6 +898,9 @@
 - 悬浮窗引擎写入只经领域写入器（`RecordScope` + `createTodoProvider`/`toggleTodoProvider`/`createTagProvider`/`addTagToTodoProvider`/`createReminderProvider`），不得直接写 `todos`/`reminders` 表；共享 SQLite 连接必须 `PRAGMA busy_timeout = 5000`；写后经 `notifyDataChanged` 让主引擎 `reconcileAll()`
 - 本机偏好键 `desktop_widget_enabled`、`desktop_widget_state`（JSON，逻辑 96-DPI 像素），只存本机、不同步；恢复位置必须经 `clampDesktopWidgetBounds` 钳到主屏工作区；当前只启用 `primary` 实例，模型保持列表形态供 P3-1 扩展
 - 隐私锁开启时只显示锁定占位，不构建任何用户文本、拒绝写入
+- 视图必须以比最终尺寸小 1px 创建：引擎在视图仍挂在 embedder 的消息窗口时创建渲染表面，只有 reparent 后收到真实 `WM_SIZE` 才会重建表面并呈现；按最终尺寸创建会让静态小组件一直空白直到首次缩放
+- 主窗口托盘/任务栏调用前必须 `await windowManager.waitUntilReadyToShow()`（`desktop_shell_service_windows.dart`）：`setSkipTaskbar` 依赖它创建的 `ITaskbarList3`，跳过会空指针崩溃（退出码 139）
+- 设置页滚动容器 `R9SettingsScroll` 自持 `ScrollController` 并同时交给 `Scrollbar` 与 `ListView`；桌面 `ListView` 不挂 PrimaryScrollController，无控制器的 `Scrollbar` 滚动即抛异常
 - **Why**: Windows 桌面悬浮窗是独立 Win32 窗口与第二引擎，绕过主引擎的 RecordBus 与 outbox；不遵守这些边界会造成重复提醒、丢失同步事实或用户文本在锁定时泄露
 - **Date**: 2026-12-25
 
