@@ -24,6 +24,19 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
 
 ## 历史决策流
 
+### [2026-12-26] 桌面/手机入口一致性默认方案与窄桌面 Planning 抽屉
+- **触发背景**：R13 实机对比报告与桌面/手机一致性排查发现 6 处入口/行为差异；用户在 2026-12-26 明确授权 AI 按推荐默认值决定产品项并落实（PR #145）。
+- **核心决策**：
+  1. 桌面 Settings 左栏加入「统计与复盘」「系统日历」，与手机「我的」入口同页（沿用 `R9Overlay.stats` / `systemCalendar`），左栏 13→15 项。
+  2. 手机「我的」管理分组加入「空间」入口，复用桌面 Settings「空间」页；桌面入口不变。
+  3. 桌面顶栏头像改为菜单（账号与同步 / 我的 / 设置），在「我的」工作区与账号页显示选中态；顶栏同步状态点与设置齿轮行为不变。
+  4. 手机待办页显示「待安排 N 项」入口，与日历底部「打开待安排」走同一条 `_openPlanning`；桌面工具栏原「未安排 N」按钮不变。桌面与手机待办行均响应右键弹出行菜单同一组项，行尾按钮不变。
+  5. 1000–1179 窄桌面日历的 Planning 采用右侧覆盖抽屉（遮罩 / 关闭按钮 / 开关 / Esc 可关），不再占用挤压网格的栏位；1180–1439 维持 272px 固定栏，≥1440 为 400px 右 Rail。日历页头紧凑阈值与 `R9Size.narrowDesktop` 对齐。
+- **裁定 → 判错的代价**：上述默认值由 AI 代拍，若与用户在真实桌面/手机上的使用偏好不符，需回退入口位置或抽屉宽度（改动集中在 `me_page.dart`、`settings_common.dart`、`shell.dart`、`todo_page.dart`、`calendar_page.dart`，各自有对应 widget 测试，回退成本为单页级）。
+- **对应 SPEC 章节**：R9.1_SPEC §54（新增）、§10.3、§15.1、§16
+- **影响范围**：`lib/ui/r9/pages/me_page.dart`、`settings/settings_common.dart`、`settings_page.dart`、`todo_page.dart`、`widgets.dart`、`shell.dart`、`calendar_page.dart`、`lib/l10n/r9_strings.dart`；测试 `r9_parity_entry_test.dart`、`r9_narrow_planning_drawer_test.dart`。
+- **附带裁定**：重复日期系列「已结束」按系列时区民用日判断（修复 CI UTC 晚间误判），不改规则语义；Patrol e2e 通知栏关闭改用 `pressBack()`，因 Patrol `closeNotifications()` 在慢模拟器等待空闲超时时返回 500，而返回键已实际关闭通知栏，后续 resume 断言不变。
+
 ### [2026-12-25] Linux 本地提醒维持明确不支持；系统日历「可选镜像」不启动；专注计时增强随 FocusSessions 冻结
 - **触发背景**：基准报告剩余评估项——P0-2 剩余项「评估 Linux 本地提醒投递」、P3-3「评估系统日历可选镜像兜底」、P3-2「专注计时增强」。
 - **核查事实**：
