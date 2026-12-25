@@ -1,3 +1,4 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +22,7 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
   final tags = ref.read(r9TagsProvider);
   var calendarId = workspace.calendarFilterId;
   var tagId = workspace.tagFilterId;
+  var autonomy = workspace.autonomyFilter;
 
   await showR9Sheet<void>(
     context,
@@ -90,6 +92,32 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                           ),
                       ],
                     ),
+                    const SizedBox(height: 4),
+                    R9SectionHead(label: r9s.autonomySection),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        R9Chip(
+                          label: r9s.all,
+                          selected: autonomy == null,
+                          onTap: () => setState(() => autonomy = null),
+                        ),
+                        R9Chip(
+                          label: r9s.autonomyAutonomous,
+                          selected: autonomy == aiAutonomyAutonomous,
+                          onTap: () =>
+                              setState(() => autonomy = aiAutonomyAutonomous),
+                        ),
+                        R9Chip(
+                          label: r9s.autonomyHumanRequired,
+                          selected: autonomy == aiAutonomyHumanRequired,
+                          onTap: () => setState(
+                            () => autonomy = aiAutonomyHumanRequired,
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 14),
                     Text(
                       r9s.filterNote,
@@ -116,7 +144,11 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                   onPressed: () {
                     ref
                         .read(r9WorkspaceProvider.notifier)
-                        .setFilter(calendarId: calendarId, tagId: tagId);
+                        .setFilter(
+                          calendarId: calendarId,
+                          tagId: tagId,
+                          autonomy: autonomy,
+                        );
                     Navigator.of(sheetContext).pop();
                   },
                 ),

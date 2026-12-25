@@ -668,6 +668,17 @@ final class R9EditorStrings {
   String get noLocation => zh ? '未设置地点' : 'No location';
   String get organizer => zh ? '整理' : 'Organize';
 
+  // ── AI autonomy judgement (R9.1 §53) ─────────────────────────────────────
+  String get autonomySection => zh ? 'AI 判定' : 'AI judgement';
+  String get autonomyAutonomous => zh ? 'AI 可自主' : 'AI can do it';
+  String get autonomyHumanRequired => zh ? '需人类参与' : 'Needs human';
+  String get autonomyUnset => zh ? '未判定' : 'Not judged';
+  String get autonomyReason => zh ? '判定理由' : 'Reason';
+  String autonomyReasonLine(String reason) =>
+      zh ? '判定理由：$reason' : 'Reason: $reason';
+  String get autonomyReasonHint =>
+      zh ? '用一句话说明为什么' : 'One line on why';
+
   // ── Effort estimate (R9.1 §13.8) ────────────────────────────────────────
   String get effort => zh ? '预计工作量' : 'Estimated effort';
   String get effortUnset => zh ? '未估算' : 'Not estimated';

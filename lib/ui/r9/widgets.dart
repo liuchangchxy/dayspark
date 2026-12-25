@@ -1,3 +1,4 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -117,6 +118,9 @@ class R9TodoRow extends ConsumerWidget {
     final isAgent = ref.watch(
       r9AgentTodoIdsProvider.select((ids) => ids.contains(todo.id)),
     );
+    // R9.1 §53: only judged rows carry a badge; unjudged rows stay unchanged.
+    final autonomy = normalizeAiAutonomyRead(todo.aiAutonomy);
+    final hasAutonomy = autonomy != null;
     // §13.5.3: how close a bounded series is to its end. Display only.
     final endInfo = r9TodoRecurring(todo)
         ? ref.watch(
@@ -246,7 +250,10 @@ class R9TodoRow extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  if (meta.isNotEmpty || isAgent || todo.priority > 0) ...[
+                  if (meta.isNotEmpty ||
+                      isAgent ||
+                      hasAutonomy ||
+                      todo.priority > 0) ...[
                     const SizedBox(height: 3),
                     // R13-4 P2-5: the flags wrap onto a second line instead of
                     // overflowing a narrow/large-text row; the calendar meta
@@ -255,10 +262,12 @@ class R9TodoRow extends ConsumerWidget {
                       builder: (context, box) {
                         final priorityWidth = todo.priority > 0 ? 67.0 : 0.0;
                         const badgeReserve = 70.0;
+                        const autonomyReserve = 86.0;
                         final metaWidth =
                             (box.maxWidth -
                                     priorityWidth -
                                     (isAgent ? badgeReserve : 0.0) -
+                                    (hasAutonomy ? autonomyReserve : 0.0) -
                                     16)
                                 .clamp(0.0, double.infinity)
                                 .toDouble();
@@ -311,6 +320,7 @@ class R9TodoRow extends ConsumerWidget {
                                 ],
                               ),
                             if (isAgent) const R9AgentBadge(),
+                            if (hasAutonomy) R9AutonomyBadge(autonomy: autonomy),
                           ],
                         );
                       },

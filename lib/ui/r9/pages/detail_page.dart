@@ -371,6 +371,12 @@ class _TodoDetailBody extends ConsumerWidget {
                   .firstOrNull ??
               todoSpace;
     final isAgentTodo = tags.any((tag) => isAgentTagName(tag.name));
+    // R9.1 §53: the judgement badge and its one-line reason are read-only
+    // here; the editor is where a person sets or clears them.
+    final autonomy = normalizeAiAutonomyRead(todo.aiAutonomy);
+    final autonomyReason = autonomy == null
+        ? null
+        : normalizeAiAutonomyReasonRead(todo.aiAutonomyReason);
     final allPlans =
         ref.watch(taskAllocationsForTodoProvider(todo.id)).valueOrNull ??
         const <TaskAllocation>[];
@@ -547,6 +553,28 @@ class _TodoDetailBody extends ConsumerWidget {
                   style: R9Type.meta.copyWith(fontSize: 11.5, color: ds.muted),
                 ),
               ),
+              if (autonomy != null) ...[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: EdgeInsets.only(left: mobile ? 0 : 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      R9AutonomyBadge(autonomy: autonomy),
+                      if (autonomyReason != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          l.autonomyReasonLine(autonomyReason),
+                          style: R9Type.meta.copyWith(
+                            fontSize: 11.5,
+                            color: ds.muted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               if (done || cancelled || skipped) ...[
                 const SizedBox(height: 8),
                 Wrap(

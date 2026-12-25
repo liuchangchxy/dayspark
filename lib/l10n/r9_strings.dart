@@ -1,4 +1,14 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
+
 import 'r9_locale.dart';
+
+/// Label for a to-do's AI autonomy judgement (`R9.1 §53`). Unknown or null
+/// values read as "not judged".
+String r9AutonomyLabel(bool zh, String? value) {
+  if (value == aiAutonomyAutonomous) return zh ? 'AI 可自主' : 'AI can do it';
+  if (value == aiAutonomyHumanRequired) return zh ? '需人类参与' : 'Needs human';
+  return zh ? '未判定' : 'Not judged';
+}
 
 /// Chinese/English copy for the R9 presentation layer.
 ///
@@ -409,6 +419,14 @@ class R9Strings {
       ? '筛选只作用于当前浏览；不会改任何待办的日历或标签。'
       : 'Filters only affect this view. No to-do calendar or tag is changed.';
   String get clearFilters => zh ? '清除筛选' : 'Clear filters';
+
+  // ── AI autonomy judgement (R9.1 §53) ─────────────────────────────────────
+  String get autonomySection => zh ? 'AI 判定' : 'AI judgement';
+  String get autonomyAutonomous => zh ? 'AI 可自主' : 'AI can do it';
+  String get autonomyHumanRequired => zh ? '需人类参与' : 'Needs human';
+  String get autonomyUnset => zh ? '未判定' : 'Not judged';
+  String get autonomyReason => zh ? '判定理由' : 'Reason';
+  String autonomyLabel(String? value) => r9AutonomyLabel(zh, value);
   String get arrange => zh ? '安排' : 'Schedule';
   String arranged(String date, String start, String end) =>
       zh ? '已安排 $date $start–$end' : 'Scheduled $date $start–$end';

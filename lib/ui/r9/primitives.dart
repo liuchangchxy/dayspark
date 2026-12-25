@@ -50,6 +50,52 @@ class R9AgentBadge extends StatelessWidget {
   }
 }
 
+/// Small pill showing a to-do's AI autonomy judgement (R9.1 §53), matching
+/// the 10px micro badge rhythm of [R9AgentBadge]. `autonomous` wears the
+/// accent (AI can finish it alone); `human_required` wears the warm warning
+/// tone (a person must take part). Null/unknown renders nothing.
+class R9AutonomyBadge extends StatelessWidget {
+  const R9AutonomyBadge({super.key, required this.autonomy});
+
+  final String? autonomy;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final label = r9s.autonomyLabel(autonomy);
+    final human = autonomy == aiAutonomyHumanRequired;
+    final autonomous = autonomy == aiAutonomyAutonomous;
+    if (!human && !autonomous) return const SizedBox.shrink();
+    final color = human ? ds.warn : ds.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            human ? Icons.pan_tool_outlined : Icons.auto_awesome_outlined,
+            size: 10,
+            color: color,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: R9Type.micro.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The prototype's visual primitives (button, chip, segmented control, switch,
 /// field, check, badge, dashed box). They are deliberately small and flat:
 /// paper fills, hairline borders, 6–8px radii, one accent.

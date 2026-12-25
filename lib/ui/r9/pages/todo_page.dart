@@ -500,7 +500,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         _spaceFilterBar(context, ref, workspace),
         if (workspace.calendarFilterId != null ||
             workspace.tagFilterId != null ||
-            workspace.spaceFilter != null)
+            workspace.spaceFilter != null ||
+            workspace.autonomyFilter != null)
           _filterLine(context, ref, workspace, calendars),
         body,
       ],
@@ -779,7 +780,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   bool _hasActiveFilter(R9Workspace workspace) =>
       workspace.calendarFilterId != null ||
       workspace.tagFilterId != null ||
-      workspace.spaceFilter != null;
+      workspace.spaceFilter != null ||
+      workspace.autonomyFilter != null;
 
   /// mobile.js `.m-filters`: the three modes stretched across the width with a
   /// single 44px filter button on the right, hairline below. Unlike desktop,
@@ -815,7 +817,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             icon: Icons.filter_alt_outlined,
             size: R9Size.touchTarget,
             iconSize: 17,
-            tooltip: r9s.filter,
+            tooltip: _hasActiveFilter(workspace) ? r9s.filtered : r9s.filter,
             onPressed: () => showFilterSheet(context, ref),
           ),
         ],
@@ -1191,7 +1193,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
               onRemove: () => ref
                   .read(r9WorkspaceProvider.notifier)
-                  .setFilter(tagId: workspace.tagFilterId),
+                  .setFilter(
+                    tagId: workspace.tagFilterId,
+                    autonomy: workspace.autonomyFilter,
+                  ),
             ),
           if (tag != null) ...[
             const SizedBox(width: 6),
@@ -1200,7 +1205,24 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               leading: R9Dot(color: r9ColorFromHex(tag.color), size: 6),
               onRemove: () => ref
                   .read(r9WorkspaceProvider.notifier)
-                  .setFilter(calendarId: workspace.calendarFilterId),
+                  .setFilter(
+                    calendarId: workspace.calendarFilterId,
+                    autonomy: workspace.autonomyFilter,
+                  ),
+            ),
+          ],
+          if (workspace.autonomyFilter != null) ...[
+            const SizedBox(width: 6),
+            R9Chip(
+              label: r9s.autonomyLabel(workspace.autonomyFilter),
+              leading: R9Dot(
+                color: workspace.autonomyFilter == aiAutonomyHumanRequired
+                    ? ds.warn
+                    : ds.primary,
+                size: 6,
+              ),
+              onRemove: () =>
+                  ref.read(r9WorkspaceProvider.notifier).clearAutonomyFilter(),
             ),
           ],
           const SizedBox(width: 8),
@@ -2132,6 +2154,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     }
     if (workspace.tagFilterId != null &&
         !(tagMap[todo.id] ?? const <int>{}).contains(workspace.tagFilterId)) {
+      return false;
+    }
+    if (workspace.autonomyFilter != null &&
+        normalizeAiAutonomyRead(todo.aiAutonomy) != workspace.autonomyFilter) {
       return false;
     }
     return true;

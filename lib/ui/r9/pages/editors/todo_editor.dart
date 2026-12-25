@@ -17,6 +17,10 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   late String _spaceSlug;
   late int _priority;
   late int? _effortMinutes;
+  // R9.1 §53: the AI autonomy judgement and its optional one-line reason.
+  // Null means "not judged"; the two chips toggle either value on and off.
+  String? _aiAutonomy;
+  late final TextEditingController _aiAutonomyReason;
   late String _status;
   late DateTime? _due;
   late bool _dueHasTime;
@@ -48,6 +52,12 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     _spaceSlug = todo.spaceId ?? personalSpaceSlug;
     _priority = todo.priority;
     _effortMinutes = normalizeEffortMinutes(todo.effortMinutes);
+    _aiAutonomy = normalizeAiAutonomyRead(todo.aiAutonomy);
+    _aiAutonomyReason = TextEditingController(
+      text: _aiAutonomy == null
+          ? ''
+          : normalizeAiAutonomyReasonRead(todo.aiAutonomyReason) ?? '',
+    );
     _status = todo.status;
     _due = todo.dueDate;
     _dueHasTime = dueHasClock(todo.dueDate, explicit: todo.dueHasTime);
@@ -64,6 +74,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   void dispose() {
     _title.dispose();
     _notes.dispose();
+    _aiAutonomyReason.dispose();
     super.dispose();
   }
 
@@ -275,6 +286,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     if (_effortMinutes != normalizeEffortMinutes(_todo.effortMinutes)) {
       return true;
     }
+    if (_aiAutonomy != normalizeAiAutonomyRead(_todo.aiAutonomy)) return true;
+    if (_autonomyReasonForSave() !=
+        (_aiAutonomy == null
+            ? null
+            : normalizeAiAutonomyReasonRead(_todo.aiAutonomyReason))) {
+      return true;
+    }
     if (_status != _todo.status) return true;
     if (_dueHasTime != dueHasClock(_todo.dueDate, explicit: _todo.dueHasTime)) {
       return true;
@@ -330,6 +348,26 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     final picked = await showR9EffortPicker(context, initial: _effortMinutes);
     if (picked == null || !mounted) return;
     setState(() => _effortMinutes = normalizeEffortMinutes(picked));
+  }
+
+  /// The reason as it is written: trimmed, empty reads as null, and a no
+  /// judgement never carries a reason (`R9.1 §53`).
+  String? _autonomyReasonForSave() {
+    if (_aiAutonomy == null) return null;
+    final trimmed = _aiAutonomyReason.text.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// Selecting the active chip again clears the judgement (and its reason).
+  void _toggleAutonomy(String? value) {
+    setState(() {
+      if (_aiAutonomy == value) {
+        _aiAutonomy = null;
+        _aiAutonomyReason.clear();
+      } else {
+        _aiAutonomy = value;
+      }
+    });
   }
 
   Future<void> _aiParse() async {
@@ -555,6 +593,39 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                 onTap: _pickEffort,
               ),
               const SizedBox(height: 14),
+              Text(
+                l.autonomySection,
+                style: R9Type.fieldValue.copyWith(color: ds.ink2),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  R9Chip(
+                    key: const ValueKey('autonomy:autonomous'),
+                    label: l.autonomyAutonomous,
+                    selected: _aiAutonomy == aiAutonomyAutonomous,
+                    onTap: () => _toggleAutonomy(aiAutonomyAutonomous),
+                  ),
+                  R9Chip(
+                    key: const ValueKey('autonomy:human_required'),
+                    label: l.autonomyHumanRequired,
+                    selected: _aiAutonomy == aiAutonomyHumanRequired,
+                    onTap: () => _toggleAutonomy(aiAutonomyHumanRequired),
+                  ),
+                ],
+              ),
+              if (_aiAutonomy != null)
+                _AutonomyReasonInput(
+                  key: const ValueKey('autonomy:reason'),
+                  label: l.autonomyReason,
+                  controller: _aiAutonomyReason,
+                  hint: l.autonomyReasonHint,
+                  maxLength: aiAutonomyReasonMaxLength,
+                  onChanged: (_) => setState(() {}),
+                ),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Text(
@@ -976,6 +1047,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           ? null
           : dueValueFor(_due, withTime: _dueHasTime);
       final notes = _notes.text.trim();
+      final autonomy = _aiAutonomy;
+      final autonomyReason = _autonomyReasonForSave();
       final newAttachmentBytes = await _resolveNewAttachmentBytes();
       final db = ref.read(databaseProvider);
 
@@ -998,6 +1071,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           spaceId: Value(_spaceSlug),
           priority: Value(_priority),
           effortMinutes: Value(_effortMinutes),
+          aiAutonomy: Value(autonomy),
+          aiAutonomyReason: Value(autonomyReason),
           status: scope == _EditScope.thisOccurrence
               ? Value(_status)
               : const Value.absent(),
@@ -1071,6 +1146,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               spaceId: Value(_spaceSlug),
               priority: Value(_priority),
               effortMinutes: Value(_effortMinutes),
+              aiAutonomy: Value(autonomy),
+              aiAutonomyReason: Value(autonomyReason),
               status: targetCompleted ? const Value.absent() : Value(_status),
               dueDate: _unknownLegacy ? const Value.absent() : Value(due),
               dueHasTime: _unknownLegacy
@@ -1569,6 +1646,61 @@ class _EditScopeDialog extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// R9.1 §53: the optional one-line reason beside the judgement chips. Unlike
+/// [_EditorInput] it caps the text at [maxLength] and grows to two lines, so
+/// the saved value always fits the contract's 500-character bound.
+class _AutonomyReasonInput extends StatelessWidget {
+  const _AutonomyReasonInput({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.hint,
+    required this.maxLength,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String hint;
+  final int maxLength;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
+          const SizedBox(height: 4),
+          TextField(
+            controller: controller,
+            minLines: 1,
+            maxLines: 2,
+            maxLength: maxLength,
+            onChanged: onChanged,
+            style: R9Type.body.copyWith(color: ds.ink),
+            decoration: InputDecoration(
+              isCollapsed: true,
+              hintText: hint,
+              hintStyle: R9Type.body.copyWith(color: ds.faint),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Divider(height: 1, color: ds.lineSoft),
+        ],
       ),
     );
   }

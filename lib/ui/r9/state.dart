@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,6 +41,7 @@ class R9Workspace {
     this.calendarFilterId,
     this.tagFilterId,
     this.spaceFilter,
+    this.autonomyFilter,
     this.settingsSection,
     this.planOpen = true,
     this.expandedGroups = const {},
@@ -85,6 +87,11 @@ class R9Workspace {
   /// tabs never silently resets the user's filter.
   final String? spaceFilter;
 
+  /// AI autonomy judgement the to-do list is narrowed to (R9.1 §53):
+  /// `autonomous`, `human_required` or null (any). Together with the calendar,
+  /// tag and space filters it narrows the current view only.
+  final String? autonomyFilter;
+
   /// Which settings section the overlay opens on. External entries (Me → About)
   /// set this; the settings page itself keeps its own live section after that.
   final String? settingsSection;
@@ -126,6 +133,7 @@ class R9Workspace {
     Object? calendarFilterId = _unset,
     Object? tagFilterId = _unset,
     Object? spaceFilter = _unset,
+    Object? autonomyFilter = _unset,
     Object? settingsSection = _unset,
     bool? planOpen,
     Map<String, bool>? expandedGroups,
@@ -161,6 +169,9 @@ class R9Workspace {
       spaceFilter: identical(spaceFilter, _unset)
           ? this.spaceFilter
           : spaceFilter as String?,
+      autonomyFilter: identical(autonomyFilter, _unset)
+          ? this.autonomyFilter
+          : autonomyFilter as String?,
       settingsSection: identical(settingsSection, _unset)
           ? this.settingsSection
           : settingsSection as String?,
@@ -185,6 +196,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsCalendar = 'r9_workspace_calendar_filter';
   static const _prefsTag = 'r9_workspace_tag_filter';
   static const _prefsSpace = 'r9_workspace_space_filter';
+  static const _prefsAutonomy = 'r9_workspace_autonomy_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
   bool _disposed = false;
@@ -238,6 +250,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final calendarId = prefs.getInt(_prefsCalendar);
       final tagId = prefs.getInt(_prefsTag);
       final space = prefs.getString(_prefsSpace);
+      final autonomy = prefs.getString(_prefsAutonomy);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
       final startView = parseStartView(prefs.getString(defaultTabPrefKey));
@@ -268,6 +281,11 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       }
       if (space != null && space.isNotEmpty) {
         next = next.copyWith(spaceFilter: space);
+      }
+      // An unknown saved token is ignored rather than guessed (§53).
+      if (autonomy == aiAutonomyAutonomous ||
+          autonomy == aiAutonomyHumanRequired) {
+        next = next.copyWith(autonomyFilter: autonomy);
       }
       if (planOpen != null) next = next.copyWith(planOpen: planOpen);
       _restored = true;
@@ -308,6 +326,12 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           await prefs.remove(_prefsSpace);
         } else {
           await prefs.setString(_prefsSpace, space);
+        }
+        final autonomy = snapshot.autonomyFilter;
+        if (autonomy == null || autonomy.isEmpty) {
+          await prefs.remove(_prefsAutonomy);
+        } else {
+          await prefs.setString(_prefsAutonomy, autonomy);
         }
         await prefs.setBool(_prefsPlanOpen, snapshot.planOpen);
         await prefs.setString(
@@ -585,8 +609,26 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     );
   }
 
-  void setFilter({int? calendarId, int? tagId}) {
-    state = state.copyWith(calendarFilterId: calendarId, tagFilterId: tagId);
+  /// Applies the filter sheet's selection. Omitted arguments clear the
+  /// calendar/tag/autonomy filters; callers that remove one chip pass the
+  /// filters that should stay.
+  void setFilter({int? calendarId, int? tagId, String? autonomy}) {
+    state = state.copyWith(
+      calendarFilterId: calendarId,
+      tagFilterId: tagId,
+      autonomyFilter:
+          autonomy == aiAutonomyAutonomous ||
+              autonomy == aiAutonomyHumanRequired
+          ? autonomy
+          : null,
+    );
+    _persist();
+  }
+
+  /// Clears only the AI autonomy judgement filter; other filters stay.
+  void clearAutonomyFilter() {
+    if (state.autonomyFilter == null) return;
+    state = state.copyWith(autonomyFilter: null);
     _persist();
   }
 
@@ -602,6 +644,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       calendarFilterId: null,
       tagFilterId: null,
       spaceFilter: null,
+      autonomyFilter: null,
     );
     _persist();
   }
