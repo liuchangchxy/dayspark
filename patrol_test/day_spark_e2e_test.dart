@@ -64,6 +64,9 @@ void main() {
     addTearDown(db.close);
 
     await $('Me').tap();
+    // Manage now lists Spaces between Tags and Todo templates (SPEC §54), so
+    // Appearance sits below the fold on a phone; bring it into view first.
+    await $('Appearance').scrollTo();
     await $('Appearance').tap();
     await $('Mist').tap();
     await $('Dark').tap();
@@ -100,6 +103,9 @@ void main() {
             .waitUntilVisible();
         await $('Allow notifications').tap();
         await grantNotificationPermission($);
+        // The permission row above the Request button now re-reads Granted;
+        // the list was scrolled down to reach the button, so scroll back up.
+        await $('Granted').scrollTo(scrollDirection: AxisDirection.up);
       }
       await $('Granted').waitUntilVisible();
 
@@ -116,6 +122,9 @@ void main() {
 
       if (Platform.isAndroid) {
         await $.platform.android.pressBack();
+        // Back on the Me list at its previous scroll offset; the notification
+        // row sits below Appearance, so make sure the entry is on screen.
+        await $('Appearance').scrollTo(scrollDirection: AxisDirection.up);
         await $('Appearance').waitUntilVisible();
       }
     },
