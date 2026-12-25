@@ -16,6 +16,14 @@
 - **第四批（文档）**：README 标注 Linux/Web 无本地通知、Apple 包不再由 release 产出、后台同步未重建、Widget 快速添加为应用内深链、真机响铃待验收；更新 R9.1_SPEC §5.3.1/§15.8/§22.3/§27.2/§27.7、CONSTRAINTS、DESIGN 与本文件；功能测试矩阵同步真实覆盖与缺口。
 - **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 上用临时 Patrol 探针（未入库）从设置页实际点击「测试响铃（3 秒后）」：前台响铃时通知与前台 `AlarmService` 正常；锁屏/后台场景发现全屏 Intent 唤醒后前台恢复对账会误停测试响铃，已修复为对账保留 `testAlarmId` 槽位并补单测。修复后复测：锁屏状态下 `AlarmService` 前台启动，`USAGE_ALARM` 音频焦点与 `MediaPlayer` 启动，全屏 Intent 点亮屏幕后声音持续到测试主动停止（约 24 秒）；`dart analyze .` 与 `flutter test --no-pub`（849 项）通过。物理 Android/iOS 真机、杀进程与通知点击仍待验收，`docs/FEATURE_TEST_MATRIX.md` 已同步真实覆盖与缺口。
 
+### 2026-12-26 待办 AI 可自主 / 需人类参与判定（分支 `t3/fix-todo-space-filter-r13`，未推送，待新构建验收）
+
+- 用户 2026-12-26 拍板三个设计选项（字段而非标签、写入者判定且人类可改、AI 只自动完成可自主项并说明跳过项），要求实现「写入 todo 时判定是否需人类参与」。
+- 规范与范围：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定（2026-12-26）」、`docs/mcp-setup.md`。
+- 已实现：schema v26 两列 `todos.ai_autonomy` / `ai_autonomy_reason`（迁移 + 生成快照）；同步字段级 LWW 与能力 `todo_ai_autonomy_v1`（服务端门控、客户端 push/pull 声明）；备份导出/恢复；MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `ai_autonomy` / `ai_autonomy_reason`，`taskJson` 输出两字段；新增只读工具 `claim_next_task`（会话空间内 open、非重复、autonomous 项按优先级/截止/创建排序，并列出 skipped 的 human_required 项）；客户端列表行徽章、详情页徽章与理由、编辑器两枚判定芯片 + 理由输入、待办筛选面板「AI 判定」与 `autonomyFilter`（含已筛选标记、单 chip 移除、持久化）。
+- 验证：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1421 项全绿；`server` 下 `dart analyze lib test` 零 issue、`dart test` 317 项全绿；`dayspark_contracts` 下 `dart test` 60 项全绿；`python tool/check_whitespace.py` clean。
+- 仍未闭合：用户库现为 v25、本机运行的旧 Debug 应用（pid 50736）不支持 v26，MCP 写入新字段与 UI 实机验收需用当前分支重新构建桌面版后进行；Linux golden 基线未刷新（本轮 UI 对未判定行无像素变化，Windows 基线未改）；分支未推送。
+
 ### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，未推送，待真实桌面/真机验收）
 
 - R13-1…R13-7 七项已在分支提交并由主线程复核，DaySpark 对应子任务已标 COMPLETED；`dart analyze lib test` 零 issue，`flutter test --no-pub` 1390 项全绿。
