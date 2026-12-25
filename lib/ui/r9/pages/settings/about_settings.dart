@@ -132,7 +132,7 @@ class _R9AboutSettingsState extends State<R9AboutSettings> {
                 height: 42,
                 decoration: BoxDecoration(
                   color: ds.ink,
-                  borderRadius: BorderRadius.circular(R9Size.r5),
+                  borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
                 ),
                 alignment: Alignment.center,
                 child: Text(
@@ -397,11 +397,11 @@ class _FeedbackEditorState extends State<_FeedbackEditor> {
             fillColor: ds.surface,
             contentPadding: const EdgeInsets.all(12),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.line),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.primary),
             ),
           ),

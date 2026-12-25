@@ -936,4 +936,69 @@ void main() {
     expect(summary.templates, 2);
     expect(summary.isEmpty, isFalse);
   });
+
+  test('backup preserves project spaces and task/allocation provenance', () async {
+    final calId = await db.into(db.calendars).insert(
+      CalendarsCompanion.insert(name: 'Personal'),
+    );
+    await db.into(db.spaces).insert(
+      SpacesCompanion.insert(
+        slug: 'dayspark',
+        name: 'DaySpark',
+        description: const Value('Main app'),
+        kind: const Value('project'),
+        color: const Value('#123456'),
+        sortOrder: const Value(2),
+        syncId: const Value('space-sync-1'),
+      ),
+    );
+    final todoId = await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Project task',
+        spaceId: const Value('dayspark'),
+        createdBy: const Value('agent'),
+        lastModifiedBy: const Value('human'),
+        syncId: const Value('todo-sync-space'),
+      ),
+    );
+    await db.into(db.taskAllocations).insert(
+      TaskAllocationsCompanion.insert(
+        todoId: Value(todoId),
+        todoSyncId: const Value('todo-sync-space'),
+        startAt: DateTime.utc(2026, 11, 10, 9),
+        endAt: DateTime.utc(2026, 11, 10, 10),
+        createdBy: const Value('agent'),
+        lastModifiedBy: const Value('human'),
+        syncId: const Value('alloc-sync-space'),
+      ),
+    );
+
+    final exported = jsonDecode(await service.exportJson()) as Map<String, dynamic>;
+    final spaces = exported['spaces'] as List<dynamic>;
+    expect(spaces.any((sp) => sp['slug'] == 'dayspark'), isTrue);
+    final exportedTodo = (exported['todos'] as List<dynamic>).single as Map;
+    expect(exportedTodo['spaceId'], 'dayspark');
+    expect(exportedTodo['createdBy'], 'agent');
+    expect(exportedTodo['lastModifiedBy'], 'human');
+
+    await db.delete(db.taskAllocations).go();
+    await db.delete(db.todos).go();
+    await (db.delete(db.spaces)..where((sp) => sp.slug.equals('dayspark'))).go();
+
+    await service.restoreData(exported);
+    final restoredSpace = (await db.select(db.spaces).get()).firstWhere(
+      (sp) => sp.slug == 'dayspark',
+    );
+    expect(restoredSpace.name, 'DaySpark');
+    expect(restoredSpace.color, '#123456');
+    final restoredTodo = await db.select(db.todos).getSingle();
+    expect(restoredTodo.spaceId, 'dayspark');
+    expect(restoredTodo.createdBy, 'agent');
+    expect(restoredTodo.lastModifiedBy, 'human');
+    final restoredAllocation = await db.select(db.taskAllocations).getSingle();
+    expect(restoredAllocation.createdBy, 'agent');
+    expect(restoredAllocation.lastModifiedBy, 'human');
+  });
+
 }

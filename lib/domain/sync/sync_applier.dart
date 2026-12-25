@@ -9,9 +9,20 @@ import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
+import 'sync_fold.dart';
 import 'sync_payload.dart';
 
-/// Writes server truth onto local rows (P2 scope: event + todo + TaskAllocation).
+/// A remote record that matched a different local row by `icsUid` (S-10).
+///
+/// [duplicate] describes the local row that was folded into the canonical
+/// record: its sync identity and snapshots are obsolete after the apply.
+class AppliedRemote {
+  const AppliedRemote({this.duplicate});
+
+  final DuplicateFold? duplicate;
+}
+
+/// Outcome of applying one server record.
 ///
 /// Protocol: applies unconditionally — push rounds run before pull, so
 /// pending local ops were already resolved against the server; pull never
@@ -31,6 +42,16 @@ class SyncApplier {
   /// local row (nothing to soft-delete); such records are skipped instead
   /// of failing the whole round.
   Future<bool> apply(SyncRecord record, RecordScope tx) async {
+    return (await applyDetailed(record, tx)) != null;
+  }
+
+  /// Applies [record] and reports the duplicate fold when the record matched
+  /// a local row through `icsUid` instead of `syncId` (S-10). Returns null
+  /// when the record was skipped.
+  Future<AppliedRemote?> applyDetailed(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     try {
       return switch (record.type) {
         RecordType.event => await _applyEvent(record, tx),
@@ -45,25 +66,71 @@ class SyncApplier {
         RecordType.tagAssociation => await _applyTagAssociation(record, tx),
         RecordType.attachment => await _applyAttachment(record, tx),
         RecordType.calendar => await _applyCalendar(record, tx),
+        RecordType.space => await _applySpace(record, tx),
       };
     } on FormatException catch (e) {
       debugPrint('sync applier: skip ${record.id}: $e');
-      return false;
+      return null;
     }
+  }
+
+  Future<AppliedRemote?> _applySpace(SyncRecord record, RecordScope tx) async {
+    final existing = await (db.select(
+      db.spaces,
+    )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
+    if (record.deleted) {
+      if (existing == null || isBuiltInSpaceSlug(existing.slug)) return null;
+      await (db.delete(db.spaces)..where((t) => t.id.equals(existing.id))).go();
+      return const AppliedRemote();
+    }
+    final payload = record.payload;
+    final slug = normalizeSpaceSlug(requireString(payload, 'slug'));
+    if (slug == null || isBuiltInSpaceSlug(slug)) return null;
+    final bySlug = await (db.select(
+      db.spaces,
+    )..where((t) => t.slug.equals(slug))).getSingleOrNull();
+    final target = existing ?? bySlug;
+    final companion = SpacesCompanion(
+      slug: Value(slug),
+      name: Value(optionalString(payload['name']) ?? slug),
+      description: Value(optionalString(payload['description'])),
+      kind: const Value(spaceKindProject),
+      color: Value(optionalString(payload['color']) ?? '#5F7183'),
+      sortOrder: Value(optionalInt(payload['sortOrder']) ?? 2),
+      updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),
+      deletedAt: Value(parseIso(payload['deletedAt'])),
+      syncId: Value(record.id),
+      serverRev: Value(record.rev),
+    );
+    if (target == null) {
+      await db.into(db.spaces).insert(
+        companion.copyWith(
+          createdAt: Value(parseIso(payload['createdAt']) ?? DateTime.now()),
+        ),
+      );
+    } else {
+      await (db.update(
+        db.spaces,
+      )..where((t) => t.id.equals(target.id))).write(companion);
+    }
+    return const AppliedRemote();
   }
 
   /// §23: calendars are an entity. Applying one creates the same calendar on
   /// this device — name, colour, time zone and the Default flag — instead of
   /// leaving a placeholder row that the first arriving event silently adopts.
-  Future<bool> _applyCalendar(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyCalendar(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     final existing = await (db.select(
       db.calendars,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await _dropCalendar(existing.id);
-      return true;
+      return const AppliedRemote();
     }
 
     final payload = record.payload;
@@ -105,7 +172,7 @@ class SyncApplier {
       )..where((t) => t.id.equals(target.id))).write(companion);
     }
     await _repairDefaultCalendar();
-    return true;
+    return const AppliedRemote();
   }
 
   /// Removes a calendar that another device deleted. Any row still pointing at
@@ -153,14 +220,14 @@ class SyncApplier {
         .write(const CalendarsCompanion(isDefault: Value(true)));
   }
 
-  Future<bool> _applyEvent(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyEvent(SyncRecord record, RecordScope tx) async {
     final payload = record.payload;
-    final existing = await (db.select(
+    var existing = await (db.select(
       db.events,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       if (existing.deletedAt != null) {
         await EventWriter.applyRemoteRev(db, tx, existing.id, record.rev);
       } else {
@@ -174,7 +241,34 @@ class SyncApplier {
           rev: record.rev,
         );
       }
-      return true;
+      return const AppliedRemote();
+    }
+
+    // S-10: a guest-imported row carries the same `icsUid` as a record that
+    // already lives on the server under another syncId. Adopt the local row
+    // as the canonical record instead of inserting a second copy; the fold
+    // completion then moves its children onto the canonical identity.
+    DuplicateFold? fold;
+    if (existing == null) {
+      final uid = optionalString(payload['icsUid']);
+      if (uid != null && uid.isNotEmpty) {
+        final duplicate = await (db.select(db.events)
+              ..where((t) => t.icsUid.equals(uid) & t.deletedAt.isNull())
+              ..orderBy([(t) => OrderingTerm.asc(t.id)])
+              ..limit(1))
+            .getSingleOrNull();
+        if (duplicate != null && duplicate.syncId != record.id) {
+          fold = await prepareDuplicateFoldByLocalId(
+            db,
+            type: RecordType.event,
+            duplicateLocalId: duplicate.id,
+            canonicalSyncId: record.id,
+          );
+          existing = await (db.select(
+            db.events,
+          )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
+        }
+      }
     }
 
     final companion = EventsCompanion(
@@ -196,6 +290,10 @@ class SyncApplier {
       deletedAt: Value(parseIso(payload['deletedAt'])),
       createdAt: Value(parseIso(payload['createdAt']) ?? DateTime.now()),
       updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),
+      // Absent on payloads from older clients: keep whatever the row has.
+      icsUid: payload.containsKey('icsUid')
+          ? Value(optionalString(payload['icsUid']))
+          : Value(existing?.icsUid),
       syncId: Value(record.id),
       serverRev: Value(record.rev),
     );
@@ -207,25 +305,26 @@ class SyncApplier {
       previousReference: existing?.startDt,
     );
     await _relinkReminders('event', record.id);
-    return true;
+    return AppliedRemote(duplicate: fold);
   }
 
-  Future<bool> _applyTodo(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyTodo(SyncRecord record, RecordScope tx) async {
     final payload = record.payload;
-    final existing = await (db.select(
+    var existing = await (db.select(
       db.todos,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
       if (payload['hardDelete'] == true) {
-        return TodoWriter.applyRemoteHardDelete(
+        final applied = await TodoWriter.applyRemoteHardDelete(
           db,
           tx,
           syncId: record.id,
           localId: existing?.id,
         );
+        return applied ? const AppliedRemote() : null;
       }
-      if (existing == null) return false;
+      if (existing == null) return null;
       if (existing.deletedAt != null) {
         await TodoWriter.applyRemoteRev(db, tx, existing.id, record.rev);
       } else {
@@ -237,10 +336,34 @@ class SyncApplier {
           rev: record.rev,
         );
       }
-      return true;
+      return const AppliedRemote();
     }
 
-    int? parentId;
+    // S-10: see _applyEvent.
+    DuplicateFold? fold;
+    if (existing == null) {
+      final uid = optionalString(payload['icsUid']);
+      if (uid != null && uid.isNotEmpty) {
+        final duplicate = await (db.select(db.todos)
+              ..where((t) => t.icsUid.equals(uid) & t.deletedAt.isNull())
+              ..orderBy([(t) => OrderingTerm.asc(t.id)])
+              ..limit(1))
+            .getSingleOrNull();
+        if (duplicate != null && duplicate.syncId != record.id) {
+          fold = await prepareDuplicateFoldByLocalId(
+            db,
+            type: RecordType.todo,
+            duplicateLocalId: duplicate.id,
+            canonicalSyncId: record.id,
+          );
+          existing = await (db.select(
+            db.todos,
+          )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
+        }
+      }
+    }
+
+    var parentId = existing?.parentId;
     if (payload.containsKey('parentSyncId')) {
       final raw = payload['parentSyncId'];
       if (raw is String) {
@@ -248,8 +371,14 @@ class SyncApplier {
           db.todos,
         )..where((t) => t.syncId.equals(raw))).getSingleOrNull();
         // Parent not on this device yet → keep the child top-level rather
-        // than dangling a local integer id that means nothing here.
-        parentId = parent?.id;
+        // than dangling a local integer id that means nothing here. When the
+        // row already has a local parent link (the parent was rekeyed by an
+        // S-10 duplicate fold), keep it: the link is still valid locally.
+        if (parent != null) {
+          parentId = parent.id;
+        } else if (existing == null) {
+          parentId = null;
+        }
       }
     }
 
@@ -295,6 +424,25 @@ class SyncApplier {
       updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),
       sortOrder: Value(optionalInt(payload['sortOrder']) ?? 0),
       parentId: Value(parentId),
+      spaceId: Value(
+        optionalString(payload['spaceId']) ??
+            existing?.spaceId ??
+            personalSpaceSlug,
+      ),
+      createdBy: Value(
+        optionalString(payload['createdBy']) ??
+            existing?.createdBy ??
+            'human',
+      ),
+      lastModifiedBy: Value(
+        optionalString(payload['lastModifiedBy']) ??
+            existing?.lastModifiedBy ??
+            'human',
+      ),
+      // Absent on payloads from older clients: keep whatever the row has.
+      icsUid: payload.containsKey('icsUid')
+          ? Value(optionalString(payload['icsUid']))
+          : Value(existing?.icsUid),
       syncId: Value(record.id),
       serverRev: Value(record.rev),
     );
@@ -317,10 +465,10 @@ class SyncApplier {
           ..where((row) => row.todoSyncId.equals(record.id)))
         .write(TaskInstanceStatesCompanion(todoId: Value(appliedTodo?.id)));
     await _relinkReminders('todo', record.id);
-    return true;
+    return AppliedRemote(duplicate: fold);
   }
 
-  Future<bool> _applyTaskInstanceState(
+  Future<AppliedRemote?> _applyTaskInstanceState(
     SyncRecord record,
     RecordScope tx,
   ) async {
@@ -328,12 +476,12 @@ class SyncApplier {
       db.taskInstanceStates,
     )..where((row) => row.syncId.equals(record.id))).getSingleOrNull();
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await (db.delete(
         db.taskInstanceStates,
       )..where((row) => row.id.equals(existing.id))).go();
       tx.taskInstanceStateChanged(existing.id);
-      return true;
+      return const AppliedRemote();
     }
     final payload = TaskInstanceStatePayload.fromJson(record.payload);
     if (record.id !=
@@ -363,17 +511,20 @@ class SyncApplier {
       localId = existing.id;
     }
     tx.taskInstanceStateChanged(localId);
-    return true;
+    return const AppliedRemote();
   }
 
-  Future<bool> _applyTaskAllocation(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyTaskAllocation(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     final existing = await (db.select(
       db.taskAllocations,
     )..where((row) => row.syncId.equals(record.id))).getSingleOrNull();
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await TaskAllocationWriter.applyRemoteDelete(db, tx, existing.id);
-      return true;
+      return const AppliedRemote();
     }
 
     final payload = TaskAllocationPayload.fromJson(record.payload);
@@ -422,11 +573,17 @@ class SyncApplier {
         state: Value(state),
         createdAt: Value(payload.createdAt),
         updatedAt: Value(payload.updatedAt),
+        createdBy: Value(
+          payload.createdBy ?? existing?.createdBy ?? 'human',
+        ),
+        lastModifiedBy: Value(
+          payload.lastModifiedBy ?? existing?.lastModifiedBy ?? 'human',
+        ),
         syncId: Value(record.id),
         serverRev: Value(record.rev),
       ),
     );
-    return true;
+    return const AppliedRemote();
   }
 
   /// A reminder can be pulled before the todo/event it belongs to. It is
@@ -476,13 +633,43 @@ class SyncApplier {
     }
   }
 
-  Future<bool> _applyReminder(SyncRecord record, RecordScope tx) async {
+  Future<bool> _parentExists(String parentType, int parentId) async {
+    if (parentId == 0) return false;
+    if (parentType == 'event') {
+      final row = await (db.select(
+        db.events,
+      )..where((e) => e.id.equals(parentId))).getSingleOrNull();
+      return row != null;
+    }
+    final row = await (db.select(
+      db.todos,
+    )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+    return row != null;
+  }
+
+  Future<DateTime?> _parentReference(String parentType, int parentId) async {
+    if (parentType == 'event') {
+      final row = await (db.select(
+        db.events,
+      )..where((e) => e.id.equals(parentId))).getSingleOrNull();
+      return row?.startDt;
+    }
+    final row = await (db.select(
+      db.todos,
+    )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+    return row?.dueDate;
+  }
+
+  Future<AppliedRemote?> _applyReminder(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     final existing = await (db.select(
       db.reminders,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await (db.delete(
         db.reminders,
       )..where((t) => t.id.equals(existing.id))).go();
@@ -491,12 +678,12 @@ class SyncApplier {
         existing.parentId,
         reminderIds: [existing.id],
       );
-      return true;
+      return const AppliedRemote();
     }
 
     final payload = record.payload;
     final parentType = requireString(payload, 'parentType');
-    final parentSyncId = optionalString(payload['parentSyncId']);
+    var parentSyncId = optionalString(payload['parentSyncId']);
     final triggerTime = requireDateTime(payload, 'triggerTime');
     final isTriggered = optionalBool(payload['isTriggered']) ?? false;
     final rawOffset = payload['offsetSeconds'];
@@ -504,11 +691,12 @@ class SyncApplier {
 
     var parentId = 0;
     DateTime? parentReference;
-    if (parentSyncId != null && parentSyncId.isNotEmpty) {
+    final lookupSyncId = parentSyncId;
+    if (lookupSyncId != null && lookupSyncId.isNotEmpty) {
       if (parentType == 'event') {
         final ev = await (db.select(
           db.events,
-        )..where((e) => e.syncId.equals(parentSyncId))).getSingleOrNull();
+        )..where((e) => e.syncId.equals(lookupSyncId))).getSingleOrNull();
         if (ev != null) {
           parentId = ev.id;
           parentReference = ev.startDt;
@@ -516,10 +704,24 @@ class SyncApplier {
       } else {
         final td = await (db.select(
           db.todos,
-        )..where((t) => t.syncId.equals(parentSyncId))).getSingleOrNull();
+        )..where((t) => t.syncId.equals(lookupSyncId))).getSingleOrNull();
         if (td != null) {
           parentId = td.id;
           parentReference = td.dueDate;
+        }
+      }
+    }
+    // S-10: the parent may have been rekeyed to a canonical identity after the
+    // child was queued (duplicate fold), so a payload still naming the old
+    // parentSyncId must not detach the reminder from its local parent row.
+    if (parentId == 0 && existing != null && existing.parentId != 0) {
+      final parentMatches = await _parentExists(parentType, existing.parentId);
+      if (parentMatches) {
+        parentId = existing.parentId;
+        parentReference = await _parentReference(parentType, parentId);
+        final currentSyncId = existing.parentSyncId;
+        if (currentSyncId != null && currentSyncId.isNotEmpty) {
+          parentSyncId = currentSyncId;
         }
       }
     }
@@ -584,16 +786,16 @@ class SyncApplier {
       reminderId,
       changed: changed,
     );
-    return true;
+    return const AppliedRemote();
   }
 
-  Future<bool> _applyTag(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyTag(SyncRecord record, RecordScope tx) async {
     final existing = await (db.select(
       db.tags,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await (db.delete(
         db.eventTags,
       )..where((t) => t.tagId.equals(existing.id))).go();
@@ -601,7 +803,7 @@ class SyncApplier {
         db.todoTags,
       )..where((t) => t.tagId.equals(existing.id))).go();
       await (db.delete(db.tags)..where((t) => t.id.equals(existing.id))).go();
-      return true;
+      return const AppliedRemote();
     }
 
     final payload = record.payload;
@@ -632,10 +834,13 @@ class SyncApplier {
         db.tags,
       )..where((t) => t.id.equals(existing.id))).write(companion);
     }
-    return true;
+    return const AppliedRemote();
   }
 
-  Future<bool> _applyTagAssociation(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyTagAssociation(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     final payload = record.payload;
     final parentType = requireString(payload, 'parentType');
     final parentSyncId = requireString(payload, 'parentSyncId');
@@ -644,13 +849,13 @@ class SyncApplier {
     final tag = await (db.select(
       db.tags,
     )..where((t) => t.syncId.equals(tagSyncId))).getSingleOrNull();
-    if (tag == null) return false;
+    if (tag == null) return null;
 
     if (parentType == 'event') {
       final ev = await (db.select(
         db.events,
       )..where((e) => e.syncId.equals(parentSyncId))).getSingleOrNull();
-      if (ev == null) return false;
+      if (ev == null) return null;
       if (record.deleted) {
         await (db.delete(
           db.eventTags,
@@ -671,7 +876,7 @@ class SyncApplier {
       final td = await (db.select(
         db.todos,
       )..where((t) => t.syncId.equals(parentSyncId))).getSingleOrNull();
-      if (td == null) return false;
+      if (td == null) return null;
       if (record.deleted) {
         await (db.delete(
           db.todoTags,
@@ -689,20 +894,23 @@ class SyncApplier {
             );
       }
     }
-    return true;
+    return const AppliedRemote();
   }
 
-  Future<bool> _applyAttachment(SyncRecord record, RecordScope tx) async {
+  Future<AppliedRemote?> _applyAttachment(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
     final existing = await (db.select(
       db.attachments,
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
-      if (existing == null) return false;
+      if (existing == null) return null;
       await (db.delete(
         db.attachments,
       )..where((t) => t.id.equals(existing.id))).go();
-      return true;
+      return const AppliedRemote();
     }
 
     final payload = record.payload;
@@ -714,17 +922,31 @@ class SyncApplier {
     final serverFileRef = optionalString(payload['serverFileRef']);
 
     var parentId = 0;
-    if (parentSyncId != null && parentSyncId.isNotEmpty) {
+    var resolvedParentSyncId = parentSyncId;
+    final lookupSyncId = parentSyncId;
+    if (lookupSyncId != null && lookupSyncId.isNotEmpty) {
       if (parentType == 'event') {
         final ev = await (db.select(
           db.events,
-        )..where((e) => e.syncId.equals(parentSyncId))).getSingleOrNull();
+        )..where((e) => e.syncId.equals(lookupSyncId))).getSingleOrNull();
         if (ev != null) parentId = ev.id;
       } else {
         final td = await (db.select(
           db.todos,
-        )..where((t) => t.syncId.equals(parentSyncId))).getSingleOrNull();
+        )..where((t) => t.syncId.equals(lookupSyncId))).getSingleOrNull();
         if (td != null) parentId = td.id;
+      }
+    }
+    // S-10: the parent may have been rekeyed to a canonical identity after
+    // this child was queued; a stale payload must not detach the child from
+    // its local parent row.
+    if (parentId == 0 && existing != null && existing.parentId != 0) {
+      if (await _parentExists(parentType, existing.parentId)) {
+        parentId = existing.parentId;
+        final currentSyncId = existing.parentSyncId;
+        if (currentSyncId != null && currentSyncId.isNotEmpty) {
+          resolvedParentSyncId = currentSyncId;
+        }
       }
     }
 
@@ -736,7 +958,7 @@ class SyncApplier {
       fileSize: Value(fileSize),
       mimeType: Value(mimeType),
       syncId: Value(record.id),
-      parentSyncId: Value(parentSyncId),
+      parentSyncId: Value(resolvedParentSyncId),
       serverFileRef: Value(serverFileRef),
       serverRev: Value(record.rev),
     );
@@ -748,6 +970,6 @@ class SyncApplier {
         db.attachments,
       )..where((t) => t.id.equals(existing.id))).write(companion);
     }
-    return true;
+    return const AppliedRemote();
   }
 }

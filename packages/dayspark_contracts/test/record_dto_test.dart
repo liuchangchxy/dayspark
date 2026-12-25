@@ -210,6 +210,36 @@ void main() {
 
       expect(TaskAllocationPayload.fromJson(payload).occurrenceId, isNull);
     });
+
+    test('roundtrips optional provenance only when supplied', () {
+      final original = TaskAllocationPayload(
+        todoSyncId: 'todo-uuid',
+        startAt: DateTime.utc(2026, 10, 7, 10),
+        endAt: DateTime.utc(2026, 10, 7, 11),
+        state: TaskAllocationState.active,
+        createdAt: DateTime.utc(2026, 10, 1),
+        updatedAt: DateTime.utc(2026, 10, 2),
+        createdBy: 'agent',
+        lastModifiedBy: 'human',
+      );
+
+      final json = original.toJson();
+      final restored = TaskAllocationPayload.fromJson(json);
+
+      expect(json['createdBy'], 'agent');
+      expect(json['lastModifiedBy'], 'human');
+      expect(restored.createdBy, 'agent');
+      expect(restored.lastModifiedBy, 'human');
+      expect(restored.toJson(), json);
+
+      final legacy = Map<String, dynamic>.from(json)
+        ..remove('createdBy')
+        ..remove('lastModifiedBy');
+      final parsedLegacy = TaskAllocationPayload.fromJson(legacy);
+      expect(parsedLegacy.createdBy, isNull);
+      expect(parsedLegacy.lastModifiedBy, isNull);
+      expect(parsedLegacy.toJson().containsKey('createdBy'), isFalse);
+    });
   });
 
   group('TaskInstanceStatePayload', () {

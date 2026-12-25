@@ -111,6 +111,67 @@ Future<Map<String, dynamic>> _toolError(
   return payload;
 }
 
+Future<Map<String, dynamic>> _callToolInSpace(
+  AppServer app,
+  String token,
+  String space,
+  String name,
+  Map<String, Object?> args,
+) async {
+  final response = await app.handler(
+    Request(
+      'POST',
+      _uri('/mcp'),
+      headers: {
+        'content-type': 'application/json',
+        'authorization': 'Bearer $token',
+        'x-dayspark-space': space,
+      },
+      body: jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {'name': name, 'arguments': args},
+      }),
+    ),
+  );
+  final text = await response.readAsString();
+  expect(response.statusCode, 200, reason: text);
+  final body = jsonDecode(text) as Map<String, dynamic>;
+  expect(body['error'], isNull, reason: text);
+  return body['result'] as Map<String, dynamic>;
+}
+
+Future<Map<String, dynamic>> _toolDataInSpace(
+  AppServer app,
+  String token,
+  String space,
+  String name,
+  Map<String, Object?> args,
+) async {
+  final result = await _callToolInSpace(app, token, space, name, args);
+  expect(result['isError'], isNot(true), reason: '${result['content']}');
+  final text = (result['content'] as List).first['text'] as String;
+  return jsonDecode(text) as Map<String, dynamic>;
+}
+
+Future<Map<String, dynamic>> _toolErrorInSpace(
+  AppServer app,
+  String token,
+  String space,
+  String name,
+  Map<String, Object?> args,
+) async {
+  final result = await _callToolInSpace(app, token, space, name, args);
+  expect(
+    result['isError'],
+    true,
+    reason: 'expected isError for $name ${result['content']}',
+  );
+  final text = (result['content'] as List).first['text'] as String;
+  return jsonDecode(text) as Map<String, dynamic>;
+}
+
 Future<void> _seed(
   AppServer app,
   String userId,
@@ -1854,6 +1915,417 @@ void main() {
       expect((task['task'] as Map)['tags'], [agentTagName]);
     });
 
+    test('spaces scope tasks, expose provenance, and keep shared inbox visible',
+        () async {
+      Future<void> seedSpace(String slug, String name) => _seed(
+            app,
+            userId,
+            'space-$slug',
+            type: RecordType.space,
+            fields: {
+              'slug': slug,
+              'name': name,
+              'description': null,
+              'kind': 'project',
+              'color': '#5F7183',
+              'deletedAt': null,
+            },
+          );
+      await seedSpace('dayspark', 'DaySpark');
+      await seedSpace('other', 'Other Project');
+
+      final dayspark = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Dayspark task', 'tags': ['work']},
+      );
+      final daysparkTask = dayspark['task'] as Map;
+      final daysparkId = daysparkTask['task_id'] as String;
+      expect(daysparkTask['space'], 'dayspark');
+      expect(daysparkTask['created_by'], 'agent');
+      expect(daysparkTask['last_modified_by'], 'agent');
+      expect(daysparkTask['tags'], ['work', agentTagName]);
+
+      final other = await _toolDataInSpace(
+        app,
+        token,
+        'other',
+        'create_task',
+        {'title': 'Other task'},
+      );
+      final otherTask = other['task'] as Map;
+      final otherId = otherTask['task_id'] as String;
+      expect(otherTask['space'], 'other');
+      expect(otherTask['tags'], [agentTagName]);
+
+      final shared = await _toolDataInSpace(
+        app,
+        token,
+        'shared',
+        'create_task',
+        {'title': 'Shared task'},
+      );
+      expect((shared['task'] as Map)['space'], 'shared');
+
+      // No header means the personal space.
+      final personal = await _toolData(app, token, 'create_task', {
+        'title': 'Personal task',
+      });
+      expect((personal['task'] as Map)['space'], 'personal');
+
+      final daysparkList = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'list_tasks',
+        {'status': 'any'},
+      );
+      expect(daysparkList['session_space'], 'dayspark');
+      final daysparkTitles = (daysparkList['tasks'] as List)
+          .map((task) => (task as Map)['title'])
+          .toSet();
+      expect(daysparkTitles, containsAll(['Dayspark task', 'Shared task']));
+      expect(
+        daysparkTitles,
+        isNot(contains(anyOf('Other task', 'Personal task'))),
+      );
+
+      final explicit = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'list_tasks',
+        {'status': 'any', 'space': 'other'},
+      );
+      expect(
+        (explicit['tasks'] as List)
+            .map((task) => (task as Map)['title'])
+            .toSet(),
+        {'Other task'},
+      );
+
+      final all = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'list_tasks',
+        {'status': 'any', 'space': 'all'},
+      );
+      expect(
+        (all['tasks'] as List).map((task) => (task as Map)['title']).toSet(),
+        containsAll([
+          'Dayspark task',
+          'Other task',
+          'Shared task',
+          'Personal task',
+        ]),
+      );
+
+      final personalList = await _toolData(app, token, 'list_tasks', {
+        'status': 'any',
+      });
+      final personalTitles = (personalList['tasks'] as List)
+          .map((task) => (task as Map)['title'])
+          .toSet();
+      expect(personalTitles, containsAll(['Personal task', 'Shared task']));
+      expect(
+        personalTitles,
+        isNot(contains(anyOf('Dayspark task', 'Other task'))),
+      );
+
+      final search = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'search',
+        {'query': 'task', 'kind': 'task'},
+      );
+      final searchTitles = (search['results'] as List)
+          .map((task) => (task as Map)['title'])
+          .toSet();
+      expect(
+        searchTitles,
+        isNot(contains(anyOf('Other task', 'Personal task'))),
+      );
+
+      final getError = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'get_task',
+        {'task_id': otherId},
+      );
+      expect(getError['code'], 'SPACE_SCOPE');
+      final getOther = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'get_task',
+        {'task_id': otherId, 'space': 'other'},
+      );
+      expect((getOther['task'] as Map)['space'], 'other');
+
+      final updateError = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'update_task',
+        {'task_id': otherId, 'title': 'Hijacked'},
+      );
+      expect(updateError['code'], 'SPACE_SCOPE');
+      final updatedOther = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'update_task',
+        {'task_id': otherId, 'space': 'other', 'title': 'Updated other'},
+      );
+      expect((updatedOther['task'] as Map)['last_modified_by'], 'agent');
+
+      final completeError = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'complete_task',
+        {'task_id': otherId},
+      );
+      expect(completeError['code'], 'SPACE_SCOPE');
+      final completedOther = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'complete_task',
+        {'task_id': otherId, 'space': 'other'},
+      );
+      expect((completedOther['task'] as Map)['space'], 'other');
+      expect((completedOther['task'] as Map)['last_modified_by'], 'agent');
+
+      final parentError = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Child', 'parent_id': otherId},
+      );
+      expect(parentError['code'], 'SPACE_SCOPE');
+
+      final child = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Subtask', 'parent_id': daysparkId},
+      );
+      expect((child['task'] as Map)['space'], 'dayspark');
+      expect((child['task'] as Map)['tags'], [agentTagName]);
+
+      final explicitCreate = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Filed directly', 'space': 'other'},
+      );
+      expect((explicitCreate['task'] as Map)['space'], 'other');
+
+      final allWrite = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Nope', 'space': 'all'},
+      );
+      expect(allWrite['code'], 'VALIDATION');
+
+      final unknownSpace = await _toolErrorInSpace(
+        app,
+        token,
+        'dayspark',
+        'list_tasks',
+        {'status': 'any', 'space': 'ghost'},
+      );
+      expect(unknownSpace['code'], 'SPACE_NOT_FOUND');
+
+      final spaces = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'list_spaces',
+        {},
+      );
+      expect(spaces['session_space'], 'dayspark');
+      expect(spaces['session_space_known'], true);
+      expect(spaces['shared_space'], 'shared');
+      final listed = (spaces['spaces'] as List).cast<Map>();
+      expect(
+        listed.map((space) => space['slug']),
+        containsAll(['personal', 'shared', 'dayspark', 'other']),
+      );
+      final daysparkEntry =
+          listed.firstWhere((space) => space['slug'] == 'dayspark');
+      expect(daysparkEntry['is_session_default'], true);
+      expect(daysparkEntry['visible_by_default'], true);
+      expect(daysparkEntry['open_task_count'], greaterThanOrEqualTo(1));
+
+      // An unknown session space is rejected by tools but list_spaces still
+      // explains the known spaces so the caller can recover.
+      final unknownSessionError = await _toolErrorInSpace(
+        app,
+        token,
+        'ghost-session',
+        'list_tasks',
+        {'status': 'any'},
+      );
+      expect(unknownSessionError['code'], 'SPACE_NOT_FOUND');
+      final recovery = await _toolDataInSpace(
+        app,
+        token,
+        'ghost-session',
+        'list_spaces',
+        {},
+      );
+      expect(recovery['session_space_known'], false);
+    });
+
+    test('human edits and destructive writes require confirm or expected_rev',
+        () async {
+      await _seed(
+        app,
+        userId,
+        'human-task',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Human task',
+          'description': null,
+          'status': 'NEEDS-ACTION',
+          'deletedAt': null,
+          'spaceId': 'personal',
+          'createdBy': 'human',
+          'lastModifiedBy': 'human',
+        },
+      );
+      final before = await _toolData(app, token, 'get_task', {
+        'task_id': 'human-task',
+      });
+      final rev = ((before['task'] as Map)['rev'] as int);
+      expect((before['task'] as Map)['created_by'], 'human');
+      expect((before['task'] as Map)['last_modified_by'], 'human');
+
+      final needsConfirm = await _toolError(app, token, 'update_task', {
+        'task_id': 'human-task',
+        'title': 'Agent overwrite',
+      });
+      expect(needsConfirm['code'], 'CONFIRMATION_REQUIRED');
+
+      final stale = await _toolError(app, token, 'update_task', {
+        'task_id': 'human-task',
+        'title': 'Stale overwrite',
+        'expected_rev': rev + 5,
+      });
+      expect(stale['code'], 'WRITE_CONFLICT');
+      expect(stale['current_rev'], rev);
+
+      final confirmed = await _toolData(app, token, 'update_task', {
+        'task_id': 'human-task',
+        'title': 'Agent edit with expected rev',
+        'expected_rev': rev,
+      });
+      var task = confirmed['task'] as Map;
+      expect(task['title'], 'Agent edit with expected rev');
+      expect(task['last_modified_by'], 'agent');
+      expect(task['created_by'], 'human');
+
+      // The agent's own last edit no longer needs confirmation.
+      final followUp = await _toolData(app, token, 'update_task', {
+        'task_id': 'human-task',
+        'title': 'Agent follow-up',
+      });
+      expect((followUp['task'] as Map)['title'], 'Agent follow-up');
+
+      final completeStale = await _toolError(app, token, 'complete_task', {
+        'task_id': 'human-task',
+        'expected_rev': 1,
+      });
+      expect(completeStale['code'], 'WRITE_CONFLICT');
+      final currentRev =
+          ((followUp['task'] as Map)['rev'] as int);
+      final completed = await _toolData(app, token, 'complete_task', {
+        'task_id': 'human-task',
+        'expected_rev': currentRev,
+      });
+      expect((completed['task'] as Map)['last_modified_by'], 'agent');
+
+      final trashHuman = await _toolError(app, token, 'trash_task', {
+        'task_id': 'human-task',
+      });
+      expect(trashHuman['code'], 'CONFIRMATION_REQUIRED');
+      final trashedHuman = await _toolData(app, token, 'trash_task', {
+        'task_id': 'human-task',
+        'confirm': true,
+      });
+      expect(trashedHuman['trashed'], true);
+
+      // Cross-space trash from another session space needs confirmation.
+      await _seed(
+        app,
+        userId,
+        'space-dayspark',
+        type: RecordType.space,
+        fields: {
+          'slug': 'dayspark',
+          'name': 'DaySpark',
+          'description': null,
+          'kind': 'project',
+          'color': '#5F7183',
+          'deletedAt': null,
+        },
+      );
+      final projectTask = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Project task'},
+      );
+      final projectId = (projectTask['task'] as Map)['task_id'] as String;
+      final crossTrash = await _toolErrorInSpace(
+        app,
+        token,
+        'personal',
+        'trash_task',
+        {'task_id': projectId, 'space': 'dayspark'},
+      );
+      expect(crossTrash['code'], 'CONFIRMATION_REQUIRED');
+      final crossTrashOk = await _toolDataInSpace(
+        app,
+        token,
+        'personal',
+        'trash_task',
+        {'task_id': projectId, 'space': 'dayspark', 'confirm': true},
+      );
+      expect(crossTrashOk['trashed'], true);
+
+      // Agent-created task in the session space can be trashed without confirm.
+      final ownTask = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'create_task',
+        {'title': 'Scratch task'},
+      );
+      final ownId = (ownTask['task'] as Map)['task_id'] as String;
+      final ownTrash = await _toolDataInSpace(
+        app,
+        token,
+        'dayspark',
+        'trash_task',
+        {'task_id': ownId},
+      );
+      expect(ownTrash['trashed'], true);
+    });
+
     test('a reminder is a record, not a payload scalar', () async {
       final trigger = now().add(const Duration(hours: 2));
       final created = await _toolData(app, token, 'create_task', {
@@ -2371,6 +2843,8 @@ void main() {
           'status': 'NEEDS-ACTION',
           'percentComplete': 0,
           'deletedAt': null,
+          'createdBy': 'agent',
+          'lastModifiedBy': 'agent',
         },
       );
       final data = await _toolData(app, token, 'trash_task', {

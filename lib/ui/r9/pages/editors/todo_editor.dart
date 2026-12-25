@@ -14,6 +14,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   late final TextEditingController _title;
   late final TextEditingController _notes;
   late int _calendarId;
+  late String _spaceSlug;
   late int _priority;
   late int? _effortMinutes;
   late String _status;
@@ -44,6 +45,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     _title = TextEditingController(text: todo.summary);
     _notes = TextEditingController(text: todo.description ?? '');
     _calendarId = todo.calendarId;
+    _spaceSlug = todo.spaceId ?? personalSpaceSlug;
     _priority = todo.priority;
     _effortMinutes = normalizeEffortMinutes(todo.effortMinutes);
     _status = todo.status;
@@ -268,6 +270,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     if (_title.text.trim() != _todo.summary.trim()) return true;
     if (_notes.text.trim() != (_todo.description ?? '').trim()) return true;
     if (_calendarId != _todo.calendarId) return true;
+    if (_spaceSlug != (_todo.spaceId ?? personalSpaceSlug)) return true;
     if (_priority != _todo.priority) return true;
     if (_effortMinutes != normalizeEffortMinutes(_todo.effortMinutes)) {
       return true;
@@ -324,10 +327,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   }
 
   Future<void> _pickEffort() async {
-    final picked = await showR9EffortPicker(
-      context,
-      initial: _effortMinutes,
-    );
+    final picked = await showR9EffortPicker(context, initial: _effortMinutes);
     if (picked == null || !mounted) return;
     setState(() => _effortMinutes = normalizeEffortMinutes(picked));
   }
@@ -401,6 +401,9 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
         if (tagById[id] != null) tagById[id]!,
     ];
     final anchor = _due != null && _dueHasTime ? _due : null;
+    final spaces =
+        ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    final spaceLabel = _spaceLabelFor(l, spaces, _spaceSlug);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
       child: Column(
@@ -502,6 +505,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           _EditorSection(
             title: l.organizer,
             children: [
+              _EditorField(
+                label: l.space,
+                value: spaceLabel,
+                icon: Icons.workspaces_outline,
+                onTap: _pickSpace,
+              ),
+              const SizedBox(height: 8),
               _EditorField(
                 label: l.calendar,
                 value:
@@ -721,6 +731,102 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     setState(() => _reminders = result);
   }
 
+  String _spaceLabelFor(
+    R9EditorStrings l,
+    List<SpaceRecord> spaces,
+    String slug,
+  ) {
+    if (slug == personalSpaceSlug) return l.spacePersonal;
+    if (slug == sharedSpaceSlug) return l.spaceShared;
+    for (final space in spaces) {
+      if (space.slug == slug) return space.name;
+    }
+    return slug;
+  }
+
+  Future<void> _pickSpace() async {
+    final l = R9EditorStrings.of(context);
+    final spaces = await ref.read(spacesProvider.future);
+    if (!mounted) return;
+    final picked = await _showR9Dialog<String>(
+      context,
+      maxWidth: 380,
+      builder: (dialogContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _DialogHead(
+            title: l.spacePickerTitle,
+            onClose: () => Navigator.of(dialogContext).pop(),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final space in spaces)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(
+                        dialogContext.r9.r(R9Size.r4),
+                      ),
+                      onTap: () => Navigator.of(dialogContext).pop(space.slug),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              space.slug == sharedSpaceSlug
+                                  ? Icons.inbox_outlined
+                                  : space.slug == personalSpaceSlug
+                                  ? Icons.person_outline
+                                  : Icons.workspaces_outline,
+                              size: 16,
+                              color: dialogContext.r9.muted,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _spaceLabelFor(l, spaces, space.slug),
+                                    style: R9Type.body.copyWith(
+                                      color: dialogContext.r9.ink2,
+                                    ),
+                                  ),
+                                  if (!isBuiltInSpaceSlug(space.slug))
+                                    Text(
+                                      space.slug,
+                                      style: R9Type.micro.copyWith(
+                                        color: dialogContext.r9.faint,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (_spaceSlug == space.slug)
+                              Icon(
+                                Icons.check,
+                                size: 15,
+                                color: dialogContext.r9.primary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _spaceSlug = picked);
+  }
+
   Future<void> _pickCalendar() async {
     final picked = await showR9CalendarPicker(
       context,
@@ -807,8 +913,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               )..where((row) => row.todoSyncId.equals(syncId))).get();
         final targetIsCompleted = states.any(
           (state) =>
-              state.occurrenceId == occurrenceId &&
-              state.status == 'completed',
+              state.occurrenceId == occurrenceId && state.status == 'completed',
         );
         final index = seriesIndex(existingSpec, target);
         final isFirst = index == 0;
@@ -890,6 +995,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           summary: Value(title),
           description: Value(notes.isEmpty ? null : notes),
           calendarId: Value(_calendarId),
+          spaceId: Value(_spaceSlug),
           priority: Value(_priority),
           effortMinutes: Value(_effortMinutes),
           status: scope == _EditScope.thisOccurrence
@@ -962,6 +1068,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               summary: Value(title),
               description: Value(notes.isEmpty ? null : notes),
               calendarId: Value(_calendarId),
+              spaceId: Value(_spaceSlug),
               priority: Value(_priority),
               effortMinutes: Value(_effortMinutes),
               status: targetCompleted ? const Value.absent() : Value(_status),
@@ -1236,9 +1343,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     var newIndex = 0;
     for (final draft in _attachments) {
       final id = draft.id;
-      final data = id != null
-          ? copiedById[id]
-          : newAttachmentBytes[newIndex++];
+      final data = id != null ? copiedById[id] : newAttachmentBytes[newIndex++];
       if (data == null) continue;
       final stage = await ref.read(insertAttachmentRowProvider)(
         tx,
@@ -1430,7 +1535,7 @@ class _EditScopeDialog extends StatelessWidget {
   }) {
     final ds = context.r9;
     return InkWell(
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       onTap: enabled ? () => Navigator.of(context).pop(scope) : null,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
@@ -1450,9 +1555,7 @@ class _EditScopeDialog extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               body,
-              style: R9Type.meta.copyWith(
-                color: enabled ? ds.muted : ds.faint,
-              ),
+              style: R9Type.meta.copyWith(color: enabled ? ds.muted : ds.faint),
             ),
             if (note != null)
               Padding(

@@ -21,7 +21,8 @@ enum _AiMode { proposal, chat }
 /// - 提案: the prototype's local, deterministic proposer over the real store —
 ///   one sentence, a review card, then a guarded write.
 /// - 对话: the product's remote chat, using the OpenAI-compatible endpoint and
-///   key configured in Settings · AI. Chat never writes records.
+///   key configured from the header's tune icon (Settings · AI). Chat never
+///   writes records.
 class R9AiPage extends ConsumerStatefulWidget {
   const R9AiPage({super.key, this.startInChat = false});
 
@@ -160,6 +161,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
   Future<void> _clearChat() async {
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       builder: (ctx) => AlertDialog(
         title: Text(r9s.aiChatClear),
         content: Text(r9s.aiChatClearConfirm),
@@ -233,6 +235,14 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             onPressed: _chatBusy ? null : _clearChat,
           )
         : null;
+    // Configuration stays reachable from both modes; without it the chat tab
+    // has no way into the endpoint/model form at all.
+    final configure = R9IconButton(
+      icon: Icons.tune,
+      iconSize: 17,
+      tooltip: r9s.aiConfig,
+      onPressed: _openAiSettings,
+    );
     return Container(
       // me.js aiView: desktop `.aux-top` is 50px with the title beside the back
       // arrow; phone `.m-sub-top` is 52px and centres it.
@@ -253,10 +263,12 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             const SizedBox(width: 10),
             Expanded(child: title),
             if (clear != null) clear,
+            configure,
           ] else ...[
             Expanded(child: Center(child: title)),
             if (clear != null) clear,
-            const SizedBox(width: 40),
+            configure,
+            const SizedBox(width: 4),
           ],
         ],
       ),
@@ -374,11 +386,11 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                 vertical: 11,
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                 borderSide: BorderSide(color: ds.line),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                 borderSide: BorderSide(color: ds.primary),
               ),
             ),
@@ -550,11 +562,11 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                           vertical: 11,
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R9Size.r4),
+                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                           borderSide: BorderSide(color: ds.line),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R9Size.r4),
+                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                           borderSide: BorderSide(color: ds.primary),
                         ),
                       ),
@@ -598,7 +610,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
               ? ds.primarySoft
               : ds.surface,
           border: Border.all(color: error ? ds.danger : ds.line),
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         ),
         child: SelectableText(
           text,
@@ -624,7 +636,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
       decoration: BoxDecoration(
         color: ds.surface,
         border: Border.all(color: ds.line),
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -8,6 +8,7 @@ import 'package:dayspark/domain/providers/record_bus_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/infrastructure/platform/home_widget_service.dart';
 import 'package:dayspark/infrastructure/platform/widget_refresh_scheduler.dart';
+import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_runtime.dart';
 
 final updateHomeWidgetProvider = Provider<Future<void> Function()>((ref) {
   return () async {
@@ -54,6 +55,10 @@ final consumeWidgetPendingTapsProvider =
 // coalesces bursts, holds the rebuild while a field owns focus, and caps the
 // hold so widgets still refresh during a long typing session.
 final homeWidgetAutoRefreshProvider = Provider<void>((ref) {
+  // Windows desktop floating widget: mirrors the on/off setting to the native
+  // host and keeps its lock/data state in sync with this engine. No-op on
+  // every other platform.
+  ref.read(desktopWidgetRuntimeProvider);
   final db = ref.watch(databaseProvider);
   final bus = ref.watch(recordBusProvider);
   final onLegacyPendingTaps = ref.read(consumeWidgetPendingTapsProvider);

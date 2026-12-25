@@ -100,6 +100,9 @@ Future<AppDatabase> pumpR9App(
     'app_locale': locale.languageCode,
     'theme_mode': 'light',
     'calendar_view_mode': 'week',
+    // Existing tests exercise the workspace, not the first-run guide; pass
+    // `r9_onboarding_seen: false` to opt in.
+    'r9_onboarding_seen': true,
     ...preferences,
   });
   FlutterSecureStorage.setMockInitialValues({...secureStorage});

@@ -80,11 +80,8 @@ class R9TemplateSettingsPage extends ConsumerWidget {
                           s,
                         ),
                         divider: i < templates.length - 1,
-                        onTap: () => _openEditor(
-                          context,
-                          ref,
-                          template: templates[i],
-                        ),
+                        onTap: () =>
+                            _openEditor(context, ref, template: templates[i]),
                         onDelete: () =>
                             _confirmDelete(context, ref, templates[i]),
                       ),

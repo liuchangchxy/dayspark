@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/services/search_filter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SearchResults {
   final List<Event> events;
@@ -47,8 +51,61 @@ class SearchResults {
 
 const int kSearchPageSize = 50;
 
+/// SharedPreferences key holding the persisted [SearchFilter] JSON.
+const kSearchFilterPrefKey = 'r9_search_filter';
+
+/// The active Search narrowing (status / date range / calendar / tag).
+///
+/// Persisted so reopening Search keeps the user's filter; a fresh install has
+/// an empty filter. Changing it resets paging because the session key changes.
+class SearchFilterNotifier extends Notifier<SearchFilter> {
+  @override
+  SearchFilter build() {
+    Future.microtask(_restore);
+    return const SearchFilter();
+  }
+
+  Future<void> _restore() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(kSearchFilterPrefKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        state = SearchFilter.fromJson(decoded);
+      }
+    } catch (_) {
+      // A corrupt preference falls back to the empty filter.
+    }
+  }
+
+  Future<void> set(SearchFilter filter) async {
+    if (state == filter) return;
+    state = filter;
+    final prefs = await SharedPreferences.getInstance();
+    if (filter.isEmpty) {
+      await prefs.remove(kSearchFilterPrefKey);
+    } else {
+      await prefs.setString(kSearchFilterPrefKey, jsonEncode(filter.toJson()));
+    }
+  }
+
+  Future<void> clear() => set(const SearchFilter());
+}
+
+final searchFilterProvider =
+    NotifierProvider<SearchFilterNotifier, SearchFilter>(
+      SearchFilterNotifier.new,
+    );
+
+/// One query + filter pair; the session family key so a filter change starts
+/// a fresh first page instead of appending to the old result set.
+typedef SearchKey = ({String query, SearchFilter filter});
+
 final searchResultsProvider = FutureProvider.autoDispose
-    .family<SearchResults, String>((ref, query) async {
+    .family<SearchResults, SearchKey>((ref, key) async {
+      final query = key.query;
+      final filter = key.filter;
       if (query.trim().isEmpty) return SearchResults([], []);
       var disposed = false;
       ref.onDispose(() => disposed = true);
@@ -61,10 +118,12 @@ final searchResultsProvider = FutureProvider.autoDispose
       final events = await db.eventsDao.searchEvents(
         query.trim(),
         limit: kSearchPageSize + 1,
+        filter: filter,
       );
       final todos = await db.todosDao.searchTodos(
         query.trim(),
         limit: kSearchPageSize + 1,
+        filter: filter,
       );
       final hasMoreEvents = events.length > kSearchPageSize;
       final hasMoreTodos = todos.length > kSearchPageSize;
@@ -88,16 +147,20 @@ final searchResultsProvider = FutureProvider.autoDispose
 /// query each, so an edit made in Detail is visible without collapsing the
 /// list back to the first page or losing the scroll position.
 class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
-  SearchSession(this._ref, this.query) : super(const AsyncValue.loading()) {
+  SearchSession(this._ref, this.query, this.filter)
+    : super(const AsyncValue.loading()) {
     _loadFirstPage();
   }
 
   final Ref _ref;
   final String query;
+  final SearchFilter filter;
+
+  SearchKey get _key => (query: query, filter: filter);
 
   Future<void> _loadFirstPage() async {
     try {
-      final results = await _ref.read(searchResultsProvider(query).future);
+      final results = await _ref.read(searchResultsProvider(_key).future);
       if (!mounted) return;
       state = AsyncValue.data(results);
     } catch (error, stack) {
@@ -117,6 +180,7 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
               query,
               limit: kSearchPageSize + 1,
               offset: current.events.length,
+              filter: filter,
             )
           : const <Event>[];
       final todos = current.hasMoreTodos
@@ -124,6 +188,7 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
               query,
               limit: kSearchPageSize + 1,
               offset: current.todos.length,
+              filter: filter,
             )
           : const <Todo>[];
       if (!mounted) return;
@@ -161,6 +226,6 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
 }
 
 final searchSessionProvider = StateNotifierProvider.autoDispose
-    .family<SearchSession, AsyncValue<SearchResults>, String>((ref, query) {
-      return SearchSession(ref, query.trim());
+    .family<SearchSession, AsyncValue<SearchResults>, SearchKey>((ref, key) {
+      return SearchSession(ref, key.query.trim(), key.filter);
     });

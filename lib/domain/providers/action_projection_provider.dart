@@ -5,6 +5,7 @@ import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/events_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
+import 'package:dayspark/domain/providers/todos_ui_prefs_provider.dart';
 import 'package:dayspark/domain/records/todo_occurrence.dart';
 import 'package:dayspark/domain/records/todo_series.dart';
 import 'package:dayspark/domain/services/action_projection_query.dart';
@@ -99,10 +100,12 @@ final actionDueTodayTodosProvider = StreamProvider.autoDispose
 final actionOverdueTodosProvider = StreamProvider.autoDispose
     .family<List<Todo>, DateTime>((ref, date) {
       final db = ref.watch(databaseProvider);
+      final lookbackDays = ref.watch(todoOverdueLookbackProvider);
       final start = date.isUtc
           ? DateTime.utc(date.year, date.month, date.day)
           : DateTime(date.year, date.month, date.day);
-      return db.todosDao.watchOrdinaryOverdue(start);
+      final earliest = civilDateAddDays(start, -lookbackDays);
+      return db.todosDao.watchOrdinaryOverdue(start, earliest: earliest);
     });
 
 final actionCompletedTodayTodosProvider = StreamProvider.autoDispose
@@ -149,8 +152,10 @@ final actionProjectionProvider =
       final endOfDay = date.isUtc
           ? DateTime.utc(date.year, date.month, date.day + 1)
           : DateTime(date.year, date.month, date.day + 1);
+      final lookbackDays = ref.watch(todoOverdueLookbackProvider);
       final rangeKey =
           '${startOfDay.millisecondsSinceEpoch}-${endOfDay.millisecondsSinceEpoch}';
+      final cacheKey = '$rangeKey-$lookbackDays';
 
       final eventsAsync = ref.watch(
         eventCandidatesInDateRangeProvider(rangeKey),
@@ -205,7 +210,7 @@ final actionProjectionProvider =
         // T5: keep the last good projection for this day so the page can show
         // a stale list with a retry strip instead of wiping the day. Only a
         // first load with no previous value falls back to the error box.
-        final cached = ref.read(_actionProjectionCacheProvider)[rangeKey];
+        final cached = ref.read(_actionProjectionCacheProvider)[cacheKey];
         final failure = AsyncValue<ActionProjectionData>.error(firstError, st);
         return cached == null
             ? failure
@@ -223,9 +228,10 @@ final actionProjectionProvider =
         recurringTodos: recurringTodosAsync.valueOrNull ?? const [],
         allTodos: allTodosAsync.valueOrNull ?? const [],
         instanceStates: instanceStatesAsync.valueOrNull ?? const [],
+        overdueLookbackDays: lookbackDays,
       );
       final cache = ref.read(_actionProjectionCacheProvider);
       if (cache.length >= 32) cache.clear();
-      cache[rangeKey] = projection;
+      cache[cacheKey] = projection;
       return AsyncValue.data(projection);
     });

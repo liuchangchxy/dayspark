@@ -27,9 +27,12 @@ class _FakeDesktopShell implements DesktopShellService {
   bool supported = true;
   int showCalls = 0;
   int enterCalls = 0;
+  int dragCalls = 0;
   VoidCallback? onCaptureRequested;
+  VoidCallback? onCaptureDismissed;
   Future<void> Function()? onQuit;
   final List<DesktopCaptureWindowState> exited = <DesktopCaptureWindowState>[];
+  final List<bool> exitRestoreFocus = <bool>[];
 
   DesktopCaptureWindowState snapshot = const DesktopCaptureWindowState(
     bounds: Rect.fromLTWH(120, 80, 1440, 960),
@@ -46,8 +49,10 @@ class _FakeDesktopShell implements DesktopShellService {
   Future<void> initialize({
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
+    VoidCallback? onCaptureDismissed,
   }) async {
     this.onCaptureRequested = onCaptureRequested;
+    this.onCaptureDismissed = onCaptureDismissed;
     this.onQuit = onQuit;
   }
 
@@ -78,9 +83,18 @@ class _FakeDesktopShell implements DesktopShellService {
   }
 
   @override
-  Future<void> exitCaptureMode(DesktopCaptureWindowState previous) async {
+  Future<void> exitCaptureMode(
+    DesktopCaptureWindowState previous, {
+    bool restoreFocus = true,
+  }) async {
     exited.add(previous);
+    exitRestoreFocus.add(restoreFocus);
     visible = previous.visible;
+  }
+
+  @override
+  Future<void> beginCaptureDrag() async {
+    dragCalls++;
   }
 
   @override
@@ -196,9 +210,9 @@ void main() {
       await container
           .read(r9DesktopCaptureModeProvider.notifier)
           .requestCapture();
-      // The real window is 460x260 including the native frame, so the Flutter
-      // view is even smaller than this.
-      tester.view.physicalSize = const Size(460, 260);
+      // The compact L0 window is frameless 420x180, so the Flutter view is
+      // exactly that size.
+      tester.view.physicalSize = const Size(420, 180);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -208,9 +222,88 @@ void main() {
       await tester.pump();
       expect(find.textContaining('识别到'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.text('保存'));
-      await tester.pumpAndSettle();
       expect(find.text('保存').hitTestable(), findsOneWidget);
+    });
+
+    r9TestWidgets('compact capture stays usable with a long title and resumed draft', (
+      tester,
+    ) async {
+      final shell = _FakeDesktopShell();
+      await pumpR9App(
+        tester,
+        desktop: true,
+        overrides: [desktopShellServiceProvider.overrideWithValue(shell)],
+      );
+      final container = containerOf(tester, find.byType(R9AppShell));
+      // A live draft with content is resumed instead of overwritten.
+      container
+          .read(r9ComposerProvider.notifier)
+          .open(
+            const R9ComposerSeed(
+              kind: R9ComposerKind.todo,
+              title: '已有草稿',
+            ),
+          );
+      await container
+          .read(r9DesktopCaptureModeProvider.notifier)
+          .requestCapture();
+      tester.view.physicalSize = const Size(420, 180);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('有未完成草稿 · 继续编辑'), findsOneWidget);
+      expect(find.text('保存').hitTestable(), findsOneWidget);
+    });
+
+    r9TestWidgets('blur dismisses compact capture without stealing focus back', (
+      tester,
+    ) async {
+      final shell = _FakeDesktopShell();
+      final db = await pumpR9App(
+        tester,
+        desktop: true,
+        overrides: [desktopShellServiceProvider.overrideWithValue(shell)],
+      );
+      final container = containerOf(tester, find.byType(R9AppShell));
+      // main() wires the shell callback to dismissByBlur.
+      shell.onCaptureDismissed = () {
+        container.read(r9DesktopCaptureModeProvider.notifier).dismissByBlur();
+      };
+      await container
+          .read(r9DesktopCaptureModeProvider.notifier)
+          .requestCapture();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '未提交的速记');
+      await tester.pump();
+
+      shell.onCaptureDismissed!.call();
+      await tester.pumpAndSettle();
+
+      expect(container.read(r9DesktopCaptureModeProvider), isFalse);
+      expect(find.byType(R9CaptureSurface), findsNothing);
+      expect(shell.exited, hasLength(1));
+      expect(shell.exitRestoreFocus.single, isFalse);
+      // An untouched capture draft is discarded.
+      expect(container.read(r9ComposerProvider), isNull);
+      expect(await db.select(db.todos).get(), isEmpty);
+    });
+
+    r9TestWidgets('compact header drags the native window', (tester) async {
+      final shell = _FakeDesktopShell();
+      await pumpR9App(
+        tester,
+        desktop: true,
+        overrides: [desktopShellServiceProvider.overrideWithValue(shell)],
+      );
+      final container = containerOf(tester, find.byType(R9AppShell));
+      await container
+          .read(r9DesktopCaptureModeProvider.notifier)
+          .requestCapture();
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.text('快速记录'), const Offset(30, 20));
+      await tester.pumpAndSettle();
+      expect(shell.dragCalls, greaterThanOrEqualTo(1));
     });
 
     test('waits for the privacy lock and returns to the hidden tray state', () async {

@@ -14,6 +14,7 @@ class MemoryCursorStore implements SyncCursorStore {
   bool? taskInstanceStateCapabilityEnabled = true;
   bool? reminderTagAttachmentCapabilityEnabled = true;
   bool? calendarEntityEnabled = true;
+  bool? eventTimezoneBackfillEnabled = true;
 
   MemoryCursorStore([this.value]);
 
@@ -70,6 +71,15 @@ class MemoryCursorStore implements SyncCursorStore {
   }
 
   @override
+  Future<bool?> readEventTimezoneBackfillState() async =>
+      eventTimezoneBackfillEnabled;
+
+  @override
+  Future<void> writeEventTimezoneBackfillState(bool enabled) async {
+    eventTimezoneBackfillEnabled = enabled;
+  }
+
+  @override
   Future<void> clear() async {
     value = null;
     taskAllocationCapabilityEnabled = null;
@@ -77,6 +87,7 @@ class MemoryCursorStore implements SyncCursorStore {
     taskInstanceStateCapabilityEnabled = null;
     reminderTagAttachmentCapabilityEnabled = null;
     calendarEntityEnabled = null;
+    eventTimezoneBackfillEnabled = null;
   }
 }
 

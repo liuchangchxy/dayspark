@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
+import android.provider.Settings
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -28,6 +29,10 @@ class MainActivity : FlutterFragmentActivity() {
   private val CHANNEL = "com.dayspark.app/widget_commands"
   private val CALENDAR_CHANNEL = "com.dayspark.app/system_calendar"
   private val PRIVACY_CHANNEL = "com.dayspark.app/privacy"
+  private val APP_SETTINGS_CHANNEL = "com.dayspark.app/app_settings"
+  private val SHARE_CHANNEL = "com.dayspark.app/share"
+  private var shareChannel: MethodChannel? = null
+  private var pendingSharedText: String? = null
   private val CALENDAR_PERMISSION_REQUEST = 4701
   private val CALENDAR_PREFS = "system_calendar"
   private val CALENDAR_REQUESTED_KEY = "requested"
@@ -42,6 +47,20 @@ class MainActivity : FlutterFragmentActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    pendingSharedText = extractSharedText(intent)
+
+    shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).also { channel ->
+      channel.setMethodCallHandler { call, result ->
+        when (call.method) {
+          "consumeSharedText" -> {
+            val text = pendingSharedText
+            pendingSharedText = null
+            result.success(text)
+          }
+          else -> result.notImplemented()
+        }
+      }
+    }
 
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
@@ -80,6 +99,13 @@ class MainActivity : FlutterFragmentActivity() {
       }
     }
 
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_SETTINGS_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "openNotificationSettings" -> result.success(openNotificationSettings())
+        else -> result.notImplemented()
+      }
+    }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALENDAR_CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
         "status" -> result.success(calendarStatus())
@@ -97,11 +123,10 @@ class MainActivity : FlutterFragmentActivity() {
           }
         }
         "ensureDedicatedCalendar" -> {
-          val name = call.argument<String>("name") ?: DEDICATED_NAME
           val color = call.argument<Number>("color")?.toInt() ?: 0xFF3F6F8F.toInt()
           val existingId = call.argument<String>("existingId")
           runCalendarTask(result, securityFallback = null, errorCode = "CALENDAR_WRITE_FAILED") {
-            ensureDedicatedCalendar(name, color, existingId)
+            ensureDedicatedCalendar(color, existingId)
           }
         }
         "deleteDedicatedCalendar" -> {
@@ -185,6 +210,49 @@ class MainActivity : FlutterFragmentActivity() {
     val asked = prefs.getBoolean(CALENDAR_WRITE_REQUESTED_KEY, false) ||
       prefs.getBoolean(CALENDAR_REQUESTED_KEY, false)
     return if (asked) "denied" else "notDetermined"
+  }
+
+  private fun extractSharedText(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_SEND) return null
+    val type = intent.type ?: return null
+    if (!type.startsWith("text/plain")) return null
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+    return if (text.isNullOrEmpty()) null else text
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    val text = extractSharedText(intent) ?: return
+    if (shareChannel != null) {
+      shareChannel?.invokeMethod("onSharedText", text)
+    } else {
+      pendingSharedText = text
+    }
+  }
+
+  private fun openNotificationSettings(): Boolean {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+      }
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try {
+      startActivity(intent)
+      true
+    } catch (error: ActivityNotFoundException) {
+      try {
+        startActivity(
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+      } catch (fallback: ActivityNotFoundException) {
+        false
+      }
+    }
   }
 
   private fun requestCalendarAccess(result: MethodChannel.Result, write: Boolean) {
@@ -310,8 +378,14 @@ class MainActivity : FlutterFragmentActivity() {
       calendarProjection,
       "${CalendarContract.Calendars._ID} = ? AND " +
         "${CalendarContract.Calendars.ACCOUNT_TYPE} = ? AND " +
+        "${CalendarContract.Calendars.ACCOUNT_NAME} = ? AND " +
         "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} = ?",
-      arrayOf(id.toString(), CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_NAME),
+      arrayOf(
+        id.toString(),
+        CalendarContract.ACCOUNT_TYPE_LOCAL,
+        DEDICATED_ACCOUNT,
+        DEDICATED_NAME,
+      ),
       null,
     )?.use { cursor ->
       return cursor.moveToFirst()
@@ -333,7 +407,7 @@ class MainActivity : FlutterFragmentActivity() {
       .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
       .build()
 
-  private fun ensureDedicatedCalendar(name: String, color: Int, existingId: String?): Map<String, Any?>? {
+  private fun ensureDedicatedCalendar(color: Int, existingId: String?): Map<String, Any?>? {
     if (!hasWritePermission()) return null
     if (existingId != null) {
       val existing = readCalendarById(existingId)
@@ -346,17 +420,21 @@ class MainActivity : FlutterFragmentActivity() {
       CalendarContract.Calendars.CONTENT_URI,
       calendarProjection,
       "${CalendarContract.Calendars.ACCOUNT_TYPE} = ? AND " +
+        "${CalendarContract.Calendars.ACCOUNT_NAME} = ? AND " +
         "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} = ?",
-      arrayOf(CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_NAME),
+      arrayOf(CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_ACCOUNT, DEDICATED_NAME),
       "${CalendarContract.Calendars._ID} ASC",
     )?.use { cursor ->
       if (cursor.moveToFirst()) return calendarMapFromCursor(cursor)
     }
+    // The dedicated calendar name is fixed: callers cannot create a
+    // non-DaySpark local calendar through this channel.
+    val dedicatedName = DEDICATED_NAME
     val values = ContentValues().apply {
       put(CalendarContract.Calendars.ACCOUNT_NAME, DEDICATED_ACCOUNT)
       put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-      put(CalendarContract.Calendars.NAME, name)
-      put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, name)
+      put(CalendarContract.Calendars.NAME, dedicatedName)
+      put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, dedicatedName)
       put(CalendarContract.Calendars.CALENDAR_COLOR, color)
       put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
       put(CalendarContract.Calendars.OWNER_ACCOUNT, DEDICATED_ACCOUNT)

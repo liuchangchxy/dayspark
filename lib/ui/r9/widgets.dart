@@ -4,8 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/local/database/app_database.dart';
 import '../../domain/models/calendar_event_adapter.dart';
 import '../../domain/providers/action_projection_provider.dart';
+import '../../domain/providers/shortcuts_provider.dart';
 import '../../domain/providers/task_allocations_provider.dart';
+import '../../domain/providers/todo_pin.dart';
 import '../../domain/providers/todos_ui_prefs_provider.dart';
+import '../../l10n/r9_shortcut_strings.dart';
 import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
 import 'data.dart';
@@ -15,7 +18,7 @@ import 'primitives.dart';
 import 'state.dart';
 import 'tokens.dart';
 
-enum R9RowMenuAction { open, arrange, delete }
+enum R9RowMenuAction { open, arrange, pinTop, pinBottom, unpin, delete }
 
 class R9TodoRow extends ConsumerWidget {
   const R9TodoRow({
@@ -36,7 +39,11 @@ class R9TodoRow extends ConsumerWidget {
     this.onToggle,
     this.onOpen,
     this.onArrange,
+    this.onPinTop,
+    this.onPinBottom,
+    this.onUnpin,
     this.onDelete,
+    this.reorderIndex,
     this.deleteLabel,
     this.selectionMode = false,
     this.selected = false,
@@ -74,6 +81,16 @@ class R9TodoRow extends ConsumerWidget {
   final VoidCallback? onToggle;
   final VoidCallback? onOpen;
   final VoidCallback? onArrange;
+
+  /// R12 P3 pinning: shown in the row's menu when non-null. A pinned row only
+  /// offers what changes its state (top, bottom or unpin).
+  final VoidCallback? onPinTop;
+  final VoidCallback? onPinBottom;
+  final VoidCallback? onUnpin;
+
+  /// Custom sort order: the row's index in the reorderable group. Non-null
+  /// draws the drag handle that starts a reorder drag.
+  final int? reorderIndex;
   final VoidCallback? onDelete;
 
   /// The destructive action's menu label. An occurrence row skips only that
@@ -179,9 +196,7 @@ class R9TodoRow extends ConsumerWidget {
           const SizedBox(width: R9Size.checkHit),
         Expanded(
           child: InkWell(
-            onTap: selectionMode
-                ? (selectable ? onSelect : null)
-                : onOpen,
+            onTap: selectionMode ? (selectable ? onSelect : null) : onOpen,
             onLongPress: selectionMode
                 ? null
                 : (selectable ? onLongPress : null),
@@ -201,6 +216,19 @@ class R9TodoRow extends ConsumerWidget {
                             r9PriorityIcon(todo.priority),
                             size: 15,
                             color: r9PriorityTone(ds, todo.priority),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (r9TodoPinned(todo)) ...[
+                        Tooltip(
+                          message: r9TodoPinnedTop(todo)
+                              ? r9s.pinnedToTop
+                              : r9s.pinnedToBottom,
+                          child: Icon(
+                            Icons.push_pin,
+                            size: 13,
+                            color: ds.primary,
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -277,13 +305,30 @@ class R9TodoRow extends ConsumerWidget {
               ),
             ),
           ),
+        if (!selectionMode && reorderIndex != null)
+          ReorderableDragStartListener(
+            index: reorderIndex!,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              child: Icon(
+                Icons.drag_indicator,
+                size: 16,
+                color: ds.muted,
+                semanticLabel: r9s.reorderHandle,
+              ),
+            ),
+          ),
         // mobile.js `mRow`: the square on the right is the arrange action; the
         // deadline itself now lives under the row's meta line.
         if (!selectionMode && compact && onArrange != null)
           R9IconButton(icon: R9Icons.plan, iconSize: 17, onPressed: onArrange),
         if (!selectionMode &&
             !compact &&
-            (onArrange != null || onDelete != null))
+            (onArrange != null ||
+                onDelete != null ||
+                onPinTop != null ||
+                onPinBottom != null ||
+                onUnpin != null))
           PopupMenuButton<R9RowMenuAction>(
             tooltip: r9s.more,
             padding: EdgeInsets.zero,
@@ -296,6 +341,12 @@ class R9TodoRow extends ConsumerWidget {
                   onOpen?.call();
                 case R9RowMenuAction.arrange:
                   onArrange?.call();
+                case R9RowMenuAction.pinTop:
+                  onPinTop?.call();
+                case R9RowMenuAction.pinBottom:
+                  onPinBottom?.call();
+                case R9RowMenuAction.unpin:
+                  onUnpin?.call();
                 case R9RowMenuAction.delete:
                   onDelete?.call();
               }
@@ -306,16 +357,36 @@ class R9TodoRow extends ConsumerWidget {
                 height: 40,
                 child: Text(r9s.openDetail),
               ),
-              PopupMenuItem(
-                value: R9RowMenuAction.arrange,
-                height: 40,
-                child: Text(r9s.arrangeToTime),
-              ),
-              PopupMenuItem(
-                value: R9RowMenuAction.delete,
-                height: 40,
-                child: Text(deleteLabel ?? r9s.moveToTrash),
-              ),
+              if (onArrange != null)
+                PopupMenuItem(
+                  value: R9RowMenuAction.arrange,
+                  height: 40,
+                  child: Text(r9s.arrangeToTime),
+                ),
+              if (onPinTop != null)
+                PopupMenuItem(
+                  value: R9RowMenuAction.pinTop,
+                  height: 40,
+                  child: Text(r9s.pinToTop),
+                ),
+              if (onPinBottom != null)
+                PopupMenuItem(
+                  value: R9RowMenuAction.pinBottom,
+                  height: 40,
+                  child: Text(r9s.pinToBottom),
+                ),
+              if (onUnpin != null)
+                PopupMenuItem(
+                  value: R9RowMenuAction.unpin,
+                  height: 40,
+                  child: Text(r9s.unpin),
+                ),
+              if (onDelete != null)
+                PopupMenuItem(
+                  value: R9RowMenuAction.delete,
+                  height: 40,
+                  child: Text(deleteLabel ?? r9s.moveToTrash),
+                ),
             ],
           ),
       ],
@@ -337,9 +408,7 @@ class R9TodoRow extends ConsumerWidget {
         child: InkWell(
           hoverColor: ds.free,
           onTap: null,
-          onLongPress: selectionMode
-              ? null
-              : (selectable ? onLongPress : null),
+          onLongPress: selectionMode ? null : (selectable ? onLongPress : null),
           child: Padding(
             padding: EdgeInsets.only(right: compact ? 0 : 4),
             child: content,
@@ -630,7 +699,7 @@ class R9DueRow extends StatelessWidget {
     final label = overdue ? r9s.overdueNoTimeline : r9s.dueNoTimeline;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
@@ -676,7 +745,7 @@ class R9DueRow extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(5, 2, 6, 2),
               decoration: BoxDecoration(
                 border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               ),
               child: Text(
                 label,
@@ -841,6 +910,10 @@ class R9ComposerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
     final draft = ref.watch(r9ComposerProvider) != null;
+    final newTodoLabel = shortcutBindingLabel(
+      ref.watch(shortcutBindingsProvider)[ShortcutAction.newTodo]!,
+    );
+    final shortcutStrings = R9ShortcutStrings(Localizations.localeOf(context));
     return Padding(
       padding: EdgeInsets.fromLTRB(
         context.r9Desktop ? 26 : 16,
@@ -852,17 +925,17 @@ class R9ComposerBar extends ConsumerWidget {
         constraints: const BoxConstraints(maxWidth: R9Size.composerWidth),
         child: Material(
           color: ds.surface,
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(R9Size.r5),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
             child: Container(
               height: R9Size.composerBarHeight,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(R9Size.r5),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
                 border: Border.all(color: ds.line),
-                boxShadow: R9Shadows.one,
+                boxShadow: R9Shadows.one(context),
               ),
               child: Row(
                 children: [
@@ -909,7 +982,7 @@ class R9ComposerBar extends ConsumerWidget {
                     )
                   else if (context.r9Desktop)
                     Tooltip(
-                      message: r9s.newShortcut,
+                      message: shortcutStrings.newShortcutTip(newTodoLabel),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         decoration: BoxDecoration(
@@ -917,7 +990,7 @@ class R9ComposerBar extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(3),
                         ),
                         child: Text(
-                          'N',
+                          newTodoLabel,
                           style: R9Type.micro.copyWith(
                             fontSize: 9.5,
                             color: ds.faint,
@@ -1004,7 +1077,7 @@ class R9RecurrenceErrorBanner extends ConsumerWidget {
         decoration: BoxDecoration(
           color: ds.warnSoft,
           border: Border.all(color: ds.warn.withValues(alpha: 0.35)),
-          borderRadius: BorderRadius.circular(R9Size.r4),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         ),
         child: Row(
           children: [
@@ -1035,6 +1108,40 @@ class R9RecurrenceErrorBanner extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A vertical list of to-do rows that can be dragged into a custom order.
+///
+/// It is shrink-wrapped and never scrolls itself: the surrounding page list
+/// owns the scroll, and only the drag handle on each row starts a drag.
+class R9ReorderableRows extends StatelessWidget {
+  const R9ReorderableRows({
+    super.key,
+    required this.ids,
+    required this.rowBuilder,
+    required this.onReorder,
+  });
+
+  /// The row ids in their displayed order; one key per row.
+  final List<int> ids;
+  final Widget Function(BuildContext context, int index) rowBuilder;
+  final void Function(int oldIndex, int newIndex) onReorder;
+
+  @override
+  Widget build(BuildContext context) {
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      primary: false,
+      buildDefaultDragHandles: false,
+      itemCount: ids.length,
+      onReorderItem: onReorder,
+      itemBuilder: (context, index) => KeyedSubtree(
+        key: ValueKey('r9-reorder-row-${ids[index]}'),
+        child: rowBuilder(context, index),
       ),
     );
   }

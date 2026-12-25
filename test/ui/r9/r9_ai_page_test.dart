@@ -1,8 +1,14 @@
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/ui/r9/pages/ai_page.dart';
+import 'package:dayspark/ui/r9/pages/settings_page.dart';
+import 'package:dayspark/ui/r9/shell.dart';
+import 'package:dayspark/ui/r9/state.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/r9_harness.dart';
 
@@ -21,6 +27,160 @@ void main() {
     await tester.tap(find.text('Generate proposal'));
     await tester.pumpAndSettle();
   }
+
+  r9TestWidgets('AI configuration opens from the chat tab header', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      preferences: const {'feature_aiAssistant': true},
+      secureStorage: const {
+        'ai_api_key': 'sk-test',
+        'ai_base_url': 'https://api.example.com/v1',
+        'ai_model': 'demo-model',
+      },
+    );
+
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI assistant').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('No conversation yet'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Configure'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ENDPOINT & MODEL'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'demo-model'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'https://api.example.com/v1'),
+      findsOneWidget,
+    );
+
+    // Back returns to the assistant page, not a settings landing.
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Chat'), findsOneWidget);
+  });
+
+  r9TestWidgets('desktop top bar always shows the AI entry and Settings configures it', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+
+    // Desktop carries the same global entry as mobile, even before config.
+    final entry = find.byKey(const ValueKey('r9-ai-entry'));
+    expect(entry, findsOneWidget);
+    expect(find.text('AI'), findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    container.read(r9WorkspaceProvider.notifier).closeOverlay();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI assistant').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Enable AI assistant'), findsOneWidget);
+    expect(find.text('ENDPOINT & MODEL'), findsOneWidget);
+
+    // The desktop Settings column's AI item is a primary section: Esc/back
+    // closes Settings instead of jumping to the assistant page.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsNothing);
+    expect(find.byType(R9AiPage), findsNothing);
+  });
+
+  r9TestWidgets('AI settings reached from the assistant returns to it on desktop', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+
+    await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Configure'));
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
+    expect(find.text('ENDPOINT & MODEL'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+    expect(find.byType(R9SettingsPage), findsNothing);
+  });
+
+  r9TestWidgets('saving an AI configuration turns on the global entry', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    expect(find.byKey(const ValueKey('r9-ai-entry')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI assistant').last);
+    await tester.pumpAndSettle();
+
+    // Base URL, API key, model — the key is the second field.
+    await tester.enterText(find.byType(TextField).at(1), 'sk-new');
+    await tester.pump();
+    await tester.tap(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('feature_aiAssistant'), isTrue);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    container.read(r9WorkspaceProvider.notifier).closeOverlay();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('r9-ai-entry')), findsOneWidget);
+  });
+
+  r9TestWidgets('mobile top-level headers share one AI entry', (tester) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      preferences: const {'feature_aiAssistant': true},
+    );
+    final entry = find.byKey(const ValueKey('r9-ai-entry'));
+
+    // Every top-level page carries the same entry in its header.
+    for (final tab in ['Today', 'To-dos', 'Calendar', 'Me']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(entry, findsOneWidget, reason: '$tab header shows the AI entry');
+    }
+
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+  });
+
+  r9TestWidgets('AI entry stays reachable while the feature switch is off', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'));
+    final entry = find.byKey(const ValueKey('r9-ai-entry'));
+    expect(entry, findsOneWidget);
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+  });
 
   r9TestWidgets('a sentence becomes an editable review before any write', (
     tester,

@@ -85,6 +85,7 @@ dependencies:
   # Stay on the pre-nativeapi stable line: the newer releases require a
   # native build hook (MSVC) that also runs for flutter test.
   window_manager: ^0.5.2
+  screen_retriever: ^0.2.2
   tray_manager: ^0.5.3
   hotkey_manager: ^0.2.3
 
@@ -93,6 +94,9 @@ dependencies:
   dayspark_server:
     path: server
   shelf: ^1.4.2
+  excel_plus: ^2.30.0
+  csv: ^9.0.0
+  charset: ^2.0.1
 
 dev_dependencies:
   flutter_test:

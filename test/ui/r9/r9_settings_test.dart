@@ -60,7 +60,9 @@ void main() {
     await tester.tap(find.text('To-dos').first);
     await tester.pumpAndSettle();
     expect(find.text('Detail row'), findsOneWidget);
-    expect(find.text('Personal'), findsNothing);
+    // The row no longer prints its calendar name; the only remaining
+    // "Personal" label is the space filter chip.
+    expect(find.text('Personal'), findsOneWidget);
   });
 
   r9TestWidgets('creating a calendar offers an undo that removes it', (

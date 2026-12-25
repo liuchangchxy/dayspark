@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/search_provider.dart';
+import 'package:dayspark/domain/services/search_filter.dart';
 import 'package:dayspark/domain/services/search_relevance.dart';
 
 void main() {
@@ -34,7 +35,7 @@ void main() {
       });
 
       final sub = container.listen(
-        searchResultsProvider('lunch'),
+        searchResultsProvider((query: 'lunch', filter: const SearchFilter())),
         (_, __) {},
       );
       sub.close();
@@ -113,52 +114,58 @@ void main() {
       }
     }
 
-    test('title tiers beat tag/calendar and notes, and order is preserved',
-        () async {
-      await insert(make('Plan the quarter', notes: 'Groceries and plan'));
-      await insert(make('Annual plan', due: DateTime(2026, 12, 1)));
-      await insert(make('Buy milk'), tags: ['plan']);
-      await insert(make('Errand', notes: 'Call about the plan'));
-      await insert(make('Plan', due: DateTime(2026, 12, 3)));
-      // Calendar name is matched too ("Work").
-      await insert(make('Standup notes'));
+    test(
+      'title tiers beat tag/calendar and notes, and order is preserved',
+      () async {
+        await insert(make('Plan the quarter', notes: 'Groceries and plan'));
+        await insert(make('Annual plan', due: DateTime(2026, 12, 1)));
+        await insert(make('Buy milk'), tags: ['plan']);
+        await insert(make('Errand', notes: 'Call about the plan'));
+        await insert(make('Plan', due: DateTime(2026, 12, 3)));
+        // Calendar name is matched too ("Work").
+        await insert(make('Standup notes'));
 
-      final todos = await db.todosDao.searchTodos('plan', limit: 50);
-      expect(
-        [for (final t in todos) t.summary],
-        ['Plan', 'Plan the quarter', 'Annual plan', 'Buy milk', 'Errand'],
-      );
-      // A calendar-name query finds the rows of that calendar even when no
-      // title, note or tag says a word about it.
-      final work = await db.todosDao.searchTodos('work', limit: 50);
-      expect(work.map((t) => t.summary), containsAll(['Standup notes']));
-    });
+        final todos = await db.todosDao.searchTodos('plan', limit: 50);
+        expect(
+          [for (final t in todos) t.summary],
+          ['Plan', 'Plan the quarter', 'Annual plan', 'Buy milk', 'Errand'],
+        );
+        // A calendar-name query finds the rows of that calendar even when no
+        // title, note or tag says a word about it.
+        final work = await db.todosDao.searchTodos('work', limit: 50);
+        expect(work.map((t) => t.summary), containsAll(['Standup notes']));
+      },
+    );
 
-    test('unfinished comes before mindless matches, then nearest due',
-        () async {
-      await insert(make('Plan', status: 'COMPLETED'));
-      await insert(make('Plan later', due: DateTime(2026, 12, 9)));
-      await insert(make('Plan soon', due: DateTime(2026, 12, 2)));
-      await insert(make('Plan someday'));
+    test(
+      'unfinished comes before mindless matches, then nearest due',
+      () async {
+        await insert(make('Plan', status: 'COMPLETED'));
+        await insert(make('Plan later', due: DateTime(2026, 12, 9)));
+        await insert(make('Plan soon', due: DateTime(2026, 12, 2)));
+        await insert(make('Plan someday'));
 
-      final todos = await db.todosDao.searchTodos('plan', limit: 50);
-      // The tiers decide first (exact 'Plan' outranks the prefix rows even
-      // though it is completed); within a tier unfinished comes first, then
-      // the nearest deadline, and no-deadline rows last.
-      expect(todos.first.summary, 'Plan');
-      final titles = [for (final t in todos) t.summary];
-      expect(titles.contains('Plan soon'), isTrue);
-      expect(titles.contains('Plan later'), isTrue);
-      expect(
-        titles.indexOf('Plan soon') < titles.indexOf('Plan later'),
-        isTrue,
-      );
-      // A row with no deadline sorts after every dated row of its tier:
-      // SQLite puts NULL first in a plain ASC, so absence needs an explicit
-      // rank of its own, not whatever the storage order happens to be.
-      expect(titles.indexOf('Plan later') < titles.indexOf('Plan someday'),
-          isTrue);
-    });
+        final todos = await db.todosDao.searchTodos('plan', limit: 50);
+        // The tiers decide first (exact 'Plan' outranks the prefix rows even
+        // though it is completed); within a tier unfinished comes first, then
+        // the nearest deadline, and no-deadline rows last.
+        expect(todos.first.summary, 'Plan');
+        final titles = [for (final t in todos) t.summary];
+        expect(titles.contains('Plan soon'), isTrue);
+        expect(titles.contains('Plan later'), isTrue);
+        expect(
+          titles.indexOf('Plan soon') < titles.indexOf('Plan later'),
+          isTrue,
+        );
+        // A row with no deadline sorts after every dated row of its tier:
+        // SQLite puts NULL first in a plain ASC, so absence needs an explicit
+        // rank of its own, not whatever the storage order happens to be.
+        expect(
+          titles.indexOf('Plan later') < titles.indexOf('Plan someday'),
+          isTrue,
+        );
+      },
+    );
 
     test('wildcards in the query are literal, not SQL patterns', () async {
       await insert(make('100% done'));
@@ -168,8 +175,7 @@ void main() {
       expect(rows.single.summary, '100% done');
     });
 
-    test('events search location, notes, tags and the calendar name',
-        () async {
+    test('events search location, notes, tags and the calendar name', () async {
       await db
           .into(db.events)
           .insert(
@@ -263,6 +269,277 @@ void main() {
         ),
         SearchTier.location,
       );
+    });
+  });
+
+  group('search filters (R12 B3.4)', () {
+    late AppDatabase db;
+    late int workId;
+    late int personalId;
+
+    setUp(() async {
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      workId = await db
+          .into(db.calendars)
+          .insert(
+            CalendarsCompanion.insert(
+              name: 'Work',
+              color: const Value('#2196F3'),
+            ),
+          );
+      personalId = await db
+          .into(db.calendars)
+          .insert(
+            CalendarsCompanion.insert(
+              name: 'Personal',
+              color: const Value('#4CAF50'),
+            ),
+          );
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    Future<int> addTodo(
+      String title, {
+      int? calendarId,
+      String status = 'NEEDS-ACTION',
+      DateTime? due,
+      List<String> tags = const [],
+    }) async {
+      final id = await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calendarId ?? workId,
+              summary: title,
+              status: Value(status),
+              dueDate: Value(due),
+            ),
+          );
+      for (final name in tags) {
+        final existing = await (db.select(
+          db.tags,
+        )..where((t) => t.name.equals(name))).getSingleOrNull();
+        final tagId =
+            existing?.id ??
+            await db.into(db.tags).insert(TagsCompanion.insert(name: name));
+        await db
+            .into(db.todoTags)
+            .insert(TodoTagsCompanion.insert(todoId: id, tagId: tagId));
+      }
+      return id;
+    }
+
+    Future<void> addEvent(
+      String title, {
+      int? calendarId,
+      required DateTime start,
+      List<String> tags = const [],
+    }) async {
+      final id = await db
+          .into(db.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calendarId ?? workId,
+              summary: title,
+              startDt: start,
+              endDt: start.add(const Duration(hours: 1)),
+            ),
+          );
+      for (final name in tags) {
+        final existing = await (db.select(
+          db.tags,
+        )..where((t) => t.name.equals(name))).getSingleOrNull();
+        final tagId =
+            existing?.id ??
+            await db.into(db.tags).insert(TagsCompanion.insert(name: name));
+        await db
+            .into(db.eventTags)
+            .insert(EventTagsCompanion.insert(eventId: id, tagId: tagId));
+      }
+    }
+
+    test('status narrows to-dos and hides events when not any', () async {
+      final now = DateTime(2026, 12, 25, 10);
+      await addTodo('Plan open', due: DateTime(2026, 12, 25));
+      await addTodo('Plan done', status: 'COMPLETED');
+      await addEvent('Plan meeting', start: DateTime(2026, 12, 25, 9));
+
+      final any = await db.todosDao.searchTodos(
+        'plan',
+        filter: const SearchFilter(),
+        now: now,
+      );
+      expect(any.length, 2);
+
+      final open = await db.todosDao.searchTodos(
+        'plan',
+        filter: const SearchFilter(status: SearchStatusFilter.open),
+        now: now,
+      );
+      expect(open.map((t) => t.summary), ['Plan open']);
+
+      final done = await db.todosDao.searchTodos(
+        'plan',
+        filter: const SearchFilter(status: SearchStatusFilter.completed),
+        now: now,
+      );
+      expect(done.map((t) => t.summary), ['Plan done']);
+
+      final eventsOpen = await db.eventsDao.searchEvents(
+        'plan',
+        filter: const SearchFilter(status: SearchStatusFilter.open),
+        now: now,
+      );
+      expect(eventsOpen, isEmpty);
+      final eventsDone = await db.eventsDao.searchEvents(
+        'plan',
+        filter: const SearchFilter(status: SearchStatusFilter.completed),
+        now: now,
+      );
+      expect(eventsDone, isEmpty);
+      final eventsAny = await db.eventsDao.searchEvents('plan', now: now);
+      expect(eventsAny.map((e) => e.summary), ['Plan meeting']);
+    });
+
+    test('date presets and custom ranges restrict due / start dates', () async {
+      final now = DateTime(2026, 12, 25, 10);
+      await addTodo('Plan today', due: DateTime(2026, 12, 25, 18));
+      await addTodo('Plan soon', due: DateTime(2026, 12, 28));
+      await addTodo('Plan next month', due: DateTime(2027, 1, 5));
+      await addTodo('Plan someday');
+      await addEvent('Plan today event', start: DateTime(2026, 12, 25, 9));
+      await addEvent('Plan later event', start: DateTime(2027, 1, 5, 9));
+
+      Future<List<String>> titles(SearchFilter f) async => [
+        for (final t in await db.todosDao.searchTodos(
+          'plan',
+          filter: f,
+          now: now,
+        ))
+          t.summary,
+      ];
+
+      expect(
+        await titles(const SearchFilter(datePreset: SearchDatePreset.today)),
+        ['Plan today'],
+      );
+      expect(
+        await titles(
+          const SearchFilter(datePreset: SearchDatePreset.next7Days),
+        ),
+        ['Plan today', 'Plan soon'],
+      );
+      expect(
+        await titles(
+          const SearchFilter(datePreset: SearchDatePreset.thisMonth),
+        ),
+        ['Plan today', 'Plan soon'],
+      );
+      expect(
+        await titles(
+          SearchFilter(
+            datePreset: SearchDatePreset.custom,
+            dateFrom: DateTime(2026, 12, 26),
+            dateTo: DateTime(2026, 12, 31),
+          ),
+        ),
+        ['Plan soon'],
+      );
+      // Only one bound is open-ended on the missing side.
+      expect(
+        await titles(
+          SearchFilter(
+            datePreset: SearchDatePreset.custom,
+            dateFrom: DateTime(2027, 1, 1),
+          ),
+        ),
+        ['Plan next month'],
+      );
+
+      final events = await db.eventsDao.searchEvents(
+        'plan',
+        filter: const SearchFilter(datePreset: SearchDatePreset.today),
+        now: now,
+      );
+      expect(events.map((e) => e.summary), ['Plan today event']);
+    });
+
+    test(
+      'calendar and tag narrow both kinds and keep relevance order',
+      () async {
+        final now = DateTime(2026, 12, 25, 10);
+        await addTodo('Plan alpha', calendarId: personalId, tags: ['home']);
+        await addTodo('Plan beta', calendarId: workId, tags: ['home']);
+        await addTodo('Plan gamma', calendarId: workId, tags: ['office']);
+        await addEvent(
+          'Plan event',
+          calendarId: personalId,
+          start: DateTime(2026, 12, 25, 9),
+          tags: ['home'],
+        );
+        await addEvent(
+          'Plan work event',
+          calendarId: workId,
+          start: DateTime(2026, 12, 25, 9),
+        );
+
+        final homeTag = await (db.select(
+          db.tags,
+        )..where((t) => t.name.equals('home'))).getSingle();
+        final byCalendar = await db.todosDao.searchTodos(
+          'plan',
+          filter: SearchFilter(calendarId: workId),
+          now: now,
+        );
+        expect(byCalendar.map((t) => t.summary), ['Plan beta', 'Plan gamma']);
+
+        final byTag = await db.todosDao.searchTodos(
+          'plan',
+          filter: SearchFilter(tagId: homeTag.id),
+          now: now,
+        );
+        expect(
+          byTag.map((t) => t.summary),
+          containsAll(['Plan alpha', 'Plan beta']),
+        );
+        expect(byTag.length, 2);
+
+        final eventsByTag = await db.eventsDao.searchEvents(
+          'plan',
+          filter: SearchFilter(tagId: homeTag.id),
+          now: now,
+        );
+        expect(eventsByTag.map((e) => e.summary), ['Plan event']);
+      },
+    );
+
+    test('filter JSON round-trips and unknown values fall back', () {
+      const filter = SearchFilter(
+        status: SearchStatusFilter.completed,
+        datePreset: SearchDatePreset.custom,
+        dateFrom: null,
+        dateTo: null,
+        calendarId: 7,
+        tagId: 3,
+      );
+      final restored = SearchFilter.fromJson(filter.toJson());
+      expect(restored.status, SearchStatusFilter.completed);
+      expect(restored.datePreset, SearchDatePreset.custom);
+      expect(restored.calendarId, 7);
+      expect(restored.tagId, 3);
+      expect(restored.activeCount, 4);
+      expect(const SearchFilter().isEmpty, isTrue);
+
+      final fallback = SearchFilter.fromJson({
+        'status': 'bogus',
+        'datePreset': 'x',
+      });
+      expect(fallback.status, SearchStatusFilter.any);
+      expect(fallback.datePreset, SearchDatePreset.any);
+      expect(fallback.isEmpty, isTrue);
     });
   });
 }

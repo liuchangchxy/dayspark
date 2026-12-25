@@ -171,6 +171,31 @@ Future<OpResult> _processUpsert(
     var payload = fields;
     if (op.type == RecordType.todo) {
       payload = _normalizeTodoPayload(payload);
+    } else if (op.type == RecordType.event) {
+      payload = _normalizeEventPayload(payload);
+    }
+    // S-10: a guest-imported event/todo carries the ICS identity of a record
+    // that already exists on the server under another syncId. Answer
+    // `duplicate` with the canonical record so the client folds its local
+    // row and children onto that identity instead of creating a second copy.
+    if (op.type == RecordType.event || op.type == RecordType.todo) {
+      final icsUid = payload['icsUid'];
+      if (icsUid is String && icsUid.isNotEmpty) {
+        final canonical = await _selectRecordByIcsUid(
+          db,
+          userId,
+          op.type,
+          icsUid,
+          op.recordId,
+        );
+        if (canonical != null) {
+          return OpResult(
+            opId: op.opId,
+            status: OpStatus.duplicate,
+            serverRecord: toSyncRecord(canonical),
+          );
+        }
+      }
     }
     if (op.type == RecordType.taskAllocation) {
       final allocation = TaskAllocationPayload.fromJson(payload);
@@ -273,6 +298,8 @@ Future<OpResult> _processUpsert(
             op.opId.compareTo(row.lastOpId) > 0);
     if (!incomingWins) winnerOpId = row.lastOpId;
     merged = (incomingWins ? incoming : existing).toJson();
+  } else if (op.type == RecordType.event) {
+    merged = mergeFields(existingPayload, _normalizeEventPayload(fields));
   } else {
     merged = mergeFields(existingPayload, fields);
   }
@@ -497,6 +524,8 @@ Future<void> _invalidateAllocationsForCompletedInstance(
       state: TaskAllocationState.invalidatedByCompletion,
       createdAt: allocation.createdAt,
       updatedAt: now,
+      createdBy: allocation.createdBy,
+      lastModifiedBy: allocation.lastModifiedBy,
     );
     await _writeRecord(
       db,
@@ -529,7 +558,7 @@ final class _TodoPayloadMerge {
 }
 
 Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
-  final normalized = Map<String, dynamic>.from(payload);
+  final normalized = _normalizeIcsUid(payload);
   if (normalized.containsKey('effortMinutes')) {
     final effort = normalized['effortMinutes'];
     if (effort == null) {
@@ -552,6 +581,52 @@ Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
   normalized.addAll(recurrence.toJson());
   _validateTodoRecurrenceProjection(normalized, recurrence);
   return normalized;
+}
+
+Map<String, dynamic> _normalizeEventPayload(Map<String, dynamic> payload) =>
+    _normalizeIcsUid(payload);
+
+/// `icsUid` is the cross-device ICS / import identity (S-10): a non-empty
+/// string, or null when the row has no ICS origin.
+Map<String, dynamic> _normalizeIcsUid(Map<String, dynamic> payload) {
+  if (!payload.containsKey('icsUid')) return payload;
+  final value = payload['icsUid'];
+  if (value == null) return payload;
+  if (value is! String) {
+    throw const FormatException('invalid icsUid');
+  }
+  final trimmed = value.trim();
+  if (trimmed == value) return payload;
+  return Map<String, dynamic>.from(payload)..['icsUid'] = trimmed.isEmpty
+      ? null
+      : trimmed;
+}
+
+Future<RecordRow?> _selectRecordByIcsUid(
+  AppDatabase db,
+  String userId,
+  RecordType type,
+  String icsUid,
+  String excludeId,
+) async {
+  final rows =
+      await db
+          .customSelect(
+            'SELECT * FROM records WHERE user_id = ? AND type = ? '
+            'AND deleted = 0 AND id != ? '
+            "AND json_extract(payload_json, '\$.icsUid') = ? "
+            'ORDER BY id ASC LIMIT 1',
+            variables: [
+              Variable.withString(userId),
+              Variable.withString(type.wireName),
+              Variable.withString(excludeId),
+              Variable.withString(icsUid),
+            ],
+            readsFrom: {db.records},
+          )
+          .get();
+  if (rows.isEmpty) return null;
+  return db.records.map(rows.first.data);
 }
 
 _TodoPayloadMerge _mergeTodoPayload(
@@ -873,6 +948,8 @@ Future<TaskAllocationPayload> _enforceAllocationState(
     state: state,
     createdAt: allocation.createdAt,
     updatedAt: allocation.updatedAt,
+    createdBy: allocation.createdBy,
+    lastModifiedBy: allocation.lastModifiedBy,
   );
 }
 
@@ -950,6 +1027,8 @@ Future<void> _invalidateAllocationsForCompletedTodo(
       state: TaskAllocationState.invalidatedByCompletion,
       createdAt: allocation.createdAt,
       updatedAt: now,
+      createdBy: allocation.createdBy,
+      lastModifiedBy: allocation.lastModifiedBy,
     );
     await _writeRecord(
       db,
@@ -1049,6 +1128,7 @@ SyncRecord toSyncRecord(RecordRow row) => SyncRecord(
     'tag_association' => RecordType.tagAssociation,
     'attachment' => RecordType.attachment,
     'calendar' => RecordType.calendar,
+    'space' => RecordType.space,
     _ => throw FormatException('invalid record type: ${row.type}'),
   },
   payload: jsonDecode(row.payloadJson) as Map<String, dynamic>,

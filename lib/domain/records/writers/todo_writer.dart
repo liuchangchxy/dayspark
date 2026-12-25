@@ -83,9 +83,16 @@ final class TodoWriter {
     // undo of the last thing they did.
     final closesUndoWindow = !data.completionReversibleUntil.present;
     final effectiveWithWindow =
-        closesUndoWindow && existing.completionReversibleUntil != null
-        ? effective.copyWith(completionReversibleUntil: const Value(null))
-        : effective;
+        (closesUndoWindow && existing.completionReversibleUntil != null
+                ? effective.copyWith(
+                    completionReversibleUntil: const Value(null),
+                  )
+                : effective)
+            .copyWith(
+              lastModifiedBy: effective.lastModifiedBy.present
+                  ? effective.lastModifiedBy
+                  : const Value('human'),
+            );
     await (db.update(
       db.todos,
     )..where((t) => t.id.equals(id))).write(effectiveWithWindow);
@@ -119,12 +126,21 @@ final class TodoWriter {
         'Recurring Todo creation requires a complete RecurrenceSpec.',
       );
     }
+    final normalized = data.copyWith(
+      spaceId: data.spaceId.present
+          ? data.spaceId
+          : const Value(personalSpaceSlug),
+      createdBy: data.createdBy.present ? data.createdBy : const Value('human'),
+      lastModifiedBy: data.lastModifiedBy.present
+          ? data.lastModifiedBy
+          : const Value('human'),
+    );
     final id = await db
         .into(db.todos)
         .insert(
           recurrenceSpec == null
-              ? data
-              : _withRecurrence(data, recurrenceSpec, revision: 1),
+              ? normalized
+              : _withRecurrence(normalized, recurrenceSpec, revision: 1),
         );
     await SyncOutbox.enqueueUpsert(db, RecordType.todo, id);
     tx.applied(RecordType.todo, id);
@@ -231,6 +247,7 @@ final class TodoWriter {
     required bool isCompleted,
     String? occurrenceId,
     bool restoreReleasedAllocations = false,
+    bool autoCompleteParent = false,
   }) async {
     final existing = await _row(db, id);
     if (existing == null) throw StateError('Todo $id does not exist.');
@@ -296,6 +313,92 @@ final class TodoWriter {
     }
     await SyncOutbox.enqueueUpsert(db, RecordType.todo, id);
     tx.applied(RecordType.todo, id, previousReference: existing.dueDate);
+    if (isCompleted && autoCompleteParent) {
+      final completedAt = isCompleted && !releasing
+          ? (await _row(db, id))?.completedAt ?? DateTime.now()
+          : DateTime.now();
+      await _completeParentIfAllSubtasksDone(
+        db,
+        tx,
+        existing,
+        childCompletedAt: completedAt,
+      );
+    }
+  }
+
+  /// Completes the parent through the same writer path (outbox, allocation
+  /// release, history) when the child just completed was the last open
+  /// subtask. Returns the parent id when it was completed here.
+  static Future<int?> _completeParentIfAllSubtasksDone(
+    AppDatabase db,
+    RecordScope tx,
+    Todo child, {
+    required DateTime childCompletedAt,
+  }) async {
+    final parentId = child.parentId;
+    if (parentId == null) return null;
+    final parent = await _row(db, parentId);
+    if (parent == null ||
+        parent.deletedAt != null ||
+        parent.status == 'COMPLETED' ||
+        parent.status == 'CANCELLED' ||
+        parent.rrule != null) {
+      return null;
+    }
+    final open =
+        await (db.select(db.todos)..where(
+              (t) =>
+                  t.parentId.equals(parentId) &
+                  t.deletedAt.isNull() &
+                  t.status.equals('NEEDS-ACTION'),
+            ))
+            .get();
+    // The child just completed is already marked in the database, so any open
+    // sibling left means the parent is not finished yet.
+    if (open.isNotEmpty) return null;
+    await setCompletion(db, tx, parentId, isCompleted: true);
+    // Stamp the parent strictly after the child (one second, because the
+    // column stores whole seconds) so a later reopen can tell auto-completion
+    // from a parent the user completed on their own.
+    final stamp = childCompletedAt.add(const Duration(seconds: 1));
+    await (db.update(db.todos)..where((t) => t.id.equals(parentId))).write(
+      TodosCompanion(completedAt: Value(stamp)),
+    );
+    return parentId;
+  }
+
+  /// Reopens a parent that was completed together with its last subtask, so
+  /// an open subtask never sits under a completed parent. A parent the user
+  /// completed earlier on its own keeps its state.
+  static Future<void> reopenAutoCompletedParent(
+    AppDatabase db,
+    RecordScope tx,
+    int parentId, {
+    required int reopenedChildId,
+    DateTime? childCompletedAt,
+  }) async {
+    final parent = await _row(db, parentId);
+    if (parent == null || parent.status != 'COMPLETED') return;
+    final parentCompletedAt = parent.completedAt;
+    if (parentCompletedAt == null || childCompletedAt == null) return;
+    // Auto-completion stamps the parent one second after the child; a parent
+    // the user completed before the children is never reopened.
+    if (!parentCompletedAt.isAfter(childCompletedAt)) return;
+    if (parentCompletedAt.difference(childCompletedAt) >
+        const Duration(seconds: 2)) {
+      return;
+    }
+    final siblings =
+        await (db.select(db.todos)..where(
+              (t) =>
+                  t.parentId.equals(parentId) &
+                  t.id.equals(reopenedChildId).not() &
+                  t.deletedAt.isNull() &
+                  t.status.equals('NEEDS-ACTION'),
+            ))
+            .get();
+    if (siblings.isNotEmpty) return;
+    await setCompletion(db, tx, parentId, isCompleted: false);
   }
 
   /// Reopens exactly the allocations the completion above released.
@@ -353,7 +456,11 @@ final class TodoWriter {
     // Soft delete parent and all descendants with the same timestamp so no
     // orphan rows keep showing up in lists or as ghost reminders.
     await (db.update(db.todos)..where((t) => t.id.isIn(ids))).write(
-      TodosCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+      TodosCompanion(
+        deletedAt: Value(now),
+        updatedAt: Value(now),
+        lastModifiedBy: const Value('human'),
+      ),
     );
     await SyncOutbox.enqueueDeletes(db, targets);
     for (final tid in ids) {
@@ -386,7 +493,11 @@ final class TodoWriter {
     final previous = await _dueDates(db, restored);
     final now = DateTime.now();
     await (db.update(db.todos)..where((t) => t.id.equals(id))).write(
-      TodosCompanion(deletedAt: const Value(null), updatedAt: Value(now)),
+      TodosCompanion(
+        deletedAt: const Value(null),
+        updatedAt: Value(now),
+        lastModifiedBy: const Value('human'),
+      ),
     );
     if (trashedParentId != null) {
       final untrashParentId = trashedParentId;
@@ -486,12 +597,11 @@ final class TodoWriter {
     List<int> todoIds,
   ) async {
     if (todoIds.isEmpty) return;
-    final reminders = await (db.select(
-      db.reminders,
-    )..where(
-          (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
-        ))
-        .get();
+    final reminders =
+        await (db.select(db.reminders)..where(
+              (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
+            ))
+            .get();
     await SyncOutbox.enqueueDeletes(
       db,
       await SyncOutbox.captureDeletes(
@@ -500,12 +610,11 @@ final class TodoWriter {
         reminders.map((row) => row.id).toList(),
       ),
     );
-    final attachments = await (db.select(
-      db.attachments,
-    )..where(
-          (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
-        ))
-        .get();
+    final attachments =
+        await (db.select(db.attachments)..where(
+              (t) => t.parentType.equals('todo') & t.parentId.isIn(todoIds),
+            ))
+            .get();
     await SyncOutbox.enqueueDeletes(
       db,
       await SyncOutbox.captureDeletes(
@@ -527,11 +636,22 @@ final class TodoWriter {
     }
   }
 
-  static Future<void> emptyTrash(AppDatabase db, RecordScope tx) async {
-    final deleted = await (db.select(
-      db.todos,
-    )..where((t) => t.deletedAt.isNotNull())).get();
+  /// Hard-deletes trashed to-dos. With [before], only rows whose `deletedAt`
+  /// is strictly earlier than [before] are removed; a row deleted at exactly
+  /// [before] stays (retention cutoff is exclusive).
+  static Future<int> emptyTrash(
+    AppDatabase db,
+    RecordScope tx, {
+    DateTime? before,
+  }) async {
+    final query = db.select(db.todos)
+      ..where((t) => t.deletedAt.isNotNull());
+    if (before != null) {
+      query.where((t) => t.deletedAt.isSmallerThanValue(before));
+    }
+    final deleted = await query.get();
     final ids = deleted.map((t) => t.id).toList();
+    if (ids.isEmpty) return 0;
     final todoSyncIds = deleted
         .map((todo) => todo.syncId)
         .whereType<String>()
@@ -565,7 +685,7 @@ final class TodoWriter {
     await SyncOutbox.enqueueDeletes(db, targets);
     await _deleteTaskAllocations(db, tx, ids, todoSyncIds);
     await _deleteTaskInstanceStates(db, tx, instanceStates);
-    await db.todosDao.emptyTrash();
+    await db.todosDao.emptyTrash(before: before);
     for (final id in ids) {
       tx.removed(
         RecordType.todo,
@@ -573,6 +693,7 @@ final class TodoWriter {
         reminderIds: reminderIds[id] ?? const <int>[],
       );
     }
+    return ids.length;
   }
 
   static Future<void> clearSyncState(AppDatabase db, RecordScope tx) async {

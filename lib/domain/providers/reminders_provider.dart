@@ -7,16 +7,64 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/locale_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/reminder_planner.dart';
+import 'package:dayspark/domain/records/reminder_summary.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
 import 'package:dayspark/l10n/r9_privacy_strings.dart';
 
-/// NotificationService singleton provider.
-final notificationServiceProvider = Provider<NotificationService>((ref) {
+/// Notification gateway singleton provider. The real app gets the plugin-backed
+/// [NotificationService]; tests override it with an in-memory OS.
+final notificationServiceProvider = Provider<NotificationGateway>((ref) {
   final service = NotificationService();
   service.init().catchError((_) {});
   return service;
+});
+
+/// The next ring the reminder plan will produce, for the settings summary and
+/// the reminder self-check page. Reads the same planner as the reconciler so
+/// the two can never disagree about what is due next.
+final reminderSummaryProvider = FutureProvider.autoDispose<ReminderSummary?>((
+  ref,
+) async {
+  final gateway = ref.watch(notificationServiceProvider);
+  if (!gateway.supportsScheduling) return null;
+  final db = ref.watch(databaseProvider);
+  final todos = await db.select(db.todos).get();
+  final events = await db.select(db.events).get();
+  final reminders = await db.select(db.reminders).get();
+  final instanceStates = await db.select(db.taskInstanceStates).get();
+  final now = DateTime.now();
+  final plan = ReminderPlanner.plan(
+    todos: todos,
+    events: events,
+    reminders: reminders,
+    instanceStates: instanceStates,
+    now: now,
+    budget: gateway.notificationBudget,
+    strings: const ReminderStrings(
+      eventTitle: '',
+      todoTitle: '',
+      eventBody: '',
+      todoBody: '',
+    ),
+  );
+  final fireAts = <DateTime>[for (final n in plan.desired) n.fireAt];
+  try {
+    final pending = await gateway.pendingNotifications();
+    for (final row in pending) {
+      final payload = row.payload;
+      if (payload != null &&
+          payload.kind == NotificationKind.snooze &&
+          payload.fireAt != null) {
+        fireAts.add(payload.fireAt!);
+      }
+    }
+  } catch (_) {
+    // Pending snoozes are a refinement; the planned set is still the summary.
+  }
+  return summarizeReminders(fireAts, now: now);
 });
 
 /// Title/body strings for scheduled notifications, resolved without a

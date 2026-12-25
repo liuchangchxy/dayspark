@@ -22,6 +22,9 @@ class SyncCapability {
   /// carry the field must declare it; older clients never send it and keep
   /// syncing every other field unchanged.
   static const todoEffortV1 = 'todo_effort_v1';
+
+  /// Explicit space registry and task space/provenance fields.
+  static const spaceV1 = 'space_v1';
 }
 
 class SyncCapabilitiesResponse {

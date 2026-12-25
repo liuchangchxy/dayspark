@@ -176,7 +176,7 @@ class _R9PlanningPanelState extends ConsumerState<R9PlanningPanel> {
               decoration: BoxDecoration(
                 color: ds.surface,
                 border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
               ),
               child: Row(
                 children: [
@@ -374,7 +374,7 @@ class _PlanRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: InkWell(
         onTap: onOpen,
-        borderRadius: BorderRadius.circular(R9Size.r3),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(7, 8, 4, 8),
           child: Row(
@@ -485,7 +485,7 @@ class _PlanDragFeedback extends StatelessWidget {
         decoration: BoxDecoration(
           color: ds.surface,
           border: Border.all(color: ds.line),
-          borderRadius: BorderRadius.circular(R9Size.r4),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.14),
@@ -624,7 +624,7 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
               ),
               child: Row(
                 children: [
@@ -692,7 +692,9 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                                     todayInstances[todo.id]?.occurrenceId,
                                 date: widget.today,
                               ),
-                              borderRadius: BorderRadius.circular(R9Size.r3),
+                              borderRadius: BorderRadius.circular(
+                                ds.r(R9Size.r3),
+                              ),
                               child: Container(
                                 constraints: const BoxConstraints(
                                   minHeight: 46,

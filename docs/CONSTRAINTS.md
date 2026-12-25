@@ -111,6 +111,56 @@
 - **Why**: 外键约束，不先删子表会报错
 - **Date**: 2026-05-02
 
+### 视图窗口偏好与提醒排期提示（2026-12-25，P2-4）
+- 三个本地偏好键：`todo_overdue_lookback_days`（7/30/90，默认 30）、`todo_upcoming_days`（7/30/90/365，默认 90）、`todo_series_cap`（0/1/2/3，默认 2）；只存 `SharedPreferences`，不同步、不写库
+- 归一化只在一个入口：`normalizeOverdueLookbackDays` / `normalizeUpcomingDays` / `normalizeSeriesCap`（`todos_ui_prefs_provider.dart`）；缺失、非整数、越界值一律回退默认值，写回时也走同一归一化
+- 领域层入参钳制在 `todo_occurrence.dart`（回看 < 1 回退 30、上限 3650；未来预览 < 0 回退 0、上限 3650）；窗口参数必须贯穿 `loadOccurrencePage`、`ActionProjectionQuery.compute/fetch`、`watchOrdinaryOverdue`、首页投影、待办页逾期分组、小组件与实例选择器，不能只改其中一处
+- 窗口外的旧实例只隐藏/不计数，不删除、不写跳过状态、不影响提醒与同步
+- `ReminderPlan.horizonAt` / `ReminderSummary.lastAt` / `ReminderDiagnostics.horizonAt` / `ReconcileReport.horizonAt` 都取计划中最大的未来 `fireAt`；无排程或平台不支持时为 null，UI 显示“—”
+- **Why**: 用户要求可配置视图窗口、过期回看、每系列展示数与“提醒已排到 X 日”提示；越界偏好不得让列表/投影抛错或悄悄截断长窗口，窗口只影响展示与计数范围，不改变数据语义
+- **Date**: 2026-12-25
+
+### 中文 NLP 只建议不写库（2026-12-25，P2-5）
+- `lib/domain/utils/r9_nlp.dart` 的 `parseR9Nlp` 必须保持纯函数：不得导入数据库、Riverpod 或任何存储；解析结果只能进入 `R9ComposerDraft.suggestions` 或 `R9ProposalItem`，由用户应用/确认后才经既有 `createTodoProvider` / `createEventProvider` 写入
+- 中文词元表、日期/时刻/重复正则都留在 `r9_nlp.dart`（no-raw-text 守卫豁免的输入语法文件）；任何展示给用户的 chip/错误文案走 `r9_strings.dart` / `r9_ai_strings.dart`
+- 非法日期、时刻、重复只写入 `dateError` / `timeError` / `repeatError`，禁止钳位或回绕成真实值；相对月短语（下个月、N 个月后）缺日时钳到目标月最后一天是唯一例外
+- 重复词先移除再解析日期与时刻，避免「每周一」被当作「下周一」、「每月 5 号」同时生成一次性截止
+- 多候选走 `R9NlpResult.alternatives`，主读法在前；composer 每个读法一个 chip，capture L0 只显示主读法与重复提示
+- `R9ProposalItem.repeatRule` 随提案历史 JSON 持久化；待办必须带 `RecurrenceSpec`（`TodoWriter.create` 拒绝只有 `rrule` 的重复待办），事件只写标准 RRULE，本地化 `X-DS-KIND` 不进事件系列
+- **Why**: 用户要求扩展中文自然语言输入（相对/绝对日期、时段、重复词、多候选）且不破坏「建议 chips、绝不写库、非法值报错」的既有契约
+- **Date**: 2026-12-25
+
+### 子任务拆分结转走 TodoWriter 写入缝（2026-12-25，P2-2）
+- `SubtaskCarryoverWriter.carryOver` 只在一个 `RecordScope` 事务内调用 `TodoWriter.create` / `TodoWriter.updateTodo` 与 `SyncOutbox.enqueueTagAssociationUpsert`；不得直接写 `todos` 表或绕过 outbox
+- 只迁未完成子任务（状态不是 `COMPLETED`/`CANCELLED`）到新建的非重复父待办；已完成/已取消留在原父待办；原父待办状态不变，不触发自动完成
+- 新父待办与子任务的截止日为目标日仅日期（`dueHasTime = false`），不复制提醒与计划；复制父待办标签
+- 重复系列父待办、已删除父待办抛 `StateError`；没有未完成子任务时为 no-op（不建行、不写 outbox）
+- **Why**: 用户做了一半的任务需要把剩余子任务带到明天或新日期；子任务是一等 `Todos` 行，只需改 `parentId` 与截止日，避免复制/删除造成历史丢失或同步残留
+- **Date**: 2026-12-25
+
+### 回收站自动清理只走硬删除路径（2026-12-25，P2-3）
+- `lib/domain/providers/trash_retention_provider.dart` 的 `purgeTrashBefore(cutoff)` 只调用 `TodoWriter.emptyTrash(db, tx, before: cutoff)` 与 `EventWriter.emptyTrash(db, tx, before: cutoff)`；不得在 DAO 或 provider 里直接删行
+- 截止边界按 `<`：`deletedAt == cutoff` 的行保留；`trash_retention_days = 0` 表示永不清理
+- 触发：`DaySparkApp` 一次性 `ref.read(trashRetentionRuntimeProvider)`，冷启动一次 + `AppLifecycleListener(onResume)` 当日首次；偏好 `trash_retention_last_run` 记录民用日
+- **Why**: 自动清理与永久删除必须共享 outbox 删除事实（含 `hardDelete: true` 的 Todo 父记录、Allocation、实例状态、提醒/附件/标签关联）与 `removed` 登记，否则其他设备残留记录、通知不撤
+- **Date**: 2026-12-25
+
+### Excel/CSV 导入检查点与幂等（2026-12-25，P2-6）
+- 解析与校验只在 `lib/domain/services/tabular_import/tabular_import_parser.dart`（纯函数，不碰数据库、不取当前时间）；失败原因用 `TabularImportFailureReason` 枚举，用户可见文案只在 `r9_settings_strings.dart`
+- `sourceHash = SHA-256(有效行 canonicalJson 按文件顺序连接)`，与 CSV/xlsx 来源无关；`importUidFor(calendarId)` 由内容哈希 + occurrence + calendarId 组成，重导同一内容命中同一 `icsUid` 而不是新建
+- 检查点表 `import_checkpoints` 只存本机（唯一索引 `(source_hash, calendar_id)`），不进备份、不进 outbox；`row_end` 推进、`sync_ids_json` 追加必须与该行全部写入在同一个 `RecordScope.run` 事务内提交，否则中断后会重复或漏行
+- 导入写入必须走 `TodoWriter.create` / `TodoWriter.setCompletion` / `ReminderWriter.add` / `SyncOutbox.enqueueUpsert` / `enqueueTagAssociationUpsert`，不得直接写 `todos`/`reminders`/`todo_tags` 绕过 outbox 与 `RecordBus`
+- 同一来源导入另一个日历是独立检查点与独立 `icsUid`；同一文件内的相同行按 occurrence 成为多条任务
+- **Why**: 用户从 Excel/CSV 批量迁移待办；重复导入不得产生重复行（S-09），大批量导入中断后必须能续传，且导入结果要像手工创建一样进入同步队列、提醒排期与界面流
+- **Date**: 2026-12-25
+
+### xlsx 导出与导入互逆（2026-12-25，P3-5）
+- `TabularExportService.exportXlsx` 只读数据库，不写 outbox、不改行；表头固定为 `kTodoXlsxHeaders`（与导入器识别的中文列名一致），子任务折入父行「子任务」单元格（`- [ ]`/`- [x]`），不单独导出子任务行
+- 仅当 `dueHasClock(due, explicit: dueHasTime)` 为真时写「时间」列；跨日提醒写成「提前 N 分钟」，保证导出文件经 `TabularImportParser` + `TabularImportService` 再导入后截止、提醒、子任务与完成状态不丢失
+- 导出不改变检查点；同一文件导回原日历会被内容身份判为重复跳过，导到另一个日历是独立副本
+- **Why**: 面向 Excel 用户的补充出口，不能因为导出/导入字段不一致而制造重复或丢字段；导出不替代 ZIP 备份
+- **Date**: 2026-12-25
+
 ### 迁移先验证物理 schema，禁止只凭 `user_version` 跑 DDL（2026-12-20）
 - 真实 Windows 库出现 `user_version=9` 而物理结构已是 v16：旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 把 16→9 也当 upgrade，`from < N` 步骤全跳过、随后把 `user_version` 写回 9；R9.1 再从 9 升级时于 v10 的 `CREATE INDEX task_allocations_todo_id` 因索引已存在而失败。此前 `25f5e261` 只给 v16–v19 的 `addColumn` 加了存在性守卫，未覆盖 v1–v15 的表/列/索引步骤，也未处理降级写小标记、v11 重建丢列与 v12 覆盖 recurrence 状态。
 - `AppDatabase.migration.onUpgrade` 顺序固定为：`to < from` 直接抛 `DatabaseDowngradeException`（不改标记）→ 核对物理 schema（表/列名、可空性、主键、声明类型、期望索引定义）→ 严格等于当前目标时只写 `user_version` → 否则在单个事务内跑带守卫的幂等迁移链（DDL + `PRAGMA user_version` 同事务），迁移后用同一套「缺失 + 多余 + 不匹配」校验复验，任何不满足即回滚并抛 `DatabaseSchemaMismatchException`。
@@ -152,25 +202,23 @@
 - `.github/workflows/ci.yml` 的必过 `test` 聚合门禁现在同时要求 `unit-test`、`guard-test-tampering`、`build-windows`（Apple job 已于 2026-12-24 移除）；Windows job 在 release 构建前运行桌面提醒回归测试（提醒 provider、接受/规划/收敛、id-only、后台通知、payload、alarm）。
 - `tool/mumu_notification_smoke.sh` 自动执行 MuMu（默认 `127.0.0.1:16384`）通知冒烟的可重复部分：设备检查、安装 APK（可选）、授予 `POST_NOTIFICATIONS`、可选原生集成测试、采集 `dumpsys notification/alarm/activity broadcasts/package` 与 `scheduled_notifications.xml`；`--reboot` 额外采集重启后的同组证据。证据默认写入仓库内 `.local/mumu-smoke-<时间>`，手工清单仍以本文「通知链手工验证清单」为准。
 
-### 系统日历只读约束（2026-12-21，R10 P1）
+### 系统日历只读与双向同步约束（2026-12-21 R10 P1，2026-12-22 R11 修订）
 
-- 原生通道只读；外部日程不写数据库、outbox、同步，也不得修改用户原有系统日历。Android 权限只申请 `READ_CALENDAR`；iOS 使用 EventKit 只读授权并补充 `NSCalendarsFullAccessUsageDescription` / `NSCalendarsUsageDescription`。
+- 用户个人/外部系统日历只读：外部日程不写数据库、outbox、同步，也不得修改用户原有系统日历。只有 DaySpark 在系统日历里创建的专用本地日历可写。Android 权限为 `READ_CALENDAR` + `WRITE_CALENDAR`（R11 起一起申请）；iOS 使用 EventKit 全权限并补充 `NSCalendarsFullAccessUsageDescription` / `NSCalendarsUsageDescription`。
+- 写入目标必须是专用 DaySpark 日历：Android 写入前校验 `_ID`、`ACCOUNT_TYPE = ACCOUNT_TYPE_LOCAL`、`CALENDAR_DISPLAY_NAME = DaySpark` 且 `ACCOUNT_NAME = DaySpark`，并忽略调用方传入的非 DaySpark 名称；iOS 校验 `source.sourceType == .local` 且标题为 DaySpark。禁止写入个人日历或第三方同步日历。
 - 本机 Windows 无法运行 Android/iOS 真机验收；Android Kotlin 编译以 `flutter build apk`/CI `build-android` 为准，iOS 以 macOS CI 构建为准。权限弹窗与真实系统日历数据仍需真机复验。
-
-### 系统日历双向同步约束（2026-12-22，R11）
-
-- 本条修订上一条 R10 只读约束：用户个人/外部系统日历仍只读，只有 DaySpark 在系统日历里创建的专用本地日历可写。Android 增加 `WRITE_CALENDAR` 运行时权限（与 `READ_CALENDAR` 一起申请）；iOS 使用 EventKit 全权限。原“原生通道不得提供写入入口”修订为“写入入口只允许作用于专用 DaySpark 日历”。
-- 写入目标必须是专用 DaySpark 日历，禁止写入个人日历或第三方同步日历；映射与上次同步快照只存本地数据库，不进入 outbox、云同步、备份。外部事件不落库。
 - 主日历显示系统事件时，专用 DaySpark 日历中已映射事件不得重复显示；系统事件只读，点击给只读详情与“在系统日历中打开”。
 - 回写规则默认 `source_of_truth`（以系统为准），冲突判定以上次同步快照为基准；关闭同步保留系统副本和映射；失败逐条记录并可重试。
 
 ### 提醒响铃（原「系统闹钟」）语义（2026-12-24 修订）
 - 定位：`AlarmService` 是提醒的响铃后端（`package:alarm`，使用系统闹钟铃声、震动与全屏 Intent），不是独立闹钟应用。界面统一叫「提醒响铃 / Reminder ringing」，页面标题「通知与响铃 / Notifications & ringing」，不得出现「系统闹钟」命名。
 - 权限前置：打开开关或点「测试响铃」前检查通知权限（Android 还需检查精确闹钟权限）；未满足时调用真实运行时请求（Android 用 `requestNotificationsPermission()`），仍不满足则保持关闭并给出原因，不能静默开启。设置页在 Android 未授权时显示请求通知权限按钮，精确闹钟不可用时显示说明与授权行。
+- 权限说明与拒绝恢复（2026-12-25）：`NotificationService.init()` 不再自动请求通知权限；首次请求前设置页显示应用内说明（图标、标题、两句解释、允许/取消，偏好 `r9_notification_rationale_seen`），确认后才调用 `NotificationGateway.requestPermission()`。权限被拒时显示恢复提示与“打开系统设置”按钮（`com.dayspark.app/app_settings` 通道：Android `ACTION_APP_NOTIFICATION_SETTINGS`、iOS `openSettingsURLString`、macOS 通知设置面板）；从系统设置返回后刷新权限与下一次响铃汇总。设置页显示 `reminderSummaryProvider` 计算的“下一次响铃”时间与数量（`ReminderPlanner` 计划 ∪ 普通通知贪睡槽）。
 - 对账：`ReminderReconciler` 在普通通知权限 `notGranted` 时清空普通通知，但仍必须调用 `_reconcileSystemAlarms`（响铃使用独立权限路径）；这曾因提前 `return` 被整体跳过。
 - 不重复触达：响铃开关开启且 `AlarmService.reconcile` 返回 `true`（插件接受排程）时，同一批提醒不再排普通通知，并取消已有普通通知；关闭后 reconcile 返回 `false`，恢复普通通知。开关两个方向都要触发 reconciler。
 - 状态与测试：`AlarmStatus` 只统计未来闹钟且排除 `testAlarmId`；设置页在开关开启时显示已排程数量与下一次响铃时间，数量为 0 时明确提示；`testRing` 3 秒后响一次、不改偏好，用于真机/模拟器锁屏与后台验证。
 - 本地化：`stopButton` 来自 `AppLocalizations.alarmStopButton`（停止 / Stop），同一时刻但标题/正文/停止按钮变化也会重写闹钟。
+- 提醒诊断（2026-12-25）：`ReminderReconciler` 每次运行结束记录 `ReconcileReport`（时间、计划/待触发数量、权限被拒/响铃接管/普通通知模式）；设置 → 通知与响铃 → 「提醒诊断」页通过 `reminderDiagnosticsProvider` 展示 planner 计划、平台 pending、权限、时区与最近对账，数据来源与 reconciler 相同。
 - 真机状态：锁屏/后台/杀进程响铃仍需真实 Android/iOS 设备验收；`docs/FEATURE_TEST_MATRIX.md` 不得在验收前宣称已通过。
 
 ### Alarm ID（2026-12-24 修订）
@@ -217,6 +265,13 @@
 - **Date**: 2026-05-03
 
 ## UI / 界面
+
+### 语音输入只做系统键盘引导，不自研识别（2026-12-25，R12 P2）
+
+- DaySpark 不引入 `speech_to_text`、`record` 或任何云端识别 SDK，不请求麦克风权限、不录音、不上传音频；L0 速记与 L1/L2 Composer 标题框的麦克风按钮只展开 `R9VoiceHint`，说明当前平台的系统语音输入入口（Android Gboard 麦克风、iOS 键盘听写、Windows Win + H、macOS 连按 Fn、Linux 输入法语音、Web 浏览器/系统语音）。
+- 平台分桶只经 `r9VoiceTargetOn(isWeb:, platform:)` / `r9VoiceTargetProvider`，不得直接读 `dart:io` `Platform.*`；文案在 `lib/l10n/r9_voice_strings.dart`，不进入 ARB。
+- **Why**：零成本、不新增权限与隐私面、避免识别配额与离线模型负担；后续若自研识别须单独立项评估权限、离线、隐私与配额。
+- **Date**: 2026-12-25
 
 ### 字号与减少动画（2026-12-24）
 
@@ -836,6 +891,22 @@
   避免劫持 `/todo/new`、`/event/detail` 等真实路由）；iOS `SceneDelegate` 把 URL 转进
   `flutter/navigation` 的 `pushRouteInformation`；Android quick-add 改用带路径的 `dayspark://open/new-todo`
 - **Date**: 2026-11-07
+
+### Windows 桌面悬浮窗独立窗口与第二引擎（2026-12-25，R10 桌面小组件）
+- 悬浮窗由原生 runner 拥有：`windows/runner/desktop_widget_window.{h,cpp}` 的 `DesktopWidgetWindow`（无边框 `WS_POPUP|WS_THICKFRAME`、`WS_EX_TOOLWINDOW`、`WM_NCCALCSIZE`、`WM_NCHITTEST` 八向缩放、`WM_GETMINMAXINFO` 260×200–720×960）与第二 Flutter 引擎（入口 `desktopWidgetMain`，必须在 `lib/main.dart` 同库并带 `@pragma('vm:entry-point')`）；`DesktopWidgetManager::Initialize/Shutdown` 只在 `FlutterWindow::OnCreate/OnDestroy` 调用一次
+- 两个通道名固定：主引擎 `com.dayspark.app/desktop_widget_host`，悬浮窗引擎 `com.dayspark.app/desktop_widget`；新增方法两端同步，不跨通道复用
+- 悬浮窗引擎写入只经领域写入器（`RecordScope` + `createTodoProvider`/`toggleTodoProvider`/`createTagProvider`/`addTagToTodoProvider`/`createReminderProvider`），不得直接写 `todos`/`reminders` 表；共享 SQLite 连接必须 `PRAGMA busy_timeout = 5000`；写后经 `notifyDataChanged` 让主引擎 `reconcileAll()`
+- 本机偏好键 `desktop_widget_enabled`、`desktop_widget_state`（JSON，逻辑 96-DPI 像素），只存本机、不同步；恢复位置必须经 `clampDesktopWidgetBounds` 钳到主屏工作区；当前只启用 `primary` 实例，模型保持列表形态供 P3-1 扩展
+- 隐私锁开启时只显示锁定占位，不构建任何用户文本、拒绝写入
+- **Why**: Windows 桌面悬浮窗是独立 Win32 窗口与第二引擎，绕过主引擎的 RecordBus 与 outbox；不遵守这些边界会造成重复提醒、丢失同步事实或用户文本在锁定时泄露
+- **Date**: 2026-12-25
+
+### 快捷键、重复管理与搜索次序（2026-12-25，R12 P3 / 一致性）
+- 快捷键绑定只存本机 `SharedPreferences` 键 `r9_shortcut_bindings`，只保存与默认不同的动作；校验/冲突/归一化只在 `shortcuts_provider.dart`；新建动作触发前必须用 `isEditingFocusActive()`（`EditableTextState` 祖先）判定输入焦点；搜索必须带 Ctrl/Cmd/Alt，裸 `Esc` 保留给关闭
+- 重复管理页不新增 schema：暂停复用待办 `CANCELLED`，恢复写 `NEEDS-ACTION`；结束系列只走 `TodoSeriesWriter.endSeries`（待办）或把日程 `rrule` 的 `UNTIL` 截断到最后一个已开始发生（无发生则 `EventWriter.softDelete`）；旧版未确认规则只读，不猜测时区/规则；批量逐项独立事务
+- 搜索排序 `searchTodos` / `searchEvents` 在既有排序键之后追加 `id ASC` 稳定次序；同一秒插入的并列行不得依赖存储顺序
+- **Why**: 用户要求可自定义快捷键、重复任务统一管理与桌面/手机一致体验；上述边界避免新增同步字段、避免猜测旧数据语义，并消除同秒并列导致的偶发顺序漂移
+- **Date**: 2026-12-25
 
 ## CI / 工具链
 

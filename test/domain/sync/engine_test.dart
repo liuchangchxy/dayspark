@@ -16,10 +16,14 @@ import 'package:dayspark/domain/records/reminder_reconciler.dart';
 import 'package:dayspark/domain/sync/sync_applier.dart';
 import 'package:dayspark/domain/sync/sse_listener.dart';
 import 'package:dayspark/domain/sync/sync_api_client.dart';
+import 'package:dayspark/domain/sync/sync_config.dart';
 import 'package:dayspark/domain/sync/sync_engine.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
+import 'package:dayspark/domain/sync/sync_payload.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../support/notification_gateway_adapter.dart';
 import 'sync_test_support.dart';
@@ -722,6 +726,247 @@ void main() {
     expect(api.pushCalls.single.cursor, 0);
     expect(api.pullCalls.first, 0);
     expect(cursors.calendarEntityEnabled, isTrue);
+  });
+
+  group('legacy event timezone backfill', () {
+    late String previousZone;
+
+    setUp(() {
+      tzdata.initializeTimeZones();
+      previousZone = tz.local.name;
+      tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+    });
+
+    tearDown(() {
+      tz.setLocalLocation(tz.getLocation(previousZone));
+    });
+
+    Future<Map<String, Object?>> legacyPayloadFor(int eventId) async {
+      final row = await (db.select(
+        db.events,
+      )..where((t) => t.id.equals(eventId))).getSingle();
+      final payload = Map<String, Object?>.of(await eventToPayload(db, row))
+        ..remove('timezone');
+      return payload;
+    }
+
+    Future<int> insertRecurringEvent({
+      required String summary,
+      required String rrule,
+      String? syncId,
+      int serverRev = 0,
+    }) => db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calendarId,
+            summary: summary,
+            startDt: DateTime.utc(2026, 3, 6, 14),
+            endDt: DateTime.utc(2026, 3, 6, 14, 30),
+            rrule: Value(rrule),
+            syncId: Value(syncId),
+            serverRev: Value(serverRev),
+          ),
+        );
+
+    test(
+      'one-time sweep queues only synced recurring events lacking a zone',
+      () async {
+        cursors.value = 0;
+        cursors.eventTimezoneBackfillEnabled = null;
+
+        final legacy = await insertRecurringEvent(
+          summary: 'legacy series',
+          rrule: 'FREQ=DAILY;COUNT=3',
+          syncId: 'legacy-series',
+          serverRev: 1,
+        );
+        final legacyPayload = await legacyPayloadFor(legacy);
+        snapshots.values['legacy-series'] = SyncSnapshot(
+          rev: 1,
+          payload: legacyPayload,
+        );
+
+        final zoned = await insertRecurringEvent(
+          summary: 'zoned series',
+          rrule: 'FREQ=DAILY;COUNT=3',
+          syncId: 'zoned-series',
+          serverRev: 1,
+        );
+        final zonedPayload = Map<String, Object?>.of(
+          await legacyPayloadFor(zoned),
+        )..['timezone'] = 'Asia/Shanghai';
+        snapshots.values['zoned-series'] = SyncSnapshot(
+          rev: 1,
+          payload: zonedPayload,
+        );
+
+        final single = await insertEvent('single event');
+        final singleRow = await (db.select(
+          db.events,
+        )..where((t) => t.id.equals(single))).getSingle();
+        await (db.update(db.events)..where((t) => t.id.equals(single))).write(
+          EventsCompanion(
+            syncId: Value('single-event'),
+            serverRev: const Value(1),
+          ),
+        );
+        expect(singleRow.syncId, isNull);
+        snapshots.values['single-event'] = SyncSnapshot(
+          rev: 1,
+          payload: await legacyPayloadFor(single),
+        );
+
+        api.onPush = (request) => PushResponse(
+          results: [
+            for (final op in request.ops)
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.applied,
+                serverRecord: SyncRecord(
+                  id: op.recordId,
+                  type: op.type,
+                  payload: {
+                    ...?snapshots.values[op.recordId]?.payload,
+                    ...?op.fields,
+                  },
+                  rev: 2,
+                  deleted: false,
+                  serverTs: DateTime.utc(2026, 9, 23, 10),
+                ),
+              ),
+          ],
+          piggyback: const [],
+          cursor: request.cursor ?? 0,
+        );
+
+        await buildEngine().start();
+
+        final firstOps = api.pushCalls.single.ops;
+        expect(
+          firstOps,
+          hasLength(1),
+          reason: 'only the legacy series needs it',
+        );
+        final op = firstOps.single;
+        expect(op.type, RecordType.event);
+        expect(op.recordId, 'legacy-series');
+        expect(op.fields, {'timezone': 'Asia/Shanghai'});
+        expect(cursors.eventTimezoneBackfillEnabled, isTrue);
+        expect(await (db.select(db.syncOutbox)).get(), isEmpty);
+
+        await engine.requestRound();
+
+        expect(
+          api.pushCalls.last.ops,
+          isEmpty,
+          reason: 'the one-time backfill must not repeat every round',
+        );
+      },
+    );
+
+    test(
+      'pulled legacy recurring event queues a timezone-only backfill',
+      () async {
+        cursors.value = 0;
+        cursors.eventTimezoneBackfillEnabled = true;
+        await (db.update(db.calendars)..where((t) => t.id.equals(calendarId)))
+            .write(const CalendarsCompanion(syncId: Value('cal-sync-1')));
+
+        final start = DateTime.utc(2026, 3, 6, 14);
+        SyncRecord remote(
+          String id, {
+          required String? rrule,
+          String? timezone,
+          int rev = 2,
+        }) => SyncRecord(
+          id: id,
+          type: RecordType.event,
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'calendarSyncId': 'cal-sync-1',
+            'summary': 'remote series',
+            'startDt': start.toIso8601String(),
+            'endDt': start.add(const Duration(minutes: 30)).toIso8601String(),
+            'isAllDay': false,
+            'description': null,
+            'location': null,
+            'rrule': rrule,
+            'exdates': null,
+            if (timezone != null) 'timezone': timezone,
+            'deletedAt': null,
+            'createdAt': '2026-03-01T00:00:00.000Z',
+            'updatedAt': '2026-03-01T00:00:00.000Z',
+          },
+          rev: rev,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 9, 23, 8),
+        );
+
+        api.onPull = (cursor) => cursor == 0
+            ? PullResponse(
+                changes: [
+                  remote('legacy-series', rrule: 'FREQ=DAILY;COUNT=3'),
+                  remote(
+                    'zoned-series',
+                    rrule: 'FREQ=DAILY;COUNT=3',
+                    timezone: 'Asia/Shanghai',
+                  ),
+                  remote('legacy-single', rrule: null),
+                ],
+                nextCursor: 5,
+                hasMore: false,
+              )
+            : PullResponse(
+                changes: const [],
+                nextCursor: cursor,
+                hasMore: false,
+              );
+
+        api.onPush = (request) {
+          return PushResponse(
+            results: [
+              for (final op in request.ops)
+                OpResult(
+                  opId: op.opId,
+                  status: OpStatus.applied,
+                  serverRecord: SyncRecord(
+                    id: op.recordId,
+                    type: RecordType.event,
+                    payload: {
+                      ...(remote(
+                        'legacy-series',
+                        rrule: 'FREQ=DAILY;COUNT=3',
+                      ).payload),
+                      ...?op.fields,
+                    },
+                    rev: 3,
+                    deleted: false,
+                    serverTs: DateTime.utc(2026, 9, 23, 10),
+                  ),
+                ),
+            ],
+            piggyback: const [],
+            cursor: request.cursor ?? 0,
+          );
+        };
+
+        await buildEngine().start();
+        await waitUntil(
+          () => api.pushCalls.length >= 2,
+          reason: 'pulled legacy series should trigger a follow-up push round',
+        );
+
+        final followUp = api.pushCalls.last.ops;
+        expect(followUp, hasLength(1));
+        final op = followUp.single;
+        expect(op.recordId, 'legacy-series');
+        expect(op.baseRev, 2);
+        expect(op.fields, {'timezone': 'Asia/Shanghai'});
+        expect(await (db.select(db.syncOutbox)).get(), isEmpty);
+        expect(engine.status.phase, SyncPhase.idle);
+      },
+    );
   });
 
   test(

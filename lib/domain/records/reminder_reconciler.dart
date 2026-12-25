@@ -12,6 +12,35 @@ import 'package:dayspark/domain/records/reminder_planner.dart';
 import 'package:dayspark/infrastructure/platform/alarm_service.dart';
 import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
 
+/// What the most recent reconcile run saw and decided. The reminder
+/// diagnostics page reads this so it can show the same facts the reconciler
+/// acted on instead of a private guess.
+final class ReconcileReport {
+  const ReconcileReport({
+    required this.at,
+    required this.supported,
+    required this.masked,
+    required this.deliveryDenied,
+    required this.alarmsActive,
+    required this.plannedCount,
+    required this.pendingCount,
+    required this.validSnoozeCount,
+    this.horizonAt,
+  });
+
+  final DateTime at;
+  final bool supported;
+  final bool masked;
+  final bool deliveryDenied;
+  final bool alarmsActive;
+  final int plannedCount;
+  final int pendingCount;
+  final int validSnoozeCount;
+
+  /// Latest fire time in the plan this run reconciled (R9.1 §43).
+  final DateTime? horizonAt;
+}
+
 /// Reconciles database facts with the notifications the OS actually holds.
 ///
 /// There is deliberately no in-process advance timer and no in-memory
@@ -47,6 +76,19 @@ final class ReminderReconciler {
   /// action must not block the queue forever.
   Future<void> _tail = Future<void>.value();
 
+  ReconcileReport? _lastReport;
+  int _reconcileRuns = 0;
+  Object? _lastError;
+
+  /// The most recent completed run, or null before the first run completes.
+  ReconcileReport? get lastReport => _lastReport;
+
+  /// How many reconcile runs have completed in this process.
+  int get reconcileRuns => _reconcileRuns;
+
+  /// The most recent error a run ended with, if any.
+  Object? get lastError => _lastError;
+
   Future<void> handle(List<RecordChange> batch) => _enqueue(_reconcile);
 
   Future<void> reconcileAll() => _enqueue(_reconcile);
@@ -60,6 +102,7 @@ final class ReminderReconciler {
   Future<void> _enqueue(Future<void> Function() action) {
     final guarded = _tail.then((_) => action()).catchError((Object e) {
       debugPrint('reminder_reconciler: $e');
+      _lastError = e;
     });
     _tail = guarded;
     return guarded;
@@ -69,12 +112,19 @@ final class ReminderReconciler {
     if (!_notifications.supportsScheduling) {
       // Linux and Web cannot deliver a local notification. Schedule nothing
       // and claim nothing.
+      _record(
+        masked: false,
+        deliveryDenied: false,
+        alarmsActive: false,
+        plannedCount: 0,
+        pendingCount: 0,
+        validSnoozeCount: 0,
+      );
       return;
     }
 
     final permission = await _notifications.notificationPermission();
-    final deliveryDenied =
-        permission == R9NotificationPermission.notGranted;
+    final deliveryDenied = permission == R9NotificationPermission.notGranted;
     final now = _clock();
     final todos = await _db.select(_db.todos).get();
     final events = await _db.select(_db.events).get();
@@ -116,10 +166,19 @@ final class ReminderReconciler {
         budget: budget,
         strings: reminderStrings,
       );
-      await _reconcileSystemAlarms(
+      final alarmsActive = await _reconcileSystemAlarms(
         desiredPlan.desired,
         const <PendingNotification>[],
         stopButton: strings.alarmStopButton,
+      );
+      _record(
+        masked: maskContent,
+        deliveryDenied: true,
+        alarmsActive: alarmsActive,
+        plannedCount: desiredPlan.desired.length,
+        pendingCount: pending.length,
+        validSnoozeCount: 0,
+        horizonAt: desiredPlan.horizonAt,
       );
       return;
     }
@@ -209,6 +268,15 @@ final class ReminderReconciler {
         if (snoozeIds.contains(row.id)) continue;
         await _cancel(row.id);
       }
+      _record(
+        masked: maskContent,
+        deliveryDenied: false,
+        alarmsActive: true,
+        plannedCount: desiredPlan.desired.length,
+        pendingCount: pending.length,
+        validSnoozeCount: validSnoozes.length,
+        horizonAt: desiredPlan.horizonAt,
+      );
       return;
     }
 
@@ -257,6 +325,39 @@ final class ReminderReconciler {
       }
     }
 
+    _record(
+      masked: maskContent,
+      deliveryDenied: false,
+      alarmsActive: false,
+      plannedCount: desiredPlan.desired.length,
+      pendingCount: pending.length,
+      validSnoozeCount: validSnoozes.length,
+      horizonAt: desiredPlan.horizonAt,
+    );
+  }
+
+  void _record({
+    required bool masked,
+    required bool deliveryDenied,
+    required bool alarmsActive,
+    required int plannedCount,
+    required int pendingCount,
+    required int validSnoozeCount,
+    DateTime? horizonAt,
+  }) {
+    _reconcileRuns++;
+    _lastError = null;
+    _lastReport = ReconcileReport(
+      at: _clock(),
+      supported: _notifications.supportsScheduling,
+      masked: masked,
+      deliveryDenied: deliveryDenied,
+      alarmsActive: alarmsActive,
+      plannedCount: plannedCount,
+      pendingCount: pendingCount,
+      validSnoozeCount: validSnoozeCount,
+      horizonAt: horizonAt,
+    );
   }
 
   /// Keeps a pending Snooze's preview aligned with the privacy-lock state
@@ -291,9 +392,7 @@ final class ReminderReconciler {
         : (parentTitle ?? row.title);
     final desiredBody = maskContent
         ? strings.lockedBody
-        : (row.body == strings.lockedBody
-              ? strings.snoozedReminder
-              : row.body);
+        : (row.body == strings.lockedBody ? strings.snoozedReminder : row.body);
     if (row.title == desiredTitle && row.body == desiredBody) return;
     try {
       await _notifications.scheduleNotification(

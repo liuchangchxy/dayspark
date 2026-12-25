@@ -1,4 +1,4 @@
-> 本文是旧 Widget 设计及实施资料，不是现行产品规格或快照权威。现行交互见 [R9.1](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，数据与命令约束见 [DATA_CONTRACTS](DATA_CONTRACTS.md)。
+> 本文是旧 Widget 设计及实施资料，不是现行产品规格或快照权威。Windows 桌面悬浮窗（独立 Win32 窗口 + 第二 Flutter 引擎）见 [R9.1_SPEC §52](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，不属于本文的宿主 Widget。现行交互见 [R9.1](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，数据与命令约束见 [DATA_CONTRACTS](DATA_CONTRACTS.md)。
 
 # DaySpark Widgets / 桌面小组件产品规格
 

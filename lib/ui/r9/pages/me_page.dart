@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/providers/account_provider.dart';
+import '../../../domain/providers/ai_provider.dart';
 import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/feature_flags_provider.dart';
 import '../../../domain/providers/privacy_lock_provider.dart';
@@ -14,6 +15,7 @@ import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../l10n/r9_strings.dart';
 import '../../../l10n/r9_me_strings.dart';
 import '../../../l10n/r9_settings_strings.dart';
+import '../ai_entry.dart';
 import '../data.dart';
 import '../primitives.dart';
 import '../state.dart';
@@ -48,6 +50,7 @@ class R9MePage extends ConsumerWidget {
         ref.watch(deletedEventsProvider).valueOrNull ?? const [];
     final hideCompleted = ref.watch(hideCompletedProvider).valueOrNull ?? false;
     final aiOn = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
+    final aiConfigured = ref.watch(isAiConfiguredProvider).valueOrNull ?? false;
     final privacy = ref.watch(privacyLockProvider);
     final email = account?.email;
     final loggedIn = email != null;
@@ -90,7 +93,9 @@ class R9MePage extends ConsumerWidget {
           _MeEntry(
             icon: Icons.auto_awesome_outlined,
             label: s.meEntryAi,
-            value: aiOn ? s.meAiOn : s.meAiOff,
+            value: aiOn
+                ? (aiConfigured ? s.meAiOn : s.meAiNeedConfig)
+                : s.meAiOff,
             onTap: () => ref
                 .read(r9WorkspaceProvider.notifier)
                 .openOverlay(R9Overlay.ai),
@@ -135,6 +140,14 @@ class R9MePage extends ConsumerWidget {
             onTap: () => openSection(R9SettingsSection.templates),
           ),
           _MeEntry(
+            icon: Icons.repeat,
+            label: s.meEntryRecurring,
+            value: s.meRecurringValue,
+            onTap: () => ref
+                .read(r9WorkspaceProvider.notifier)
+                .openOverlay(R9Overlay.recurring),
+          ),
+          _MeEntry(
             icon: Icons.delete_outline,
             label: s.meEntryTrash,
             value: s.meItems(deletedTodos.length + deletedEvents.length),
@@ -145,6 +158,12 @@ class R9MePage extends ConsumerWidget {
       (
         s.mePrefsGroup,
         [
+          _MeEntry(
+            icon: Icons.tune_outlined,
+            label: s.meEntryGeneral,
+            value: s.meGeneralLabel,
+            onTap: () => openSection(R9SettingsSection.general),
+          ),
           _MeEntry(
             icon: Icons.palette_outlined,
             label: s.meEntryAppearance,
@@ -192,6 +211,7 @@ class R9MePage extends ConsumerWidget {
     ];
 
     final list = ListView(
+      key: const PageStorageKey('me-hub'),
       padding: EdgeInsets.fromLTRB(
         context.r9Desktop ? 26 : 16,
         context.r9Desktop ? 16 : 6,
@@ -253,7 +273,10 @@ class R9MePage extends ConsumerWidget {
     // account card and the entries.
     return Column(
       children: [
-        R9MobilePageHeader(title: s.meTitle),
+        R9MobilePageHeader(
+          title: s.meTitle,
+          actions: const [R9AiEntryButton()],
+        ),
         Expanded(child: list),
       ],
     );
@@ -282,7 +305,7 @@ class _AccountCard extends StatelessWidget {
     final ds = context.r9;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
         child: Row(

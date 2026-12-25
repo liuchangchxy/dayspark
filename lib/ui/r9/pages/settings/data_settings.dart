@@ -17,6 +17,9 @@ import '../../../../domain/providers/tags_provider.dart';
 import '../../../../domain/providers/todos_provider.dart';
 import '../../../../domain/services/backup_service.dart';
 import '../../../../domain/services/ics_service.dart';
+import '../../../../domain/services/tabular_import/tabular_export_service.dart';
+import '../../../../domain/services/tabular_import/tabular_import_model.dart';
+import '../../../../domain/services/tabular_import/tabular_import_service.dart';
 import '../../../../domain/utils/default_calendar.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
@@ -71,6 +74,20 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
         description: s.importIcsDesc,
         enabled: busy == null,
         onTap: () => _run(s.importIcs, () => _importIcs(context, ref)),
+      ),
+      R9SettingsTaskCard(
+        icon: Icons.table_chart_outlined,
+        title: s.importTabular,
+        description: s.importTabularDesc,
+        enabled: busy == null,
+        onTap: () => _run(s.importTabular, () => _importTabular(context, ref)),
+      ),
+      R9SettingsTaskCard(
+        icon: Icons.table_view_outlined,
+        title: s.exportTabular,
+        description: s.exportTabularDesc,
+        enabled: busy == null,
+        onTap: () => _run(s.exportTabular, () => _exportTabular(context, ref)),
       ),
       R9SettingsTaskCard(
         icon: Icons.file_download_outlined,
@@ -312,6 +329,226 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
       ],
     );
     return result ?? false;
+  }
+
+  Future<void> _exportTabular(BuildContext context, WidgetRef ref) async {
+    final s = context.r9s;
+    try {
+      final service = TabularExportService(ref.read(databaseProvider));
+      final bytes = await service.exportXlsx();
+      final filename =
+          'dayspark-todos-${DateTime.now().millisecondsSinceEpoch}.xlsx';
+      if (ref.read(isWebProvider)) {
+        ref.read(webBytesDownloaderProvider)(
+          bytes: Uint8List.fromList(bytes),
+          filename: filename,
+          mimeType:
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        if (context.mounted) r9Toast(context, s.exportedTo(filename));
+        return;
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final path = '${dir.path}/$filename';
+      await File(path).writeAsBytes(bytes, flush: true);
+      try {
+        await Share.shareXFiles([XFile(path)], subject: 'DaySpark Todos');
+      } on UnimplementedError {
+        if (context.mounted) r9Toast(context, s.exportedTo(path));
+      }
+    } catch (error) {
+      debugPrint('settings: tabular export failed: $error');
+      if (context.mounted) r9Toast(context, s.exportFailed);
+    }
+  }
+
+  Future<void> _importTabular(BuildContext context, WidgetRef ref) async {
+    final s = context.r9s;
+    final calendars = ref.read(calendarsProvider).valueOrNull ?? const [];
+    if (calendars.isEmpty) {
+      r9Toast(context, s.noCalendarToImport);
+      return;
+    }
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx', 'xls', 'csv'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty || !context.mounted) return;
+    final picked = result.files.first;
+
+    final targetId = await r9PickCalendar(
+      context,
+      title: s.chooseTargetCalendar,
+      calendars: calendars,
+      selectedId: resolveDefaultCalendar(calendars)?.id,
+    );
+    if (targetId == null || !context.mounted) return;
+
+    final List<int> bytes;
+    try {
+      bytes = picked.bytes ?? await File(picked.path!).readAsBytes();
+    } catch (error) {
+      debugPrint('settings: tabular read failed: $error');
+      if (context.mounted) r9Toast(context, s.importFailed);
+      return;
+    }
+
+    final service = TabularImportService(ref.read(databaseProvider));
+    final TabularImportPreview preview;
+    try {
+      preview = await service.previewBytes(
+        bytes,
+        calendarId: targetId,
+        fileName: picked.name,
+      );
+    } on TabularImportFormatException catch (error) {
+      debugPrint('settings: tabular preview failed: $error');
+      if (context.mounted) r9Toast(context, s.tabularInvalidFile);
+      return;
+    } catch (error) {
+      debugPrint('settings: tabular preview failed: $error');
+      if (context.mounted) r9Toast(context, s.importFailed);
+      return;
+    }
+    if (!context.mounted) return;
+    final targetName = calendars
+        .firstWhere(
+          (calendar) => calendar.id == targetId,
+          orElse: () => calendars.first,
+        )
+        .name;
+    final confirmed = await _confirmTabularImport(
+      context,
+      preview,
+      targetName,
+    );
+    if (!confirmed || !context.mounted) return;
+
+    try {
+      final imported = await service.importBytes(
+        bytes,
+        calendarId: targetId,
+        fileName: picked.name,
+      );
+      if (context.mounted) await _showTabularResult(context, imported);
+    } catch (error) {
+      debugPrint('settings: tabular import failed: $error');
+      if (context.mounted) r9Toast(context, s.importFailed);
+    }
+  }
+
+  Future<bool> _confirmTabularImport(
+    BuildContext context,
+    TabularImportPreview preview,
+    String calendarName,
+  ) async {
+    final s = context.r9s;
+    final hasPending = preview.pending > 0;
+    final result = await showR9SettingsSheet<bool>(
+      context,
+      title: s.previewTitle,
+      children: [
+        R9SettingsCard(
+          children: [
+            if (preview.fileName != null)
+              R9Field(label: s.tabularFileLabel, value: preview.fileName!),
+            R9Field(
+              label: s.tabularFormatLabel,
+              value: preview.format.toUpperCase(),
+            ),
+            R9Field(label: s.tabularTotalRows, value: '${preview.totalRows}'),
+            if (preview.alreadyImported > 0)
+              R9Field(
+                label: s.tabularAlreadyImported,
+                value: '${preview.alreadyImported}',
+              ),
+            R9Field(label: s.duplicates, value: '${preview.duplicates}'),
+            R9Field(label: s.tabularPending, value: '${preview.pending}'),
+            R9Field(label: s.failedRows, value: '${preview.failed}'),
+            R9Field(label: s.sectionCalendar, value: calendarName),
+          ],
+        ),
+        if (preview.alreadyImported > 0)
+          R9SettingsNote(s.tabularResumeNote),
+        if (!hasPending && preview.completed)
+          R9SettingsNote(s.tabularCompleted),
+        if (preview.failures.isNotEmpty) ...[
+          R9SettingsNote(s.importFailureNote),
+          for (final failure in preview.failures.take(5))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '· ${s.tabularFailure(failure.row, failure.summary, failure.reason)}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: R9Type.micro.copyWith(color: context.r9.danger),
+              ),
+            ),
+        ],
+        R9SettingsNote(s.tabularImportNote),
+      ],
+      footer: [
+        R9Button(
+          label: hasPending ? s.cancel : s.ok,
+          variant: hasPending ? R9ButtonVariant.ghost : R9ButtonVariant.primary,
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        if (hasPending)
+          R9Button(
+            label: s.importTabular,
+            variant: R9ButtonVariant.primary,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+      ],
+    );
+    return result ?? false;
+  }
+
+  Future<void> _showTabularResult(
+    BuildContext context,
+    TabularImportResult result,
+  ) async {
+    final s = context.r9s;
+    await showR9SettingsSheet<void>(
+      context,
+      title: s.importResultTitle,
+      children: [
+        R9SettingsCard(
+          children: [
+            R9Field(label: s.importedRows, value: '${result.imported}'),
+            R9Field(label: s.tabularSubtasksCreated, value: '${result.subtasks}'),
+            R9Field(label: s.duplicates, value: '${result.duplicates}'),
+            if (result.alreadyImported > 0)
+              R9Field(
+                label: s.tabularAlreadyImported,
+                value: '${result.alreadyImported}',
+              ),
+            R9Field(label: s.failedRows, value: '${result.failed}'),
+          ],
+        ),
+        if (result.failures.isNotEmpty) ...[
+          R9SettingsNote(s.importFailureNote),
+          for (final failure in result.failures.take(8))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                s.tabularFailure(failure.row, failure.summary, failure.reason),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: R9Type.micro.copyWith(color: context.r9.danger),
+              ),
+            ),
+        ],
+      ],
+      footer: [
+        R9Button(
+          label: s.ok,
+          variant: R9ButtonVariant.primary,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
   }
 
   Future<void> _exportIcs(BuildContext context, WidgetRef ref) async {

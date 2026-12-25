@@ -49,4 +49,14 @@ class Todos extends Table {
   TextColumn get syncId => text().nullable()();
   TextColumn get icsUid => text().nullable()();
   IntColumn get serverRev => integer().withDefault(const Constant(0))();
+
+  /// Explicit space slug: built-in personal/shared or a project space.
+  TextColumn get spaceId =>
+      text().nullable().withDefault(const Constant('personal'))();
+
+  /// Provenance: human | agent.
+  TextColumn get createdBy =>
+      text().nullable().withDefault(const Constant('human'))();
+  TextColumn get lastModifiedBy =>
+      text().nullable().withDefault(const Constant('human'))();
 }

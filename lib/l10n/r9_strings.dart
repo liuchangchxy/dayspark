@@ -24,6 +24,9 @@ class R9Strings {
   String get settings => zh ? '设置' : 'Settings';
   String get me => zh ? '我的' : 'Me';
   String get all => zh ? '全部' : 'All';
+  String get allSpaces => zh ? '全部空间' : 'All spaces';
+  String get spacePersonal => zh ? '日常' : 'Personal';
+  String get spaceShared => zh ? '共享收件箱' : 'Shared inbox';
   String get none => zh ? '无' : 'None';
   String get cancel => zh ? '取消' : 'Cancel';
   String get close => zh ? '关闭' : 'Close';
@@ -37,6 +40,16 @@ class R9Strings {
   String get openDetail => zh ? '打开详情' : 'Open details';
   String get arrangeToTime => zh ? '安排到时间' : 'Schedule a time';
   String get moveToTrash => zh ? '移到回收站' : 'Move to trash';
+  String get reorderHandle => zh ? '拖动调整顺序' : 'Drag to reorder';
+  String get pinToTop => zh ? '置顶' : 'Pin to top';
+  String get pinToBottom => zh ? '置底' : 'Pin to bottom';
+  String get unpin => zh ? '取消置顶/置底' : 'Unpin';
+  String get pinnedToTop => zh ? '已置顶' : 'Pinned to top';
+  String get pinnedToBottom => zh ? '已置底' : 'Pinned to bottom';
+  String get unpinned => zh ? '已取消置顶/置底' : 'Unpinned';
+  String get pinFailed => zh ? '置顶失败，请重试' : 'Could not pin; try again';
+  String get reorderFailed =>
+      zh ? '排序保存失败，请重试' : 'Could not save the order; try again';
   String get skipThisOccurrence => zh ? '跳过本次' : 'Skip this occurrence';
   String get deleteWholeSeries => zh ? '删除整个系列' : 'Delete whole series';
   String get skipFailed => zh ? '跳过失败，请重试' : 'Could not skip. Try again.';
@@ -96,9 +109,8 @@ class R9Strings {
   String get accountAndSync => zh ? '账号与同步' : 'Account & sync';
   String minutes(int value) => zh ? '$value 分钟' : '$value min';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
-  String rolloverTitle(int count) => zh
-      ? '有 $count 项昨日未完成'
-      : '$count unfinished from earlier days';
+  String rolloverTitle(int count) =>
+      zh ? '有 $count 项昨日未完成' : '$count unfinished from earlier days';
   String get rolloverBody => zh
       ? '可把截止日改到今天并置顶；重复任务请在「已遗漏」中补做本次。'
       : 'Move their deadline to today and pin them; make up recurring ones from Missed.';
@@ -111,8 +123,7 @@ class R9Strings {
   String rolloverMoved(int count) =>
       zh ? '已移至今天 $count 项' : '$count moved to today';
   String get untitled => zh ? '未命名待办' : 'Untitled to-do';
-  String get rolloverFailed =>
-      zh ? '移动失败，请重试' : 'Could not move; try again';
+  String get rolloverFailed => zh ? '移动失败，请重试' : 'Could not move; try again';
   String nowAt(String clock) => zh ? '现在 $clock' : 'Now $clock';
   String openItems(int count) => zh ? '$count 项未完成' : '$count open';
   String dueOn(String date) => zh ? '$date 截止' : 'Due $date';
@@ -133,15 +144,20 @@ class R9Strings {
   String get batchDelete => zh ? '删除' : 'Delete';
   String get batchSetDue => zh ? '改截止日期' : 'Change due date';
   String get batchSetCalendar => zh ? '改日历' : 'Change calendar';
-  String batchDeleteTitle(int count) => zh
-      ? '把 $count 项移到回收站？'
-      : 'Move $count items to trash?';
+  String get batchPinTop => zh ? '置顶' : 'Pin to top';
+  String get batchPinBottom => zh ? '置底' : 'Pin to bottom';
+  String get batchUnpin => zh ? '取消置顶' : 'Unpin';
+  String batchPinnedTop(int count) => zh ? '已置顶 $count 项' : 'Pinned $count to top';
+  String batchPinnedBottom(int count) =>
+      zh ? '已置底 $count 项' : 'Pinned $count to bottom';
+  String batchUnpinned(int count) => zh ? '已取消置顶 $count 项' : 'Unpinned $count';
+  String batchDeleteTitle(int count) =>
+      zh ? '把 $count 项移到回收站？' : 'Move $count items to trash?';
   String get batchDeleteBody => zh
       ? '可以从回收站恢复，也可以立即撤销。'
       : 'You can restore them from trash or undo right away.';
   String get batchDeleteConfirm => zh ? '移到回收站' : 'Move to trash';
-  String batchCompleted(int count) =>
-      zh ? '已完成 $count 项' : 'Completed $count';
+  String batchCompleted(int count) => zh ? '已完成 $count 项' : 'Completed $count';
   String batchDeleted(int count) =>
       zh ? '已移到回收站 $count 项' : 'Moved $count to trash';
   String batchDueChanged(int count) =>
@@ -152,15 +168,14 @@ class R9Strings {
       zh ? '跳过 $count 项重复系列' : 'Skipped $count recurring';
   String batchSkippedInvalidDate(int count) =>
       zh ? '跳过 $count 项（开始晚于截止）' : 'Skipped $count (start after due)';
-  String batchSkippedOther(int count) =>
-      zh ? '跳过 $count 项' : 'Skipped $count';
+  String batchSkippedOther(int count) => zh ? '跳过 $count 项' : 'Skipped $count';
   String batchSkippedSummary(List<String> parts) =>
       zh ? '已跳过：${parts.join('、')}' : 'Skipped: ${parts.join(', ')}';
   String batchResultWithSkips(String result, String skipped) =>
       zh ? '$result；$skipped' : '$result; $skipped';
-  String get batchNothingChanged =>
-      zh ? '没有可更改的记录' : 'Nothing was changed';
-  String get batchFailed => zh ? '批量操作失败，请重试' : 'Batch action failed. Try again.';
+  String get batchNothingChanged => zh ? '没有可更改的记录' : 'Nothing was changed';
+  String get batchFailed =>
+      zh ? '批量操作失败，请重试' : 'Batch action failed. Try again.';
 
   // ── Today ────────────────────────────────────────────────────────────────
   String get dataLoadError => zh ? '数据暂时无法读取' : 'Data is unavailable';
@@ -259,8 +274,7 @@ class R9Strings {
   String get chooseOccurrenceToComplete =>
       zh ? '选择要完成的实例' : 'Choose which occurrence to complete';
   String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
-  String seriesRemaining(int count) =>
-      zh ? '还剩 $count 次' : '$count left';
+  String seriesRemaining(int count) => zh ? '还剩 $count 次' : '$count left';
   String get seriesEnded => zh ? '系列已结束' : 'Series ended';
 
   // ── Composer ─────────────────────────────────────────────────────────────
@@ -289,6 +303,7 @@ class R9Strings {
   String get setRepeat => zh ? '重复' : 'Repeat';
   String get setLocation => zh ? '地点' : 'Place';
   String get setTags => zh ? '标签' : 'Tags';
+  String inlineTagCreate(String name) => zh ? '新建 #$name' : 'Create #$name';
   String tagCount(int count) => zh ? '$count 个标签' : '$count tags';
   String get setReminders => zh ? '添加提醒' : 'Add reminder';
   String reminderCount(int count) => zh ? '$count 条提醒' : '$count reminders';
@@ -319,11 +334,16 @@ class R9Strings {
       zh ? '设为日程时间 $label' : 'Set event time $label';
   String nlpReplaceEventTime(String label) =>
       zh ? '替换日程时间为 $label' : 'Replace event time with $label';
+  String nlpSetRepeat(String label) => zh ? '设为重复 $label' : 'Repeat $label';
+  String nlpReplaceRepeat(String label) =>
+      zh ? '替换重复为 $label' : 'Replace repeat with $label';
   String get nlpIgnore => zh ? '忽略' : 'Ignore';
   String get nlpBadDate =>
       zh ? '这句话里的日期不存在，已忽略。' : 'That date does not exist. Ignored.';
   String get nlpBadTime =>
       zh ? '这句话里的时刻无效，已忽略。' : 'That clock reading is invalid. Ignored.';
+  String get nlpBadRepeat =>
+      zh ? '这句话里的重复规则无效，已忽略。' : 'That repeat rule is invalid. Ignored.';
   String get discardConfirmTitle => zh ? '放弃草稿？' : 'Discard draft?';
   String get discardConfirmBody => zh
       ? '当前未提交的内容会被丢弃，关闭创建器后也不会保留。'
@@ -341,10 +361,10 @@ class R9Strings {
   String captureNlpDetected(String label) =>
       zh ? '识别到「$label」' : 'Detected “$label”';
   String get captureSetDue => zh ? '设为截止' : 'Set deadline';
+  String get captureSetRepeat => zh ? '设为重复' : 'Set repeat';
   String get moreOptions => zh ? '更多选项 ›' : 'More options ›';
   String get collapseMore => zh ? '收起更多' : 'Collapse more';
-  String get saveFailedRetry =>
-      zh ? '保存失败，请重试' : 'Save failed. Retry.';
+  String get saveFailedRetry => zh ? '保存失败，请重试' : 'Save failed. Retry.';
   String get viewAction => zh ? '查看' : 'View';
   String get eventEndAfterStart =>
       zh ? '日程结束需要晚于开始' : 'An event must end after it starts';
@@ -441,6 +461,35 @@ class R9Strings {
   String get searchFailedBody => zh
       ? '这不是“没有结果”。数据仍在，只是这次查询失败了。'
       : 'This is not “no results”. The data is still there — this query failed.';
+
+  // ── Search filters (R12 B3.4) ────────────────────────────────────────────
+  String get searchFilter => zh ? '筛选' : 'Filter';
+  String get searchFilterTitle => zh ? '筛选搜索' : 'Filter search';
+  String get searchFilterAll => zh ? '全部' : 'All';
+  String get searchFilterStatus => zh ? '完成状态' : 'Status';
+  String get searchFilterOpen => zh ? '未完成' : 'Open';
+  String get searchFilterCompleted => zh ? '已完成' : 'Completed';
+  String get searchFilterDate => zh ? '日期范围' : 'Date range';
+  String get searchFilterToday => zh ? '今天' : 'Today';
+  String get searchFilterNext7 => zh ? '未来 7 天' : 'Next 7 days';
+  String get searchFilterThisMonth => zh ? '本月' : 'This month';
+  String get searchFilterCustom => zh ? '自定义' : 'Custom';
+  String get searchFilterFrom => zh ? '从' : 'From';
+  String get searchFilterTo => zh ? '到' : 'To';
+  String get searchFilterCalendar => zh ? '日历' : 'Calendar';
+  String get searchFilterTag => zh ? '标签' : 'Tag';
+  String get searchFilterNote => zh
+      ? '筛选只缩小搜索结果，不改变相关度排序；日程没有完成状态，因此选择完成或未完成时不显示日程。'
+      : 'Filters narrow results without changing relevance order. Events have no completion state, so choosing Open or Completed hides events.';
+  String get searchFilterClear => zh ? '清除筛选' : 'Clear filters';
+  String searchFilterActive(int count) =>
+      zh ? '已筛选 $count 项' : '$count filters active';
+  String get searchFilterEmpty =>
+      zh ? '没有符合筛选条件的结果' : 'No results match these filters';
+  String get searchFilterEmptyBody =>
+      zh ? '放宽或清除筛选条件后再试。' : 'Loosen or clear the filters and try again.';
+  String get searchFilterDateNone => zh ? '不限' : 'Any';
+  String get searchFilterPickDate => zh ? '选择日期' : 'Pick date';
 
   // ── AI ───────────────────────────────────────────────────────────────────
   String get aiIntro => zh

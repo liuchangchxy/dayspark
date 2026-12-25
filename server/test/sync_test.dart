@@ -166,6 +166,7 @@ void main() {
       'reminder_tag_attachment_v1',
       'calendar_v1',
       'todo_effort_v1',
+      'space_v1',
     ]);
 
     final unsupportedPush = await _push(
@@ -826,6 +827,82 @@ void main() {
       });
     },
   );
+
+  test('legacy recurring event without timezone: a timezone-only upsert merges '
+      'and switches server expansion to the series zone', () async {
+    final token = (await _register(app, 'legacy-tz@example.com'))['token']!;
+
+    // Created before payload.timezone existed: 09:00 America/New_York
+    // stored as the UTC instant 14:00Z, with no zone metadata.
+    final create = await _push(
+      app,
+      token,
+      ops: [
+        _upsertOp(
+          opId: 'legacy-tz-create',
+          recordId: 'rec-legacy-series',
+          type: 'event',
+          fields: {
+            'summary': 'Legacy series',
+            'startDt': '2026-03-06T14:00:00.000Z',
+            'endDt': '2026-03-06T14:30:00.000Z',
+            'isAllDay': false,
+            'rrule': 'FREQ=DAILY;COUNT=3',
+          },
+        ),
+      ],
+    );
+    expect(_results(create).single['status'], 'applied');
+
+    final from = DateTime.utc(2026, 3, 6);
+    final to = DateTime.utc(2026, 3, 12);
+    Future<List<DateTime>> expandStored() async {
+      final row = await (app.db.select(
+        app.db.records,
+      )..where((r) => r.id.equals('rec-legacy-series'))).getSingle();
+      return expandRecordsInWindow(
+        [row],
+        from: from,
+        to: to,
+      ).instances.map((instance) => instance.start.toUtc()).toList();
+    }
+
+    expect(await expandStored(), [
+      DateTime.utc(2026, 3, 6, 14),
+      DateTime.utc(2026, 3, 7, 14),
+      DateTime.utc(2026, 3, 8, 14),
+    ], reason: 'without a zone the legacy payload expands in UTC');
+
+    // A client backfills only the missing zone; field-level LWW keeps the
+    // rest of the legacy payload intact.
+    final backfill = await _push(
+      app,
+      token,
+      ops: [
+        _upsertOp(
+          opId: 'legacy-tz-backfill',
+          recordId: 'rec-legacy-series',
+          type: 'event',
+          baseRev: 1,
+          fields: {'timezone': 'America/New_York'},
+        ),
+      ],
+    );
+    final result = _results(backfill).single as Map<String, dynamic>;
+    expect(result['status'], 'applied');
+    final serverRecord = result['serverRecord'] as Map<String, dynamic>;
+    expect(serverRecord['rev'], 2);
+    final payload = serverRecord['payload'] as Map<String, dynamic>;
+    expect(payload['timezone'], 'America/New_York');
+    expect(payload['summary'], 'Legacy series');
+    expect(payload['rrule'], 'FREQ=DAILY;COUNT=3');
+
+    expect(await expandStored(), [
+      DateTime.utc(2026, 3, 6, 14), // 09:00 EST
+      DateTime.utc(2026, 3, 7, 14), // 09:00 EST
+      DateTime.utc(2026, 3, 8, 13), // 09:00 EDT after spring forward
+    ], reason: 'the series zone now drives DST-correct expansion');
+  });
 
   test(
     'delete vs update: delete wins by arrival, later upsert resurrects tombstone',

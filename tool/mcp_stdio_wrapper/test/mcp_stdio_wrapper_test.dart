@@ -491,7 +491,12 @@ void main() {
     final result = await Process.run(
       Platform.resolvedExecutable,
       <String>['run', 'bin/mcp_stdio_wrapper.dart'],
-      environment: <String, String>{'DAYSPARK_MCP_URL': ''},
+      environment: <String, String>{
+        'DAYSPARK_MCP_URL': '',
+        'DAYSPARK_MCP_LOCAL': '0',
+        'DAYSPARK_LOCAL_MCP_DISCOVERY':
+            '${tempDir.path}${Platform.pathSeparator}missing_local_mcp.json',
+      },
     );
     expect(result.exitCode, 78, reason: result.stderr.toString());
     expect(result.stderr.toString(), contains('DAYSPARK_MCP_URL'));
@@ -613,6 +618,79 @@ void main() {
                 '$error'.contains('DaySpark desktop app is not running'),
           ),
         ),
+      );
+    });
+  });
+
+  group('resolveSpaceSlug', () {
+    test('uses the enclosing git root from a nested working directory', () {
+      final temp = Directory.systemTemp.createTempSync('dayspark_space_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final repo = Directory('${temp.path}/Dayspark Demo')..createSync();
+      Directory('${repo.path}/.git').createSync();
+      final nested = Directory('${repo.path}/packages/app')
+        ..createSync(recursive: true);
+
+      expect(
+        resolveSpaceSlug(env: const {}, cwd: nested.path),
+        'dayspark-demo',
+      );
+    });
+
+    test('falls back to the nearest project manifest when there is no git',
+        () {
+      final temp = Directory.systemTemp.createTempSync('dayspark_space_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final app = Directory('${temp.path}/Notes App')..createSync();
+      File('${app.path}/package.json').writeAsStringSync('{}');
+      final nested = Directory('${app.path}/src')..createSync();
+
+      expect(resolveSpaceSlug(env: const {}, cwd: nested.path), 'notes-app');
+    });
+
+    test('marker file overrides git root and env overrides marker', () {
+      final temp = Directory.systemTemp.createTempSync('dayspark_space_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final repo = Directory('${temp.path}/Repo')..createSync();
+      Directory('${repo.path}/.git').createSync();
+      File('${repo.path}/.dayspark-space').writeAsStringSync('Acme Space\n');
+      final nested = Directory('${repo.path}/src')..createSync();
+
+      expect(
+        resolveSpaceSlug(env: const {}, cwd: nested.path),
+        'acme-space',
+      );
+      expect(
+        resolveSpaceSlug(
+          env: const {'DAYSPARK_SPACE': 'Env Target'},
+          cwd: nested.path,
+        ),
+        'env-target',
+      );
+      expect(
+        resolveSpaceSlug(
+          env: const {'DAYSPARK_PROJECT': 'Legacy Env'},
+          cwd: nested.path,
+        ),
+        'legacy-env',
+      );
+    });
+
+    test('plain directory falls back to personal, never its folder name', () {
+      final temp = Directory.systemTemp.createTempSync('dayspark_space_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final standalone = Directory('${temp.path}/Scratch Pad')
+        ..createSync();
+      expect(
+        resolveSpaceSlug(env: const {}, cwd: standalone.path),
+        'personal',
+      );
+      expect(
+        resolveSpaceSlug(
+          env: const {'DAYSPARK_SPACE': '///'},
+          cwd: standalone.path,
+        ),
+        'personal',
       );
     });
   });

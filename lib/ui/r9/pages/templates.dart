@@ -205,6 +205,7 @@ Future<R9SaveTemplateResult?> showR9SaveTemplateDialog(
 }) {
   return showDialog<R9SaveTemplateResult>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _SaveTemplateDialog(
       draft: draft,
@@ -265,7 +266,7 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(24),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(R9Size.r6),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
@@ -285,14 +286,13 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
                 controller: _name,
                 hint: l.templateNameHint,
                 autofocus: true,
-                onSubmitted: bound ? null : (_) => _submit(R9SaveTemplateChoice.saveNew),
+                onSubmitted: bound
+                    ? null
+                    : (_) => _submit(R9SaveTemplateChoice.saveNew),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: R9Type.meta.copyWith(color: ds.danger),
-                ),
+                Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
               ],
               const SizedBox(height: 16),
               Wrap(
@@ -358,8 +358,7 @@ class _TemplateEditorSheet extends ConsumerStatefulWidget {
       _TemplateEditorSheetState();
 }
 
-class _TemplateEditorSheetState
-    extends ConsumerState<_TemplateEditorSheet> {
+class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
   late final TextEditingController _title = TextEditingController(
     text: widget.template?.title ?? '',
   );
@@ -372,9 +371,7 @@ class _TemplateEditorSheetState
     widget.template?.effortMinutes,
   );
   late int? _calendarId = widget.template?.calendarId;
-  late List<String> _tagNames = decodeTemplateTags(
-    widget.template?.tagsJson,
-  );
+  late List<String> _tagNames = decodeTemplateTags(widget.template?.tagsJson);
   late List<R9DraftSubtask> _subtasks = [
     for (final s in decodeTemplateSubtasks(widget.template?.subtasksJson))
       R9DraftSubtask(
@@ -427,10 +424,7 @@ class _TemplateEditorSheetState
   }
 
   Future<void> _editSubtasks() async {
-    final result = await showR9DraftSubtaskSheet(
-      context,
-      initial: _subtasks,
-    );
+    final result = await showR9DraftSubtaskSheet(context, initial: _subtasks);
     if (result == null || !mounted) return;
     setState(() => _subtasks = result);
   }
@@ -502,8 +496,8 @@ class _TemplateEditorSheetState
     final l = R9EditorStrings.of(context);
     final calendars = ref.watch(r9CalendarsProvider);
     final existingTags = ref.watch(r9TagsProvider);
-    final calendarName = _calendarId != null &&
-            calendars.containsKey(_calendarId)
+    final calendarName =
+        _calendarId != null && calendars.containsKey(_calendarId)
         ? calendars[_calendarId]!.name
         : l.templateCalendarDefault;
     final addableTags = [
@@ -566,7 +560,7 @@ class _TemplateEditorSheetState
                 Container(
                   decoration: BoxDecoration(
                     color: ds.surface,
-                    borderRadius: BorderRadius.circular(R9Size.r4),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                     border: Border.all(color: ds.line),
                   ),
                   child: Column(
@@ -636,10 +630,7 @@ class _TemplateEditorSheetState
                 const SizedBox(height: 8),
                 Text(
                   l.templateSubtasksHint,
-                  style: R9Type.micro.copyWith(
-                    fontSize: 11.5,
-                    color: ds.muted,
-                  ),
+                  style: R9Type.micro.copyWith(fontSize: 11.5, color: ds.muted),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -689,10 +680,7 @@ class _TemplateEditorSheetState
                 ),
                 if (_tagError != null) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    _tagError!,
-                    style: R9Type.meta.copyWith(color: ds.warn),
-                  ),
+                  Text(_tagError!, style: R9Type.meta.copyWith(color: ds.warn)),
                 ],
                 if (addableTags.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -711,10 +699,7 @@ class _TemplateEditorSheetState
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: R9Type.meta.copyWith(color: ds.danger),
-                  ),
+                  Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
                 ],
               ],
             ),
@@ -786,7 +771,9 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
   }
 
   void _addRow() {
-    setState(() => _rows.add(_SubtaskRowState(const R9DraftSubtask(title: ''))));
+    setState(
+      () => _rows.add(_SubtaskRowState(const R9DraftSubtask(title: ''))),
+    );
   }
 
   void _removeRow(_SubtaskRowState row) {
@@ -850,7 +837,7 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
                       padding: const EdgeInsets.fromLTRB(10, 4, 4, 8),
                       decoration: BoxDecoration(
                         color: ds.surface,
-                        borderRadius: BorderRadius.circular(R9Size.r4),
+                        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                         border: Border.all(color: ds.line),
                       ),
                       child: Column(
@@ -1030,7 +1017,7 @@ class _LabeledField extends StatelessWidget {
         Container(
           decoration: BoxDecoration(
             color: ds.surface,
-            borderRadius: BorderRadius.circular(R9Size.r4),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
             border: Border.all(color: ds.line),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),

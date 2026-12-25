@@ -40,9 +40,13 @@ class DesktopCaptureWindowState {
 abstract interface class DesktopShellService {
   bool get isSupported;
 
+  /// [onCaptureDismissed] fires when the compact L0 window loses focus; the
+  /// capture surface treats it like Esc (cancel the capture and restore the
+  /// main window).
   Future<void> initialize({
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
+    VoidCallback? onCaptureDismissed,
   });
 
   Future<bool> isMainWindowVisible();
@@ -53,7 +57,16 @@ abstract interface class DesktopShellService {
 
   Future<DesktopCaptureWindowState> enterCaptureMode();
 
-  Future<void> exitCaptureMode(DesktopCaptureWindowState previous);
+  /// Restores the main window after compact L0 capture. [restoreFocus] is
+  /// false when the compact window only lost focus, so the app the user
+  /// switched to keeps the keyboard focus.
+  Future<void> exitCaptureMode(
+    DesktopCaptureWindowState previous, {
+    bool restoreFocus = true,
+  });
+
+  /// Starts a native drag of the compact L0 window (frameless window).
+  Future<void> beginCaptureDrag();
 
   Future<void> dispose();
 }
@@ -68,6 +81,7 @@ class NoopDesktopShellService implements DesktopShellService {
   Future<void> initialize({
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
+    VoidCallback? onCaptureDismissed,
   }) async {}
 
   @override
@@ -84,7 +98,13 @@ class NoopDesktopShellService implements DesktopShellService {
       DesktopCaptureWindowState.empty;
 
   @override
-  Future<void> exitCaptureMode(DesktopCaptureWindowState previous) async {}
+  Future<void> exitCaptureMode(
+    DesktopCaptureWindowState previous, {
+    bool restoreFocus = true,
+  }) async {}
+
+  @override
+  Future<void> beginCaptureDrag() async {}
 
   @override
   Future<void> dispose() async {}

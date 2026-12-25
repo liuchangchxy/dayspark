@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "desktop_widget_window.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -36,10 +37,14 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  // Desktop floating widget host bridge (no-op until the user enables it).
+  DesktopWidgetManager::Initialize(flutter_controller_->engine());
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  DesktopWidgetManager::Shutdown();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

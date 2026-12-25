@@ -17,6 +17,7 @@ import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../l10n/r9_calendar_strings.dart';
 import '../../../l10n/r9_strings.dart';
+import '../ai_entry.dart';
 import '../composer_draft.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -246,7 +247,10 @@ class CalendarPage extends ConsumerWidget {
           children: [
             Text(label, style: R9Type.micro.copyWith(color: ds.muted)),
             const SizedBox(height: 2),
-            Text(value, style: R9Type.body.copyWith(fontSize: 13, color: ds.ink)),
+            Text(
+              value,
+              style: R9Type.body.copyWith(fontSize: 13, color: ds.ink),
+            ),
           ],
         ),
       );
@@ -306,14 +310,13 @@ class CalendarPage extends ConsumerWidget {
                         if (opened) {
                           Navigator.of(sheetContext).pop();
                         } else {
-                          ScaffoldMessenger.maybeOf(sheetContext)
-                              ?.showR9SnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    strings.openSystemCalendarFailed,
-                                  ),
-                                ),
-                              );
+                          ScaffoldMessenger.maybeOf(
+                            sheetContext,
+                          )?.showR9SnackBar(
+                            SnackBar(
+                              content: Text(strings.openSystemCalendarFailed),
+                            ),
+                          );
                         }
                       },
                     ),
@@ -564,7 +567,7 @@ class CalendarPage extends ConsumerWidget {
         }) {
           return InkWell(
             onTap: () => Navigator.of(sheetContext).pop(value),
-            borderRadius: BorderRadius.circular(R9Size.r4),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(
@@ -731,7 +734,7 @@ class CalendarPage extends ConsumerWidget {
                   for (final todo in visible)
                     InkWell(
                       onTap: () => Navigator.of(sheetContext).pop(todo),
-                      borderRadius: BorderRadius.circular(R9Size.r4),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 46),
                         padding: const EdgeInsets.symmetric(
@@ -1223,7 +1226,6 @@ class _CalendarMobilePager extends ConsumerStatefulWidget {
 class _CalendarMobilePagerState extends ConsumerState<_CalendarMobilePager> {
   static const int _centerPage = 10000;
   static const int _pageCount = 20001;
-  static const Duration _pageDuration = Duration(milliseconds: 240);
 
   late DateTime _anchor;
   late int _anchorPage;
@@ -1272,15 +1274,13 @@ class _CalendarMobilePagerState extends ConsumerState<_CalendarMobilePager> {
     }
     if (delta != null && _controller.hasClients) {
       final targetPage = _anchorPage + delta;
-      final reduceMotion =
-          MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-      if (reduceMotion) {
+      if (R9Motion.reduce(context)) {
         _controller.jumpToPage(targetPage);
       } else {
         _controller.animateToPage(
           targetPage,
-          duration: _pageDuration,
-          curve: Curves.easeOutCubic,
+          duration: R9Motion.page,
+          curve: R9Motion.enter,
         );
       }
       return;
@@ -1398,10 +1398,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
     );
     final systemOverlay = ref
         .watch(
-          systemCalendarOverlayProvider((
-            start: rangeStart,
-            end: rangeEnd,
-          )),
+          systemCalendarOverlayProvider((start: rangeStart, end: rangeEnd)),
         )
         .valueOrNull;
     final externalEvents = <CalendaEventAdapter>[];
@@ -1468,14 +1465,15 @@ class _CalendarPeriodContent extends ConsumerWidget {
 
     void openSlot(DateTime day, DateTime start, DateTime end) =>
         CalendarPage._showSlotActions(context, ref, day, start, end, strings);
-    Future<void> drop(Object data, DateTime day, int minute) => CalendarPage._handleDrop(
-      context: context,
-      ref: ref,
-      data: data,
-      day: day,
-      minute: minute,
-      strings: strings,
-    );
+    Future<void> drop(Object data, DateTime day, int minute) =>
+        CalendarPage._handleDrop(
+          context: context,
+          ref: ref,
+          data: data,
+          day: day,
+          minute: minute,
+          strings: strings,
+        );
     Future<void> resize(_GridSegment segment, DateTime day, int endMin) =>
         CalendarPage._handleResize(
           context: context,
@@ -1530,6 +1528,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
           );
         }
         return ListView(
+          key: PageStorageKey(
+            'calendar-month-${browse.millisecondsSinceEpoch}',
+          ),
           padding: EdgeInsets.zero,
           children: [
             board,
@@ -1550,8 +1551,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
             ),
             _MobilePlanningBar(
               strings: strings,
-              count:
-                  ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0,
+              count: ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0,
               onTap: () => showR9PlanningSheet(
                 context,
                 ref,
@@ -1617,6 +1617,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
                 onOpenEvent: openEvent,
                 onOpenTodo: openTodo,
                 showDayViewLink: false,
+                storageKey: 'calendar-week-${browse.millisecondsSinceEpoch}',
               ),
             ),
           ],
@@ -1734,7 +1735,7 @@ class _CalendarHeader extends StatelessWidget {
     final ds = context.r9;
     final title = InkWell(
       onTap: onPickDate,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Row(
@@ -1832,7 +1833,7 @@ class _CalendarHeader extends StatelessWidget {
       // creating an event lives in the floating + (`.m-fab`).
       final mobileTitle = InkWell(
         onTap: onPickDate,
-        borderRadius: BorderRadius.circular(R9Size.r3),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(
@@ -1893,6 +1894,7 @@ class _CalendarHeader extends StatelessWidget {
                       tooltip: filterTooltip,
                       onPressed: onFilter,
                     ),
+                    const R9AiEntryButton(),
                     R9IconButton(
                       icon: Icons.search,
                       size: R9Size.touchTarget,
@@ -2884,7 +2886,7 @@ class _WeekStrip extends StatelessWidget {
                     color: r9SameDay(day, browse)
                         ? ds.surface
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     border: Border.all(
                       color: r9SameDay(day, browse)
                           ? ds.line
@@ -3720,12 +3722,12 @@ class _TimeBlock extends StatelessWidget {
     if (isPlan) {
       body = R9DashedBorder(
         color: segment.color.withValues(alpha: 0.55),
-        radius: R9Size.r5,
+        radius: ds.r(R9Size.r5),
         child: Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: ds.surface,
-            borderRadius: BorderRadius.circular(R9Size.r5),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
             border: Border(left: BorderSide(color: segment.color, width: 2)),
           ),
           child: content,
@@ -3736,7 +3738,7 @@ class _TimeBlock extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: segment.color.withValues(alpha: context.r9Dark ? 0.24 : 0.10),
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           border: Border(left: BorderSide(color: segment.color, width: 3)),
         ),
         child: content,
@@ -3744,7 +3746,7 @@ class _TimeBlock extends StatelessWidget {
     }
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r5),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       child: body,
     );
   }
@@ -3834,7 +3836,7 @@ class _ResizeHandleState extends State<_ResizeHandle> {
                 decoration: BoxDecoration(
                   color: ds.surface,
                   border: Border.all(color: ds.line),
-                  borderRadius: BorderRadius.circular(R9Size.r3),
+                  borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 ),
                 child: Text(
                   widget.strings.timeRangeMinutes(widget.startMin, preview),
@@ -3907,9 +3909,9 @@ class _DragFeedback extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         border: Border.all(color: ds.line),
-        boxShadow: R9Shadows.one,
+        boxShadow: R9Shadows.one(context),
       ),
       child: Row(
         children: [
@@ -4082,13 +4084,13 @@ class _AllDayChip extends StatelessWidget {
     );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r2),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
       child: Container(
         height: 20,
         padding: const EdgeInsets.only(left: 5, right: 4),
         decoration: BoxDecoration(
           color: color.withValues(alpha: context.r9Dark ? 0.20 : 0.10),
-          borderRadius: BorderRadius.circular(R9Size.r2),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
           border: Border(left: BorderSide(color: color, width: 2)),
         ),
         child: Row(
@@ -4115,6 +4117,7 @@ class _AgendaPanel extends StatelessWidget {
     required this.onOpenTodo,
     this.showDayViewLink = true,
     this.scrollable = true,
+    this.storageKey,
   });
 
   final DateTime day;
@@ -4134,6 +4137,9 @@ class _AgendaPanel extends StatelessWidget {
   /// The phone Day view hosts the agenda inside its own single page scroll, so
   /// the panel renders its body unwrapped instead of owning a second ListView.
   final bool scrollable;
+
+  /// Restores the agenda scroll after the phone opens a detail and returns.
+  final String? storageKey;
 
   @override
   Widget build(BuildContext context) {
@@ -4210,7 +4216,7 @@ class _AgendaPanel extends StatelessWidget {
                 if (showDayViewLink)
                   InkWell(
                     onTap: onDayView,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -4247,6 +4253,9 @@ class _AgendaPanel extends StatelessWidget {
           if (scrollable)
             Expanded(
               child: ListView(
+                key: storageKey == null
+                    ? null
+                    : PageStorageKey(storageKey!),
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
                 children: [body],
               ),
@@ -4575,6 +4584,7 @@ class _MobileDayView extends StatelessWidget {
     return Container(
       color: ds.surface,
       child: ListView(
+        key: PageStorageKey('calendar-day-${day.millisecondsSinceEpoch}'),
         padding: const EdgeInsets.only(bottom: 12),
         children: [
           agenda,
@@ -4680,9 +4690,9 @@ class _MobilePlanningBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         child: R9DashedBorder(
-          radius: R9Size.r4,
+          radius: ds.r(R9Size.r4),
           child: Container(
             constraints: const BoxConstraints(minHeight: 46),
             padding: const EdgeInsets.symmetric(horizontal: 12),

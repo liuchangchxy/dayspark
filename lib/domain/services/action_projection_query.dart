@@ -27,7 +27,11 @@ class ActionProjectionQuery {
     required List<Todo> allTodos,
     required List<TaskInstanceState> instanceStates,
     DateTime? nowUtc,
+    int overdueLookbackDays = kDefaultOverdueLookbackDays,
   }) {
+    final lookbackDays = overdueLookbackDays < 1
+        ? kDefaultOverdueLookbackDays
+        : overdueLookbackDays;
     final now = nowUtc ?? DateTime.now().toUtc();
     final startOfDay = date.isUtc
         ? DateTime.utc(date.year, date.month, date.day)
@@ -75,7 +79,10 @@ class ActionProjectionQuery {
     final completedTodayTaskInstances = <ProjectedTaskInstance>[];
     final endInfoByTodoId = <int, SeriesEndInfo>{};
 
-    final thirtyDaysAgo = civilDateAddDays(startOfDay, -30);
+    final lookbackStart = civilDateAddDays(startOfDay, -lookbackDays);
+    // Supported rules produce at most one occurrence per civil day, so the
+    // recent window and each probe page need at most `lookbackDays` matches.
+    final expansionLimit = lookbackDays + 2 > 200 ? lookbackDays + 2 : 200;
 
     for (final todo in recurringTodos) {
       final TodoRecurrence recurrence;
@@ -120,9 +127,9 @@ class ActionProjectionQuery {
       try {
         expansion = expandTodoOccurrences(
           todo,
-          startInclusive: thirtyDaysAgo,
+          startInclusive: lookbackStart,
           endExclusive: endOfDay,
-          maxOccurrences: 200,
+          maxOccurrences: expansionLimit,
         );
       } on RecurrenceRuleException catch (e) {
         if (e.kind == RecurrenceRuleErrorKind.unsupported) {
@@ -169,7 +176,10 @@ class ActionProjectionQuery {
         if (instance.isPending) {
           if (instance.isToday(startOfDay)) {
             todayTaskInstances.add(instance);
-          } else if (instance.isMissedWithin30Days(startOfDay)) {
+          } else if (instance.isMissedWithin30Days(
+            startOfDay,
+            lookbackDays: lookbackDays,
+          )) {
             missedTaskInstances.add(instance);
           }
         }
@@ -209,13 +219,13 @@ class ActionProjectionQuery {
       );
       if (endInfo != null) endInfoByTodoId[todo.id] = endInfo;
 
-      if (anchorDate.isBefore(thirtyDaysAgo)) {
-        var pageEnd = thirtyDaysAgo;
+      if (anchorDate.isBefore(lookbackStart)) {
+        var pageEnd = lookbackStart;
         var foundPendingEarlier = false;
         var exhaustedHistory = false;
         const probeMaxPages = 24;
         for (var p = 0; p < probeMaxPages; p++) {
-          final pageStart = civilDateAddDays(pageEnd, -30);
+          final pageStart = civilDateAddDays(pageEnd, -lookbackDays);
           final effectiveStart =
               pageStart.isBefore(anchorDate) ? anchorDate : pageStart;
           try {
@@ -223,7 +233,7 @@ class ActionProjectionQuery {
               todo,
               startInclusive: effectiveStart,
               endExclusive: pageEnd,
-              maxOccurrences: 100,
+              maxOccurrences: expansionLimit,
             );
             if (earlierExpansion.status ==
                     TodoOccurrenceExpansionStatus.expanded &&
@@ -323,16 +333,25 @@ class ActionProjectionQuery {
 
   /// Queries [AppDatabase] directly for all underlying records and returns
   /// the unified [ActionProjectionData] for [date].
+  ///
+  /// [overdueLookbackDays] bounds both ordinary overdue to-dos and recurring
+  /// missed occurrences to the recent civil-day window (R9.1 §43). Defaults
+  /// to 30 days so older callers keep their previous behaviour.
   static Future<ActionProjectionData> fetch(
     AppDatabase db, {
     required DateTime date,
+    int overdueLookbackDays = kDefaultOverdueLookbackDays,
   }) async {
+    final lookbackDays = overdueLookbackDays < 1
+        ? kDefaultOverdueLookbackDays
+        : overdueLookbackDays;
     final startOfDay = date.isUtc
         ? DateTime.utc(date.year, date.month, date.day)
         : DateTime(date.year, date.month, date.day);
     final endOfDay = date.isUtc
         ? DateTime.utc(date.year, date.month, date.day + 1)
         : DateTime(date.year, date.month, date.day + 1);
+    final lookbackStart = civilDateAddDays(startOfDay, -lookbackDays);
 
     final eventCandidates = await db.eventsDao.getEventCandidates(
       startOfDay,
@@ -368,6 +387,7 @@ class ActionProjectionQuery {
                 t.rrule.isNull() &
                 t.recurrenceRule.isNull() &
                 t.dueDate.isNotNull() &
+                t.dueDate.isBiggerOrEqualValue(lookbackStart) &
                 t.dueDate.isSmallerThanValue(startOfDay),
           )
           ..orderBy([
@@ -428,6 +448,7 @@ class ActionProjectionQuery {
       recurringTodos: recurringTodos,
       allTodos: allTodos,
       instanceStates: instanceStates,
+      overdueLookbackDays: lookbackDays,
     );
   }
 }

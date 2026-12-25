@@ -124,15 +124,26 @@ final class EventWriter {
     tx.removed(RecordType.event, id, reminderIds: reminderIds);
   }
 
-  static Future<void> emptyTrash(AppDatabase db, RecordScope tx) async {
-    final deleted = await (db.select(
-      db.events,
-    )..where((t) => t.deletedAt.isNotNull())).get();
+  /// Hard-deletes trashed events. With [before], only rows whose `deletedAt`
+  /// is strictly earlier than [before] are removed; a row deleted at exactly
+  /// [before] stays (retention cutoff is exclusive).
+  static Future<int> emptyTrash(
+    AppDatabase db,
+    RecordScope tx, {
+    DateTime? before,
+  }) async {
+    final query = db.select(db.events)
+      ..where((t) => t.deletedAt.isNotNull());
+    if (before != null) {
+      query.where((t) => t.deletedAt.isSmallerThanValue(before));
+    }
+    final deleted = await query.get();
     final ids = deleted.map((e) => e.id).toList();
+    if (ids.isEmpty) return 0;
     final reminderIds = await ReminderWriter.idsByParent(db, 'event', ids);
     final targets = await SyncOutbox.captureDeletes(db, RecordType.event, ids);
     await _enqueueChildDeletes(db, ids);
-    await db.eventsDao.emptyEventTrash();
+    await db.eventsDao.emptyEventTrash(before: before);
     await SyncOutbox.enqueueDeletes(db, targets);
     for (final id in ids) {
       tx.removed(
@@ -141,6 +152,7 @@ final class EventWriter {
         reminderIds: reminderIds[id] ?? const <int>[],
       );
     }
+    return ids.length;
   }
 
   /// Permanently deleting an event also tombstones its synced children.

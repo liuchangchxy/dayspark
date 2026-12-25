@@ -9,6 +9,7 @@ import '../db.dart';
 import '../http.dart';
 import 'resources.dart';
 import 'schemas.dart';
+import 'spaces.dart';
 import 'tools.dart';
 
 // Stateless Streamable HTTP profile: one JSON-RPC message per POST → one
@@ -111,6 +112,14 @@ class McpEndpoint {
     }
     final userId = claims.userId;
     final scope = claims.scope;
+    final rawSpace =
+        (request.headers['x-dayspark-space'] ??
+                request.headers['x-dayspark-project'] ??
+                '')
+            .trim();
+    final space = rawSpace.isEmpty
+        ? personalSpaceSlug
+        : (normalizeSpaceSlug(rawSpace) ?? rawSpace.toLowerCase());
     final contentType = request.headers['content-type'];
     if (contentType != null && !contentType.contains('application/json')) {
       return jsonError(
@@ -177,7 +186,13 @@ class McpEndpoint {
     }
 
     try {
-      final result = await _dispatch(userId, scope, method, message['params']);
+      final result = await _dispatch(
+        userId,
+        scope,
+        space,
+        method,
+        message['params'],
+      );
       if (!isRequest) {
         return Response(202);
       }
@@ -232,6 +247,7 @@ class McpEndpoint {
   Future<Map<String, Object?>> _dispatch(
     String userId,
     String? scope,
+    String space,
     String method,
     Object? params,
   ) async {
@@ -245,7 +261,7 @@ class McpEndpoint {
           'tools': tools.map((t) => t.toJson()).toList(),
         };
       case 'tools/call':
-        return _toolsCall(userId, scope, params);
+        return _toolsCall(userId, scope, space, params);
       case 'resources/list':
         _requireScope(
           userId,
@@ -257,7 +273,7 @@ class McpEndpoint {
           'resources': mcpResources.map((r) => r.toJson()).toList(),
         };
       case 'resources/read':
-        return _resourcesRead(userId, scope, params);
+        return _resourcesRead(userId, scope, space, params);
       default:
         throw _JsonRpcError(-32601, 'Method not found: $method');
     }
@@ -309,14 +325,17 @@ class McpEndpoint {
       'instructions':
           'DaySpark calendar and task tools. Send datetimes as ISO 8601 with '
           'an explicit timezone offset or Z; responses are canonical UTC. '
-          'Recurrence is a structured object, never an RFC string. Business '
-          'failures arrive as isError tool results carrying code/message/hint.',
+          'Recurrence is a structured object, never an RFC string. Tasks and '
+          'allocations live in explicit spaces (default session space plus the '
+          'shared inbox; call list_spaces to see them). Business failures arrive '
+          'as isError tool results carrying code/message/hint.',
     };
   }
 
   Future<Map<String, Object?>> _toolsCall(
     String userId,
     String? scope,
+    String space,
     Object? params,
   ) async {
     if (params is! Map) {
@@ -372,8 +391,12 @@ class McpEndpoint {
       notifySeq: notifySeq,
       idempotency: idempotency,
       now: DateTime.now().toUtc(),
+      space: space,
     );
     try {
+      if (name != 'list_spaces') {
+        await validateSessionSpace(db, userId, space);
+      }
       final result = await tool.handler(ctx, args);
       final asError = result.remove('_isError');
       if (asError == true) {
@@ -390,6 +413,7 @@ class McpEndpoint {
   Future<Map<String, Object?>> _resourcesRead(
     String userId,
     String? scope,
+    String space,
     Object? params,
   ) async {
     _requireScope(userId, scope, tool: 'resources/read', readOnly: true);
@@ -406,8 +430,10 @@ class McpEndpoint {
       notifySeq: notifySeq,
       idempotency: idempotency,
       now: DateTime.now().toUtc(),
+      space: space,
     );
     try {
+      await validateSessionSpace(db, userId, space);
       final snapshot = await readMcpResource(ctx, uri);
       return <String, Object?>{
         'contents': <Object?>[

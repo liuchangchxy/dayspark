@@ -2,21 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show PhysicalKeyboardKey;
-import 'package:flutter/widgets.dart' show Size, VoidCallback, WidgetsBinding;
+import 'package:flutter/widgets.dart'
+    show Offset, Rect, Size, VoidCallback, WidgetsBinding;
 import 'package:hotkey_manager/hotkey_manager.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../core/utils/platform_target.dart';
 import '../../domain/providers/locale_provider.dart' show resolveAppLocale;
 import '../../l10n/app_localizations.dart';
+import 'capture_window_placement.dart';
 import 'desktop_shell_service_contract.dart';
 
 const String _trayIconAsset = 'windows/runner/resources/app_icon.ico';
 const String _trayTooltip = 'DaySpark';
-// Outer window size: Windows includes the native title bar, so ~300 leaves
-// the compact capture card its ~260px content height.
-const Size _captureWindowSize = Size(460, 300);
+// Compact L0 capture window (R12 B3.6): frameless, so the whole 420x180 is
+// the capture card. It opens next to the cursor and hides on blur.
+const Size _captureWindowSize = Size(420, 180);
 const String _captureHotKeyId = 'dayspark.quickCapture';
 
 /// Windows implementation: tray icon, Ctrl+Shift+Space global hotkey, close to
@@ -32,8 +35,12 @@ class WindowsDesktopShellService
   bool _initialized = false;
   bool _quitting = false;
   VoidCallback? _onCaptureRequested;
+  VoidCallback? _onCaptureDismissed;
   Future<void> Function()? _onQuit;
   HotKey? _captureHotKey;
+  bool _captureActive = false;
+  bool _captureFocused = false;
+  bool _suppressBlur = false;
 
   @override
   bool get isSupported => isWindows;
@@ -42,10 +49,12 @@ class WindowsDesktopShellService
   Future<void> initialize({
     required VoidCallback onCaptureRequested,
     required Future<void> Function() onQuit,
+    VoidCallback? onCaptureDismissed,
   }) async {
     if (!isWindows || _initialized) return;
     _initialized = true;
     _onCaptureRequested = onCaptureRequested;
+    _onCaptureDismissed = onCaptureDismissed;
     _onQuit = onQuit;
     try {
       await windowManager.ensureInitialized();
@@ -148,6 +157,23 @@ class WindowsDesktopShellService
   }
 
   @override
+  void onWindowFocus() {
+    if (!isWindows || !_captureActive) return;
+    _captureFocused = true;
+  }
+
+  @override
+  void onWindowBlur() {
+    if (!isWindows || !_captureActive || _suppressBlur) return;
+    // Only a focused compact window that loses focus is a dismissal. A blur
+    // during enter/exit or before the window was ever focused is ignored.
+    if (!_captureFocused) return;
+    _captureActive = false;
+    _captureFocused = false;
+    _onCaptureDismissed?.call();
+  }
+
+  @override
   Future<bool> isMainWindowVisible() async {
     if (!isWindows) return false;
     try {
@@ -197,23 +223,83 @@ class WindowsDesktopShellService
         skipTaskbar: await windowManager.isSkipTaskbar(),
         maximized: maximized,
       );
-      await windowManager.setSize(_captureWindowSize);
-      await windowManager.center();
-      await windowManager.setAlwaysOnTop(true);
-      await windowManager.setSkipTaskbar(true);
-      await windowManager.show();
-      await windowManager.focus();
+      _suppressBlur = true;
+      _captureFocused = false;
+      try {
+        // Frameless gives the capture card the full 420x180; pinning min and
+        // max size keeps the window from being resized while still letting
+        // Windows hit-test the Flutter view.
+        await windowManager.setAsFrameless();
+        await windowManager.setMinimumSize(_captureWindowSize);
+        await windowManager.setMaximumSize(_captureWindowSize);
+        final target = await _captureWindowBounds();
+        if (target != null) {
+          await windowManager.setBounds(target);
+        } else {
+          await windowManager.setSize(_captureWindowSize);
+          await windowManager.center();
+        }
+        await windowManager.setAlwaysOnTop(true);
+        await windowManager.setSkipTaskbar(true);
+        // Mark active before showing so the focus event that follows the
+        // first activation is not dropped.
+        _captureActive = true;
+        await windowManager.show();
+        await windowManager.focus();
+      } finally {
+        _suppressBlur = false;
+      }
       return previous;
     } catch (error) {
+      _captureActive = false;
+      _captureFocused = false;
       debugPrint('desktop shell: enter capture mode failed: $error');
       return DesktopCaptureWindowState.empty;
     }
   }
 
-  @override
-  Future<void> exitCaptureMode(DesktopCaptureWindowState previous) async {
-    if (!isWindows) return;
+  /// Window bounds beside the cursor, clamped to the cursor display's work
+  /// area. Returns null when screen information is unavailable.
+  Future<Rect?> _captureWindowBounds() async {
     try {
+      final cursor = await screenRetriever.getCursorScreenPoint();
+      final displays = await screenRetriever.getAllDisplays();
+      final areas = <Rect>[];
+      for (final display in displays) {
+        final position = display.visiblePosition;
+        final size = display.visibleSize;
+        if (position != null && size != null) {
+          areas.add(position & size);
+        } else {
+          areas.add(Offset.zero & display.size);
+        }
+      }
+      final area = captureWorkAreaFor(cursor, areas);
+      if (area == null) return null;
+      return placeCaptureWindow(
+        cursor: cursor,
+        windowSize: _captureWindowSize,
+        workArea: area,
+      );
+    } catch (error) {
+      debugPrint('desktop shell: cursor placement failed: $error');
+      return null;
+    }
+  }
+
+  @override
+  Future<void> exitCaptureMode(
+    DesktopCaptureWindowState previous, {
+    bool restoreFocus = true,
+  }) async {
+    if (!isWindows) return;
+    _captureActive = false;
+    _captureFocused = false;
+    _suppressBlur = true;
+    try {
+      await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+      await windowManager.setMinimumSize(Size.zero);
+      await windowManager.setMaximumSize(const Size(100000, 100000));
       await windowManager.setBounds(previous.bounds);
       await windowManager.setAlwaysOnTop(previous.alwaysOnTop);
       if (previous.maximized) await windowManager.maximize();
@@ -224,9 +310,21 @@ class WindowsDesktopShellService
       }
       await windowManager.setSkipTaskbar(previous.skipTaskbar);
       await windowManager.show();
-      await windowManager.focus();
+      if (restoreFocus) await windowManager.focus();
     } catch (error) {
       debugPrint('desktop shell: exit capture mode failed: $error');
+    } finally {
+      _suppressBlur = false;
+    }
+  }
+
+  @override
+  Future<void> beginCaptureDrag() async {
+    if (!isWindows) return;
+    try {
+      await windowManager.startDragging();
+    } catch (error) {
+      debugPrint('desktop shell: capture drag failed: $error');
     }
   }
 

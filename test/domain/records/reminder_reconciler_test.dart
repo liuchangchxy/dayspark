@@ -45,6 +45,15 @@ final class _FakeOs implements NotificationGateway {
   Future<R9NotificationPermission> notificationPermission() async => permission;
 
   @override
+  Future<void> requestPermission() async {}
+
+  @override
+  Future<bool> canScheduleExactAlarms() async => true;
+
+  @override
+  Future<void> requestExactAlarmsPermission() async {}
+
+  @override
   Future<List<PendingNotification>> pendingNotifications() async {
     return <PendingNotification>[
       for (final entry in held.values)
@@ -707,6 +716,23 @@ void main() {
         .toSet();
     expect(occurrenceIds, contains('v2:DATE:2026-06-08'));
     expect(occurrenceIds, contains('v2:DATE:2026-06-15'));
+  });
+
+  test('a daily series plan reports the horizon it reaches', () async {
+    final todoId = await createSeries(rrule: 'FREQ=DAILY');
+    await addReminder(todoId, DateTime(2026, 6, 8, 8));
+
+    await reconciler.reconcileAll();
+
+    expect(os.held, hasLength(kMaxSeriesSlotsPerReminder));
+    expect(
+      reconciler.lastReport?.horizonAt,
+      DateTime(2026, 6, 8 + kMaxSeriesSlotsPerReminder - 1, 8),
+    );
+    expect(
+      reconciler.lastReport?.horizonAt,
+      os.fireAts.last,
+    );
   });
 
   test(

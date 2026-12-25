@@ -70,6 +70,35 @@ void main() {
     expect(find.text('ACCOUNT & SERVICES'), findsOneWidget);
   });
 
+  r9TestWidgets('returning from a section restores the hub scroll position', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'));
+    await openMe(tester);
+
+    await scrollTo(tester, 'About');
+    final offset = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .pixels;
+    expect(offset, greaterThan(0));
+
+    await tester.tap(find.text('About').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+
+    // The hub is rebuilt when its sub-page closes; the prototype restores
+    // `S.mobMeScroll` so the user lands where they left off.
+    expect(
+      tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels,
+      closeTo(offset, 1),
+    );
+    expect(find.text('About'), findsOneWidget);
+  });
+
   r9TestWidgets('account and AI entries open their auxiliary pages', (
     tester,
   ) async {
@@ -80,6 +109,7 @@ void main() {
     );
     await openMe(tester);
 
+    expect(find.text('Not configured'), findsOneWidget);
     await tester.tap(find.text('AI assistant').last);
     await tester.pumpAndSettle();
     expect(find.text('One sentence'), findsOneWidget);

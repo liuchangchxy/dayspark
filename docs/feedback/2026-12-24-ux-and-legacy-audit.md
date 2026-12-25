@@ -290,9 +290,9 @@
 | F-06 英文分段溢出 | 已修复 | `primitives.dart:425,444` 分段文本可省略 |
 | F-07 嵌套输入框边框 | 已修复 | `planning_panel.dart:193-194,641-642` 补齐 `enabledBorder/focusedBorder` |
 | F-08 手机日历重复 + 按钮 | 已修复 | `calendar_page.dart` 已移除 `_CalendarFab` |
-| F-09 导航顺序与启动页 | 部分修复 | 已加 `startupDragNote`；启动页仍为 `AppTab { action, calendar, todos }`，不含「我的」，也不与 `dockOrder` 联动（`default_tab_provider.dart:6`、`shell.dart:156`） |
+| F-09 导航顺序与启动页 | 已修复 | 启动页统一为 `R9View`（含「我的」），与 `dockOrder` 共享顺序并在「通用」页按拖拽顺序展示；`default_tab` 旧值自动映射；提供恢复默认顺序（`lib/domain/navigation/start_view.dart`、`general_settings.dart`、`state.dart`） |
 | F-10 内部文案泄漏 | 已修复 | `meHubNote` 已改写，页尾改为 `DaySpark`，不再显示 `R9.1` |
-| F-11 语言/启动页分组 | 未修复 | 仍在「外观」分组（`appearance_settings.dart:89-122`） |
+| F-11 语言/启动页分组 | 已修复 | 新增「通用」设置分组（桌面左栏第 1 项、手机「我的 → 通用」），界面语言、启动页面与导航顺序移出「外观」（`general_settings.dart`、`r9_settings_strings.dart`） |
 | F-12 账号与同步文案 | 已修复 | `r9_settings_strings.dart` 已说明本地优先、自托管服务器、前台同步 |
 | F-13 AI 配置双返回 | 已修复 | `settings_page.dart` 已去掉重复面包屑，`ai` section 直达 `R9AiSettings` |
 | F-14 MuMu 系统日历写入 | 已验收 | 专用本地日历 `DaySpark`（id=1）存在，事件 `111` 已写入 `content://com.android.calendar/events`；未安装 Google 组件也可写 |
@@ -304,5 +304,17 @@
 - 后台同步未重建：同步依赖前台 SSE + 15s 轮询与手动同步。
 - 云盘同步 Provider（Google Drive/OneDrive/Dropbox/WebDAV 等）仅文档调研，未接入代码。
 - ~~CI 失败~~（已修复，`65a18d62`、`e8573e6b`）：Linux 构建补齐 `libkeybinder-3.0-dev`、`libayatana-appindicator3-dev`；Web 移动端冒烟改为检查底部 Composer 入口和 `Select To-dos` 分组；Linux golden 在 Linux runner 重新生成。`e8573e6b` 的 CI run `51579426620` 全部通过。
-- 文档冲突 L-17：`docs/DATA_CONTRACTS.md:44-45` 旧「系统日历只读」条款与 R11 双向同步并存。
+- ~~文档冲突 L-17~~（已修复）：`docs/DATA_CONTRACTS.md` 合并为单一「外部系统日历与双向同步」条款；Android `isDaySparkCalendarByNameAndAccount` 增加 `ACCOUNT_NAME = DaySpark` 校验且 `ensureDedicatedCalendar` 忽略调用方名称；iOS 创建专用日历时固定标题 `DaySpark`；`CONSTRAINTS.md` 与 R9.1_SPEC §13.9 同步修订。
 - 本轮另外修复：AI 助手「检测模型」把 OpenAI 兼容 `/models` 的 `{"data":[...]}` 当作裸数组解析导致失败（`728d620d`），已在 MuMu 上验证可列出模型、对话调用本机模型返回正确结果。
+
+## 追加反馈（2026-12-24 晚）
+
+| 项 | 当前状态 | 依据 |
+| --- | --- | --- |
+| G-01 配置后缺少全局统一 AI 入口 | 已修复并复测（Windows 宿主与 MuMu Android 均已安装新包） | `lib/ui/r9/ai_entry.dart` 的 `R9AiEntryButton` 在桌面顶栏与 Today/待办/日历/我的四个手机页头常驻，未配置或关闭 AI 开关时也不隐藏；保存配置自动启用；关闭开关只停用生成与对话。桌面设置左侧导航补回 AI 助手配置入口；`r9_ai_page_test.dart` 覆盖桌面与手机入口及保存流程。宿主安装 23:51 构建后，桌面顶栏可见 `AI` 胶囊，点击打开 AI 助手页；模拟器日历页头可见星芒入口 |
+| G-02 桌面顶栏 Today/待办/日历不能拖拽换序 | 已修复（widget 测试与 golden） | 桌面 `ReorderableListView` 与手机 dock 共用 `dockOrder` 与 `r9_workspace_dock_order`，保留隐藏 Me 槽位；`r9_experience_fixes_test.dart` |
+| G-03 桌面与手机图标不一致 | 已修复（资源已统一；Windows 安装包待安装后目视复测） | `windows/runner/resources/app_icon.ico` 7 档尺寸、Web favicon/PWA/maskable 均由 `assets/icon/icon.png` 生成 |
+| G-04 详情页子任务位置过深 | 已修复（widget 测试覆盖手机首屏可见） | `detail_page.dart` 子任务区移到标题/状态后、时间前；`r9_subtask_test.dart` |
+| G-05 “实现真正的多主题”等历史遗留未写入 DaySpark | 已核对并补齐（通过 MCP 写入 `dayspark` 空间，未读取本地数据库） | 依据现有 45 条 `dayspark` 任务、主对话历史（2026-12-21/23 主题反馈）、R11/R12 报告与当前源码：确认四套 `AppThemeStyle` 只是有限配色叠加且与强调色联动，用户要求的“完整主题系统”仍未实现；同时发现 R12 P2/P3 与 R11 建议项未入库。已通过本地 MCP 创建父任务「DaySpark R12/R13 遗漏任务补齐与体验一致性（2026-12-24 审计）」及 15 个子任务（多主题、搜索筛选、首启引导、桌面速记收口、语音输入、Android shortcuts、ACTION_SEND、#标签、置顶/排序、子任务自动完成/默认提醒、自定义快捷键、重复任务管理、提醒权限前置与下一次响铃、动效常量与减少动画、桌面/手机一致性回归）。另核实 `kalender` 依赖已由 `44fb22c3` 移除、`check_whitespace.py --selftest` 已接入 CI，已通过 MCP 将两条既有任务标记完成。 |
+| G-06 桌面端窗口失焦后内容消失 | 已修复并复测（provider/widget 测试通过；Windows 宿主安装新包后切到“设置”窗口，PrintWindow 抓取 DaySpark 仍显示完整 Today 内容） | `privacy_lock_provider.dart` 关闭隐私锁时忽略生命周期；仅 Android/iOS 在 `inactive`/`hidden`/`detached` 显示应用切换遮盖；桌面端失焦不遮盖不锁定，`paused`/`detached` 且未认证时仍锁定；`PrivacyLockGate` 仅在 `enabled && showAppSwitcherCover` 时显示遮盖。`privacy_lock_provider_test.dart`、`r9_privacy_lock_test.dart` 覆盖 |
+| G-07 桌面端 AI 入口实际不可见 | 已修复并复测（根因：旧实现按 `feature_aiAssistant`/配置门控，且宿主安装包早于修改） | 入口改为全平台常驻，不依赖开关或配置；已重新构建并安装 Windows 与 Android 包，桌面 `AI` 胶囊可见且可打开 AI 助手 |

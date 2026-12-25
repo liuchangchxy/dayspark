@@ -100,6 +100,19 @@ void main() {
     expect(payload['exdates'], '2026-03-07T09:00:00');
   });
 
+  test('isValidIanaTimeZone accepts only known IANA names', () {
+    tzdata.initializeTimeZones();
+    expect(isValidIanaTimeZone('Asia/Shanghai'), isTrue);
+    expect(isValidIanaTimeZone('America/New_York'), isTrue);
+    expect(isValidIanaTimeZone('UTC'), isTrue);
+    expect(isValidIanaTimeZone(null), isFalse);
+    expect(isValidIanaTimeZone(''), isFalse);
+    expect(isValidIanaTimeZone('   '), isFalse);
+    expect(isValidIanaTimeZone('Mars/Olympus_Mons'), isFalse);
+    expect(isValidIanaTimeZone('not a zone'), isFalse);
+    expect(isValidIanaTimeZone(42), isFalse);
+  });
+
   test('a recurrence change always carries its whole revisioned group', () {
     final dirty = dirtyFields(
       {

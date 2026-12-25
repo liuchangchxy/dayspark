@@ -125,21 +125,21 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
               Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
             ],
             const SizedBox(height: 14),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 R9Button(
                   label: _saving ? s.saving : s.saveConfig,
                   variant: R9ButtonVariant.primary,
                   onPressed: _saving ? null : () => _save(existing),
                 ),
-                if (configured) ...[
-                  const SizedBox(width: 8),
+                if (configured)
                   R9Button(
                     label: s.clearConfig,
                     variant: R9ButtonVariant.danger,
                     onPressed: _saving ? null : () => _clear(context, s),
                   ),
-                ],
               ],
             ),
             if (configured && existing != null)
@@ -272,6 +272,10 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         baseUrl: base,
         model: model,
       );
+      // A saved endpoint is ready to use: turn the assistant switch on so the
+      // global AI entry appears without a second trip to the toggle (and the
+      // switch can still turn it off again later, keeping the config).
+      await ref.read(setFeatureFlagProvider)(FeatureFlag.aiAssistant, true);
       if (!mounted) return;
       _key.clear();
       setState(() => _saving = false);

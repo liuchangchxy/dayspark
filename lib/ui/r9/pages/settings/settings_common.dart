@@ -8,14 +8,17 @@ import '../../feedback.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 
-/// The settings surface's addressable sections. The first eight are the
-/// prototype's fixed left column; AI is its own sub-page reached from the
-/// assistant page, exactly as the prototype keeps it out of the eight.
+/// The settings surface's addressable sections. Desktop shows every section
+/// in the left column including AI assistant: the AI overlay hides its global
+/// entry while the feature switch is off, so Settings must stay a direct way
+/// to the enable switch and model form on desktop.
 enum R9SettingsSection {
+  general,
   appearance,
   todo,
   calendar,
   tags,
+  spaces,
   templates,
   data,
   notifications,
@@ -26,13 +29,15 @@ enum R9SettingsSection {
 }
 
 extension R9SettingsSectionNav on R9SettingsSection {
-  bool get inPrimaryNav => this != R9SettingsSection.ai;
+  bool get inPrimaryNav => true;
 
   String label(R9SettingsStrings s) => switch (this) {
+    R9SettingsSection.general => s.sectionGeneral,
     R9SettingsSection.appearance => s.sectionAppearance,
     R9SettingsSection.todo => s.sectionTodo,
     R9SettingsSection.calendar => s.sectionCalendar,
     R9SettingsSection.tags => s.sectionTags,
+    R9SettingsSection.spaces => s.sectionSpaces,
     R9SettingsSection.templates => s.sectionTemplates,
     R9SettingsSection.data => s.sectionData,
     R9SettingsSection.notifications => s.sectionNotifications,
@@ -43,10 +48,12 @@ extension R9SettingsSectionNav on R9SettingsSection {
   };
 
   IconData get icon => switch (this) {
+    R9SettingsSection.general => Icons.tune_outlined,
     R9SettingsSection.appearance => Icons.palette_outlined,
     R9SettingsSection.todo => R9Icons.todo,
     R9SettingsSection.calendar => Icons.calendar_today_outlined,
     R9SettingsSection.tags => Icons.sell_outlined,
+    R9SettingsSection.spaces => Icons.workspaces_outline,
     R9SettingsSection.templates => Icons.bookmarks_outlined,
     R9SettingsSection.data => Icons.inventory_2_outlined,
     R9SettingsSection.notifications => R9Icons.reminder,
@@ -166,7 +173,7 @@ class R9SettingsCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       clipBehavior: Clip.antiAlias,
@@ -327,11 +334,11 @@ class R9SettingsTextField extends StatelessWidget {
               vertical: 12,
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.line),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.primary),
             ),
           ),
@@ -357,7 +364,7 @@ class R9SettingsForm extends StatelessWidget {
       decoration: BoxDecoration(
         color: ds.surface,
         border: Border.all(color: ds.line),
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -554,7 +561,7 @@ class R9SettingsStatStrip extends StatelessWidget {
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       clipBehavior: Clip.antiAlias,
@@ -637,15 +644,15 @@ class R9SettingsTaskCard extends StatelessWidget {
       opacity: enabled ? 1 : 0.5,
       child: Material(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         child: InkWell(
           onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           child: Container(
             constraints: const BoxConstraints(minHeight: 64),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(R9Size.r5),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
               border: Border.all(color: ds.line),
             ),
             child: Row(
@@ -655,7 +662,7 @@ class R9SettingsTaskCard extends StatelessWidget {
                   height: 28,
                   decoration: BoxDecoration(
                     color: ds.surface3,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                   ),
                   alignment: Alignment.center,
                   child: Icon(icon, size: 15, color: ds.ink2),
@@ -783,6 +790,7 @@ Future<bool> r9Confirm(
 }) async {
   final result = await showDialog<bool>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (ctx) {
       final ds = ctx.r9;
       final strings = ctx.r9s;
@@ -791,7 +799,7 @@ Future<bool> r9Confirm(
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(24),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(R9Size.r6),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
@@ -1122,4 +1130,72 @@ Map<int, int> r9CalendarContentCounts({
     counts.update(event.calendarId, (value) => value + 1, ifAbsent: () => 1);
   }
   return counts;
+}
+
+/// base.css `.quick`: a wrapped row of bordered pills; the selected pill fills
+/// with ink. Shared by the Appearance and General pages.
+class R9QuickRow<T> extends StatelessWidget {
+  const R9QuickRow({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.options,
+  });
+
+  final T value;
+  final ValueChanged<T> onChanged;
+  final List<(T, String)> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: [
+          for (final (option, label) in options)
+            Material(
+              color: option == value ? ds.ink : ds.surface,
+              borderRadius: BorderRadius.circular(5),
+              child: InkWell(
+                onTap: () => onChanged(option),
+                borderRadius: BorderRadius.circular(5),
+                child: Container(
+                  // base.css `.quick button` is 27px on desktop; the ≤999px
+                  // `.m-scroll .quick button` override makes it 40px / 12.5px
+                  // with 13px side padding.
+                  height: context.r9Desktop ? 27 : 40,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.r9Desktop ? 9 : 13,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: option == value ? ds.ink : ds.line,
+                    ),
+                  ),
+                  // A bare Container with `alignment` would stretch to the
+                  // Wrap's full width; widthFactor 1 shrink-wraps the pill.
+                  child: Center(
+                    widthFactor: 1,
+                    child: Text(
+                      label,
+                      style: R9Type.meta.copyWith(
+                        fontSize: context.r9Desktop ? 11.5 : 12.5,
+                        color: option == value ? ds.bg : ds.ink2,
+                        fontWeight: option == value
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

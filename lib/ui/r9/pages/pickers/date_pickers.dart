@@ -56,7 +56,7 @@ class _PickerShell extends StatelessWidget {
           color: ds.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(R9Size.r6),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
             side: BorderSide(color: ds.line),
           ),
           child: Column(
@@ -142,7 +142,6 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearOffset = 1900;
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
-  static const Duration _pageDuration = Duration(milliseconds: 220);
   static const double _miniRowHeight = 18;
   static const double _miniMonthHeight = 128;
   static const double _miniRowGap = 6;
@@ -206,8 +205,7 @@ class _MonthGridState extends State<_MonthGrid> {
     super.dispose();
   }
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  bool get _reduceMotion => R9Motion.reduce(context);
 
   void _replaceMonthController(DateTime month) {
     final old = _monthController;
@@ -262,7 +260,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         target,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -282,7 +280,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         target,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -290,7 +288,9 @@ class _MonthGridState extends State<_MonthGrid> {
 
   void _stepYear(int delta) {
     final target = _visibleYear + delta;
-    if (target < _yearOffset || target > _yearOffset + _yearPageCount - 1) return;
+    if (target < _yearOffset || target > _yearOffset + _yearPageCount - 1) {
+      return;
+    }
     final controller = _yearController;
     if (controller == null || !controller.hasClients) {
       setState(() => _visibleYear = target);
@@ -302,7 +302,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         page,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -321,7 +321,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         page,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -399,7 +399,7 @@ class _MonthGridState extends State<_MonthGrid> {
                   ? title
                   : InkWell(
                       onTap: onTitleTap,
-                      borderRadius: BorderRadius.circular(R9Size.r3),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -466,12 +466,8 @@ class _MonthGridState extends State<_MonthGrid> {
               setState(() => _month = month);
               widget.onMonthChanged?.call(month);
             },
-            itemBuilder: (context, page) => _buildMonthPage(
-              context,
-              ds,
-              _monthFromPage(page),
-              today,
-            ),
+            itemBuilder: (context, page) =>
+                _buildMonthPage(context, ds, _monthFromPage(page), today),
           ),
         ),
         const SizedBox(height: 8),
@@ -733,7 +729,7 @@ class _MonthGridState extends State<_MonthGrid> {
         margin: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           color: selected ? ds.ink : Colors.transparent,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
           border: isToday && !selected
               ? Border.all(color: ds.primary.withValues(alpha: 0.6))
               : null,
@@ -794,6 +790,7 @@ Future<DateTime?> showR9BrowsePicker(
 }) {
   return showDialog<DateTime>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (dialogContext) => _PickerShell(
       title: r9s.jumpToDate,
@@ -854,6 +851,7 @@ Future<R9DueValue?> showR9DuePicker(
 }) {
   return showDialog<R9DueValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _DuePicker(initial: initial, base: base),
   );
@@ -1022,6 +1020,7 @@ Future<R9PlanValue?> showR9SchedulePicker(
 }) {
   return showDialog<R9PlanValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _SchedulePicker(
       initialDate: date,
@@ -1310,6 +1309,7 @@ Future<R9EventTimeValue?> showR9EventTimePicker(
 }) {
   return showDialog<R9EventTimeValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _EventTimePicker(
       initialStart: start,

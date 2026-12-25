@@ -1,17 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_colors.dart' show DsColors;
 import '../../../domain/providers/home_widget_provider.dart';
+import '../../../domain/providers/shortcuts_provider.dart';
+import '../../../infrastructure/platform/desktop_shell_service.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
 import '../composer_submit.dart';
 import '../feedback.dart';
 import '../format.dart';
+import '../inline_tag_row.dart';
 import '../primitives.dart';
 import '../tokens.dart';
+import '../voice_input.dart';
 
 /// R12 §6.8 L0 极速捕获. It is a deliberately minimal projection of the one
 /// Draft: a read-only landing label, one focused title field, an optional NLP
@@ -19,9 +23,18 @@ import '../tokens.dart';
 /// Success closes immediately and refreshes widgets; failure keeps the input
 /// and offers an inline retry.
 class R9CaptureSurface extends ConsumerStatefulWidget {
-  const R9CaptureSurface({super.key, required this.mobile});
+  const R9CaptureSurface({
+    super.key,
+    required this.mobile,
+    this.compact = false,
+  }) : assert(!compact || !mobile);
 
   final bool mobile;
+
+  /// True inside the Windows compact L0 window: the card fills the 420×180
+  /// window edge to edge with no scrim, the header drags the window, and the
+  /// footer stays pinned so save is always reachable.
+  final bool compact;
 
   @override
   ConsumerState<R9CaptureSurface> createState() => _R9CaptureSurfaceState();
@@ -31,6 +44,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   final _title = TextEditingController();
   final _titleFocus = FocusNode();
   bool _submitting = false;
+  bool _voiceHint = false;
   String? _error;
   String? _syncedTitle;
 
@@ -73,6 +87,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
       _syncedTitle = draft.title;
     }
     final ds = context.r9;
+    if (widget.compact) return _compact(context, draft, ds);
     final card = Container(
       constraints: BoxConstraints(
         maxWidth: widget.mobile ? double.infinity : 420,
@@ -83,15 +98,13 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
       decoration: BoxDecoration(
         color: ds.surface,
         borderRadius: widget.mobile
-            ? const BorderRadius.vertical(top: Radius.circular(R9Size.r7))
-            : BorderRadius.circular(R9Size.r6),
+            ? BorderRadius.vertical(top: Radius.circular(ds.r(R9Size.r7)))
+            : BorderRadius.circular(ds.r(R9Size.r6)),
         border: Border.all(color: ds.line),
         boxShadow: R9Shadows.two(context),
       ),
       child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-        },
+        shortcuts: r9DismissShortcuts(ref),
         child: Actions(
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(
@@ -110,8 +123,22 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
                 if (draft.captureResumed) _resumeDraft(context),
                 _landing(context, draft),
                 _titleField(context),
-                if (_dueSuggestion(draft) != null)
-                  _nlpHint(context, draft, _dueSuggestion(draft)!),
+                if (_voiceHint)
+                  R9VoiceHint(
+                    mobile: widget.mobile,
+                    onDismiss: () => setState(() => _voiceHint = false),
+                  ),
+                R9InlineTagRow(
+                  controller: _title,
+                  draftTitle: draft.title,
+                  mobile: widget.mobile,
+                  onTitleChanged: (value) {
+                    _syncedTitle = value;
+                    _notifier.setTitle(value);
+                  },
+                ),
+                if (_nlpSuggestions(draft).isNotEmpty)
+                  _nlpHint(context, draft, _nlpSuggestions(draft)),
                 if (_error != null) _errorRow(context, _error!),
                 _foot(context),
               ],
@@ -158,6 +185,88 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
     );
   }
 
+  Widget _compact(BuildContext context, R9ComposerDraft draft, DsColors ds) {
+    final suggestions = _nlpSuggestions(draft);
+    return Material(
+      color: ds.surface,
+      shape: RoundedRectangleBorder(side: BorderSide(color: ds.line)),
+      clipBehavior: Clip.antiAlias,
+      child: Shortcuts(
+        shortcuts: r9DismissShortcuts(ref),
+        child: Actions(
+          actions: {
+            DismissIntent: CallbackAction<DismissIntent>(
+              onInvoke: (_) {
+                _cancel();
+                return null;
+              },
+            ),
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _compactHead(context),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (draft.captureResumed) _resumeDraft(context),
+                      _landing(context, draft),
+                      _titleField(context),
+                      if (_voiceHint)
+                        R9VoiceHint(
+                          mobile: widget.mobile,
+                          onDismiss: () => setState(() => _voiceHint = false),
+                        ),
+                      if (suggestions.isNotEmpty)
+                        _nlpHint(context, draft, suggestions),
+                      if (_error != null) _errorRow(context, _error!),
+                    ],
+                  ),
+                ),
+              ),
+              _foot(context),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _compactHead(BuildContext context) {
+    final ds = context.r9;
+    final shell = ref.read(desktopShellServiceProvider);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanStart: (_) => unawaited(shell.beginCaptureDrag()),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 2, 6, 0),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                r9s.captureTitle,
+                style: R9Type.sheetTitle.copyWith(fontSize: 15, color: ds.ink),
+              ),
+            ),
+            R9IconButton(
+              icon: Icons.close,
+              iconSize: 14,
+              size: 36,
+              tooltip: r9s.close,
+              onPressed: _cancel,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _head(BuildContext context) {
     final ds = context.r9;
     return Padding(
@@ -196,7 +305,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
         child: ExcludeSemantics(
           child: InkWell(
             onTap: _continueDraft,
-            borderRadius: BorderRadius.circular(R9Size.r3),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
             child: Container(
               constraints: const BoxConstraints(minHeight: 48),
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -277,49 +386,78 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: ds.line)),
         ),
-        child: TextField(
-          controller: _title,
-          focusNode: _titleFocus,
-          autofocus: true,
-          maxLines: 1,
-          textInputAction: TextInputAction.done,
-          style: R9Type.composerInput.copyWith(
-            fontSize: widget.mobile ? 16 : 15,
-            color: ds.ink,
-          ),
-          decoration: InputDecoration(
-            isCollapsed: true,
-            contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            hintText: r9s.composerTodoHint,
-            hintStyle: R9Type.composerInput.copyWith(
-              fontSize: widget.mobile ? 16 : 15,
-              color: ds.faint,
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _title,
+                focusNode: _titleFocus,
+                autofocus: true,
+                maxLines: 1,
+                textInputAction: TextInputAction.done,
+                style: R9Type.composerInput.copyWith(
+                  fontSize: widget.mobile ? 16 : 15,
+                  color: ds.ink,
+                ),
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  hintText: r9s.composerTodoHint,
+                  hintStyle: R9Type.composerInput.copyWith(
+                    fontSize: widget.mobile ? 16 : 15,
+                    color: ds.faint,
+                  ),
+                  border: InputBorder.none,
+                ),
+                onChanged: (value) {
+                  _syncedTitle = value;
+                  _notifier.setTitle(value);
+                },
+                onSubmitted: (_) => _submit(),
+              ),
             ),
-            border: InputBorder.none,
-          ),
-          onChanged: (value) {
-            _syncedTitle = value;
-            _notifier.setTitle(value);
-          },
-          onSubmitted: (_) => _submit(),
+            R9VoiceInputButton(
+              compact: widget.compact,
+              onPressed: _toggleVoiceHint,
+            ),
+          ],
         ),
       ),
     );
   }
 
-  R9Suggestion? _dueSuggestion(R9ComposerDraft draft) {
-    if (draft.suggestions.isEmpty) return null;
+  /// Only reveals platform guidance and returns focus to the title field so
+  /// the system keyboard / Win+H can type; it never records audio.
+  void _toggleVoiceHint() {
+    setState(() => _voiceHint = !_voiceHint);
+    _titleFocus.requestFocus();
+  }
+
+  List<R9Suggestion> _nlpSuggestions(R9ComposerDraft draft) {
+    if (draft.suggestions.isEmpty) return const [];
     final nlp = draft.suggestions.first.result;
-    if (nlp.dateError != null || nlp.timeError != null) return null;
-    if (!nlp.isUsable) return null;
-    for (final suggestion in draft.suggestions) {
-      if (suggestion.action == R9SuggestionAction.due) return suggestion;
+    if (nlp.dateError != null || nlp.timeError != null || nlp.repeatError != null) {
+      return const [];
     }
-    return null;
+    if (!nlp.isUsable) return const [];
+    // L0 stays one-tap: the primary reading as a deadline, plus a repeat
+    // hint. Alternative dates and plan suggestions belong to the full
+    // composer, where there is room to choose between them.
+    final primaryDate = nlp.date;
+    return [
+      for (final suggestion in draft.suggestions)
+        if (suggestion.action == R9SuggestionAction.due &&
+                suggestion.result.date == primaryDate ||
+            suggestion.action == R9SuggestionAction.repeat)
+          suggestion,
+    ];
   }
 
   String _suggestionTarget(R9Suggestion suggestion) {
     final nlp = suggestion.result;
+    if (suggestion.action == R9SuggestionAction.repeat) {
+      return r9RepeatLabel(nlp.repeatRule);
+    }
     final date = nlp.date;
     final parts = <String>[];
     if (date != null) {
@@ -334,9 +472,10 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   Widget _nlpHint(
     BuildContext context,
     R9ComposerDraft draft,
-    R9Suggestion suggestion,
+    List<R9Suggestion> suggestions,
   ) {
     final ds = context.r9;
+    final primary = suggestions.first;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         widget.mobile ? 16 : 12,
@@ -348,7 +487,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
         decoration: BoxDecoration(
           color: ds.warnSoft,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         ),
         child: Wrap(
           spacing: 2,
@@ -359,16 +498,23 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
-                r9s.captureNlpDetected(_suggestionTarget(suggestion)),
+                r9s.captureNlpDetected(_suggestionTarget(primary)),
                 style: R9Type.micro.copyWith(color: ds.warn),
               ),
             ),
+            for (final suggestion in suggestions)
+              _nlpButton(
+                context,
+                suggestion.action == R9SuggestionAction.repeat
+                    ? r9s.captureSetRepeat
+                    : r9s.captureSetDue,
+                onTap: () => _notifier.applySuggestion(suggestion),
+              ),
             _nlpButton(
               context,
-              r9s.captureSetDue,
-              onTap: () => _notifier.applySuggestion(suggestion),
+              r9s.nlpIgnore,
+              onTap: _notifier.dismissSuggestions,
             ),
-            _nlpButton(context, r9s.nlpIgnore, onTap: _notifier.dismissSuggestions),
           ],
         ),
       ),
@@ -407,7 +553,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
         padding: const EdgeInsets.fromLTRB(9, 2, 2, 2),
         decoration: BoxDecoration(
           color: ds.dangerSoft,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         ),
         child: Row(
           children: [
@@ -442,12 +588,14 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   Widget _foot(BuildContext context) {
     final ds = context.r9;
     return Container(
-      padding: EdgeInsets.fromLTRB(
-        widget.mobile ? 8 : 4,
-        4,
-        widget.mobile ? 16 : 12,
-        widget.mobile ? 10 + MediaQuery.paddingOf(context).bottom : 10,
-      ),
+      padding: widget.compact
+          ? const EdgeInsets.fromLTRB(4, 2, 12, 6)
+          : EdgeInsets.fromLTRB(
+              widget.mobile ? 8 : 4,
+              4,
+              widget.mobile ? 16 : 12,
+              widget.mobile ? 10 + MediaQuery.paddingOf(context).bottom : 10,
+            ),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: ds.lineSoft)),
       ),
@@ -499,11 +647,8 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   /// Returns to the existing live draft at the tier it was opened in.
   void _continueDraft() {
     _notifier.update(
-      (d) => d.copyWith(
-        capture: false,
-        captureResumed: false,
-        captureDate: null,
-      ),
+      (d) =>
+          d.copyWith(capture: false, captureResumed: false, captureDate: null),
     );
   }
 

@@ -2,14 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../domain/providers/default_tab_provider.dart';
-import '../../../../domain/providers/locale_provider.dart';
 import '../../../../domain/providers/theme_provider.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 
-/// Settings · 外观. Theme, accent, interface language and start page.
+/// Settings · 外观. Theme mode, theme style, accent and text size. Interface
+/// language, start page and navigation order live in Settings · 通用.
 class R9AppearanceSettings extends ConsumerWidget {
   const R9AppearanceSettings({super.key});
 
@@ -19,14 +18,9 @@ class R9AppearanceSettings extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
-    final locale = ref.watch(localeProvider);
     final textScale = ref.watch(textScaleOptionProvider);
-    final startup = ref.watch(defaultTabProvider);
     final brightness = Theme.of(context).brightness;
     final localizationsLocale = Localizations.localeOf(context);
-    final languageTag = locale == null
-        ? 'system'
-        : (locale.languageCode == 'zh' ? 'zh' : 'en');
 
     return R9SettingsScroll(
       children: [
@@ -34,7 +28,7 @@ class R9AppearanceSettings extends ConsumerWidget {
         R9SectionHead(label: s.themeSection),
         // settings.js appearance(): each preference is a `.quick` row of pill
         // buttons under its own section head — not a card of labelled fields.
-        _QuickRow<ThemeMode>(
+        R9QuickRow<ThemeMode>(
           value: themeMode,
           onChanged: (mode) =>
               ref.read(themeModeProvider.notifier).setThemeMode(mode),
@@ -59,6 +53,17 @@ class R9AppearanceSettings extends ConsumerWidget {
               ),
           ],
         ),
+        const SizedBox(height: 10),
+        _ThemePreview(
+          palette: style
+              .palette(brightness)
+              .withAccent(accent.resolve(brightness)),
+          styleLabel: s.styleName(style.zhName, style.enName),
+          accentLabel: s.accentName(accent.zhName, accent.enName),
+          sampleTitle: s.themePreviewTitle,
+          sampleBody: s.themePreviewBody,
+          sampleAction: s.themePreviewAction,
+        ),
         const SizedBox(height: 12),
         R9SectionHead(label: s.accentSection),
         Wrap(
@@ -76,7 +81,7 @@ class R9AppearanceSettings extends ConsumerWidget {
           ],
         ),
         R9SectionHead(label: s.fontSizeSection),
-        _QuickRow<TextScaleOption>(
+        R9QuickRow<TextScaleOption>(
           value: textScale,
           onChanged: (option) =>
               ref.read(textScaleOptionProvider.notifier).setOption(option),
@@ -86,108 +91,7 @@ class R9AppearanceSettings extends ConsumerWidget {
           ],
         ),
         R9SettingsNote(s.fontSizeNote),
-        R9SectionHead(label: s.languageSection),
-        _QuickRow<String>(
-          value: languageTag,
-          onChanged: (tag) {
-            final notifier = ref.read(localeProvider.notifier);
-            switch (tag) {
-              case 'zh':
-                notifier.setLocale(const Locale('zh'));
-              case 'en':
-                notifier.setLocale(const Locale('en'));
-              default:
-                notifier.setLocale(null);
-            }
-          },
-          options: [
-            ('system', s.languageSystem),
-            ('zh', s.languageZh),
-            ('en', s.languageEn),
-          ],
-        ),
-        R9SettingsNote(s.languageNote),
-        R9SectionHead(label: s.startupSection),
-        _QuickRow<AppTab>(
-          value: startup,
-          onChanged: (tab) =>
-              ref.read(defaultTabProvider.notifier).setDefaultTab(tab),
-          options: [
-            (AppTab.action, s.startupToday),
-            (AppTab.todos, s.startupTodo),
-            (AppTab.calendar, s.startupCalendar),
-          ],
-        ),
-        R9SettingsNote(s.startupNote),
-        R9SettingsNote(s.startupDragNote),
       ],
-    );
-  }
-}
-
-/// base.css `.quick`: a wrapped row of 27px bordered pills; the selected pill
-/// fills with ink. The prototype's appearance page is three of these rows.
-class _QuickRow<T> extends StatelessWidget {
-  const _QuickRow({
-    required this.value,
-    required this.onChanged,
-    required this.options,
-  });
-
-  final T value;
-  final ValueChanged<T> onChanged;
-  final List<(T, String)> options;
-
-  @override
-  Widget build(BuildContext context) {
-    final ds = context.r9;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 5,
-        children: [
-          for (final (option, label) in options)
-            Material(
-              color: option == value ? ds.ink : ds.surface,
-              borderRadius: BorderRadius.circular(5),
-              child: InkWell(
-                onTap: () => onChanged(option),
-                borderRadius: BorderRadius.circular(5),
-                child: Container(
-                  // base.css `.quick button` is 27px on desktop; the ≤999px
-                  // `.m-scroll .quick button` override makes it 40px / 12.5px
-                  // with 13px side padding.
-                  height: context.r9Desktop ? 27 : 40,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: context.r9Desktop ? 9 : 13,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: option == value ? ds.ink : ds.line,
-                    ),
-                  ),
-                  // A bare Container with `alignment` would stretch to the
-                  // Wrap's full width; widthFactor 1 shrink-wraps the pill.
-                  child: Center(
-                    widthFactor: 1,
-                    child: Text(
-                      label,
-                      style: R9Type.meta.copyWith(
-                        fontSize: context.r9Desktop ? 11.5 : 12.5,
-                        color: option == value ? ds.bg : ds.ink2,
-                        fontWeight: option == value
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -212,16 +116,16 @@ class _StyleChoice extends StatelessWidget {
     final ds = context.r9;
     return Material(
       color: selected ? ds.surface : Colors.transparent,
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         child: Container(
           height: context.r9Desktop ? 34 : 48,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: selected ? ds.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(R9Size.r4),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
             border: Border.all(color: selected ? ds.ink : ds.line),
             boxShadow: selected
                 ? [BoxShadow(color: ds.ink, spreadRadius: 1)]
@@ -231,21 +135,35 @@ class _StyleChoice extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 18,
+                width: 22,
                 height: 18,
+                padding: const EdgeInsets.all(2.5),
                 decoration: BoxDecoration(
                   color: palette.bg,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(color: palette.line),
                 ),
-                alignment: Alignment.center,
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: palette.primary,
-                    shape: BoxShape.circle,
-                  ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: palette.surface,
+                        borderRadius: BorderRadius.circular(1.5),
+                        border: Border.all(color: palette.lineSoft),
+                      ),
+                    ),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: palette.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 6),
@@ -283,10 +201,10 @@ class _AccentChoice extends StatelessWidget {
     final ds = context.r9;
     return Material(
       color: selected ? ds.surface : Colors.transparent,
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         child: Container(
           // `.ac-grid button` is 34px on desktop; the ≤999px rule raises it
           // to a 48px-tall cell on phones.
@@ -296,7 +214,7 @@ class _AccentChoice extends StatelessWidget {
             // The ring is a shadow behind the chip, so the box needs its own
             // fill; without it the shadow shows through the whole cell.
             color: selected ? ds.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(R9Size.r4),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
             border: Border.all(color: selected ? ds.ink : ds.line),
             // `.ac-grid button.on` adds `box-shadow: 0 0 0 1px var(--ink)`
             // on top of the border, so the chosen chip reads as a 2px ring.
@@ -320,6 +238,136 @@ class _AccentChoice extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A live miniature of the current style + accent combination: page paper,
+/// raised card, primary text, secondary text, a primary button and a danger
+/// dot. It reads the same `DsColors` the app uses, so it is a real preview of
+/// the chosen theme rather than a static illustration.
+class _ThemePreview extends StatelessWidget {
+  const _ThemePreview({
+    required this.palette,
+    required this.styleLabel,
+    required this.accentLabel,
+    required this.sampleTitle,
+    required this.sampleBody,
+    required this.sampleAction,
+  });
+
+  final DsColors palette;
+  final String styleLabel;
+  final String accentLabel;
+  final String sampleTitle;
+  final String sampleBody;
+  final String sampleAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.bg,
+        borderRadius: BorderRadius.circular(palette.r(R9Size.r6)),
+        border: Border.all(color: palette.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: palette.surface,
+                  borderRadius: BorderRadius.circular(palette.r(R9Size.r4)),
+                  border: Border.all(color: palette.lineSoft),
+                ),
+                child: Text(
+                  sampleTitle,
+                  style: R9Type.rowTitle.copyWith(color: palette.ink),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$styleLabel · $accentLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: R9Type.micro.copyWith(color: palette.ink3),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            sampleBody,
+            style: R9Type.body.copyWith(fontSize: 12, color: palette.ink2),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.primary,
+                  borderRadius: BorderRadius.circular(palette.r(R9Size.r4)),
+                ),
+                child: Text(
+                  sampleAction,
+                  style: R9Type.micro.copyWith(
+                    color: palette.onPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: palette.primarySoft,
+                  borderRadius: BorderRadius.circular(palette.r(R9Size.r4)),
+                ),
+                child: Text(
+                  sampleAction,
+                  style: R9Type.micro.copyWith(color: palette.primary),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: palette.success,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: palette.warn,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: palette.danger,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

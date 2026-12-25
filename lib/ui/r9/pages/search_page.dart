@@ -6,6 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/search_provider.dart';
+import '../../../domain/providers/shortcuts_provider.dart';
+import '../../../domain/services/search_filter.dart';
+import '../../../l10n/r9_shortcut_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
 import '../data.dart';
@@ -13,6 +16,7 @@ import '../format.dart';
 import '../primitives.dart';
 import '../state.dart';
 import '../tokens.dart';
+import 'sheets.dart' show showSearchFilterSheet;
 
 /// R9.1 Search.
 ///
@@ -107,10 +111,13 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     _loadMore();
   }
 
+  SearchKey _keyFor(String query) =>
+      (query: query, filter: ref.read(searchFilterProvider));
+
   void _loadMore() {
     final query = _painted;
     if (query.isEmpty) return;
-    final session = ref.read(searchSessionProvider(query).notifier);
+    final session = ref.read(searchSessionProvider(_keyFor(query)).notifier);
     session.loadMore();
   }
 
@@ -145,10 +152,17 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     // window; acting here would close Search or open a row mid-word.
     if (_controller.value.composing.isValid) return KeyEventResult.ignored;
 
+    final close = ref.read(shortcutBindingsProvider)[ShortcutAction.close]!;
+    if (shortcutMatches(
+      ShortcutAction.close,
+      close,
+      event,
+      HardwareKeyboard.instance,
+    )) {
+      _close();
+      return KeyEventResult.handled;
+    }
     switch (event.logicalKey) {
-      case LogicalKeyboardKey.escape:
-        _close();
-        return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
         _moveSelection(1);
         return KeyEventResult.handled;
@@ -227,7 +241,9 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
 
   List<_SearchItem> _items() {
     if (_painted.isEmpty) return const [];
-    final results = ref.read(searchSessionProvider(_painted)).valueOrNull;
+    final results = ref
+        .read(searchSessionProvider(_keyFor(_painted)))
+        .valueOrNull;
     if (results == null) return const [];
     final calendars = ref.read(r9CalendarsProvider);
     final items = <_SearchItem>[];
@@ -287,6 +303,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
   Future<_DraftChoice?> _confirmDraftReplacement() {
     return showDialog<_DraftChoice>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: dialogContext.r9.surface,
@@ -321,10 +338,15 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
   Widget build(BuildContext context) {
     final ds = context.r9;
     final search = ref.watch(r9SearchProvider);
+    final filter = ref.watch(searchFilterProvider);
+    ref.listen<SearchFilter>(searchFilterProvider, (previous, next) {
+      if (previous != next) {
+        ref.read(r9SearchProvider.notifier).setSelected(-1);
+      }
+    });
     final query = _painted;
-    final async = query.isEmpty
-        ? null
-        : ref.watch(searchSessionProvider(query));
+    final key = (query: query, filter: filter);
+    final async = query.isEmpty ? null : ref.watch(searchSessionProvider(key));
     final results = async?.valueOrNull;
     final loading = async != null && async.isLoading && results == null;
     final failed = async?.hasError ?? false;
@@ -336,9 +358,10 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       results: results,
       loading: loading,
       failed: failed,
-      onRetry: () => ref.invalidate(searchSessionProvider(query)),
+      onRetry: () => ref.invalidate(searchSessionProvider(key)),
       items: items,
       selected: search.selected,
+      filter: filter,
     );
 
     if (widget.overlay) {
@@ -376,6 +399,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       child: Column(
         children: [
           _mobileHeader(context),
+          _filterBar(context),
           Expanded(child: body),
         ],
       ),
@@ -398,6 +422,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _searchRow(context, desktop: true),
+            _filterBar(context),
             Flexible(child: body),
             _footer(context),
           ],
@@ -429,7 +454,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
               decoration: BoxDecoration(
                 color: ds.surface,
                 border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(R9Size.r5),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
               ),
               child: Row(
                 children: [
@@ -505,6 +530,14 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
 
   Widget _footer(BuildContext context) {
     final ds = context.r9;
+    final t = R9ShortcutStrings(Localizations.localeOf(context));
+    final bindings = ref.watch(shortcutBindingsProvider);
+    final closeBinding = bindings[ShortcutAction.close]!;
+    final searchBinding = bindings[ShortcutAction.search]!;
+    // The tips follow the configured bindings and the host platform: the
+    // default search binding reads `Ctrl+K` on Windows/Linux and `⌘K` on macOS.
+    final closeTip = t.closeTip(shortcutBindingLabel(closeBinding));
+    final searchTip = t.searchTip(shortcutBindingLabel(searchBinding));
     Widget tip(IconData icon, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -525,10 +558,10 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
         children: [
           tip(Icons.chevron_right, r9s.searchOpenTip),
           const SizedBox(width: 12),
-          tip(Icons.keyboard, r9s.searchEscTip),
+          tip(Icons.keyboard, closeTip),
           const SizedBox(width: 12),
           // search-ai.js footer: `Esc 关闭 · ⌘K 全局搜索 · 输入即可搜索`.
-          tip(Icons.keyboard_command_key, r9s.searchGlobalTip),
+          tip(Icons.keyboard_command_key, searchTip),
           const SizedBox(width: 12),
           Flexible(
             child: Text(
@@ -553,6 +586,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     required VoidCallback onRetry,
     required List<_SearchItem> items,
     required int selected,
+    required SearchFilter filter,
   }) {
     final ds = context.r9;
     if (query.isEmpty) return _emptyState(context);
@@ -592,6 +626,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       );
     }
     if (results == null || results.isEmpty) {
+      if (!filter.isEmpty) return _noFilterResults(context);
       return _noResults(context, query);
     }
 
@@ -738,6 +773,67 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
         const SizedBox(height: 14),
         _createButtons(context),
       ],
+    );
+  }
+
+  Widget _noFilterResults(BuildContext context) {
+    final ds = context.r9;
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 22),
+      children: [
+        Text(
+          r9s.searchFilterEmpty,
+          style: R9Type.sectionTitle.copyWith(fontSize: 14, color: ds.ink),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          r9s.searchFilterEmptyBody,
+          style: R9Type.body.copyWith(fontSize: 12, color: ds.muted),
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: R9Button(
+            key: const ValueKey('search:clear-filters'),
+            label: r9s.searchFilterClear,
+            small: true,
+            onPressed: () => ref.read(searchFilterProvider.notifier).clear(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _filterBar(BuildContext context) {
+    final ds = context.r9;
+    final filter = ref.watch(searchFilterProvider);
+    final active = filter.activeCount;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: ds.lineSoft)),
+      ),
+      child: Row(
+        children: [
+          R9Chip(
+            key: const ValueKey('search:filter-button'),
+            icon: Icons.tune,
+            label: active == 0 ? r9s.searchFilter : r9s.searchFilterActive(active),
+            selected: active > 0,
+            onTap: () => showSearchFilterSheet(context, ref),
+          ),
+          if (active > 0) ...[
+            const SizedBox(width: 8),
+            R9Chip(
+              key: const ValueKey('search:clear-filters-chip'),
+              icon: Icons.close,
+              label: r9s.searchFilterClear,
+              onTap: () => ref.read(searchFilterProvider.notifier).clear(),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

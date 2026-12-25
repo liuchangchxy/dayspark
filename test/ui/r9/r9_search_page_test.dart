@@ -1,9 +1,12 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/search_provider.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
 import 'package:dayspark/ui/r9/pages/search_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/r9_harness.dart';
 
@@ -36,14 +39,16 @@ void main() {
     final calendar = (await db.select(db.calendars).get()).first;
     await seedTodo(db, summary: 'Buy milk');
     await seedTodo(db, summary: 'Write report');
-    await db.into(db.events).insert(
-      EventsCompanion.insert(
-        calendarId: calendar.id,
-        summary: 'Milk delivery',
-        startDt: DateTime(2026, 1, 5, 9),
-        endDt: DateTime(2026, 1, 5, 10),
-      ),
-    );
+    await db
+        .into(db.events)
+        .insert(
+          EventsCompanion.insert(
+            calendarId: calendar.id,
+            summary: 'Milk delivery',
+            startDt: DateTime(2026, 1, 5, 9),
+            endDt: DateTime(2026, 1, 5, 10),
+          ),
+        );
     await tester.pumpAndSettle();
 
     await openSearch(tester);
@@ -138,5 +143,86 @@ void main() {
     final title = tester.widget<TextField>(find.byType(TextField).first);
     expect(title.controller?.text, 'nothing like this');
     expect(find.text('From search'), findsOneWidget);
+  });
+
+  r9TestWidgets('filter chip narrows results, resets selection and clears', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: 'Plan open task');
+    final doneId = await seedTodo(db, summary: 'Plan done task');
+    await (db.update(db.todos)..where((t) => t.id.equals(doneId))).write(
+      const TodosCompanion(status: Value('COMPLETED')),
+    );
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await type(tester, 'plan');
+    expect(find.textContaining('Plan open task'), findsWidgets);
+    expect(find.textContaining('Plan done task'), findsWidgets);
+
+    // Open the filter sheet and choose Completed.
+    await tester.tap(find.byKey(const ValueKey('search:filter-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Filter search'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('search-filter:status:completed')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search-filter:apply')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Plan done task'), findsWidgets);
+    expect(find.textContaining('Plan open task'), findsNothing);
+    expect(find.text('1 filters active'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(kSearchFilterPrefKey), contains('completed'));
+
+    // Clear filters restores every result.
+    await tester.tap(find.byKey(const ValueKey('search:clear-filters-chip')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Plan open task'), findsWidgets);
+    expect(prefs.getString(kSearchFilterPrefKey), isNull);
+  });
+
+  r9TestWidgets('active filter with no matches explains and offers clear', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: 'Plan open task');
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await type(tester, 'plan');
+    await tester.tap(find.byKey(const ValueKey('search:filter-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('search-filter:status:completed')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search-filter:apply')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No results match these filters'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search:clear-filters')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Plan open task'), findsWidgets);
   });
 }

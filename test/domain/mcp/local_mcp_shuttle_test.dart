@@ -37,14 +37,34 @@ void main() {
 
   Future<Map<String, dynamic>> callTool(
     String name,
-    Map<String, Object?> args,
-  ) async {
-    final decoded = await rpc('tools/call', <String, Object?>{
-      'name': name,
-      'arguments': args,
-    });
+    Map<String, Object?> args, {
+    String? space,
+  }) async {
+    final id = nextId++;
+    final response = await shuttle.handleJsonRpc(
+      jsonEncode(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': id,
+        'method': 'tools/call',
+        'params': <String, Object?>{'name': name, 'arguments': args},
+      }),
+      space: space,
+    );
+    expect(response.statusCode, 200, reason: response.body);
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    expect(decoded['error'], isNull, reason: response.body);
     final result = decoded['result'] as Map<String, dynamic>;
-    expect(result['isError'], isNot(true), reason: responseText(result));
+    if (result['isError'] == true) return result;
+    return jsonDecode(responseText(result)) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> callToolError(
+    String name,
+    Map<String, Object?> args, {
+    String? space,
+  }) async {
+    final result = await callTool(name, args, space: space);
+    expect(result['isError'], isTrue, reason: responseText(result));
     return jsonDecode(responseText(result)) as Map<String, dynamic>;
   }
 
@@ -69,7 +89,7 @@ void main() {
     final tools = (list['result']['tools'] as List)
         .map((tool) => (tool as Map<String, dynamic>)['name'])
         .toSet();
-    expect(tools, hasLength(24));
+    expect(tools, hasLength(25));
     expect(
       tools,
       containsAll(<String>[
@@ -181,6 +201,152 @@ void main() {
         .map((link) => link.todoId)
         .toSet();
     expect(linkedTodoIds, containsAll(<int>[parentRow.id, childRow.id]));
+  });
+
+  test('spaces scope tasks, keep shared visible, and record provenance',
+      () async {
+    await db.into(db.spaces).insert(
+          SpacesCompanion.insert(slug: 'proj-a', name: 'Project A'),
+        );
+    await db.into(db.spaces).insert(
+          SpacesCompanion.insert(slug: 'proj-b', name: 'Project B'),
+        );
+
+    final taskA = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project A task'},
+      space: 'proj-a',
+    );
+    final taskB = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project B task'},
+      space: 'proj-b',
+    );
+    final sharedTask = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Shared task'},
+      space: 'shared',
+    );
+    final personalTask = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Personal task'},
+    );
+    final mapA = taskA['task'] as Map;
+    final mapB = taskB['task'] as Map;
+    final idA = mapA['task_id'] as String;
+    final idB = mapB['task_id'] as String;
+    expect(mapA['space'], 'proj-a');
+    expect(mapA['created_by'], 'agent');
+    expect(mapA['last_modified_by'], 'agent');
+    expect(mapA['tags'], [agentTagName]);
+    expect(mapB['space'], 'proj-b');
+    expect((sharedTask['task'] as Map)['space'], 'shared');
+    expect((personalTask['task'] as Map)['space'], 'personal');
+
+    final listA = await callTool(
+      'list_tasks',
+      <String, Object?>{'status': 'any'},
+      space: 'proj-a',
+    );
+    expect(listA['session_space'], 'proj-a');
+    final titlesA = (listA['tasks'] as List)
+        .map((task) => (task as Map)['title'])
+        .toSet();
+    expect(titlesA, {'Project A task', 'Shared task'});
+
+    final personalList = await callTool(
+      'list_tasks',
+      <String, Object?>{'status': 'any'},
+    );
+    expect(
+      (personalList['tasks'] as List)
+          .map((task) => (task as Map)['title'])
+          .toSet(),
+      {'Personal task', 'Shared task'},
+    );
+
+    final crossUpdate = await callToolError(
+      'update_task',
+      <String, Object?>{'task_id': idB, 'title': 'Hijacked'},
+      space: 'proj-a',
+    );
+    expect(crossUpdate['code'], 'SPACE_SCOPE');
+    final explicitUpdate = await callTool(
+      'update_task',
+      <String, Object?>{
+        'task_id': idB,
+        'space': 'proj-b',
+        'title': 'Project B renamed',
+      },
+      space: 'proj-a',
+    );
+    expect((explicitUpdate['task'] as Map)['title'], 'Project B renamed');
+    expect((explicitUpdate['task'] as Map)['last_modified_by'], 'agent');
+
+    final crossComplete = await callToolError(
+      'complete_task',
+      <String, Object?>{'task_id': idB},
+      space: 'proj-a',
+    );
+    expect(crossComplete['code'], 'SPACE_SCOPE');
+    final explicitComplete = await callTool(
+      'complete_task',
+      <String, Object?>{'task_id': idB, 'space': 'proj-b'},
+      space: 'proj-a',
+    );
+    expect((explicitComplete['task'] as Map)['space'], 'proj-b');
+
+    final ownChild = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project A subtask', 'parent_id': idA},
+      space: 'proj-a',
+    );
+    expect((ownChild['task'] as Map)['space'], 'proj-a');
+    expect((ownChild['task'] as Map)['tags'], [agentTagName]);
+    final crossParent = await callToolError(
+      'create_task',
+      <String, Object?>{'title': 'Wrong parent', 'parent_id': idB},
+      space: 'proj-a',
+    );
+    expect(crossParent['code'], 'SPACE_SCOPE');
+
+    final rows = await db.select(db.todos).get();
+    final rowA = rows.singleWhere((todo) => todo.syncId == idA);
+    final rowB = rows.singleWhere((todo) => todo.syncId == idB);
+    final rowShared = rows.singleWhere(
+      (todo) => todo.summary == 'Shared task',
+    );
+    final rowPersonal = rows.singleWhere(
+      (todo) => todo.summary == 'Personal task',
+    );
+    expect(rowA.spaceId, 'proj-a');
+    expect(rowB.spaceId, 'proj-b');
+    expect(rowShared.spaceId, 'shared');
+    expect(rowPersonal.spaceId, 'personal');
+    expect(rowA.createdBy, 'agent');
+    expect(rowA.lastModifiedBy, 'agent');
+
+    final tags = await db.select(db.tags).get();
+    expect(
+      tags.where((tag) => tag.name.startsWith('project:')),
+      isEmpty,
+    );
+
+    final spaces = await db.select(db.spaces).get();
+    final projA = spaces.singleWhere((space) => space.slug == 'proj-a');
+    expect(projA.syncId, isNotNull);
+    expect(projA.syncId, isNotEmpty);
+
+    final listed = await callTool(
+      'list_spaces',
+      <String, Object?>{},
+      space: 'proj-a',
+    );
+    final slugs = (listed['spaces'] as List)
+        .map((space) => (space as Map)['slug'])
+        .toSet();
+    expect(slugs, containsAll(['personal', 'shared', 'proj-a', 'proj-b']));
+    expect(listed['session_space'], 'proj-a');
   });
 
   test('complete, reopen, update and trash round-trip onto app rows', () async {

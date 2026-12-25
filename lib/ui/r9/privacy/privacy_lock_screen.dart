@@ -81,11 +81,8 @@ class _PrivacyLockScreenState extends ConsumerState<PrivacyLockScreen> {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final canSubmit =
-        _pin.length >= kPinMinLength &&
-        !_submitting &&
-        !state.authenticating;
-    final showBiometric =
-        state.biometricEnabled && state.biometricAvailable;
+        _pin.length >= kPinMinLength && !_submitting && !state.authenticating;
+    final showBiometric = state.biometricEnabled && state.biometricAvailable;
     final errorText = _errorCopy(state, s);
     return Listener(
       behavior: HitTestBehavior.opaque,
@@ -343,10 +340,16 @@ class _KeyButton extends StatelessWidget {
         ? SizedBox(
             width: 20,
             height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: scheme.primary,
+            ),
           )
         : icon != null
-        ? Icon(icon, color: enabled ? scheme.onSurface : scheme.onSurfaceVariant)
+        ? Icon(
+            icon,
+            color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+          )
         : Text(
             label ?? '',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(

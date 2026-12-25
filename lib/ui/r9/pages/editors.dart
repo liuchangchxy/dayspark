@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:drift/drift.dart' show Value;
@@ -17,8 +18,10 @@ import '../../../domain/providers/attachments_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/reminders_provider.dart';
+import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
+import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/record_scope.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/records/todo_recurrence.dart';
@@ -72,10 +75,8 @@ Future<bool> showEventEditor(
   final result = await _showEditorModal<bool>(
     context,
     maxWidth: 720,
-    builder: (_) => _EventEditorSheet(
-      event: event,
-      occurrenceStart: occurrenceStart,
-    ),
+    builder: (_) =>
+        _EventEditorSheet(event: event, occurrenceStart: occurrenceStart),
   );
   if (result == true && context.mounted) _showSnack(context, l.saved);
   return result ?? false;
@@ -111,11 +112,7 @@ Future<({bool changed, String? occurrenceId})> toggleTodoCompletion(
       await ref.read(toggleTodoProvider)(id: todo.id, isCompleted: false);
       return (changed: true, occurrenceId: null);
     }
-    final selected = await showR9OccurrencePicker(
-      context,
-      ref,
-      todo: todo,
-    );
+    final selected = await showR9OccurrencePicker(context, ref, todo: todo);
     if (selected == null || !context.mounted) {
       return (changed: false, occurrenceId: null);
     }
@@ -178,11 +175,11 @@ Future<T?> _showEditorModal<T>(
   required WidgetBuilder builder,
   double maxWidth = 680,
 }) {
-  final desktop =
-      MediaQuery.sizeOf(context).width >= R9Size.desktopBreakpoint;
+  final desktop = MediaQuery.sizeOf(context).width >= R9Size.desktopBreakpoint;
   if (desktop) {
     return showDialog<T>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (dialogContext) => Dialog(
         backgroundColor: Colors.transparent,
@@ -207,6 +204,7 @@ Future<T?> _showEditorModal<T>(
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    sheetAnimationStyle: R9Motion.sheetStyle(context),
     useSafeArea: true,
     // Drag-to-dismiss would slip past the unsaved-work confirmation, so the
     // editor closes through its own buttons, the barrier or Escape only.
@@ -251,10 +249,12 @@ class _EditorShell extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(desktop ? R9Size.r6 : R9Size.r7),
-          topRight: Radius.circular(desktop ? R9Size.r6 : R9Size.r7),
-          bottomLeft: Radius.circular(desktop ? R9Size.r6 : 0),
-          bottomRight: Radius.circular(desktop ? R9Size.r6 : 0),
+          topLeft: Radius.circular(desktop ? ds.r(R9Size.r6) : ds.r(R9Size.r7)),
+          topRight: Radius.circular(
+            desktop ? ds.r(R9Size.r6) : ds.r(R9Size.r7),
+          ),
+          bottomLeft: Radius.circular(desktop ? ds.r(R9Size.r6) : 0),
+          bottomRight: Radius.circular(desktop ? ds.r(R9Size.r6) : 0),
         ),
         side: BorderSide(color: ds.line),
       ),
@@ -300,11 +300,7 @@ class _EditorHeader extends StatelessWidget {
             ),
           ),
           ...actions,
-          R9IconButton(
-            icon: Icons.close,
-            iconSize: 16,
-            onPressed: onClose,
-          ),
+          R9IconButton(icon: Icons.close, iconSize: 16, onPressed: onClose),
         ],
       ),
     );
@@ -318,6 +314,7 @@ Future<bool> _confirmEditorDiscard(BuildContext context) async {
   final l = R9EditorStrings.of(context);
   final result = await showDialog<bool>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (ctx) => AlertDialog(
       title: Text(l.unsavedTitle),
       content: Text(l.unsavedBody),
@@ -462,10 +459,7 @@ class _EditorInput extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            label,
-            style: R9Type.fieldLabel.copyWith(color: ds.muted),
-          ),
+          Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
           const SizedBox(height: 4),
           TextField(
             controller: controller,
@@ -504,7 +498,7 @@ class _EditorNote extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
       decoration: BoxDecoration(
         color: ds.surface2,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -565,10 +559,7 @@ class _EmptyHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Text(
-      text,
-      style: R9Type.meta.copyWith(color: context.r9.faint),
-    ),
+    child: Text(text, style: R9Type.meta.copyWith(color: context.r9.faint)),
   );
 }
 

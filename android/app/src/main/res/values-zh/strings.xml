@@ -25,4 +25,9 @@
     <string name="widget_all_day">全天</string>
     <string name="widget_locked">已锁定</string>
     <string name="widget_locked_hint">打开应用解锁</string>
+    <string name="shortcut_today_short">今天</string>
+    <string name="shortcut_today_long">打开今天</string>
+    <string name="shortcut_new_event_short">新建日程</string>
+    <string name="shortcut_new_event_long">添加新日程</string>
+    <string name="shortcut_disabled">已锁定</string>
 </resources>

@@ -544,6 +544,210 @@ void main() {
       expect(record['payload'], {'summary': 'written by AI'});
       expect(record['rev'], 1);
     });
+
+    test('S-10: a guest row with the same icsUid answers duplicate '
+        'with the canonical server record', () async {
+      final account = await _register(app, 'ics-dup-todo@example.com');
+      final token = account['token']!;
+
+      final first = await applyInternalOp(
+        db: app.db,
+        userId: account['userId']!,
+        op: _upsert(
+          'op-ics-1',
+          recordId: 'todo-server',
+          fields: {
+            'summary': 'from server',
+            'icsUid': 'uid-shared-1',
+            'status': 'NEEDS-ACTION',
+          },
+        ),
+        notify: (id, seq) {},
+      );
+      expect(first.status, OpStatus.applied);
+
+      final push = await _push(
+        app,
+        token,
+        op: {
+          'opId': 'op-ics-2',
+          'op': 'upsert',
+          'recordId': 'todo-guest',
+          'type': 'todo',
+          'baseRev': 0,
+          'fields': {
+            'summary': 'from guest',
+            'icsUid': 'uid-shared-1',
+            'status': 'NEEDS-ACTION',
+          },
+        },
+      );
+      final pushed = (push['results'] as List).single as Map<String, dynamic>;
+      expect(pushed['status'], 'duplicate');
+      expect(pushed['code'], isNull);
+      final canonical = pushed['serverRecord'] as Map<String, dynamic>;
+      expect(canonical['id'], 'todo-server');
+      expect(canonical['rev'], 1);
+      expect(canonical['payload']['summary'], 'from server');
+
+      // No second copy was created; the next pull does not mention the guest id.
+      final pull = await _pull(app, token);
+      final changes = pull['changes'] as List<dynamic>;
+      expect(changes, hasLength(1));
+      expect((changes.single as Map<String, dynamic>)['id'], 'todo-server');
+    });
+
+    test('S-10: icsUid dedup matches the same type only and ignores '
+        'tombstones', () async {
+      final account = await _register(app, 'ics-dup-event@example.com');
+      final userId = account['userId']!;
+      final token = account['token']!;
+
+      await applyInternalOp(
+        db: app.db,
+        userId: userId,
+        op: _upsert(
+          'op-ics-ev-1',
+          recordId: 'event-server',
+          type: RecordType.event,
+          fields: {
+            'summary': 'server event',
+            'icsUid': 'uid-event-1',
+            'startDt': '2026-09-24T10:00:00.000Z',
+            'endDt': '2026-09-24T11:00:00.000Z',
+          },
+        ),
+        notify: (id, seq) {},
+      );
+
+      // Same uid, different type: not a duplicate.
+      final otherType = await applyInternalOp(
+        db: app.db,
+        userId: userId,
+        op: _upsert(
+          'op-ics-other-type',
+          recordId: 'todo-other-type',
+          fields: {'summary': 'a todo', 'icsUid': 'uid-event-1'},
+        ),
+        notify: (id, seq) {},
+      );
+      expect(otherType.status, OpStatus.applied);
+
+      // Same uid, same type: duplicate of the event.
+      final duplicate = await _push(
+        app,
+        token,
+        op: {
+          'opId': 'op-ics-ev-2',
+          'op': 'upsert',
+          'recordId': 'event-guest',
+          'type': 'event',
+          'baseRev': 0,
+          'fields': {
+            'summary': 'guest event',
+            'icsUid': 'uid-event-1',
+            'startDt': '2026-09-24T10:00:00.000Z',
+            'endDt': '2026-09-24T11:00:00.000Z',
+          },
+        },
+      );
+      final duplicateResult =
+          (duplicate['results'] as List).single as Map<String, dynamic>;
+      expect(duplicateResult['status'], 'duplicate');
+      expect(
+        (duplicateResult['serverRecord'] as Map<String, dynamic>)['id'],
+        'event-server',
+      );
+
+      // Delete the canonical event; its tombstone no longer blocks a new row.
+      final deleted = await applyInternalOp(
+        db: app.db,
+        userId: userId,
+        op: PushOp(
+          opId: 'op-ics-ev-del',
+          op: OpType.delete,
+          recordId: 'event-server',
+          type: RecordType.event,
+          fields: const {},
+          baseRev: 1,
+        ),
+        notify: (id, seq) {},
+      );
+      expect(deleted.status, OpStatus.applied);
+
+      final recreated = await _push(
+        app,
+        token,
+        op: {
+          'opId': 'op-ics-ev-3',
+          'op': 'upsert',
+          'recordId': 'event-new',
+          'type': 'event',
+          'baseRev': 0,
+          'fields': {
+            'summary': 're-imported',
+            'icsUid': 'uid-event-1',
+            'startDt': '2026-09-24T10:00:00.000Z',
+            'endDt': '2026-09-24T11:00:00.000Z',
+          },
+        },
+      );
+      final recreatedResult =
+          (recreated['results'] as List).single as Map<String, dynamic>;
+      expect(recreatedResult['status'], 'applied');
+    });
+
+    test('S-10: invalid icsUid type is rejected as validation', () async {
+      final account = await _register(app, 'ics-invalid@example.com');
+      final push = await _push(
+        app,
+        account['token']!,
+        op: {
+          'opId': 'op-ics-bad',
+          'op': 'upsert',
+          'recordId': 'todo-bad',
+          'type': 'todo',
+          'baseRev': 0,
+          'fields': {'summary': 'bad', 'icsUid': 42},
+        },
+      );
+      final result = (push['results'] as List).single as Map<String, dynamic>;
+      expect(result['status'], 'rejected');
+      expect(result['code'], errValidation);
+    });
+
+    test('S-10: an update carrying icsUid keeps the canonical row', () async {
+      final account = await _register(app, 'ics-merge@example.com');
+      final token = account['token']!;
+      await applyInternalOp(
+        db: app.db,
+        userId: account['userId']!,
+        op: _upsert(
+          'op-ics-m-1',
+          recordId: 'todo-merge',
+          fields: {'summary': 'v1', 'icsUid': 'uid-merge'},
+        ),
+        notify: (id, seq) {},
+      );
+      final updated = await _push(
+        app,
+        token,
+        op: {
+          'opId': 'op-ics-m-2',
+          'op': 'upsert',
+          'recordId': 'todo-merge',
+          'type': 'todo',
+          'baseRev': 1,
+          'fields': {'summary': 'v2', 'icsUid': 'uid-merge'},
+        },
+      );
+      final result = (updated['results'] as List).single as Map<String, dynamic>;
+      expect(result['status'], 'applied');
+      final record = result['serverRecord'] as Map<String, dynamic>;
+      expect(record['rev'], 2);
+      expect(record['payload']['summary'], 'v2');
+      expect(record['payload']['icsUid'], 'uid-merge');
+    });
   });
 }
 

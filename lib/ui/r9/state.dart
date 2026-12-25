@@ -1,22 +1,34 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/navigation/r9_view.dart';
+import '../../domain/navigation/start_view.dart';
 import 'format.dart';
 
-enum R9View { today, todo, calendar, me }
+export '../../domain/navigation/r9_view.dart';
 
 enum R9TodoMode { unscheduled, all, due }
 
-enum R9Overlay { none, settings, account, search, ai, stats, systemCalendar }
+enum R9Overlay {
+  none,
+  settings,
+  account,
+  search,
+  ai,
+  stats,
+  systemCalendar,
+  recurring,
+}
 
 class R9Workspace {
   const R9Workspace({
     this.view = R9View.today,
     this.viewStack = const [],
     this.dockOrder = defaultDockOrder,
+    this.startView = R9View.today,
     required this.browseDate,
     this.todoMode = R9TodoMode.all,
     this.overlay = R9Overlay.none,
@@ -48,6 +60,11 @@ class R9Workspace {
     R9View.calendar,
     R9View.me,
   ];
+
+  /// The page the app opens on. Stored under `default_tab` (the same key the
+  /// retired three-tab `AppTab` model used) so an existing choice survives.
+  /// Every workspace view can be chosen, including Me.
+  final R9View startView;
   final DateTime browseDate;
   final R9TodoMode todoMode;
   final R9Overlay overlay;
@@ -91,6 +108,7 @@ class R9Workspace {
     R9View? view,
     List<R9View>? viewStack,
     List<R9View>? dockOrder,
+    R9View? startView,
     DateTime? browseDate,
     R9TodoMode? todoMode,
     R9Overlay? overlay,
@@ -110,6 +128,7 @@ class R9Workspace {
       view: view ?? this.view,
       viewStack: viewStack ?? this.viewStack,
       dockOrder: dockOrder ?? this.dockOrder,
+      startView: startView ?? this.startView,
       browseDate: browseDate ?? this.browseDate,
       todoMode: todoMode ?? this.todoMode,
       overlay: overlay ?? this.overlay,
@@ -157,17 +176,23 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsTag = 'r9_workspace_tag_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
+  bool _disposed = false;
 
   @override
   R9Workspace build() {
+    ref.onDispose(() => _disposed = true);
     final now = DateTime.now();
-    _restore();
-    return R9Workspace(browseDate: r9Day(now));
+    final initial = R9Workspace(browseDate: r9Day(now));
+    Future.microtask(_restore);
+    return initial;
   }
 
   Future<void> _restore() async {
     try {
+      if (_disposed) return;
+      final initial = state;
       final prefs = await SharedPreferences.getInstance();
+      if (_disposed || !identical(state, initial)) return;
       final browse = prefs.getInt(_prefsBrowse);
       final rail = prefs.getInt(_prefsRail);
       final mode = prefs.getInt(_prefsMode);
@@ -175,7 +200,8 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final tagId = prefs.getInt(_prefsTag);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
-      var next = state.copyWith(dockOrder: dockOrder);
+      final startView = parseStartView(prefs.getString(defaultTabPrefKey));
+      var next = state.copyWith(dockOrder: dockOrder, startView: startView);
       if (browse != null) {
         next = next.copyWith(
           browseDate: r9Day(DateTime.fromMillisecondsSinceEpoch(browse)),
@@ -230,6 +256,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           _prefsDockOrder,
           snapshot.dockOrder.map((view) => view.name).join(','),
         );
+        await prefs.setString(defaultTabPrefKey, snapshot.startView.name);
       } catch (error) {
         debugPrint('workspace: save failed: $error');
       }
@@ -251,18 +278,50 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     return parsed;
   }
 
-  /// Moves a bottom-navigation tab after a long-press drag and persists it.
+  /// Sets the page the app opens on next launch and persists it immediately.
+  void setStartView(R9View view) {
+    if (state.startView == view) return;
+    state = state.copyWith(startView: view);
+    _persist();
+  }
+
+  /// Restores the default dock/top-bar order after a user reorder.
+  void resetDockOrder() {
+    if (listEquals(state.dockOrder, R9Workspace.defaultDockOrder)) return;
+    state = state.copyWith(dockOrder: R9Workspace.defaultDockOrder);
+    _persist();
+  }
+
+  /// Moves a bottom-navigation tab after a long-press drag or a desktop
+  /// top-bar tab after a mouse drag, then persists the shared order.
   void reorderDock(int oldIndex, int newIndex) {
-    final order = [...state.dockOrder];
-    if (oldIndex < 0 ||
-        oldIndex >= order.length ||
+    reorderTabs(state.dockOrder, oldIndex, newIndex);
+  }
+
+  /// Moves a tab inside [visible] while every hidden view (for example `me`
+  /// on the desktop top bar) keeps its slot. Desktop top-bar tabs and the
+  /// mobile dock therefore share one persisted relative order.
+  void reorderTabs(List<R9View> visible, int oldIndex, int newIndex) {
+    final allowed = visible.toSet();
+    final visibleOrder = [
+      for (final view in state.dockOrder)
+        if (allowed.contains(view)) view,
+    ];
+    if (visibleOrder.length != visible.length ||
+        oldIndex < 0 ||
+        oldIndex >= visibleOrder.length ||
         newIndex < 0 ||
-        newIndex >= order.length ||
+        newIndex >= visibleOrder.length ||
         oldIndex == newIndex) {
       return;
     }
-    final moved = order.removeAt(oldIndex);
-    order.insert(newIndex, moved);
+    final moved = visibleOrder.removeAt(oldIndex);
+    visibleOrder.insert(newIndex, moved);
+    var next = 0;
+    final order = [
+      for (final view in state.dockOrder)
+        if (allowed.contains(view)) visibleOrder[next++] else view,
+    ];
     state = state.copyWith(dockOrder: order);
     _persist();
   }

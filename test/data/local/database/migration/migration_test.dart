@@ -1,7 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:drift/drift.dart' show OrderingTerm, Variable;
+import 'package:drift/drift.dart' show OrderingTerm, Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -382,8 +383,22 @@ Future<void> _runAndVerify(File file) async {
     expect(todoCols, isNot(contains('is_dirty')));
     expect(todoCols, contains('summary'));
     expect(todoCols, contains('effort_minutes'));
+    expect(todoCols, contains('space_id'));
+    expect(todoCols, contains('created_by'));
+    expect(todoCols, contains('last_modified_by'));
     final legacyTodo = await db.select(db.todos).getSingle();
     expect(legacyTodo.effortMinutes, isNull);
+    expect(legacyTodo.spaceId, 'personal');
+    expect(legacyTodo.createdBy, 'human');
+    expect(legacyTodo.lastModifiedBy, 'human');
+    // v24: built-in spaces exist on upgraded databases.
+    expect(await tableExists('spaces'), true);
+    final spaces = await db.select(db.spaces).get();
+    expect(spaces.map((space) => space.slug), containsAll(['personal', 'shared']));
+
+    // v25: local-only tabular import checkpoints table (P2-6).
+    expect(await tableExists('import_checkpoints'), true);
+    expect(await db.select(db.importCheckpoints).get(), isEmpty);
 
     // v8: accounts table gone; v5: sync_queue gone
     expect(await tableExists('accounts'), false);
@@ -407,6 +422,8 @@ Future<void> _runAndVerify(File file) async {
         'state',
         'created_at',
         'updated_at',
+        'created_by',
+        'last_modified_by',
       ]),
     );
 
@@ -1040,7 +1057,7 @@ class _V9ProbeDatabase extends AppDatabase {
 
 void main() {
   group('Database migration', () {
-    test('v1 → v23 full migration preserves data integrity', () async {
+    test('v1 → v25 full migration preserves data integrity', () async {
       final file = _createV1Database();
       try {
         await _runAndVerify(file);
@@ -1050,13 +1067,13 @@ void main() {
     });
 
     test(
-      'v11 → v23 marks legacy recurrence without inferring timezone or inventing instance state',
+      'v11 → v25 marks legacy recurrence without inferring timezone or inventing instance state',
       () async {
         final file = _createV11Database();
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 23);
+            expect(db.schemaVersion, 25);
             final todos = await (db.select(
               db.todos,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1120,10 +1137,10 @@ void main() {
       },
     );
 
-    test('fresh database at v23 initializes correctly', () async {
+    test('fresh database at v25 initializes correctly', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       try {
-        expect(db.schemaVersion, 23);
+        expect(db.schemaVersion, 25);
         expect(db.migration.onCreate, isNotNull);
         expect(db.migration.onUpgrade, isNotNull);
 
@@ -1148,7 +1165,7 @@ void main() {
     });
 
     test(
-      'physical v16 with user_version 9 upgrades to v23 and preserves data',
+      'physical v16 with user_version 9 upgrades to v25 and preserves data',
       () async {
         final file = _createV16Database();
         try {
@@ -1228,7 +1245,7 @@ void main() {
             await db.close();
           }
 
-          expect(_userVersion(file), 23);
+          expect(_userVersion(file), 25);
           expect(_allocationFingerprints(file), allocationsBefore);
         } finally {
           if (await file.exists()) await file.delete();
@@ -1244,14 +1261,14 @@ void main() {
         final firstDump = _dump(file);
         await _openAndClose(file);
         expect(_dump(file), firstDump);
-        expect(_userVersion(file), 23);
+        expect(_userVersion(file), 25);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
     test(
-      'a complete physical v23 schema with a stale marker repairs only the marker',
+      'a complete physical v25 schema with a stale marker repairs only the marker',
       () async {
         final file = _createV16Database();
         try {
@@ -1262,7 +1279,7 @@ void main() {
           for (final marker in [9, 12]) {
             _setUserVersion(file, marker);
             await _openAndClose(file);
-            expect(_userVersion(file), 23);
+            expect(_userVersion(file), 25);
             expect(_dump(file), before);
           }
         } finally {
@@ -1288,19 +1305,19 @@ void main() {
           await db.close();
         }
 
-        expect(_userVersion(file), 23);
+        expect(_userVersion(file), 25);
         expect(_dump(file), before);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
-    test('genuine v9 upgrades to v23 and marks legacy recurrence', () async {
+    test('genuine v9 upgrades to v25 and marks legacy recurrence', () async {
       final file = _createLegacyDatabase(9);
       try {
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 23);
+          expect(db.schemaVersion, 25);
           final todos = await (db.select(
             db.todos,
           )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1318,7 +1335,7 @@ void main() {
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 23);
+        expect(_userVersion(file), 25);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1331,7 +1348,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 23);
+            expect(db.schemaVersion, 25);
             final allocations = await (db.select(
               db.taskAllocations,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1345,7 +1362,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 23);
+          expect(_userVersion(file), 25);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1361,7 +1378,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 23);
+            expect(db.schemaVersion, 25);
             final allocations = await db.select(db.taskAllocations).get();
             expect(allocations, hasLength(1));
             final allocation = allocations.single;
@@ -1388,7 +1405,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 23);
+          expect(_userVersion(file), 25);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1428,7 +1445,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 23);
+          expect(_userVersion(file), 25);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1550,7 +1567,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 23);
+          expect(_userVersion(file), 25);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1576,14 +1593,14 @@ void main() {
         final summariesBefore = _todoSummaries(file);
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 23);
+          expect(db.schemaVersion, 25);
           final todos = await db.select(db.todos).get();
           expect(todos, hasLength(6));
           expect(todos.every((row) => row.effortMinutes == null), isTrue);
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 23);
+        expect(_userVersion(file), 25);
         expect(_todoSummaries(file), summariesBefore);
       } finally {
         if (await file.exists()) await file.delete();
@@ -1682,6 +1699,229 @@ void main() {
 
           expect(_userVersion(file), 9);
           expect(_dump(file), before);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'physical v23 upgrades legacy project tags into explicit spaces and provenance',
+      () async {
+        final file = File(
+          '${Directory.systemTemp.path}/test_migrate_v23_'
+          '${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        try {
+          final seed = AppDatabase.forExecutor(NativeDatabase(file));
+          final calendar = await (seed.select(seed.calendars)).getSingle();
+          final legacyTodoId = await seed
+              .into(seed.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calendar.id,
+                  summary: 'Legacy project task',
+                  syncId: const Value('todo-sync-legacy'),
+                ),
+              );
+          final plainTodoId = await seed
+              .into(seed.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calendar.id,
+                  summary: 'Plain task with Agent tag',
+                ),
+              );
+          final legacyTagId = await seed
+              .into(seed.tags)
+              .insert(
+                TagsCompanion.insert(
+                  name: 'project:Legacy Project',
+                  syncId: const Value('tag-sync-legacy'),
+                ),
+              );
+          final agentTagId = await seed
+              .into(seed.tags)
+              .insert(TagsCompanion.insert(name: 'Agent'));
+          await seed
+              .into(seed.todoTags)
+              .insert(
+                TodoTagsCompanion.insert(
+                  todoId: legacyTodoId,
+                  tagId: legacyTagId,
+                  syncId: const Value('link-sync-legacy'),
+                ),
+              );
+          await seed
+              .into(seed.todoTags)
+              .insert(
+                TodoTagsCompanion.insert(
+                  todoId: legacyTodoId,
+                  tagId: agentTagId,
+                ),
+              );
+          await seed
+              .into(seed.todoTags)
+              .insert(
+                TodoTagsCompanion.insert(
+                  todoId: plainTodoId,
+                  tagId: agentTagId,
+                ),
+              );
+          await seed.close();
+
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('DROP TABLE spaces');
+            raw.execute('ALTER TABLE todos DROP COLUMN space_id');
+            raw.execute('ALTER TABLE todos DROP COLUMN created_by');
+            raw.execute('ALTER TABLE todos DROP COLUMN last_modified_by');
+            raw.execute('ALTER TABLE task_allocations DROP COLUMN created_by');
+            raw.execute(
+              'ALTER TABLE task_allocations DROP COLUMN last_modified_by',
+            );
+            raw.execute('PRAGMA user_version = 23');
+          } finally {
+            raw.dispose();
+          }
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 25);
+            final spaces = await db.select(db.spaces).get();
+            expect(
+              spaces.map((space) => space.slug).toSet(),
+              containsAll(['personal', 'shared', 'legacy-project']),
+            );
+            final legacySpace = spaces.singleWhere(
+              (space) => space.slug == 'legacy-project',
+            );
+            expect(legacySpace.name, 'Legacy Project');
+            expect(legacySpace.kind, 'project');
+            expect(legacySpace.syncId, isNotNull);
+
+            final todos = await (db.select(
+              db.todos,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            final legacyTodo = todos.singleWhere((row) => row.id == legacyTodoId);
+            expect(legacyTodo.spaceId, 'legacy-project');
+            expect(legacyTodo.createdBy, 'agent');
+            expect(legacyTodo.lastModifiedBy, 'agent');
+            final plainTodo = todos.singleWhere((row) => row.id == plainTodoId);
+            expect(plainTodo.spaceId, 'personal');
+            expect(plainTodo.createdBy, 'agent');
+            expect(plainTodo.lastModifiedBy, 'agent');
+
+            final tags = await db.select(db.tags).get();
+            expect(tags.map((tag) => tag.name), ['Agent']);
+            final links = await db.select(db.todoTags).get();
+            expect(links, hasLength(2));
+            expect(links.every((link) => link.tagId == agentTagId), isTrue);
+
+            final outbox = await db.select(db.syncOutbox).get();
+            bool hasOp(
+              String type,
+              String op,
+              bool Function(Map<String, dynamic>? payload) matches,
+            ) => outbox.any((entry) {
+              if (entry.type != type || entry.op != op) return false;
+              final payload = entry.payloadJson == null
+                  ? null
+                  : jsonDecode(entry.payloadJson!) as Map<String, dynamic>;
+              return matches(payload);
+            });
+            expect(
+              hasOp(
+                'space',
+                'upsert',
+                (payload) => payload?['slug'] == 'legacy-project',
+              ),
+              isTrue,
+            );
+            expect(
+              hasOp(
+                'todo',
+                'upsert',
+                (payload) => payload?['spaceId'] == 'legacy-project',
+              ),
+              isTrue,
+            );
+            expect(
+              hasOp('tag', 'delete', (_) => true),
+              isTrue,
+            );
+            expect(
+              hasOp('tag_association', 'delete', (_) => true),
+              isTrue,
+            );
+            expect(
+              outbox.any(
+                (entry) =>
+                    entry.recordId == 'todo-sync-legacy' &&
+                    entry.type == 'todo' &&
+                    entry.op == 'upsert',
+              ),
+              isTrue,
+            );
+          } finally {
+            await db.close();
+          }
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'physical v24 upgrades to v25 by adding import_checkpoints without touching data',
+      () async {
+        final file = File(
+          '${Directory.systemTemp.path}/test_migrate_v24_'
+          '${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        try {
+          final seed = AppDatabase.forExecutor(NativeDatabase(file));
+          final calendar = await (seed.select(seed.calendars)).getSingle();
+          await seed
+              .into(seed.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calendar.id,
+                  summary: 'Keep me across v25',
+                ),
+              );
+          await seed.close();
+
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('DROP TABLE import_checkpoints');
+            raw.execute('PRAGMA user_version = 24');
+          } finally {
+            raw.dispose();
+          }
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 25);
+            expect(await _tableExists(db, 'import_checkpoints'), isTrue);
+            expect(await db.select(db.importCheckpoints).get(), isEmpty);
+            final todos = await db.select(db.todos).get();
+            expect(todos.single.summary, 'Keep me across v25');
+            await db
+                .into(db.importCheckpoints)
+                .insert(
+                  ImportCheckpointsCompanion.insert(
+                    sourceHash: 'abc',
+                    format: 'csv',
+                    calendarId: calendar.id,
+                    totalRows: 2,
+                  ),
+                );
+            expect(await db.select(db.importCheckpoints).get(), hasLength(1));
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 25);
         } finally {
           if (await file.exists()) await file.delete();
         }

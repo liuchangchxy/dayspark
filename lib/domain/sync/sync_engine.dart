@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'sync_api_client.dart';
 import 'sync_applier.dart';
 import 'sync_config.dart';
+import 'sync_fold.dart';
 import 'sync_outbox.dart';
 import 'sync_payload.dart';
 
@@ -281,6 +282,16 @@ class SyncEngine {
         // no name, colour or Default flag to apply.
         await _calendarEntitySweep();
       }
+      final priorEventTimezoneBackfill = await cursorStore
+          .readEventTimezoneBackfillState();
+      final eventTimezoneBackfill = priorEventTimezoneBackfill != true;
+      if (eventTimezoneBackfill) {
+        // Legacy recurring events synced before payload.timezone existed
+        // would otherwise expand in UTC on the server while this device
+        // expands them in local wall clock. Backfill the zone once from the
+        // last-known server payload; later pulls self-heal per record.
+        await _eventTimezoneBackfillSweep();
+      }
       final roundCursor =
           capabilityBackfill ||
               todoRecurrenceBackfill ||
@@ -315,6 +326,7 @@ class SyncEngine {
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
             SyncCapability.todoEffortV1,
+            SyncCapability.spaceV1,
           ],
         ),
       );
@@ -322,12 +334,31 @@ class SyncEngine {
       final rejected = <String>[];
       await RecordScope.run(db, (tx) async {
         final recordIdByOp = {for (final e in entries) e.opId: e.recordId};
-        for (final result in push.results) {
+        // Results are applied in two passes: the duplicate parent first, so a
+        // child op answered `applied` in the same round (e.g. the guest's tag
+        // link) lands on the already-folded row instead of re-creating the
+        // obsolete identity.
+        final ordered = [
+          ...push.results.where((r) => r.status == OpStatus.duplicate),
+          ...push.results.where((r) => r.status != OpStatus.duplicate),
+        ];
+        final acknowledged = <String, int>{
+          for (final r in push.results)
+            if (r.serverRecord != null &&
+                r.status != OpStatus.rejected &&
+                r.status != OpStatus.duplicate)
+              r.serverRecord!.id: r.serverRecord!.rev,
+        };
+        for (final result in ordered) {
           switch (result.status) {
             case OpStatus.applied:
             case OpStatus.duplicate:
               if (result.serverRecord != null) {
-                await _applyRemote(result.serverRecord!, tx);
+                await _applyRemote(
+                  result.serverRecord!,
+                  tx,
+                  acknowledged: acknowledged,
+                );
               }
               await _dropOps([result.opId]);
             case OpStatus.conflict:
@@ -336,7 +367,11 @@ class SyncEngine {
               // enqueued after the snapshot (in-flight race) survive and
               // push their newer payload next round.
               if (result.serverRecord != null) {
-                await _applyRemote(result.serverRecord!, tx);
+                await _applyRemote(
+                  result.serverRecord!,
+                  tx,
+                  acknowledged: acknowledged,
+                );
               }
               final recordId =
                   recordIdByOp[result.opId] ?? result.serverRecord?.id;
@@ -401,6 +436,7 @@ class SyncEngine {
         reminderTagAttachmentEnabled,
       );
       await cursorStore.writeCalendarEntityState(calendarEntityEnabled);
+      await cursorStore.writeEventTimezoneBackfillState(true);
 
       _backoffSeconds = 1;
       _emit(
@@ -469,6 +505,10 @@ class SyncEngine {
           !serverCapabilities.contains(SyncCapability.calendarV1)) {
         continue;
       }
+      if (type == RecordType.space &&
+          !serverCapabilities.contains(SyncCapability.spaceV1)) {
+        continue;
+      }
       var baseRev = entry.baseRev;
       var fields = entry.payloadJson == null
           ? null
@@ -505,16 +545,76 @@ class SyncEngine {
 
   /// Writes server truth onto the local row and records the payload as
   /// the diff base for this record's future pushes.
-  Future<void> _applyRemote(SyncRecord record, RecordScope tx) async {
-    final applied = await _applier.apply(record, tx);
+  ///
+  /// [acknowledged] maps record ids the server just accepted in this round to
+  /// their rev; a duplicate fold uses it to tombstone obsolete child ids that
+  /// reached the server before the fold (their snapshot was never written).
+  Future<void> _applyRemote(
+    SyncRecord record,
+    RecordScope tx, {
+    Map<String, int>? acknowledged,
+  }) async {
+    final applied = await _applier.applyDetailed(record, tx);
+    if (applied == null) return;
     if (record.deleted) {
       await snapshots.remove(record.id);
-    } else if (applied) {
-      await snapshots.write(
-        record.id,
-        SyncSnapshot(rev: record.rev, payload: record.payload),
-      );
+      return;
     }
+    await snapshots.write(
+      record.id,
+      SyncSnapshot(rev: record.rev, payload: record.payload),
+    );
+    await _backfillLegacyEventTimezone(record);
+    final duplicate = applied.duplicate;
+    if (duplicate != null &&
+        (record.type == RecordType.event || record.type == RecordType.todo)) {
+      // S-10: the canonical record just landed on a row that used to carry a
+      // different syncId (or beside a duplicate that carried it). Move the
+      // duplicate's children onto the canonical identity, queue them, and
+      // forget the duplicate's snapshots and outbox ops.
+      final obsolete = await completeDuplicateFold(
+        db,
+        tx,
+        type: record.type,
+        fold: duplicate,
+        canonicalSyncId: record.id,
+      );
+      for (final entry in obsolete.entries) {
+        final snapshot = await snapshots.read(entry.key);
+        final rev = snapshot?.rev ?? acknowledged?[entry.key];
+        if (rev != null) {
+          // The old identity was already acknowledged by the server (e.g. a
+          // tag link pushed in the same round as the duplicate parent):
+          // tombstone it so no orphan row stays behind.
+          await SyncOutbox.enqueueDeletes(db, [
+            OutboxTarget(
+              type: entry.value,
+              recordId: entry.key,
+              baseRev: rev,
+            ),
+          ]);
+        }
+        await snapshots.remove(entry.key);
+      }
+    }
+  }
+
+  /// A recurring event arriving without a usable `payload.timezone` (created
+  /// by an old client or an MCP call that omitted it) would be expanded in
+  /// UTC on the server. Queue a local upsert so the dirty-field diff sends
+  /// only the missing zone; the next round settles it and the converged op
+  /// is dropped if another device already fixed the record.
+  Future<void> _backfillLegacyEventTimezone(SyncRecord record) async {
+    if (record.type != RecordType.event) return;
+    final rrule = record.payload['rrule'];
+    if (rrule is! String || rrule.trim().isEmpty) return;
+    if (isValidIanaTimeZone(record.payload['timezone'])) return;
+    if (!isValidIanaTimeZone(localTimeZoneName())) return;
+    final row = await (db.select(
+      db.events,
+    )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
+    if (row == null || row.deletedAt != null) return;
+    await SyncOutbox.enqueueUpsert(db, RecordType.event, row.id);
   }
 
   Future<int?> _liveServerRev(RecordType type, String recordId) async {
@@ -554,6 +654,12 @@ class SyncEngine {
       )..where((t) => t.syncId.equals(recordId))).getSingleOrNull();
       return row?.serverRev;
     }
+    if (type == RecordType.space) {
+      final row = await (db.select(
+        db.spaces,
+      )..where((t) => t.syncId.equals(recordId))).getSingleOrNull();
+      return row?.serverRev;
+    }
     final row = await (db.select(
       db.todos,
     )..where((t) => t.syncId.equals(recordId))).getSingleOrNull();
@@ -580,6 +686,27 @@ class SyncEngine {
     }
   });
 
+  /// Queues a backfill upsert for every recurring event whose last-known
+  /// server payload lacks a usable `timezone`. Only records with a snapshot
+  /// are touched: a row never synced to this server keeps its identity rules
+  /// (no re-upload after an identity switch) and gets the zone on its own
+  /// first push.
+  Future<void> _eventTimezoneBackfillSweep() => RecordScope.run(db, (_) async {
+    final events = await (db.select(
+      db.events,
+    )..where((t) => t.deletedAt.isNull() & t.rrule.isNotNull())).get();
+    for (final row in events) {
+      final rrule = row.rrule;
+      final syncId = row.syncId;
+      if (rrule == null || rrule.trim().isEmpty) continue;
+      if (syncId == null || syncId.isEmpty) continue;
+      final snapshot = await snapshots.read(syncId);
+      if (snapshot == null) continue;
+      if (isValidIanaTimeZone(snapshot.payload['timezone'])) continue;
+      await SyncOutbox.enqueueUpsert(db, RecordType.event, row.id);
+    }
+  });
+
   Future<void> _baselineSweep() => RecordScope.run(db, (_) async {
     // Calendars first: building an event/todo payload below links its
     // calendar's sync identity, so a NULL-syncId scan afterwards would miss
@@ -602,13 +729,113 @@ class SyncEngine {
     for (final row in todos) {
       await SyncOutbox.enqueueUpsert(db, RecordType.todo, row.id);
     }
+    final tags = await (db.select(
+      db.tags,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final row in tags) {
+      await SyncOutbox.enqueueUpsert(db, RecordType.tag, row.id);
+    }
     final allocations = await (db.select(
       db.taskAllocations,
     )..where((t) => t.syncId.isNull())).get();
     for (final row in allocations) {
       await SyncOutbox.enqueueUpsert(db, RecordType.taskAllocation, row.id);
     }
+    final spaces = await (db.select(
+      db.spaces,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final row in spaces) {
+      if (isBuiltInSpaceSlug(row.slug)) continue;
+      await SyncOutbox.enqueueUpsert(db, RecordType.space, row.id);
+    }
+    await _baselineTagAssociations();
+    await _baselineReminders();
+    await _baselineAttachments();
   });
+
+  /// S-10: tag links created before sync existed (or imported) reach the
+  /// server with the parent and tag identities resolved above.
+  Future<void> _baselineTagAssociations() async {
+    final eventLinks = await (db.select(
+      db.eventTags,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final link in eventLinks) {
+      final parent = await (db.select(
+        db.events,
+      )..where((t) => t.id.equals(link.eventId))).getSingleOrNull();
+      if (parent == null || parent.deletedAt != null || parent.syncId == null) {
+        continue;
+      }
+      await SyncOutbox.enqueueTagAssociationUpsert(
+        db,
+        parentType: 'event',
+        parentId: link.eventId,
+        tagId: link.tagId,
+      );
+    }
+    final todoLinks = await (db.select(
+      db.todoTags,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final link in todoLinks) {
+      final parent = await (db.select(
+        db.todos,
+      )..where((t) => t.id.equals(link.todoId))).getSingleOrNull();
+      if (parent == null || parent.deletedAt != null || parent.syncId == null) {
+        continue;
+      }
+      await SyncOutbox.enqueueTagAssociationUpsert(
+        db,
+        parentType: 'todo',
+        parentId: link.todoId,
+        tagId: link.tagId,
+      );
+    }
+  }
+
+  /// S-10: reminders of rows that predate sync. A reminder whose parent is
+  /// gone or is a deleted row that never synced has nothing to attach to.
+  Future<void> _baselineReminders() async {
+    final reminders = await (db.select(
+      db.reminders,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final row in reminders) {
+      if (!await _parentCanSync(row.parentType, row.parentId)) continue;
+      await SyncOutbox.enqueueUpsert(db, RecordType.reminder, row.id);
+    }
+  }
+
+  /// S-10: attachment metadata of rows that predate sync.
+  Future<void> _baselineAttachments() async {
+    final attachments = await (db.select(
+      db.attachments,
+    )..where((t) => t.syncId.isNull())).get();
+    for (final row in attachments) {
+      if (!await _parentCanSync(row.parentType, row.parentId)) continue;
+      await SyncOutbox.enqueueUpsert(db, RecordType.attachment, row.id);
+    }
+  }
+
+  Future<bool> _parentCanSync(String parentType, int parentId) async {
+    if (parentType == 'event') {
+      final parent = await (db.select(
+        db.events,
+      )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+      return parent != null &&
+          parent.deletedAt == null &&
+          parent.syncId != null &&
+          parent.syncId!.isNotEmpty;
+    }
+    if (parentType == 'todo') {
+      final parent = await (db.select(
+        db.todos,
+      )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+      return parent != null &&
+          parent.deletedAt == null &&
+          parent.syncId != null &&
+          parent.syncId!.isNotEmpty;
+    }
+    return false;
+  }
 
   void _scheduleRetry() {
     _retryTimer?.cancel();

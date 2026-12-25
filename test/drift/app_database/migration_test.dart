@@ -14,7 +14,7 @@ import 'generated/schema_v18.dart' as v15;
 import 'generated/schema_v20.dart' as v20;
 import 'generated/schema_v21.dart' as v21;
 import 'generated/schema_v22.dart' as v22;
-import 'generated/schema_v23.dart' as v23;
+import 'generated/schema_v24.dart' as v24;
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -66,8 +66,8 @@ void main() {
         sortOrder: 2,
       ),
     ];
-    final expectedNewCalendarsData = <v23.CalendarsData>[
-      const v23.CalendarsData(
+    final expectedNewCalendarsData = <v24.CalendarsData>[
+      const v24.CalendarsData(
         id: 1,
         name: 'Work',
         color: '#FF0000',
@@ -96,8 +96,8 @@ void main() {
         updatedAt: secs(rowTime),
       ),
     ];
-    final expectedNewEventsData = <v23.EventsData>[
-      v23.EventsData(
+    final expectedNewEventsData = <v24.EventsData>[
+      v24.EventsData(
         id: 1,
         calendarId: 1,
         summary: 'Meeting',
@@ -127,8 +127,8 @@ void main() {
         sortOrder: 0,
       ),
     ];
-    final expectedNewTodosData = <v23.TodosData>[
-      v23.TodosData(
+    final expectedNewTodosData = <v24.TodosData>[
+      v24.TodosData(
         id: 1,
         calendarId: 1,
         summary: 'Buy milk',
@@ -147,25 +147,25 @@ void main() {
     ];
 
     final oldTagsData = <v8.TagsData>[];
-    final expectedNewTagsData = <v23.TagsData>[];
+    final expectedNewTagsData = <v24.TagsData>[];
 
     final oldEventTagsData = <v8.EventTagsData>[];
-    final expectedNewEventTagsData = <v23.EventTagsData>[];
+    final expectedNewEventTagsData = <v24.EventTagsData>[];
 
     final oldTodoTagsData = <v8.TodoTagsData>[];
-    final expectedNewTodoTagsData = <v23.TodoTagsData>[];
+    final expectedNewTodoTagsData = <v24.TodoTagsData>[];
 
     final oldAttachmentsData = <v8.AttachmentsData>[];
-    final expectedNewAttachmentsData = <v23.AttachmentsData>[];
+    final expectedNewAttachmentsData = <v24.AttachmentsData>[];
 
     final oldRemindersData = <v8.RemindersData>[];
-    final expectedNewRemindersData = <v23.RemindersData>[];
+    final expectedNewRemindersData = <v24.RemindersData>[];
 
     await verifier.testWithDataIntegrity(
       oldVersion: 8,
-      newVersion: 23,
+      newVersion: 24,
       createOld: v8.DatabaseAtV8.new,
-      createNew: v23.DatabaseAtV23.new,
+      createNew: v24.DatabaseAtV24.new,
       openTestedDatabase: AppDatabase.new,
       createItems: (batch, oldDb) {
         batch.insertAll(oldDb.calendars, oldCalendarsData);
@@ -177,7 +177,7 @@ void main() {
         batch.insertAll(oldDb.attachments, oldAttachmentsData);
         batch.insertAll(oldDb.reminders, oldRemindersData);
       },
-      validateItems: (v23.DatabaseAtV23 newDb) async {
+      validateItems: (v24.DatabaseAtV24 newDb) async {
         expect(
           expectedNewCalendarsData,
           await newDb.select(newDb.calendars).get(),
@@ -214,15 +214,15 @@ void main() {
   });
 
   test(
-    'real v9 to v23 migration preserves records, indexes and FK behavior',
+    'real v9 to v24 migration preserves records, indexes and FK behavior',
     () async {
       final now = DateTime.utc(2026, 10, 4, 12).millisecondsSinceEpoch ~/ 1000;
       final trigger = now + 3600;
       await verifier.testWithDataIntegrity(
         oldVersion: 9,
-        newVersion: 23,
+        newVersion: 24,
         createOld: v9.DatabaseAtV9.new,
-        createNew: v23.DatabaseAtV23.new,
+        createNew: v24.DatabaseAtV24.new,
         openTestedDatabase: AppDatabase.new,
         createItems: (batch, oldDb) {
           batch.insert(
@@ -312,15 +312,15 @@ void main() {
             ),
           );
         },
-        validateItems: (v23.DatabaseAtV23 newDb) async {
-          expect(newDb.schemaVersion, 23);
+        validateItems: (v24.DatabaseAtV24 newDb) async {
+          expect(newDb.schemaVersion, 24);
           final calendars = await newDb.select(newDb.calendars).get();
           final events = await newDb.select(newDb.events).get();
           final todos = await newDb.select(newDb.todos).get();
           final reminders = await newDb.select(newDb.reminders).get();
           expect(
             calendars.single,
-            const v23.CalendarsData(
+            const v24.CalendarsData(
               id: 1,
               name: 'Work',
               color: '#123456',
@@ -334,7 +334,7 @@ void main() {
           );
           expect(
             events.single,
-            v23.EventsData(
+            v24.EventsData(
               id: 1,
               calendarId: 1,
               summary: 'v9 event',
@@ -353,7 +353,7 @@ void main() {
           );
           expect(
             todos.single,
-            v23.TodosData(
+            v24.TodosData(
               id: 1,
               calendarId: 1,
               summary: 'v9 todo',
@@ -379,13 +379,16 @@ void main() {
               recurrenceRule: null,
               recurrenceLegacyState: 'unknownLegacy',
               recurrenceRevision: 0,
+              spaceId: 'personal',
+              createdBy: 'human',
+              lastModifiedBy: 'human',
             ),
           );
           expect(
             reminders.single,
             // v20 backfills the explicit rule from the pair that already
             // existed: the todo was due a day after the trigger.
-            v23.RemindersData(
+            v24.RemindersData(
               id: 1,
               parentType: 'todo',
               parentId: 1,
@@ -397,7 +400,7 @@ void main() {
           );
           expect(
             (await newDb.select(newDb.tags).get()).single,
-            const v23.TagsData(
+            const v24.TagsData(
               id: 1,
               name: 'preserved',
               color: '#654321',
@@ -407,7 +410,7 @@ void main() {
           expect(await newDb.select(newDb.eventTags).get(), hasLength(1));
           expect(await newDb.select(newDb.todoTags).get(), hasLength(1));
           expect(await newDb.select(newDb.attachments).get(), [
-            v23.AttachmentsData(
+            v24.AttachmentsData(
               id: 1,
               parentType: 'todo',
               parentId: 1,
@@ -445,7 +448,7 @@ void main() {
           final allocationId = await newDb
               .into(newDb.taskAllocations)
               .insert(
-                v23.TaskAllocationsCompanion.insert(
+                v24.TaskAllocationsCompanion.insert(
                   todoId: Value(todoId),
                   startAt: DateTime.utc(2026, 10, 5, 9).millisecondsSinceEpoch,
                   endAt: DateTime.utc(2026, 10, 5, 10).millisecondsSinceEpoch,
@@ -466,14 +469,14 @@ void main() {
   );
 
   test(
-    'v10 to v23 preserves allocations and permits unresolved parents',
+    'v10 to v24 preserves allocations and permits unresolved parents',
     () async {
       final now = DateTime.utc(2026, 10, 4, 12).millisecondsSinceEpoch ~/ 1000;
       await verifier.testWithDataIntegrity(
         oldVersion: 10,
-        newVersion: 23,
+        newVersion: 24,
         createOld: v10.DatabaseAtV10.new,
-        createNew: v23.DatabaseAtV23.new,
+        createNew: v24.DatabaseAtV24.new,
         openTestedDatabase: AppDatabase.new,
         createItems: (batch, oldDb) {
           batch.insert(
@@ -496,8 +499,8 @@ void main() {
             ),
           );
         },
-        validateItems: (v23.DatabaseAtV23 newDb) async {
-          expect(newDb.schemaVersion, 23);
+        validateItems: (v24.DatabaseAtV24 newDb) async {
+          expect(newDb.schemaVersion, 24);
           final migrated = await newDb.select(newDb.taskAllocations).get();
           expect(migrated, hasLength(1));
           expect(migrated.single.todoId, 1);
@@ -507,7 +510,7 @@ void main() {
           final unresolvedId = await newDb
               .into(newDb.taskAllocations)
               .insert(
-                v23.TaskAllocationsCompanion.insert(
+                v24.TaskAllocationsCompanion.insert(
                   todoId: const Value(null),
                   todoSyncId: const Value('todo-from-another-device'),
                   startAt: DateTime.utc(2026, 10, 5, 9).millisecondsSinceEpoch,
@@ -524,15 +527,15 @@ void main() {
     },
   );
 
-  test('v20 to v23 adds effort_minutes and preserves to-do rows', () async {
+  test('v20 to v24 adds effort_minutes and preserves to-do rows', () async {
     final created = DateTime.utc(2026, 12, 1, 8);
     final due = DateTime.utc(2026, 12, 2, 9);
     int secs(DateTime dt) => dt.millisecondsSinceEpoch ~/ 1000;
     await verifier.testWithDataIntegrity(
       oldVersion: 20,
-      newVersion: 23,
+      newVersion: 24,
       createOld: v20.DatabaseAtV20.new,
-      createNew: v23.DatabaseAtV23.new,
+      createNew: v24.DatabaseAtV24.new,
       openTestedDatabase: AppDatabase.new,
       createItems: (batch, oldDb) {
         batch.insert(
@@ -552,8 +555,8 @@ void main() {
           ),
         );
       },
-      validateItems: (v23.DatabaseAtV23 newDb) async {
-        expect(newDb.schemaVersion, 23);
+      validateItems: (v24.DatabaseAtV24 newDb) async {
+        expect(newDb.schemaVersion, 24);
         final todos = await newDb.select(newDb.todos).get();
         expect(todos, hasLength(1));
         final todo = todos.single;
@@ -568,15 +571,15 @@ void main() {
     );
   });
 
-  test('v21 to v23 adds system_calendar_links and preserves records', () async {
+  test('v21 to v24 adds system_calendar_links and preserves records', () async {
     final created = DateTime.utc(2026, 12, 1, 8);
     final due = DateTime.utc(2026, 12, 2, 9);
     int secs(DateTime dt) => dt.millisecondsSinceEpoch ~/ 1000;
     await verifier.testWithDataIntegrity(
       oldVersion: 21,
-      newVersion: 23,
+      newVersion: 24,
       createOld: v21.DatabaseAtV21.new,
-      createNew: v23.DatabaseAtV23.new,
+      createNew: v24.DatabaseAtV24.new,
       openTestedDatabase: AppDatabase.new,
       createItems: (batch, oldDb) {
         batch.insert(
@@ -590,15 +593,15 @@ void main() {
           ),
         );
       },
-      validateItems: (v23.DatabaseAtV23 newDb) async {
-        expect(newDb.schemaVersion, 23);
+      validateItems: (v24.DatabaseAtV24 newDb) async {
+        expect(newDb.schemaVersion, 24);
         final todos = await newDb.select(newDb.todos).get();
         expect(todos, hasLength(1));
         expect(todos.single.summary, 'Keep me across v22');
         // The new mapping table starts empty and accepts a local-only row.
         expect(await newDb.select(newDb.systemCalendarLinks).get(), isEmpty);
         await newDb.into(newDb.systemCalendarLinks).insert(
-          v23.SystemCalendarLinksCompanion.insert(
+          v24.SystemCalendarLinksCompanion.insert(
             entityType: 'event',
             entityId: 7,
             systemCalendarId: 'cal-1',
@@ -616,15 +619,15 @@ void main() {
     );
   });
 
-  test('v22 to v23 adds todo_templates and preserves records', () async {
+  test('v22 to v24 adds todo_templates and preserves records', () async {
     final created = DateTime.utc(2026, 12, 20, 8);
     final due = DateTime.utc(2026, 12, 21, 9);
     int secs(DateTime dt) => dt.millisecondsSinceEpoch ~/ 1000;
     await verifier.testWithDataIntegrity(
       oldVersion: 22,
-      newVersion: 23,
+      newVersion: 24,
       createOld: v22.DatabaseAtV22.new,
-      createNew: v23.DatabaseAtV23.new,
+      createNew: v24.DatabaseAtV24.new,
       openTestedDatabase: AppDatabase.new,
       createItems: (batch, oldDb) {
         batch.insert(
@@ -635,23 +638,23 @@ void main() {
           oldDb.todos,
           v22.TodosCompanion.insert(
             calendarId: 1,
-            summary: 'Keep me across v23',
+            summary: 'Keep me across v24',
             dueDate: Value(secs(due)),
             createdAt: Value(secs(created)),
             updatedAt: Value(secs(created)),
           ),
         );
       },
-      validateItems: (v23.DatabaseAtV23 newDb) async {
-        expect(newDb.schemaVersion, 23);
+      validateItems: (v24.DatabaseAtV24 newDb) async {
+        expect(newDb.schemaVersion, 24);
         final todos = await newDb.select(newDb.todos).get();
         expect(todos, hasLength(1));
-        expect(todos.single.summary, 'Keep me across v23');
+        expect(todos.single.summary, 'Keep me across v24');
         expect(todos.single.dueDate, secs(due));
         // The new table starts empty and accepts a local-only template row.
         expect(await newDb.select(newDb.todoTemplates).get(), isEmpty);
         await newDb.into(newDb.todoTemplates).insert(
-          v23.TodoTemplatesCompanion.insert(title: 'Weekly review'),
+          v24.TodoTemplatesCompanion.insert(title: 'Weekly review'),
         );
         final templates = await newDb.select(newDb.todoTemplates).get();
         expect(templates, hasLength(1));

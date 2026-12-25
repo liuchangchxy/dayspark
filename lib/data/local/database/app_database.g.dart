@@ -1840,6 +1840,42 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _spaceIdMeta = const VerificationMeta(
+    'spaceId',
+  );
+  @override
+  late final GeneratedColumn<String> spaceId = GeneratedColumn<String>(
+    'space_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('personal'),
+  );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  @override
+  late final GeneratedColumn<String> createdBy = GeneratedColumn<String>(
+    'created_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('human'),
+  );
+  static const VerificationMeta _lastModifiedByMeta = const VerificationMeta(
+    'lastModifiedBy',
+  );
+  @override
+  late final GeneratedColumn<String> lastModifiedBy = GeneratedColumn<String>(
+    'last_modified_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('human'),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1872,6 +1908,9 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     syncId,
     icsUid,
     serverRev,
+    spaceId,
+    createdBy,
+    lastModifiedBy,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2108,6 +2147,27 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         serverRev.isAcceptableOrUnknown(data['server_rev']!, _serverRevMeta),
       );
     }
+    if (data.containsKey('space_id')) {
+      context.handle(
+        _spaceIdMeta,
+        spaceId.isAcceptableOrUnknown(data['space_id']!, _spaceIdMeta),
+      );
+    }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    }
+    if (data.containsKey('last_modified_by')) {
+      context.handle(
+        _lastModifiedByMeta,
+        lastModifiedBy.isAcceptableOrUnknown(
+          data['last_modified_by']!,
+          _lastModifiedByMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2237,6 +2297,18 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         DriftSqlType.int,
         data['${effectivePrefix}server_rev'],
       )!,
+      spaceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}space_id'],
+      ),
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_by'],
+      ),
+      lastModifiedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_modified_by'],
+      ),
     );
   }
 
@@ -2291,6 +2363,13 @@ class Todo extends DataClass implements Insertable<Todo> {
   final String? syncId;
   final String? icsUid;
   final int serverRev;
+
+  /// Explicit space slug: built-in personal/shared or a project space.
+  final String? spaceId;
+
+  /// Provenance: human | agent.
+  final String? createdBy;
+  final String? lastModifiedBy;
   const Todo({
     required this.id,
     required this.calendarId,
@@ -2322,6 +2401,9 @@ class Todo extends DataClass implements Insertable<Todo> {
     this.syncId,
     this.icsUid,
     required this.serverRev,
+    this.spaceId,
+    this.createdBy,
+    this.lastModifiedBy,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2398,6 +2480,15 @@ class Todo extends DataClass implements Insertable<Todo> {
       map['ics_uid'] = Variable<String>(icsUid);
     }
     map['server_rev'] = Variable<int>(serverRev);
+    if (!nullToAbsent || spaceId != null) {
+      map['space_id'] = Variable<String>(spaceId);
+    }
+    if (!nullToAbsent || createdBy != null) {
+      map['created_by'] = Variable<String>(createdBy);
+    }
+    if (!nullToAbsent || lastModifiedBy != null) {
+      map['last_modified_by'] = Variable<String>(lastModifiedBy);
+    }
     return map;
   }
 
@@ -2472,6 +2563,15 @@ class Todo extends DataClass implements Insertable<Todo> {
           ? const Value.absent()
           : Value(icsUid),
       serverRev: Value(serverRev),
+      spaceId: spaceId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(spaceId),
+      createdBy: createdBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createdBy),
+      lastModifiedBy: lastModifiedBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastModifiedBy),
     );
   }
 
@@ -2525,6 +2625,9 @@ class Todo extends DataClass implements Insertable<Todo> {
       syncId: serializer.fromJson<String?>(json['syncId']),
       icsUid: serializer.fromJson<String?>(json['icsUid']),
       serverRev: serializer.fromJson<int>(json['serverRev']),
+      spaceId: serializer.fromJson<String?>(json['spaceId']),
+      createdBy: serializer.fromJson<String?>(json['createdBy']),
+      lastModifiedBy: serializer.fromJson<String?>(json['lastModifiedBy']),
     );
   }
   @override
@@ -2569,6 +2672,9 @@ class Todo extends DataClass implements Insertable<Todo> {
       'syncId': serializer.toJson<String?>(syncId),
       'icsUid': serializer.toJson<String?>(icsUid),
       'serverRev': serializer.toJson<int>(serverRev),
+      'spaceId': serializer.toJson<String?>(spaceId),
+      'createdBy': serializer.toJson<String?>(createdBy),
+      'lastModifiedBy': serializer.toJson<String?>(lastModifiedBy),
     };
   }
 
@@ -2603,6 +2709,9 @@ class Todo extends DataClass implements Insertable<Todo> {
     Value<String?> syncId = const Value.absent(),
     Value<String?> icsUid = const Value.absent(),
     int? serverRev,
+    Value<String?> spaceId = const Value.absent(),
+    Value<String?> createdBy = const Value.absent(),
+    Value<String?> lastModifiedBy = const Value.absent(),
   }) => Todo(
     id: id ?? this.id,
     calendarId: calendarId ?? this.calendarId,
@@ -2652,6 +2761,11 @@ class Todo extends DataClass implements Insertable<Todo> {
     syncId: syncId.present ? syncId.value : this.syncId,
     icsUid: icsUid.present ? icsUid.value : this.icsUid,
     serverRev: serverRev ?? this.serverRev,
+    spaceId: spaceId.present ? spaceId.value : this.spaceId,
+    createdBy: createdBy.present ? createdBy.value : this.createdBy,
+    lastModifiedBy: lastModifiedBy.present
+        ? lastModifiedBy.value
+        : this.lastModifiedBy,
   );
   Todo copyWithCompanion(TodosCompanion data) {
     return Todo(
@@ -2715,6 +2829,11 @@ class Todo extends DataClass implements Insertable<Todo> {
       syncId: data.syncId.present ? data.syncId.value : this.syncId,
       icsUid: data.icsUid.present ? data.icsUid.value : this.icsUid,
       serverRev: data.serverRev.present ? data.serverRev.value : this.serverRev,
+      spaceId: data.spaceId.present ? data.spaceId.value : this.spaceId,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      lastModifiedBy: data.lastModifiedBy.present
+          ? data.lastModifiedBy.value
+          : this.lastModifiedBy,
     );
   }
 
@@ -2750,7 +2869,10 @@ class Todo extends DataClass implements Insertable<Todo> {
           ..write('parentId: $parentId, ')
           ..write('syncId: $syncId, ')
           ..write('icsUid: $icsUid, ')
-          ..write('serverRev: $serverRev')
+          ..write('serverRev: $serverRev, ')
+          ..write('spaceId: $spaceId, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('lastModifiedBy: $lastModifiedBy')
           ..write(')'))
         .toString();
   }
@@ -2787,6 +2909,9 @@ class Todo extends DataClass implements Insertable<Todo> {
     syncId,
     icsUid,
     serverRev,
+    spaceId,
+    createdBy,
+    lastModifiedBy,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2821,7 +2946,10 @@ class Todo extends DataClass implements Insertable<Todo> {
           other.parentId == this.parentId &&
           other.syncId == this.syncId &&
           other.icsUid == this.icsUid &&
-          other.serverRev == this.serverRev);
+          other.serverRev == this.serverRev &&
+          other.spaceId == this.spaceId &&
+          other.createdBy == this.createdBy &&
+          other.lastModifiedBy == this.lastModifiedBy);
 }
 
 class TodosCompanion extends UpdateCompanion<Todo> {
@@ -2855,6 +2983,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
   final Value<String?> syncId;
   final Value<String?> icsUid;
   final Value<int> serverRev;
+  final Value<String?> spaceId;
+  final Value<String?> createdBy;
+  final Value<String?> lastModifiedBy;
   const TodosCompanion({
     this.id = const Value.absent(),
     this.calendarId = const Value.absent(),
@@ -2886,6 +3017,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.syncId = const Value.absent(),
     this.icsUid = const Value.absent(),
     this.serverRev = const Value.absent(),
+    this.spaceId = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.lastModifiedBy = const Value.absent(),
   });
   TodosCompanion.insert({
     this.id = const Value.absent(),
@@ -2918,6 +3052,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.syncId = const Value.absent(),
     this.icsUid = const Value.absent(),
     this.serverRev = const Value.absent(),
+    this.spaceId = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.lastModifiedBy = const Value.absent(),
   }) : calendarId = Value(calendarId),
        summary = Value(summary);
   static Insertable<Todo> custom({
@@ -2951,6 +3088,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Expression<String>? syncId,
     Expression<String>? icsUid,
     Expression<int>? serverRev,
+    Expression<String>? spaceId,
+    Expression<String>? createdBy,
+    Expression<String>? lastModifiedBy,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2989,6 +3129,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       if (syncId != null) 'sync_id': syncId,
       if (icsUid != null) 'ics_uid': icsUid,
       if (serverRev != null) 'server_rev': serverRev,
+      if (spaceId != null) 'space_id': spaceId,
+      if (createdBy != null) 'created_by': createdBy,
+      if (lastModifiedBy != null) 'last_modified_by': lastModifiedBy,
     });
   }
 
@@ -3023,6 +3166,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Value<String?>? syncId,
     Value<String?>? icsUid,
     Value<int>? serverRev,
+    Value<String?>? spaceId,
+    Value<String?>? createdBy,
+    Value<String?>? lastModifiedBy,
   }) {
     return TodosCompanion(
       id: id ?? this.id,
@@ -3059,6 +3205,9 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       syncId: syncId ?? this.syncId,
       icsUid: icsUid ?? this.icsUid,
       serverRev: serverRev ?? this.serverRev,
+      spaceId: spaceId ?? this.spaceId,
+      createdBy: createdBy ?? this.createdBy,
+      lastModifiedBy: lastModifiedBy ?? this.lastModifiedBy,
     );
   }
 
@@ -3165,6 +3314,15 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     if (serverRev.present) {
       map['server_rev'] = Variable<int>(serverRev.value);
     }
+    if (spaceId.present) {
+      map['space_id'] = Variable<String>(spaceId.value);
+    }
+    if (createdBy.present) {
+      map['created_by'] = Variable<String>(createdBy.value);
+    }
+    if (lastModifiedBy.present) {
+      map['last_modified_by'] = Variable<String>(lastModifiedBy.value);
+    }
     return map;
   }
 
@@ -3200,7 +3358,10 @@ class TodosCompanion extends UpdateCompanion<Todo> {
           ..write('parentId: $parentId, ')
           ..write('syncId: $syncId, ')
           ..write('icsUid: $icsUid, ')
-          ..write('serverRev: $serverRev')
+          ..write('serverRev: $serverRev, ')
+          ..write('spaceId: $spaceId, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('lastModifiedBy: $lastModifiedBy')
           ..write(')'))
         .toString();
   }
@@ -6026,6 +6187,30 @@ class $TaskAllocationsTable extends TaskAllocations
     requiredDuringInsert: false,
     defaultValue: currentDateAndTime,
   );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  @override
+  late final GeneratedColumn<String> createdBy = GeneratedColumn<String>(
+    'created_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('human'),
+  );
+  static const VerificationMeta _lastModifiedByMeta = const VerificationMeta(
+    'lastModifiedBy',
+  );
+  @override
+  late final GeneratedColumn<String> lastModifiedBy = GeneratedColumn<String>(
+    'last_modified_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('human'),
+  );
   static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
   @override
   late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
@@ -6058,6 +6243,8 @@ class $TaskAllocationsTable extends TaskAllocations
     state,
     createdAt,
     updatedAt,
+    createdBy,
+    lastModifiedBy,
     syncId,
     serverRev,
   ];
@@ -6116,6 +6303,21 @@ class $TaskAllocationsTable extends TaskAllocations
       context.handle(
         _updatedAtMeta,
         updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    }
+    if (data.containsKey('last_modified_by')) {
+      context.handle(
+        _lastModifiedByMeta,
+        lastModifiedBy.isAcceptableOrUnknown(
+          data['last_modified_by']!,
+          _lastModifiedByMeta,
+        ),
       );
     }
     if (data.containsKey('sync_id')) {
@@ -6179,6 +6381,14 @@ class $TaskAllocationsTable extends TaskAllocations
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated_at'],
       )!,
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_by'],
+      )!,
+      lastModifiedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_modified_by'],
+      )!,
       syncId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}sync_id'],
@@ -6211,6 +6421,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
   final String state;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final String createdBy;
+  final String lastModifiedBy;
   final String? syncId;
   final int serverRev;
   const TaskAllocation({
@@ -6223,6 +6435,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
     required this.state,
     required this.createdAt,
     required this.updatedAt,
+    required this.createdBy,
+    required this.lastModifiedBy,
     this.syncId,
     required this.serverRev,
   });
@@ -6252,6 +6466,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
     map['state'] = Variable<String>(state);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['created_by'] = Variable<String>(createdBy);
+    map['last_modified_by'] = Variable<String>(lastModifiedBy);
     if (!nullToAbsent || syncId != null) {
       map['sync_id'] = Variable<String>(syncId);
     }
@@ -6276,6 +6492,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
       state: Value(state),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
+      createdBy: Value(createdBy),
+      lastModifiedBy: Value(lastModifiedBy),
       syncId: syncId == null && nullToAbsent
           ? const Value.absent()
           : Value(syncId),
@@ -6298,6 +6516,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
       state: serializer.fromJson<String>(json['state']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      createdBy: serializer.fromJson<String>(json['createdBy']),
+      lastModifiedBy: serializer.fromJson<String>(json['lastModifiedBy']),
       syncId: serializer.fromJson<String?>(json['syncId']),
       serverRev: serializer.fromJson<int>(json['serverRev']),
     );
@@ -6315,6 +6535,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
       'state': serializer.toJson<String>(state),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'createdBy': serializer.toJson<String>(createdBy),
+      'lastModifiedBy': serializer.toJson<String>(lastModifiedBy),
       'syncId': serializer.toJson<String?>(syncId),
       'serverRev': serializer.toJson<int>(serverRev),
     };
@@ -6330,6 +6552,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
     String? state,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? createdBy,
+    String? lastModifiedBy,
     Value<String?> syncId = const Value.absent(),
     int? serverRev,
   }) => TaskAllocation(
@@ -6342,6 +6566,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
     state: state ?? this.state,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    createdBy: createdBy ?? this.createdBy,
+    lastModifiedBy: lastModifiedBy ?? this.lastModifiedBy,
     syncId: syncId.present ? syncId.value : this.syncId,
     serverRev: serverRev ?? this.serverRev,
   );
@@ -6360,6 +6586,10 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
       state: data.state.present ? data.state.value : this.state,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      lastModifiedBy: data.lastModifiedBy.present
+          ? data.lastModifiedBy.value
+          : this.lastModifiedBy,
       syncId: data.syncId.present ? data.syncId.value : this.syncId,
       serverRev: data.serverRev.present ? data.serverRev.value : this.serverRev,
     );
@@ -6377,6 +6607,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
           ..write('state: $state, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('lastModifiedBy: $lastModifiedBy, ')
           ..write('syncId: $syncId, ')
           ..write('serverRev: $serverRev')
           ..write(')'))
@@ -6394,6 +6626,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
     state,
     createdAt,
     updatedAt,
+    createdBy,
+    lastModifiedBy,
     syncId,
     serverRev,
   );
@@ -6410,6 +6644,8 @@ class TaskAllocation extends DataClass implements Insertable<TaskAllocation> {
           other.state == this.state &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
+          other.createdBy == this.createdBy &&
+          other.lastModifiedBy == this.lastModifiedBy &&
           other.syncId == this.syncId &&
           other.serverRev == this.serverRev);
 }
@@ -6424,6 +6660,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
   final Value<String> state;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
+  final Value<String> createdBy;
+  final Value<String> lastModifiedBy;
   final Value<String?> syncId;
   final Value<int> serverRev;
   const TaskAllocationsCompanion({
@@ -6436,6 +6674,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
     this.state = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.lastModifiedBy = const Value.absent(),
     this.syncId = const Value.absent(),
     this.serverRev = const Value.absent(),
   });
@@ -6449,6 +6689,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
     this.state = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.lastModifiedBy = const Value.absent(),
     this.syncId = const Value.absent(),
     this.serverRev = const Value.absent(),
   }) : startAt = Value(startAt),
@@ -6463,6 +6705,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
     Expression<String>? state,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
+    Expression<String>? createdBy,
+    Expression<String>? lastModifiedBy,
     Expression<String>? syncId,
     Expression<int>? serverRev,
   }) {
@@ -6476,6 +6720,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
       if (state != null) 'state': state,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (createdBy != null) 'created_by': createdBy,
+      if (lastModifiedBy != null) 'last_modified_by': lastModifiedBy,
       if (syncId != null) 'sync_id': syncId,
       if (serverRev != null) 'server_rev': serverRev,
     });
@@ -6491,6 +6737,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
     Value<String>? state,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
+    Value<String>? createdBy,
+    Value<String>? lastModifiedBy,
     Value<String?>? syncId,
     Value<int>? serverRev,
   }) {
@@ -6504,6 +6752,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
       state: state ?? this.state,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      createdBy: createdBy ?? this.createdBy,
+      lastModifiedBy: lastModifiedBy ?? this.lastModifiedBy,
       syncId: syncId ?? this.syncId,
       serverRev: serverRev ?? this.serverRev,
     );
@@ -6543,6 +6793,12 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (createdBy.present) {
+      map['created_by'] = Variable<String>(createdBy.value);
+    }
+    if (lastModifiedBy.present) {
+      map['last_modified_by'] = Variable<String>(lastModifiedBy.value);
+    }
     if (syncId.present) {
       map['sync_id'] = Variable<String>(syncId.value);
     }
@@ -6564,6 +6820,8 @@ class TaskAllocationsCompanion extends UpdateCompanion<TaskAllocation> {
           ..write('state: $state, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('lastModifiedBy: $lastModifiedBy, ')
           ..write('syncId: $syncId, ')
           ..write('serverRev: $serverRev')
           ..write(')'))
@@ -8639,6 +8897,1397 @@ class TodoTemplatesCompanion extends UpdateCompanion<TodoTemplate> {
   }
 }
 
+class $SpacesTable extends Spaces with TableInfo<$SpacesTable, SpaceRecord> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SpacesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _slugMeta = const VerificationMeta('slug');
+  @override
+  late final GeneratedColumn<String> slug = GeneratedColumn<String>(
+    'slug',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('project'),
+  );
+  static const VerificationMeta _colorMeta = const VerificationMeta('color');
+  @override
+  late final GeneratedColumn<String> color = GeneratedColumn<String>(
+    'color',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('#5F7183'),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'sync_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _serverRevMeta = const VerificationMeta(
+    'serverRev',
+  );
+  @override
+  late final GeneratedColumn<int> serverRev = GeneratedColumn<int>(
+    'server_rev',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    slug,
+    name,
+    description,
+    kind,
+    color,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+    syncId,
+    serverRev,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'spaces';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SpaceRecord> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('slug')) {
+      context.handle(
+        _slugMeta,
+        slug.isAcceptableOrUnknown(data['slug']!, _slugMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_slugMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    }
+    if (data.containsKey('color')) {
+      context.handle(
+        _colorMeta,
+        color.isAcceptableOrUnknown(data['color']!, _colorMeta),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_id')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['sync_id']!, _syncIdMeta),
+      );
+    }
+    if (data.containsKey('server_rev')) {
+      context.handle(
+        _serverRevMeta,
+        serverRev.isAcceptableOrUnknown(data['server_rev']!, _serverRevMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SpaceRecord map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SpaceRecord(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      slug: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}slug'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      ),
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      color: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}color'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_id'],
+      ),
+      serverRev: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}server_rev'],
+      )!,
+    );
+  }
+
+  @override
+  $SpacesTable createAlias(String alias) {
+    return $SpacesTable(attachedDatabase, alias);
+  }
+}
+
+class SpaceRecord extends DataClass implements Insertable<SpaceRecord> {
+  final int id;
+  final String slug;
+  final String name;
+  final String? description;
+  final String kind;
+  final String color;
+  final int sortOrder;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+  final String? syncId;
+  final int serverRev;
+  const SpaceRecord({
+    required this.id,
+    required this.slug,
+    required this.name,
+    this.description,
+    required this.kind,
+    required this.color,
+    required this.sortOrder,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    this.syncId,
+    required this.serverRev,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['slug'] = Variable<String>(slug);
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || description != null) {
+      map['description'] = Variable<String>(description);
+    }
+    map['kind'] = Variable<String>(kind);
+    map['color'] = Variable<String>(color);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
+    if (!nullToAbsent || syncId != null) {
+      map['sync_id'] = Variable<String>(syncId);
+    }
+    map['server_rev'] = Variable<int>(serverRev);
+    return map;
+  }
+
+  SpacesCompanion toCompanion(bool nullToAbsent) {
+    return SpacesCompanion(
+      id: Value(id),
+      slug: Value(slug),
+      name: Value(name),
+      description: description == null && nullToAbsent
+          ? const Value.absent()
+          : Value(description),
+      kind: Value(kind),
+      color: Value(color),
+      sortOrder: Value(sortOrder),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncId: syncId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncId),
+      serverRev: Value(serverRev),
+    );
+  }
+
+  factory SpaceRecord.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SpaceRecord(
+      id: serializer.fromJson<int>(json['id']),
+      slug: serializer.fromJson<String>(json['slug']),
+      name: serializer.fromJson<String>(json['name']),
+      description: serializer.fromJson<String?>(json['description']),
+      kind: serializer.fromJson<String>(json['kind']),
+      color: serializer.fromJson<String>(json['color']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
+      syncId: serializer.fromJson<String?>(json['syncId']),
+      serverRev: serializer.fromJson<int>(json['serverRev']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'slug': serializer.toJson<String>(slug),
+      'name': serializer.toJson<String>(name),
+      'description': serializer.toJson<String?>(description),
+      'kind': serializer.toJson<String>(kind),
+      'color': serializer.toJson<String>(color),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
+      'syncId': serializer.toJson<String?>(syncId),
+      'serverRev': serializer.toJson<int>(serverRev),
+    };
+  }
+
+  SpaceRecord copyWith({
+    int? id,
+    String? slug,
+    String? name,
+    Value<String?> description = const Value.absent(),
+    String? kind,
+    String? color,
+    int? sortOrder,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    Value<DateTime?> deletedAt = const Value.absent(),
+    Value<String?> syncId = const Value.absent(),
+    int? serverRev,
+  }) => SpaceRecord(
+    id: id ?? this.id,
+    slug: slug ?? this.slug,
+    name: name ?? this.name,
+    description: description.present ? description.value : this.description,
+    kind: kind ?? this.kind,
+    color: color ?? this.color,
+    sortOrder: sortOrder ?? this.sortOrder,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncId: syncId.present ? syncId.value : this.syncId,
+    serverRev: serverRev ?? this.serverRev,
+  );
+  SpaceRecord copyWithCompanion(SpacesCompanion data) {
+    return SpaceRecord(
+      id: data.id.present ? data.id.value : this.id,
+      slug: data.slug.present ? data.slug.value : this.slug,
+      name: data.name.present ? data.name.value : this.name,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      color: data.color.present ? data.color.value : this.color,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncId: data.syncId.present ? data.syncId.value : this.syncId,
+      serverRev: data.serverRev.present ? data.serverRev.value : this.serverRev,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SpaceRecord(')
+          ..write('id: $id, ')
+          ..write('slug: $slug, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('kind: $kind, ')
+          ..write('color: $color, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncId: $syncId, ')
+          ..write('serverRev: $serverRev')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    slug,
+    name,
+    description,
+    kind,
+    color,
+    sortOrder,
+    createdAt,
+    updatedAt,
+    deletedAt,
+    syncId,
+    serverRev,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SpaceRecord &&
+          other.id == this.id &&
+          other.slug == this.slug &&
+          other.name == this.name &&
+          other.description == this.description &&
+          other.kind == this.kind &&
+          other.color == this.color &&
+          other.sortOrder == this.sortOrder &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncId == this.syncId &&
+          other.serverRev == this.serverRev);
+}
+
+class SpacesCompanion extends UpdateCompanion<SpaceRecord> {
+  final Value<int> id;
+  final Value<String> slug;
+  final Value<String> name;
+  final Value<String?> description;
+  final Value<String> kind;
+  final Value<String> color;
+  final Value<int> sortOrder;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<DateTime?> deletedAt;
+  final Value<String?> syncId;
+  final Value<int> serverRev;
+  const SpacesCompanion({
+    this.id = const Value.absent(),
+    this.slug = const Value.absent(),
+    this.name = const Value.absent(),
+    this.description = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.color = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncId = const Value.absent(),
+    this.serverRev = const Value.absent(),
+  });
+  SpacesCompanion.insert({
+    this.id = const Value.absent(),
+    required String slug,
+    required String name,
+    this.description = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.color = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncId = const Value.absent(),
+    this.serverRev = const Value.absent(),
+  }) : slug = Value(slug),
+       name = Value(name);
+  static Insertable<SpaceRecord> custom({
+    Expression<int>? id,
+    Expression<String>? slug,
+    Expression<String>? name,
+    Expression<String>? description,
+    Expression<String>? kind,
+    Expression<String>? color,
+    Expression<int>? sortOrder,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<DateTime>? deletedAt,
+    Expression<String>? syncId,
+    Expression<int>? serverRev,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (slug != null) 'slug': slug,
+      if (name != null) 'name': name,
+      if (description != null) 'description': description,
+      if (kind != null) 'kind': kind,
+      if (color != null) 'color': color,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncId != null) 'sync_id': syncId,
+      if (serverRev != null) 'server_rev': serverRev,
+    });
+  }
+
+  SpacesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? slug,
+    Value<String>? name,
+    Value<String?>? description,
+    Value<String>? kind,
+    Value<String>? color,
+    Value<int>? sortOrder,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<DateTime?>? deletedAt,
+    Value<String?>? syncId,
+    Value<int>? serverRev,
+  }) {
+    return SpacesCompanion(
+      id: id ?? this.id,
+      slug: slug ?? this.slug,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      kind: kind ?? this.kind,
+      color: color ?? this.color,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncId: syncId ?? this.syncId,
+      serverRev: serverRev ?? this.serverRev,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (slug.present) {
+      map['slug'] = Variable<String>(slug.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (color.present) {
+      map['color'] = Variable<String>(color.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (syncId.present) {
+      map['sync_id'] = Variable<String>(syncId.value);
+    }
+    if (serverRev.present) {
+      map['server_rev'] = Variable<int>(serverRev.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SpacesCompanion(')
+          ..write('id: $id, ')
+          ..write('slug: $slug, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('kind: $kind, ')
+          ..write('color: $color, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncId: $syncId, ')
+          ..write('serverRev: $serverRev')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ImportCheckpointsTable extends ImportCheckpoints
+    with TableInfo<$ImportCheckpointsTable, ImportCheckpoint> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ImportCheckpointsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _sourceHashMeta = const VerificationMeta(
+    'sourceHash',
+  );
+  @override
+  late final GeneratedColumn<String> sourceHash = GeneratedColumn<String>(
+    'source_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _formatMeta = const VerificationMeta('format');
+  @override
+  late final GeneratedColumn<String> format = GeneratedColumn<String>(
+    'format',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceNameMeta = const VerificationMeta(
+    'sourceName',
+  );
+  @override
+  late final GeneratedColumn<String> sourceName = GeneratedColumn<String>(
+    'source_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _calendarIdMeta = const VerificationMeta(
+    'calendarId',
+  );
+  @override
+  late final GeneratedColumn<int> calendarId = GeneratedColumn<int>(
+    'calendar_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _totalRowsMeta = const VerificationMeta(
+    'totalRows',
+  );
+  @override
+  late final GeneratedColumn<int> totalRows = GeneratedColumn<int>(
+    'total_rows',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _rowStartMeta = const VerificationMeta(
+    'rowStart',
+  );
+  @override
+  late final GeneratedColumn<int> rowStart = GeneratedColumn<int>(
+    'row_start',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _rowEndMeta = const VerificationMeta('rowEnd');
+  @override
+  late final GeneratedColumn<int> rowEnd = GeneratedColumn<int>(
+    'row_end',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _syncIdsJsonMeta = const VerificationMeta(
+    'syncIdsJson',
+  );
+  @override
+  late final GeneratedColumn<String> syncIdsJson = GeneratedColumn<String>(
+    'sync_ids_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _completedMeta = const VerificationMeta(
+    'completed',
+  );
+  @override
+  late final GeneratedColumn<bool> completed = GeneratedColumn<bool>(
+    'completed',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("completed" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    sourceHash,
+    format,
+    sourceName,
+    calendarId,
+    totalRows,
+    rowStart,
+    rowEnd,
+    syncIdsJson,
+    completed,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'import_checkpoints';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportCheckpoint> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('source_hash')) {
+      context.handle(
+        _sourceHashMeta,
+        sourceHash.isAcceptableOrUnknown(data['source_hash']!, _sourceHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceHashMeta);
+    }
+    if (data.containsKey('format')) {
+      context.handle(
+        _formatMeta,
+        format.isAcceptableOrUnknown(data['format']!, _formatMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_formatMeta);
+    }
+    if (data.containsKey('source_name')) {
+      context.handle(
+        _sourceNameMeta,
+        sourceName.isAcceptableOrUnknown(data['source_name']!, _sourceNameMeta),
+      );
+    }
+    if (data.containsKey('calendar_id')) {
+      context.handle(
+        _calendarIdMeta,
+        calendarId.isAcceptableOrUnknown(data['calendar_id']!, _calendarIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_calendarIdMeta);
+    }
+    if (data.containsKey('total_rows')) {
+      context.handle(
+        _totalRowsMeta,
+        totalRows.isAcceptableOrUnknown(data['total_rows']!, _totalRowsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_totalRowsMeta);
+    }
+    if (data.containsKey('row_start')) {
+      context.handle(
+        _rowStartMeta,
+        rowStart.isAcceptableOrUnknown(data['row_start']!, _rowStartMeta),
+      );
+    }
+    if (data.containsKey('row_end')) {
+      context.handle(
+        _rowEndMeta,
+        rowEnd.isAcceptableOrUnknown(data['row_end']!, _rowEndMeta),
+      );
+    }
+    if (data.containsKey('sync_ids_json')) {
+      context.handle(
+        _syncIdsJsonMeta,
+        syncIdsJson.isAcceptableOrUnknown(
+          data['sync_ids_json']!,
+          _syncIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('completed')) {
+      context.handle(
+        _completedMeta,
+        completed.isAcceptableOrUnknown(data['completed']!, _completedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ImportCheckpoint map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportCheckpoint(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      sourceHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_hash'],
+      )!,
+      format: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}format'],
+      )!,
+      sourceName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_name'],
+      ),
+      calendarId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}calendar_id'],
+      )!,
+      totalRows: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}total_rows'],
+      )!,
+      rowStart: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}row_start'],
+      )!,
+      rowEnd: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}row_end'],
+      )!,
+      syncIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_ids_json'],
+      )!,
+      completed: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}completed'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ImportCheckpointsTable createAlias(String alias) {
+    return $ImportCheckpointsTable(attachedDatabase, alias);
+  }
+}
+
+class ImportCheckpoint extends DataClass
+    implements Insertable<ImportCheckpoint> {
+  final int id;
+
+  /// SHA-256 of the canonical normalized rows (format-independent).
+  final String sourceHash;
+
+  /// `csv` or `xlsx` (diagnostics only; not part of the hash).
+  final String format;
+
+  /// Original file name, for the user-facing record.
+  final String? sourceName;
+
+  /// Target calendar local id. A different calendar is a separate import.
+  final int calendarId;
+
+  /// Number of valid normalized rows in the source.
+  final int totalRows;
+
+  /// Committed row range `[rowStart, rowEnd)`; rows before [rowEnd] were
+  /// written and enqueued in the same transaction as this checkpoint.
+  final int rowStart;
+  final int rowEnd;
+
+  /// JSON array of `{row, todoSyncId, reminderSyncIds}` for the committed
+  /// range: the sync identities already in the outbox.
+  final String syncIdsJson;
+
+  /// True when `rowEnd == totalRows`.
+  final bool completed;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const ImportCheckpoint({
+    required this.id,
+    required this.sourceHash,
+    required this.format,
+    this.sourceName,
+    required this.calendarId,
+    required this.totalRows,
+    required this.rowStart,
+    required this.rowEnd,
+    required this.syncIdsJson,
+    required this.completed,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['source_hash'] = Variable<String>(sourceHash);
+    map['format'] = Variable<String>(format);
+    if (!nullToAbsent || sourceName != null) {
+      map['source_name'] = Variable<String>(sourceName);
+    }
+    map['calendar_id'] = Variable<int>(calendarId);
+    map['total_rows'] = Variable<int>(totalRows);
+    map['row_start'] = Variable<int>(rowStart);
+    map['row_end'] = Variable<int>(rowEnd);
+    map['sync_ids_json'] = Variable<String>(syncIdsJson);
+    map['completed'] = Variable<bool>(completed);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  ImportCheckpointsCompanion toCompanion(bool nullToAbsent) {
+    return ImportCheckpointsCompanion(
+      id: Value(id),
+      sourceHash: Value(sourceHash),
+      format: Value(format),
+      sourceName: sourceName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceName),
+      calendarId: Value(calendarId),
+      totalRows: Value(totalRows),
+      rowStart: Value(rowStart),
+      rowEnd: Value(rowEnd),
+      syncIdsJson: Value(syncIdsJson),
+      completed: Value(completed),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ImportCheckpoint.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportCheckpoint(
+      id: serializer.fromJson<int>(json['id']),
+      sourceHash: serializer.fromJson<String>(json['sourceHash']),
+      format: serializer.fromJson<String>(json['format']),
+      sourceName: serializer.fromJson<String?>(json['sourceName']),
+      calendarId: serializer.fromJson<int>(json['calendarId']),
+      totalRows: serializer.fromJson<int>(json['totalRows']),
+      rowStart: serializer.fromJson<int>(json['rowStart']),
+      rowEnd: serializer.fromJson<int>(json['rowEnd']),
+      syncIdsJson: serializer.fromJson<String>(json['syncIdsJson']),
+      completed: serializer.fromJson<bool>(json['completed']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'sourceHash': serializer.toJson<String>(sourceHash),
+      'format': serializer.toJson<String>(format),
+      'sourceName': serializer.toJson<String?>(sourceName),
+      'calendarId': serializer.toJson<int>(calendarId),
+      'totalRows': serializer.toJson<int>(totalRows),
+      'rowStart': serializer.toJson<int>(rowStart),
+      'rowEnd': serializer.toJson<int>(rowEnd),
+      'syncIdsJson': serializer.toJson<String>(syncIdsJson),
+      'completed': serializer.toJson<bool>(completed),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  ImportCheckpoint copyWith({
+    int? id,
+    String? sourceHash,
+    String? format,
+    Value<String?> sourceName = const Value.absent(),
+    int? calendarId,
+    int? totalRows,
+    int? rowStart,
+    int? rowEnd,
+    String? syncIdsJson,
+    bool? completed,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => ImportCheckpoint(
+    id: id ?? this.id,
+    sourceHash: sourceHash ?? this.sourceHash,
+    format: format ?? this.format,
+    sourceName: sourceName.present ? sourceName.value : this.sourceName,
+    calendarId: calendarId ?? this.calendarId,
+    totalRows: totalRows ?? this.totalRows,
+    rowStart: rowStart ?? this.rowStart,
+    rowEnd: rowEnd ?? this.rowEnd,
+    syncIdsJson: syncIdsJson ?? this.syncIdsJson,
+    completed: completed ?? this.completed,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ImportCheckpoint copyWithCompanion(ImportCheckpointsCompanion data) {
+    return ImportCheckpoint(
+      id: data.id.present ? data.id.value : this.id,
+      sourceHash: data.sourceHash.present
+          ? data.sourceHash.value
+          : this.sourceHash,
+      format: data.format.present ? data.format.value : this.format,
+      sourceName: data.sourceName.present
+          ? data.sourceName.value
+          : this.sourceName,
+      calendarId: data.calendarId.present
+          ? data.calendarId.value
+          : this.calendarId,
+      totalRows: data.totalRows.present ? data.totalRows.value : this.totalRows,
+      rowStart: data.rowStart.present ? data.rowStart.value : this.rowStart,
+      rowEnd: data.rowEnd.present ? data.rowEnd.value : this.rowEnd,
+      syncIdsJson: data.syncIdsJson.present
+          ? data.syncIdsJson.value
+          : this.syncIdsJson,
+      completed: data.completed.present ? data.completed.value : this.completed,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportCheckpoint(')
+          ..write('id: $id, ')
+          ..write('sourceHash: $sourceHash, ')
+          ..write('format: $format, ')
+          ..write('sourceName: $sourceName, ')
+          ..write('calendarId: $calendarId, ')
+          ..write('totalRows: $totalRows, ')
+          ..write('rowStart: $rowStart, ')
+          ..write('rowEnd: $rowEnd, ')
+          ..write('syncIdsJson: $syncIdsJson, ')
+          ..write('completed: $completed, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    sourceHash,
+    format,
+    sourceName,
+    calendarId,
+    totalRows,
+    rowStart,
+    rowEnd,
+    syncIdsJson,
+    completed,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportCheckpoint &&
+          other.id == this.id &&
+          other.sourceHash == this.sourceHash &&
+          other.format == this.format &&
+          other.sourceName == this.sourceName &&
+          other.calendarId == this.calendarId &&
+          other.totalRows == this.totalRows &&
+          other.rowStart == this.rowStart &&
+          other.rowEnd == this.rowEnd &&
+          other.syncIdsJson == this.syncIdsJson &&
+          other.completed == this.completed &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ImportCheckpointsCompanion extends UpdateCompanion<ImportCheckpoint> {
+  final Value<int> id;
+  final Value<String> sourceHash;
+  final Value<String> format;
+  final Value<String?> sourceName;
+  final Value<int> calendarId;
+  final Value<int> totalRows;
+  final Value<int> rowStart;
+  final Value<int> rowEnd;
+  final Value<String> syncIdsJson;
+  final Value<bool> completed;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  const ImportCheckpointsCompanion({
+    this.id = const Value.absent(),
+    this.sourceHash = const Value.absent(),
+    this.format = const Value.absent(),
+    this.sourceName = const Value.absent(),
+    this.calendarId = const Value.absent(),
+    this.totalRows = const Value.absent(),
+    this.rowStart = const Value.absent(),
+    this.rowEnd = const Value.absent(),
+    this.syncIdsJson = const Value.absent(),
+    this.completed = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  ImportCheckpointsCompanion.insert({
+    this.id = const Value.absent(),
+    required String sourceHash,
+    required String format,
+    this.sourceName = const Value.absent(),
+    required int calendarId,
+    required int totalRows,
+    this.rowStart = const Value.absent(),
+    this.rowEnd = const Value.absent(),
+    this.syncIdsJson = const Value.absent(),
+    this.completed = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  }) : sourceHash = Value(sourceHash),
+       format = Value(format),
+       calendarId = Value(calendarId),
+       totalRows = Value(totalRows);
+  static Insertable<ImportCheckpoint> custom({
+    Expression<int>? id,
+    Expression<String>? sourceHash,
+    Expression<String>? format,
+    Expression<String>? sourceName,
+    Expression<int>? calendarId,
+    Expression<int>? totalRows,
+    Expression<int>? rowStart,
+    Expression<int>? rowEnd,
+    Expression<String>? syncIdsJson,
+    Expression<bool>? completed,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sourceHash != null) 'source_hash': sourceHash,
+      if (format != null) 'format': format,
+      if (sourceName != null) 'source_name': sourceName,
+      if (calendarId != null) 'calendar_id': calendarId,
+      if (totalRows != null) 'total_rows': totalRows,
+      if (rowStart != null) 'row_start': rowStart,
+      if (rowEnd != null) 'row_end': rowEnd,
+      if (syncIdsJson != null) 'sync_ids_json': syncIdsJson,
+      if (completed != null) 'completed': completed,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+    });
+  }
+
+  ImportCheckpointsCompanion copyWith({
+    Value<int>? id,
+    Value<String>? sourceHash,
+    Value<String>? format,
+    Value<String?>? sourceName,
+    Value<int>? calendarId,
+    Value<int>? totalRows,
+    Value<int>? rowStart,
+    Value<int>? rowEnd,
+    Value<String>? syncIdsJson,
+    Value<bool>? completed,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+  }) {
+    return ImportCheckpointsCompanion(
+      id: id ?? this.id,
+      sourceHash: sourceHash ?? this.sourceHash,
+      format: format ?? this.format,
+      sourceName: sourceName ?? this.sourceName,
+      calendarId: calendarId ?? this.calendarId,
+      totalRows: totalRows ?? this.totalRows,
+      rowStart: rowStart ?? this.rowStart,
+      rowEnd: rowEnd ?? this.rowEnd,
+      syncIdsJson: syncIdsJson ?? this.syncIdsJson,
+      completed: completed ?? this.completed,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (sourceHash.present) {
+      map['source_hash'] = Variable<String>(sourceHash.value);
+    }
+    if (format.present) {
+      map['format'] = Variable<String>(format.value);
+    }
+    if (sourceName.present) {
+      map['source_name'] = Variable<String>(sourceName.value);
+    }
+    if (calendarId.present) {
+      map['calendar_id'] = Variable<int>(calendarId.value);
+    }
+    if (totalRows.present) {
+      map['total_rows'] = Variable<int>(totalRows.value);
+    }
+    if (rowStart.present) {
+      map['row_start'] = Variable<int>(rowStart.value);
+    }
+    if (rowEnd.present) {
+      map['row_end'] = Variable<int>(rowEnd.value);
+    }
+    if (syncIdsJson.present) {
+      map['sync_ids_json'] = Variable<String>(syncIdsJson.value);
+    }
+    if (completed.present) {
+      map['completed'] = Variable<bool>(completed.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportCheckpointsCompanion(')
+          ..write('id: $id, ')
+          ..write('sourceHash: $sourceHash, ')
+          ..write('format: $format, ')
+          ..write('sourceName: $sourceName, ')
+          ..write('calendarId: $calendarId, ')
+          ..write('totalRows: $totalRows, ')
+          ..write('rowStart: $rowStart, ')
+          ..write('rowEnd: $rowEnd, ')
+          ..write('syncIdsJson: $syncIdsJson, ')
+          ..write('completed: $completed, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -8659,6 +10308,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SystemCalendarLinksTable systemCalendarLinks =
       $SystemCalendarLinksTable(this);
   late final $TodoTemplatesTable todoTemplates = $TodoTemplatesTable(this);
+  late final $SpacesTable spaces = $SpacesTable(this);
+  late final $ImportCheckpointsTable importCheckpoints =
+      $ImportCheckpointsTable(this);
   late final Index taskAllocationsTodoId = Index(
     'task_allocations_todo_id',
     'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
@@ -8678,6 +10330,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index systemCalendarLinksSystemEventId = Index(
     'system_calendar_links_system_event_id',
     'CREATE INDEX system_calendar_links_system_event_id ON system_calendar_links (system_event_id)',
+  );
+  late final Index importCheckpointsSourceCalendar = Index(
+    'import_checkpoints_source_calendar',
+    'CREATE UNIQUE INDEX import_checkpoints_source_calendar ON import_checkpoints (source_hash, calendar_id)',
   );
   late final CalendarsDao calendarsDao = CalendarsDao(this as AppDatabase);
   late final EventsDao eventsDao = EventsDao(this as AppDatabase);
@@ -8703,11 +10359,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     taskInstanceStates,
     systemCalendarLinks,
     todoTemplates,
+    spaces,
+    importCheckpoints,
     taskAllocationsTodoId,
     taskAllocationsTodoSyncId,
     taskAllocationsSyncId,
     taskAllocationsTimeRange,
     systemCalendarLinksSystemEventId,
+    importCheckpointsSourceCalendar,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -9821,6 +11480,9 @@ typedef $$TodosTableCreateCompanionBuilder =
       Value<String?> syncId,
       Value<String?> icsUid,
       Value<int> serverRev,
+      Value<String?> spaceId,
+      Value<String?> createdBy,
+      Value<String?> lastModifiedBy,
     });
 typedef $$TodosTableUpdateCompanionBuilder =
     TodosCompanion Function({
@@ -9854,6 +11516,9 @@ typedef $$TodosTableUpdateCompanionBuilder =
       Value<String?> syncId,
       Value<String?> icsUid,
       Value<int> serverRev,
+      Value<String?> spaceId,
+      Value<String?> createdBy,
+      Value<String?> lastModifiedBy,
     });
 
 final class $$TodosTableReferences
@@ -10067,6 +11732,21 @@ class $$TodosTableFilterComposer extends Composer<_$AppDatabase, $TodosTable> {
 
   ColumnFilters<int> get serverRev => $composableBuilder(
     column: $table.serverRev,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get spaceId => $composableBuilder(
+    column: $table.spaceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10298,6 +11978,21 @@ class $$TodosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get spaceId => $composableBuilder(
+    column: $table.spaceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$CalendarsTableOrderingComposer get calendarId {
     final $$CalendarsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -10446,6 +12141,17 @@ class $$TodosTableAnnotationComposer
   GeneratedColumn<int> get serverRev =>
       $composableBuilder(column: $table.serverRev, builder: (column) => column);
 
+  GeneratedColumn<String> get spaceId =>
+      $composableBuilder(column: $table.spaceId, builder: (column) => column);
+
+  GeneratedColumn<String> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
+    builder: (column) => column,
+  );
+
   $$CalendarsTableAnnotationComposer get calendarId {
     final $$CalendarsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -10583,6 +12289,9 @@ class $$TodosTableTableManager
                 Value<String?> syncId = const Value.absent(),
                 Value<String?> icsUid = const Value.absent(),
                 Value<int> serverRev = const Value.absent(),
+                Value<String?> spaceId = const Value.absent(),
+                Value<String?> createdBy = const Value.absent(),
+                Value<String?> lastModifiedBy = const Value.absent(),
               }) => TodosCompanion(
                 id: id,
                 calendarId: calendarId,
@@ -10614,6 +12323,9 @@ class $$TodosTableTableManager
                 syncId: syncId,
                 icsUid: icsUid,
                 serverRev: serverRev,
+                spaceId: spaceId,
+                createdBy: createdBy,
+                lastModifiedBy: lastModifiedBy,
               ),
           createCompanionCallback:
               ({
@@ -10648,6 +12360,9 @@ class $$TodosTableTableManager
                 Value<String?> syncId = const Value.absent(),
                 Value<String?> icsUid = const Value.absent(),
                 Value<int> serverRev = const Value.absent(),
+                Value<String?> spaceId = const Value.absent(),
+                Value<String?> createdBy = const Value.absent(),
+                Value<String?> lastModifiedBy = const Value.absent(),
               }) => TodosCompanion.insert(
                 id: id,
                 calendarId: calendarId,
@@ -10679,6 +12394,9 @@ class $$TodosTableTableManager
                 syncId: syncId,
                 icsUid: icsUid,
                 serverRev: serverRev,
+                spaceId: spaceId,
+                createdBy: createdBy,
+                lastModifiedBy: lastModifiedBy,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -12798,6 +14516,8 @@ typedef $$TaskAllocationsTableCreateCompanionBuilder =
       Value<String> state,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
+      Value<String> createdBy,
+      Value<String> lastModifiedBy,
       Value<String?> syncId,
       Value<int> serverRev,
     });
@@ -12812,6 +14532,8 @@ typedef $$TaskAllocationsTableUpdateCompanionBuilder =
       Value<String> state,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
+      Value<String> createdBy,
+      Value<String> lastModifiedBy,
       Value<String?> syncId,
       Value<int> serverRev,
     });
@@ -12892,6 +14614,16 @@ class $$TaskAllocationsTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12978,6 +14710,16 @@ class $$TaskAllocationsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get syncId => $composableBuilder(
     column: $table.syncId,
     builder: (column) => ColumnOrderings(column),
@@ -13049,6 +14791,14 @@ class $$TaskAllocationsTableAnnotationComposer
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 
+  GeneratedColumn<String> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<String> get lastModifiedBy => $composableBuilder(
+    column: $table.lastModifiedBy,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get syncId =>
       $composableBuilder(column: $table.syncId, builder: (column) => column);
 
@@ -13118,6 +14868,8 @@ class $$TaskAllocationsTableTableManager
                 Value<String> state = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
+                Value<String> createdBy = const Value.absent(),
+                Value<String> lastModifiedBy = const Value.absent(),
                 Value<String?> syncId = const Value.absent(),
                 Value<int> serverRev = const Value.absent(),
               }) => TaskAllocationsCompanion(
@@ -13130,6 +14882,8 @@ class $$TaskAllocationsTableTableManager
                 state: state,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                createdBy: createdBy,
+                lastModifiedBy: lastModifiedBy,
                 syncId: syncId,
                 serverRev: serverRev,
               ),
@@ -13144,6 +14898,8 @@ class $$TaskAllocationsTableTableManager
                 Value<String> state = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
+                Value<String> createdBy = const Value.absent(),
+                Value<String> lastModifiedBy = const Value.absent(),
                 Value<String?> syncId = const Value.absent(),
                 Value<int> serverRev = const Value.absent(),
               }) => TaskAllocationsCompanion.insert(
@@ -13156,6 +14912,8 @@ class $$TaskAllocationsTableTableManager
                 state: state,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                createdBy: createdBy,
+                lastModifiedBy: lastModifiedBy,
                 syncId: syncId,
                 serverRev: serverRev,
               ),
@@ -14234,6 +15992,680 @@ typedef $$TodoTemplatesTableProcessedTableManager =
       TodoTemplate,
       PrefetchHooks Function()
     >;
+typedef $$SpacesTableCreateCompanionBuilder =
+    SpacesCompanion Function({
+      Value<int> id,
+      required String slug,
+      required String name,
+      Value<String?> description,
+      Value<String> kind,
+      Value<String> color,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime?> deletedAt,
+      Value<String?> syncId,
+      Value<int> serverRev,
+    });
+typedef $$SpacesTableUpdateCompanionBuilder =
+    SpacesCompanion Function({
+      Value<int> id,
+      Value<String> slug,
+      Value<String> name,
+      Value<String?> description,
+      Value<String> kind,
+      Value<String> color,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<DateTime?> deletedAt,
+      Value<String?> syncId,
+      Value<int> serverRev,
+    });
+
+class $$SpacesTableFilterComposer
+    extends Composer<_$AppDatabase, $SpacesTable> {
+  $$SpacesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get slug => $composableBuilder(
+    column: $table.slug,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get color => $composableBuilder(
+    column: $table.color,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get serverRev => $composableBuilder(
+    column: $table.serverRev,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SpacesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SpacesTable> {
+  $$SpacesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get slug => $composableBuilder(
+    column: $table.slug,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get color => $composableBuilder(
+    column: $table.color,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get serverRev => $composableBuilder(
+    column: $table.serverRev,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SpacesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SpacesTable> {
+  $$SpacesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get slug =>
+      $composableBuilder(column: $table.slug, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get color =>
+      $composableBuilder(column: $table.color, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
+
+  GeneratedColumn<int> get serverRev =>
+      $composableBuilder(column: $table.serverRev, builder: (column) => column);
+}
+
+class $$SpacesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SpacesTable,
+          SpaceRecord,
+          $$SpacesTableFilterComposer,
+          $$SpacesTableOrderingComposer,
+          $$SpacesTableAnnotationComposer,
+          $$SpacesTableCreateCompanionBuilder,
+          $$SpacesTableUpdateCompanionBuilder,
+          (
+            SpaceRecord,
+            BaseReferences<_$AppDatabase, $SpacesTable, SpaceRecord>,
+          ),
+          SpaceRecord,
+          PrefetchHooks Function()
+        > {
+  $$SpacesTableTableManager(_$AppDatabase db, $SpacesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SpacesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SpacesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SpacesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> slug = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String?> description = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> color = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
+                Value<int> serverRev = const Value.absent(),
+              }) => SpacesCompanion(
+                id: id,
+                slug: slug,
+                name: name,
+                description: description,
+                kind: kind,
+                color: color,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncId: syncId,
+                serverRev: serverRev,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String slug,
+                required String name,
+                Value<String?> description = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> color = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
+                Value<int> serverRev = const Value.absent(),
+              }) => SpacesCompanion.insert(
+                id: id,
+                slug: slug,
+                name: name,
+                description: description,
+                kind: kind,
+                color: color,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncId: syncId,
+                serverRev: serverRev,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SpacesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SpacesTable,
+      SpaceRecord,
+      $$SpacesTableFilterComposer,
+      $$SpacesTableOrderingComposer,
+      $$SpacesTableAnnotationComposer,
+      $$SpacesTableCreateCompanionBuilder,
+      $$SpacesTableUpdateCompanionBuilder,
+      (SpaceRecord, BaseReferences<_$AppDatabase, $SpacesTable, SpaceRecord>),
+      SpaceRecord,
+      PrefetchHooks Function()
+    >;
+typedef $$ImportCheckpointsTableCreateCompanionBuilder =
+    ImportCheckpointsCompanion Function({
+      Value<int> id,
+      required String sourceHash,
+      required String format,
+      Value<String?> sourceName,
+      required int calendarId,
+      required int totalRows,
+      Value<int> rowStart,
+      Value<int> rowEnd,
+      Value<String> syncIdsJson,
+      Value<bool> completed,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+    });
+typedef $$ImportCheckpointsTableUpdateCompanionBuilder =
+    ImportCheckpointsCompanion Function({
+      Value<int> id,
+      Value<String> sourceHash,
+      Value<String> format,
+      Value<String?> sourceName,
+      Value<int> calendarId,
+      Value<int> totalRows,
+      Value<int> rowStart,
+      Value<int> rowEnd,
+      Value<String> syncIdsJson,
+      Value<bool> completed,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+    });
+
+class $$ImportCheckpointsTableFilterComposer
+    extends Composer<_$AppDatabase, $ImportCheckpointsTable> {
+  $$ImportCheckpointsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get format => $composableBuilder(
+    column: $table.format,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get calendarId => $composableBuilder(
+    column: $table.calendarId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get totalRows => $composableBuilder(
+    column: $table.totalRows,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get rowStart => $composableBuilder(
+    column: $table.rowStart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get rowEnd => $composableBuilder(
+    column: $table.rowEnd,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncIdsJson => $composableBuilder(
+    column: $table.syncIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get completed => $composableBuilder(
+    column: $table.completed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ImportCheckpointsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ImportCheckpointsTable> {
+  $$ImportCheckpointsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get format => $composableBuilder(
+    column: $table.format,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get calendarId => $composableBuilder(
+    column: $table.calendarId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get totalRows => $composableBuilder(
+    column: $table.totalRows,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rowStart => $composableBuilder(
+    column: $table.rowStart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rowEnd => $composableBuilder(
+    column: $table.rowEnd,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncIdsJson => $composableBuilder(
+    column: $table.syncIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get completed => $composableBuilder(
+    column: $table.completed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ImportCheckpointsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ImportCheckpointsTable> {
+  $$ImportCheckpointsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get format =>
+      $composableBuilder(column: $table.format, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get calendarId => $composableBuilder(
+    column: $table.calendarId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get totalRows =>
+      $composableBuilder(column: $table.totalRows, builder: (column) => column);
+
+  GeneratedColumn<int> get rowStart =>
+      $composableBuilder(column: $table.rowStart, builder: (column) => column);
+
+  GeneratedColumn<int> get rowEnd =>
+      $composableBuilder(column: $table.rowEnd, builder: (column) => column);
+
+  GeneratedColumn<String> get syncIdsJson => $composableBuilder(
+    column: $table.syncIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get completed =>
+      $composableBuilder(column: $table.completed, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ImportCheckpointsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ImportCheckpointsTable,
+          ImportCheckpoint,
+          $$ImportCheckpointsTableFilterComposer,
+          $$ImportCheckpointsTableOrderingComposer,
+          $$ImportCheckpointsTableAnnotationComposer,
+          $$ImportCheckpointsTableCreateCompanionBuilder,
+          $$ImportCheckpointsTableUpdateCompanionBuilder,
+          (
+            ImportCheckpoint,
+            BaseReferences<
+              _$AppDatabase,
+              $ImportCheckpointsTable,
+              ImportCheckpoint
+            >,
+          ),
+          ImportCheckpoint,
+          PrefetchHooks Function()
+        > {
+  $$ImportCheckpointsTableTableManager(
+    _$AppDatabase db,
+    $ImportCheckpointsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ImportCheckpointsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ImportCheckpointsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ImportCheckpointsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> sourceHash = const Value.absent(),
+                Value<String> format = const Value.absent(),
+                Value<String?> sourceName = const Value.absent(),
+                Value<int> calendarId = const Value.absent(),
+                Value<int> totalRows = const Value.absent(),
+                Value<int> rowStart = const Value.absent(),
+                Value<int> rowEnd = const Value.absent(),
+                Value<String> syncIdsJson = const Value.absent(),
+                Value<bool> completed = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+              }) => ImportCheckpointsCompanion(
+                id: id,
+                sourceHash: sourceHash,
+                format: format,
+                sourceName: sourceName,
+                calendarId: calendarId,
+                totalRows: totalRows,
+                rowStart: rowStart,
+                rowEnd: rowEnd,
+                syncIdsJson: syncIdsJson,
+                completed: completed,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String sourceHash,
+                required String format,
+                Value<String?> sourceName = const Value.absent(),
+                required int calendarId,
+                required int totalRows,
+                Value<int> rowStart = const Value.absent(),
+                Value<int> rowEnd = const Value.absent(),
+                Value<String> syncIdsJson = const Value.absent(),
+                Value<bool> completed = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+              }) => ImportCheckpointsCompanion.insert(
+                id: id,
+                sourceHash: sourceHash,
+                format: format,
+                sourceName: sourceName,
+                calendarId: calendarId,
+                totalRows: totalRows,
+                rowStart: rowStart,
+                rowEnd: rowEnd,
+                syncIdsJson: syncIdsJson,
+                completed: completed,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ImportCheckpointsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ImportCheckpointsTable,
+      ImportCheckpoint,
+      $$ImportCheckpointsTableFilterComposer,
+      $$ImportCheckpointsTableOrderingComposer,
+      $$ImportCheckpointsTableAnnotationComposer,
+      $$ImportCheckpointsTableCreateCompanionBuilder,
+      $$ImportCheckpointsTableUpdateCompanionBuilder,
+      (
+        ImportCheckpoint,
+        BaseReferences<
+          _$AppDatabase,
+          $ImportCheckpointsTable,
+          ImportCheckpoint
+        >,
+      ),
+      ImportCheckpoint,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -14263,4 +16695,8 @@ class $AppDatabaseManager {
       $$SystemCalendarLinksTableTableManager(_db, _db.systemCalendarLinks);
   $$TodoTemplatesTableTableManager get todoTemplates =>
       $$TodoTemplatesTableTableManager(_db, _db.todoTemplates);
+  $$SpacesTableTableManager get spaces =>
+      $$SpacesTableTableManager(_db, _db.spaces);
+  $$ImportCheckpointsTableTableManager get importCheckpoints =>
+      $$ImportCheckpointsTableTableManager(_db, _db.importCheckpoints);
 }

@@ -24,6 +24,27 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
 
 ## 历史决策流
 
+### [2026-12-25] Linux 本地提醒维持明确不支持；系统日历「可选镜像」不启动；专注计时增强随 FocusSessions 冻结
+- **触发背景**：基准报告剩余评估项——P0-2 剩余项「评估 Linux 本地提醒投递」、P3-3「评估系统日历可选镜像兜底」、P3-2「专注计时增强」。
+- **核查事实**：
+  - `flutter_local_notifications_linux 8.0.2` 只实现 `show` / `cancel` / `cancelAll` / `getCapabilities` / `getSystemIdMap`，没有 `zonedSchedule` 与 `pendingNotificationRequests`；Linux 也没有应用级系统计划通知机制，要按时投递必须在应用退出后常驻进程（托盘常驻 + 定时器）或注册 systemd timer/daemon。
+  - 当前 `NotificationService.supportsScheduling` 在 Linux/Web 为 false；设置页、提醒诊断页、README、ROADMAP、FEATURE_TEST_MATRIX 均明示「Linux/Web 不支持本地通知」，对账器在不支持平台不排程也不宣称已排程（`reminder_reconciler.dart:112`）。
+  - P3-3 的触发条件是「P1-6 / 真机通知验收失败」；当前 Android 通知/响铃已在 MuMu Android 15 实测通过，物理真机验收尚未执行，没有「失败」证据。系统日历双向同步（R11）已只写 DaySpark 专用日历，不写主日历。
+  - P3-2 依赖 FocusSessions MVP；同日决策已维持 R10 冻结、不实现 FocusSessions（见上一条）。
+- **核心决策**：
+  1. Linux 本地提醒保持「明确不支持」：不引入常驻托盘进程或 systemd timer，不把 `show` 包装成伪排程；继续由设置页、诊断页与文档如实告知。若未来 Linux 成为正式桌面交付目标，再单独立项评估「托盘常驻 + 到期扫描」或「systemd user timer + 启动时补发」并补平台验收。
+  2. P3-3 可选镜像不启动：触发条件未成立（无真机通知失败证据），且会引入双份数据漂移与额外修复路径；保留在基准报告中作为未来兜底选项。
+  3. P3-2 不启动：随 FocusSessions 冻结，无代码改动。
+- **对应 SPEC 章节**：R9.1_SPEC §5.3.1 / §15.8；基准报告 P0-2、P3-2、P3-3
+- **影响范围**：无代码改动（仅决策记录与文档同步）
+
+### [2026-12-25] FocusSessions 冻结项维持冻结：无实现、无残留入口，无需清理
+- **触发背景**：R10 冻结新功能扩张，不启动 P2 `FocusSessions`；需决定解冻实现（基准报告 P1-5）或清理残留入口/文案，避免形成半成品承诺。
+- **核查事实**：`lib/`、`test/`、原生平台、l10n、数据库 schema v25、同步/备份/MCP 契约均无 `FocusSessions`、专注计时或番茄钟的实现、表、入口、设置项、路由或文案；`docs/ROADMAP.md`、`docs/changelog.md`、R9.1_SPEC §13.8 与 UX 审计均已如实写明未包含/无实现。
+- **核心决策**：维持 R10 冻结，不实现 P1-5；不清理（无可清理项）。既有提醒响铃链路使用的 Android `WAKE_LOCK`/`FOREGROUND_SERVICE` 与 iOS `audio` 后台模式不属于专注计时残留，保留不动。若后续解冻，按基准报告 P1-5 范围单独立项，并先更新 SPEC 与数据/同步契约。
+- **对应 SPEC 章节**：R9.1_SPEC §13.8；基准报告 P1-5
+- **影响范围**：无代码改动（仅本决策记录）
+
 ### [2026-12-20] 本地库迁移以物理 schema 为准，拒绝降级并防止 v11 重建丢列
 - **触发背景**：R9.1 Windows 实机验收中，真实用户库 `user_version=9` 但物理 schema 已是 v16，启动迁移在 v10 `CREATE INDEX task_allocations_todo_id` 处报「索引已存在」。追查确认：旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 对有差异的版本（含降级）都调用 `onUpgrade` 并在回调后无条件写入 `user_version=to`；旧 `from < N` 步骤全跳过，标记被写回 9 而物理结构未动。此前修复 `25f5e261` 只让 v16–v19 的 `addColumn` 幂等，v1–v15 的建表/建索引/删列仍非幂等；即使只把 v10 索引改成 `IF NOT EXISTS`，后续 v11 会按 7 列重建 `task_allocations`，静默丢掉 `occurrence_id`/`todo_sync_id`/`sync_id`/`server_rev`，v12 的无条件 `UPDATE` 也会把 `knownZoned` 降级为 `unknownLegacy`。此前仓库存在未合并的 `t3/database-migration-safety` 分支仅针对 v16 设计了同类方案，本次按其思路适配到现行 v20 与 v17–v20 迁移。
 - **核心决策**：打开路径先核对物理 schema（表/列/可空性/主键/声明类型/期望索引定义）：① 严格等于当前目标 → 只写 `user_version`，跳过全部 DDL；② 否则在单个事务内执行带存在性守卫的幂等迁移链（v1–v20 全覆盖，`CREATE TABLE/INDEX IF NOT EXISTS`、增删列前查 `PRAGMA table_info`），事务同时写入 `PRAGMA user_version`，提交前按同一套「缺失 + 多余 + 不匹配」校验复验，不通过即回滚；③ 混合/超前/无法识别 → fail closed，抛 `DatabaseSchemaMismatchException`；④ `user_version > schemaVersion` → 抛 `DatabaseDowngradeException`，不改标记、不执行 DDL。任何 DDL 前先拒绝遗留 `task_allocations_v10`；v11 只在缺新列时重建，复制旧表所有现存列，遇未知列或缺少基础列拒绝重建；v10 不建索引，索引统一在 v11 确保表与列后创建；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL`；v20 回填只补 NULL。

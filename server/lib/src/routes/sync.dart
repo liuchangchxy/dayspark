@@ -31,6 +31,7 @@ void registerSyncRoutes(
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
             SyncCapability.todoEffortV1,
+            SyncCapability.spaceV1,
           ],
         ).toJson(),
       );
@@ -107,6 +108,17 @@ void registerSyncRoutes(
         }
         if (op.type == RecordType.taskInstanceState &&
             !push.capabilities.contains(SyncCapability.taskInstanceStateV1)) {
+          results.add(
+            OpResult(
+              opId: op.opId,
+              status: OpStatus.rejected,
+              code: errValidation,
+            ),
+          );
+          continue;
+        }
+        if (op.type == RecordType.space &&
+            !push.capabilities.contains(SyncCapability.spaceV1)) {
           results.add(
             OpResult(
               opId: op.opId,
@@ -224,6 +236,10 @@ List<RecordRow> _filterCapabilities(
     }
     if (row.type == RecordType.calendar.wireName &&
         !capabilities.contains(SyncCapability.calendarV1)) {
+      return false;
+    }
+    if (row.type == RecordType.space.wireName &&
+        !capabilities.contains(SyncCapability.spaceV1)) {
       return false;
     }
     return true;

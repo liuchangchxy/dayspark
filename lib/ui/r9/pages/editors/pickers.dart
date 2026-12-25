@@ -9,6 +9,7 @@ Future<T?> _showR9Dialog<T>(
 }) {
   return showDialog<T>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,
@@ -23,7 +24,7 @@ Future<T?> _showR9Dialog<T>(
           color: dialogContext.r9.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(R9Size.r6),
+            borderRadius: BorderRadius.circular(context.r9.r(R9Size.r6)),
             side: BorderSide(color: dialogContext.r9.line),
           ),
           child: builder(dialogContext),
@@ -212,9 +213,7 @@ class R9RepeatDraft {
     final until = _parseUntil(parts['UNTIL']);
     final endMode = until != null
         ? R9RepeatEndMode.onDate
-        : (count != null
-              ? R9RepeatEndMode.afterCount
-              : R9RepeatEndMode.never);
+        : (count != null ? R9RepeatEndMode.afterCount : R9RepeatEndMode.never);
 
     R9RepeatDraft unexpected() => R9RepeatDraft(unsupportedRule: rrule);
 
@@ -283,7 +282,9 @@ class R9RepeatDraft {
           if (freq != 'MONTHLY' || byMonthDay != null || byDay == null) {
             return unexpected();
           }
-          final match = RegExp(r'^([1-5])(MO|TU|WE|TH|FR|SA|SU)$').firstMatch(byDay);
+          final match = RegExp(
+            r'^([1-5])(MO|TU|WE|TH|FR|SA|SU)$',
+          ).firstMatch(byDay);
           if (match == null) return unexpected();
           return R9RepeatDraft(
             frequency: R9RepeatFrequency.monthlyNthWeekday,
@@ -412,7 +413,9 @@ class R9RepeatDraft {
         explicitWeekdays &&
         weekdays.isNotEmpty) {
       final ordered = weekdays.toList()..sort();
-      parts.add('BYDAY=${ordered.map((day) => _weekdayCodes[day - 1]).join(',')}');
+      parts.add(
+        'BYDAY=${ordered.map((day) => _weekdayCodes[day - 1]).join(',')}',
+      );
     }
     if (endMode == R9RepeatEndMode.onDate && until != null) {
       if (valueType == RecurrenceValueType.date) {
@@ -446,10 +449,7 @@ class R9RepeatDraft {
     }
     if (kind != null) parts.add('X-DS-KIND=$kind');
     if (supportsSkipFilters && (skipWeekend || skipHoliday)) {
-      final filters = [
-        if (skipWeekend) 'WEEKEND',
-        if (skipHoliday) 'HOLIDAY',
-      ];
+      final filters = [if (skipWeekend) 'WEEKEND', if (skipHoliday) 'HOLIDAY'];
       parts.add('X-DS-SKIP=${filters.join(',')}');
     }
     return parts.join(';');
@@ -627,132 +627,142 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final option in <(R9RepeatFrequency, String, VoidCallback?)>[
-                      (
-                        R9RepeatFrequency.none,
-                        l.repeatNever,
-                        () => setState(() {
-                          _frequency = R9RepeatFrequency.none;
-                          _until = null;
-                          _count = null;
-                        }),
-                      ),
-                      (
-                        R9RepeatFrequency.daily,
-                        l.repeatDaily,
-                        () => setState(
-                          () => _frequency = R9RepeatFrequency.daily,
-                        ),
-                      ),
-                      (
-                        R9RepeatFrequency.weekly,
-                        l.repeatWeekly,
-                        () => setState(() {
-                          _frequency = R9RepeatFrequency.weekly;
-                          if (_weekdays.isEmpty) {
-                            _weekdays.add(widget.anchor.weekday);
-                          }
-                        }),
-                      ),
-                      (
-                        R9RepeatFrequency.workday,
-                        l.repeatWorkday,
-                        () => setState(() => _frequency = R9RepeatFrequency.workday),
-                      ),
-                      (
-                        R9RepeatFrequency.monthly,
-                        l.repeatMonthly,
-                        () => setState(() => _frequency = R9RepeatFrequency.monthly),
-                      ),
-                      (
-                        R9RepeatFrequency.monthlyLastDay,
-                        l.repeatMonthlyLastDay,
-                        () => setState(
-                          () => _frequency = R9RepeatFrequency.monthlyLastDay,
-                        ),
-                      ),
-                      (
-                        R9RepeatFrequency.monthlyNthWeekday,
-                        l.repeatMonthlyNthWeekday,
-                        () => setState(
-                          () => _frequency = R9RepeatFrequency.monthlyNthWeekday,
-                        ),
-                      ),
-                      (
-                        R9RepeatFrequency.yearly,
-                        l.repeatYearly,
-                        () => setState(() => _frequency = R9RepeatFrequency.yearly),
-                      ),
-                      (
-                        R9RepeatFrequency.lunarYearly,
-                        l.repeatLunarYearly,
-                        () => setState(() => _frequency = R9RepeatFrequency.lunarYearly),
-                      ),
-                      (
-                        R9RepeatFrequency.statutoryWorkday,
-                        l.repeatStatutoryWorkday,
-                        () => setState(
-                          () => _frequency = R9RepeatFrequency.statutoryWorkday,
-                        ),
-                      ),
-                      (
-                        R9RepeatFrequency.ebbinghaus,
-                        l.repeatEbbinghaus,
-                        () => setState(() {
-                          _frequency = R9RepeatFrequency.ebbinghaus;
-                          _endMode = R9RepeatEndMode.afterCount;
-                          _count ??= 30;
-                          _countController.text = '$_count';
-                        }),
-                      ),
-                    ])
+                    for (final option
+                        in <(R9RepeatFrequency, String, VoidCallback?)>[
+                          (
+                            R9RepeatFrequency.none,
+                            l.repeatNever,
+                            () => setState(() {
+                              _frequency = R9RepeatFrequency.none;
+                              _until = null;
+                              _count = null;
+                            }),
+                          ),
+                          (
+                            R9RepeatFrequency.daily,
+                            l.repeatDaily,
+                            () => setState(
+                              () => _frequency = R9RepeatFrequency.daily,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.weekly,
+                            l.repeatWeekly,
+                            () => setState(() {
+                              _frequency = R9RepeatFrequency.weekly;
+                              if (_weekdays.isEmpty) {
+                                _weekdays.add(widget.anchor.weekday);
+                              }
+                            }),
+                          ),
+                          (
+                            R9RepeatFrequency.workday,
+                            l.repeatWorkday,
+                            () => setState(
+                              () => _frequency = R9RepeatFrequency.workday,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.monthly,
+                            l.repeatMonthly,
+                            () => setState(
+                              () => _frequency = R9RepeatFrequency.monthly,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.monthlyLastDay,
+                            l.repeatMonthlyLastDay,
+                            () => setState(
+                              () =>
+                                  _frequency = R9RepeatFrequency.monthlyLastDay,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.monthlyNthWeekday,
+                            l.repeatMonthlyNthWeekday,
+                            () => setState(
+                              () => _frequency =
+                                  R9RepeatFrequency.monthlyNthWeekday,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.yearly,
+                            l.repeatYearly,
+                            () => setState(
+                              () => _frequency = R9RepeatFrequency.yearly,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.lunarYearly,
+                            l.repeatLunarYearly,
+                            () => setState(
+                              () => _frequency = R9RepeatFrequency.lunarYearly,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.statutoryWorkday,
+                            l.repeatStatutoryWorkday,
+                            () => setState(
+                              () => _frequency =
+                                  R9RepeatFrequency.statutoryWorkday,
+                            ),
+                          ),
+                          (
+                            R9RepeatFrequency.ebbinghaus,
+                            l.repeatEbbinghaus,
+                            () => setState(() {
+                              _frequency = R9RepeatFrequency.ebbinghaus;
+                              _endMode = R9RepeatEndMode.afterCount;
+                              _count ??= 30;
+                              _countController.text = '$_count';
+                            }),
+                          ),
+                        ])
                       R9Chip(
                         label: option.$2,
                         selected: _frequency == option.$1,
-                        onTap: _locked
-                            ? null
-                            : option.$3,
+                        onTap: _locked ? null : option.$3,
                       ),
                   ],
                 ),
                 if (_frequency != R9RepeatFrequency.none) ...[
                   if (!_fixedCadence) ...[
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Text(
-                        l.repeatEvery,
-                        style: R9Type.fieldLabel.copyWith(color: ds.muted),
-                      ),
-                      const SizedBox(width: 10),
-                      SizedBox(
-                        width: 72,
-                        child: TextField(
-                          controller: _intervalController,
-                          enabled: !_locked,
-                          keyboardType: TextInputType.number,
-                          style: R9Type.fieldValue.copyWith(color: ds.ink),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 8,
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Text(
+                          l.repeatEvery,
+                          style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 72,
+                          child: TextField(
+                            controller: _intervalController,
+                            enabled: !_locked,
+                            keyboardType: TextInputType.number,
+                            style: R9Type.fieldValue.copyWith(color: ds.ink),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(switch (_frequency) {
-                        R9RepeatFrequency.daily => l.repeatUnitDay,
-                        R9RepeatFrequency.weekly => l.repeatUnitWeek,
-                        R9RepeatFrequency.monthly => l.repeatUnitMonth,
-                        R9RepeatFrequency.yearly => l.repeatUnitYear,
-                        R9RepeatFrequency.none => '',
-                        _ => '',
-                      }, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
-                    ],
-                  ),
+                        const SizedBox(width: 8),
+                        Text(switch (_frequency) {
+                          R9RepeatFrequency.daily => l.repeatUnitDay,
+                          R9RepeatFrequency.weekly => l.repeatUnitWeek,
+                          R9RepeatFrequency.monthly => l.repeatUnitMonth,
+                          R9RepeatFrequency.yearly => l.repeatUnitYear,
+                          R9RepeatFrequency.none => '',
+                          _ => '',
+                        }, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
+                      ],
+                    ),
                   ],
                   if (_frequency == R9RepeatFrequency.monthlyNthWeekday) ...[
                     const SizedBox(height: 14),
@@ -797,14 +807,18 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                           selected: _skipWeekend,
                           onTap: _locked
                               ? null
-                              : () => setState(() => _skipWeekend = !_skipWeekend),
+                              : () => setState(
+                                  () => _skipWeekend = !_skipWeekend,
+                                ),
                         ),
                         R9Chip(
                           label: l.repeatSkipHoliday,
                           selected: _skipHoliday,
                           onTap: _locked
                               ? null
-                              : () => setState(() => _skipHoliday = !_skipHoliday),
+                              : () => setState(
+                                  () => _skipHoliday = !_skipHoliday,
+                                ),
                         ),
                       ],
                     ),
@@ -1409,7 +1423,7 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
                     hintStyle: R9Type.body.copyWith(color: ds.faint),
                     prefixIcon: Icon(Icons.search, size: 16, color: ds.muted),
                     border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(R9Size.r4),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                     ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -1516,7 +1530,9 @@ Future<int?> showR9CalendarPicker(
                 else
                   for (final calendar in calendars.values)
                     InkWell(
-                      borderRadius: BorderRadius.circular(R9Size.r4),
+                      borderRadius: BorderRadius.circular(
+                        context.r9.r(R9Size.r4),
+                      ),
                       onTap: () => Navigator.of(dialogContext).pop(calendar.id),
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 48),
@@ -1674,7 +1690,7 @@ Widget _attachmentRows(
                 height: 28,
                 decoration: BoxDecoration(
                   color: ds.surface3,
-                  borderRadius: BorderRadius.circular(R9Size.r3),
+                  borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 ),
                 child: Icon(
                   Icons.insert_drive_file_outlined,
@@ -1744,11 +1760,15 @@ Future<ProjectedTaskInstance?> showR9OccurrencePicker(
     }
     final db = ref.read(databaseProvider);
     final anchor = DateTime.now();
+    final lookbackDays = ref.read(todoOverdueLookbackProvider);
+    final upcomingDays = ref.read(todoUpcomingDaysProvider);
     final items = await loadOccurrencePage(
       db,
       fresh,
       historyPage: 1,
       anchorDate: anchor,
+      lookbackDays: lookbackDays,
+      upcomingDays: upcomingDays,
     );
     if (!context.mounted) return null;
     if (items.isEmpty) {
@@ -1766,6 +1786,8 @@ Future<ProjectedTaskInstance?> showR9OccurrencePicker(
           fresh,
           historyPage: page,
           anchorDate: anchor,
+          lookbackDays: lookbackDays,
+          upcomingDays: upcomingDays,
         ),
       ),
     );
@@ -1843,7 +1865,7 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
                 const SizedBox(height: 8),
                 for (final item in _items)
                   InkWell(
-                    borderRadius: BorderRadius.circular(R9Size.r4),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                     onTap: () => Navigator.of(context).pop(item),
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 46),
@@ -1926,8 +1948,7 @@ Future<int?> showR9EffortPicker(BuildContext context, {int? initial}) {
   return _showR9Dialog<int>(
     context,
     maxWidth: 420,
-    builder: (_) =>
-        _EffortDialog(initial: normalizeEffortMinutes(initial)),
+    builder: (_) => _EffortDialog(initial: normalizeEffortMinutes(initial)),
   );
 }
 
@@ -2043,15 +2064,21 @@ class _EffortDialogState extends State<_EffortDialog> {
                             vertical: 10,
                           ),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderRadius: BorderRadius.circular(
+                              ds.r(R9Size.r4),
+                            ),
                             borderSide: BorderSide(color: ds.line),
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderRadius: BorderRadius.circular(
+                              ds.r(R9Size.r4),
+                            ),
                             borderSide: BorderSide(color: ds.line),
                           ),
                           focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(R9Size.r4),
+                            borderRadius: BorderRadius.circular(
+                              ds.r(R9Size.r4),
+                            ),
                             borderSide: BorderSide(color: ds.primary),
                           ),
                         ),

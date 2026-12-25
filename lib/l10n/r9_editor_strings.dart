@@ -22,6 +22,16 @@ final class R9EditorStrings {
   String get todo => zh ? '待办' : 'To-do';
   String get event => zh ? '日程' : 'Event';
   String get calendar => zh ? '日历' : 'Calendar';
+  String get space => zh ? '空间' : 'Space';
+  String get spacePickerTitle => zh ? '选择空间' : 'Choose space';
+  String get spacePersonal => zh ? '日常' : 'Personal';
+  String get spaceShared => zh ? '共享收件箱' : 'Shared inbox';
+  String get createdBy => zh ? '创建者' : 'Created by';
+  String get lastModifiedBy => zh ? '最近修改' : 'Last modified by';
+  String get actorHuman => zh ? '你' : 'You';
+  String get actorAgent => zh ? 'Agent' : 'Agent';
+  String actorLabel(String? raw) =>
+      raw == 'agent' ? actorAgent : actorHuman;
   String get close => zh ? '关闭' : 'Close';
   String get back => zh ? '返回' : 'Back';
   String get cancel => zh ? '取消' : 'Cancel';
@@ -639,6 +649,17 @@ final class R9EditorStrings {
   String subtaskRemoved(String title) =>
       zh ? '已删除子任务「$title」' : 'Deleted subtask “$title”';
   String get subtaskEmptyTitle => zh ? '子任务需要标题' : 'A subtask needs a title';
+  String get carryOverSubtasks => zh ? '结转未完成' : 'Carry over unfinished';
+  String get carryOverTitle => zh ? '结转未完成子任务' : 'Carry over unfinished subtasks';
+  String get carryOverNote => zh
+      ? '未完成的子任务会移到新父待办，已完成的留在原待办；原待办状态不变。'
+      : 'Unfinished subtasks move to a new parent; finished ones stay here. The original parent keeps its status.';
+  String get carryOverNoUnfinished => zh
+      ? '没有未完成的子任务可以结转'
+      : 'No unfinished subtasks to carry over';
+  String carryOverDone(int count, String day) => zh
+      ? '已结转 $count 个未完成子任务到 $day'
+      : 'Carried over $count unfinished subtask(s) to $day';
   String subtaskCheck(String title) =>
       zh ? '完成子任务 $title' : 'Complete subtask $title';
   String get location => zh ? '地点' : 'Location';
@@ -684,6 +705,12 @@ final class R9EditorStrings {
   String get markIncomplete => zh ? '取消完成' : 'Mark incomplete';
   String get arrange => zh ? '安排' : 'Schedule';
   String get moveToTrash => zh ? '移到回收站' : 'Move to trash';
+  String get pinToTop => zh ? '置顶' : 'Pin to top';
+  String get pinToBottom => zh ? '置底' : 'Pin to bottom';
+  String get unpin => zh ? '取消置顶/置底' : 'Unpin';
+  String get pinnedToTop => zh ? '已置顶' : 'Pinned to top';
+  String get pinnedToBottom => zh ? '已置底' : 'Pinned to bottom';
+  String get unpinned => zh ? '已取消置顶/置底' : 'Unpinned';
   String get deleteSeries => zh ? '删除整个系列' : 'Delete whole series';
   String get deleteThisOccurrence => zh ? '删除本次' : 'Delete this occurrence';
   String get skipThisOccurrence => zh ? '跳过本次' : 'Skip this occurrence';

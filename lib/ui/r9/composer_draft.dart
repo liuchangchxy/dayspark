@@ -115,7 +115,7 @@ class R9ComposerSeed {
 }
 
 /// One suggested field the natural-language parse offered.
-enum R9SuggestionAction { due, plan, eventTime, ignore }
+enum R9SuggestionAction { due, plan, eventTime, repeat, ignore }
 
 class R9Suggestion {
   const R9Suggestion({
@@ -519,7 +519,9 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
             next = next.copyWith(notes: seed.notes);
           }
         }
-      } else if (next.capture || next.captureResumed || next.captureDate != null) {
+      } else if (next.capture ||
+          next.captureResumed ||
+          next.captureDate != null) {
         next = next.copyWith(
           capture: false,
           captureResumed: false,
@@ -615,7 +617,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     // recompute first rather than applying a stale parse.
     if (suggestion.source != current.title) {
       final fresh = _suggestionsFor(current);
-      final match = fresh.where((item) => item.action == suggestion.action);
+      final match = fresh.where((item) => _sameSuggestion(item, suggestion));
       if (match.isEmpty) {
         state = current.copyWith(suggestions: fresh);
         return;
@@ -627,13 +629,29 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     final at = nlp.hasTime
         ? DateTime(date.year, date.month, date.day, nlp.hour!, nlp.minute ?? 0)
         : date;
+    // Applying one reading keeps the other independent hints (a repeat word
+    // beside a date, or a date beside a repeat), so the user can apply both
+    // without retyping; the applied action's own chips leave.
+    final remaining = [
+      for (final item in current.suggestions)
+        if (item.action == R9SuggestionAction.repeat &&
+            suggestion.action != R9SuggestionAction.repeat &&
+            suggestion.action != R9SuggestionAction.ignore)
+          item,
+    ];
+    final momentRemaining = [
+      for (final item in current.suggestions)
+        if (item.action != R9SuggestionAction.repeat &&
+            item.action != R9SuggestionAction.ignore)
+          item,
+    ];
     switch (suggestion.action) {
       case R9SuggestionAction.due:
         state = current.copyWith(
           due: at,
           dueHasTime: nlp.hasTime,
           manualDue: true,
-          suggestions: const [],
+          suggestions: remaining,
         );
       case R9SuggestionAction.plan:
         state = current.copyWith(
@@ -641,7 +659,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
           planStart: nlp.hasTime ? at : null,
           planEnd: nlp.hasTime ? at.add(const Duration(hours: 1)) : null,
           manualPlan: true,
-          suggestions: const [],
+          suggestions: remaining,
         );
       case R9SuggestionAction.eventTime:
         state = current.copyWith(
@@ -649,11 +667,29 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
           eventEnd: at.add(const Duration(hours: 1)),
           eventAllDay: false,
           manualEventTime: true,
-          suggestions: const [],
+          suggestions: remaining,
+        );
+      case R9SuggestionAction.repeat:
+        state = current.copyWith(
+          repeatRule: nlp.repeatRule,
+          suggestions: momentRemaining,
         );
       case R9SuggestionAction.ignore:
         state = current.copyWith(suggestions: const []);
     }
+  }
+
+  /// Whether two suggestions point at the same reading (the same action on the
+  /// same date, clock and repeat), so an alternative date chip is never
+  /// mistaken for the primary one.
+  bool _sameSuggestion(R9Suggestion left, R9Suggestion right) {
+    if (left.action != right.action) return false;
+    final a = left.result;
+    final b = right.result;
+    return a.date == b.date &&
+        a.hour == b.hour &&
+        a.minute == b.minute &&
+        a.repeatRule == b.repeatRule;
   }
 
   void dismissSuggestions() {
@@ -669,15 +705,10 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       base: r9Day(DateTime.now()),
       forEvent: draft.kind == R9ComposerKind.event,
     );
-    if (nlp == null || !nlp.isUsable) return const [];
-    if (draft.kind == R9ComposerKind.event) {
+    if (nlp == null) return const [];
+    if (!nlp.isUsable) {
+      // Report an impossible date/clock/repeat instead of hiding it.
       return [
-        R9Suggestion(
-          action: R9SuggestionAction.eventTime,
-          replace: draft.manualEventTime || draft.eventAllDay,
-          result: nlp,
-          source: draft.title,
-        ),
         R9Suggestion(
           action: R9SuggestionAction.ignore,
           replace: false,
@@ -686,26 +717,70 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
         ),
       ];
     }
-    return [
-      R9Suggestion(
-        action: R9SuggestionAction.due,
-        replace: draft.manualDue || draft.due != null,
-        result: nlp,
-        source: draft.title,
-      ),
-      R9Suggestion(
-        action: R9SuggestionAction.plan,
-        replace: draft.manualPlan || draft.hasPlan,
-        result: nlp,
-        source: draft.title,
-      ),
+    // A day derived only from a repeat word ("每天") is not a stated deadline;
+    // the repeat chip is the suggestion. A stated clock still offers a moment.
+    final hasMoment =
+        nlp.hasTime || (nlp.hasDate && !nlp.dateFromRepeat);
+    final readings = [nlp, ...nlp.alternatives];
+    final suggestions = <R9Suggestion>[];
+    if (draft.kind == R9ComposerKind.event) {
+      if (hasMoment) {
+        for (final reading in readings) {
+          suggestions.add(
+            R9Suggestion(
+              action: R9SuggestionAction.eventTime,
+              replace: draft.manualEventTime || draft.eventAllDay,
+              result: reading,
+              source: draft.title,
+            ),
+          );
+        }
+      }
+    } else if (hasMoment) {
+      for (final reading in readings) {
+        suggestions.add(
+          R9Suggestion(
+            action: R9SuggestionAction.due,
+            replace: draft.manualDue || draft.due != null,
+            result: reading,
+            source: draft.title,
+          ),
+        );
+        suggestions.add(
+          R9Suggestion(
+            action: R9SuggestionAction.plan,
+            replace: draft.manualPlan || draft.hasPlan,
+            result: reading,
+            source: draft.title,
+          ),
+        );
+      }
+    }
+    // Event series only expand standard RRULEs (the rrule package); localized
+    // kinds such as statutory workdays are a to-do series feature.
+    final repeatSupported =
+        draft.kind != R9ComposerKind.event ||
+        !(nlp.repeatRule ?? '').contains('X-DS-KIND');
+    if (nlp.hasRepeat && repeatSupported) {
+      suggestions.add(
+        R9Suggestion(
+          action: R9SuggestionAction.repeat,
+          replace: draft.repeatRule != null,
+          result: nlp,
+          source: draft.title,
+        ),
+      );
+    }
+    if (suggestions.isEmpty) return const [];
+    suggestions.add(
       R9Suggestion(
         action: R9SuggestionAction.ignore,
         replace: false,
         result: nlp,
         source: draft.title,
       ),
-    ];
+    );
+    return suggestions;
   }
 }
 
@@ -734,24 +809,28 @@ void openR9Capture(WidgetRef ref, R9ComposerSeed seed) {
 
 /// R12 §6.8 L0 cancel: a resumed live draft survives; an untouched capture
 /// draft is discarded. Either way the surface closes.
-void cancelR9Capture(WidgetRef ref) {
-  if (!ref.read(r9ComposerOpenProvider)) return;
-  final draft = ref.read(r9ComposerProvider);
+void cancelR9Capture(WidgetRef ref) => cancelR9CaptureWith(ref.read);
+
+/// Same as [cancelR9Capture] for callers that only hold a provider `read`
+/// (for example the desktop capture-mode notifier).
+void cancelR9CaptureWith(R9ProviderRead read) {
+  if (!read(r9ComposerOpenProvider)) return;
+  final draft = read(r9ComposerProvider);
   if (draft != null && draft.captureResumed) {
-    ref
-        .read(r9ComposerProvider.notifier)
-        .update(
-          (d) => d.copyWith(
-            capture: false,
-            captureResumed: false,
-            captureDate: null,
-          ),
-        );
+    read(r9ComposerProvider.notifier).update(
+      (d) => d.copyWith(
+        capture: false,
+        captureResumed: false,
+        captureDate: null,
+      ),
+    );
   } else {
-    ref.read(r9ComposerProvider.notifier).close();
+    read(r9ComposerProvider.notifier).close();
   }
-  ref.read(r9ComposerOpenProvider.notifier).state = false;
+  read(r9ComposerOpenProvider.notifier).state = false;
 }
+
+typedef R9ProviderRead = T Function<T>(ProviderListenable<T> provider);
 
 R9ComposerOrigin r9ComposerOriginFor(R9View view) => switch (view) {
   R9View.today => R9ComposerOrigin.today,
