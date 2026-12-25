@@ -16,6 +16,12 @@
 - **第四批（文档）**：README 标注 Linux/Web 无本地通知、Apple 包不再由 release 产出、后台同步未重建、Widget 快速添加为应用内深链、真机响铃待验收；更新 R9.1_SPEC §5.3.1/§15.8/§22.3/§27.2/§27.7、CONSTRAINTS、DESIGN 与本文件；功能测试矩阵同步真实覆盖与缺口。
 - **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 上用临时 Patrol 探针（未入库）从设置页实际点击「测试响铃（3 秒后）」：前台响铃时通知与前台 `AlarmService` 正常；锁屏/后台场景发现全屏 Intent 唤醒后前台恢复对账会误停测试响铃，已修复为对账保留 `testAlarmId` 槽位并补单测。修复后复测：锁屏状态下 `AlarmService` 前台启动，`USAGE_ALARM` 音频焦点与 `MediaPlayer` 启动，全屏 Intent 点亮屏幕后声音持续到测试主动停止（约 24 秒）；`dart analyze .` 与 `flutter test --no-pub`（849 项）通过。物理 Android/iOS 真机、杀进程与通知点击仍待验收，`docs/FEATURE_TEST_MATRIX.md` 已同步真实覆盖与缺口。
 
+### 2026-12-25 R13 UI/UX 实机对比报告（DaySpark 0.36.0 vs Todo清单 5.0.3）待修清单
+
+- 来源：用户 2026-12-25 提供的 `DaySpark-R13-UIUX-REA.zip`（实测 2026-12-24 23:20–12-25 01:15，Windows 桌面 pid 48184 + MuMu Android 15；主报告解压到 `D:\Work\tmp\r13_report_extract`）。9 条 P1 + 9 条 P2，无 P0。
+- 主线程已对照 HEAD `845d8c5f` 复核：仍复现——P1-1 跨零点 Today 右栏错日期事件/“Happening now 00:00–10:00”、P1-2 搜索→事件详情 00:00、P1-3 AI 开关语义、P1-4 优先级旗子不可辨、P1-5 重复入口（待办双筛选 / AI 双配置 / 手机 AI 双标题）、P1-6 英文日历顶栏溢出 7.7px、P1-7 手机日历页头日期截断、P1-8 跨零点桌面待办页头与 composer 锚点停在昨天、P1-9 1600 宽今天页左栏标题被 Agent pill 压扁、P2-1..P2-8。已失效或部分过期：搜索回车已打开选中结果（`search_page.dart:172-175`）、列表行完成已有撤销、桌面设置已拆通用/外观（R9.1_SPEC §15.1）；P2-9 桌面“待安排 15”代码上也是未安排数（`todo_page.dart:482`），疑报告误读，待实测确认。报告 §6.3 未验证项不构成结论。
+- 已录入 DaySpark（根任务 `01a2ad33-4271-7bcb-a748-1bcfe695fdd3`，7 条子任务）：R13-1 日期与“今天”单一数据源（P1-1/P1-8/P2-2/P2-8）；R13-2 搜索→事件详情时间（P1-2）；R13-3 AI 开关语义与入口收敛（P1-3/P1-5 AI 部分，保留常驻入口方案 b）；R13-4 待办可读性/重复筛选/空态/术语（P1-4/P1-9/P2-5/P1-5 待办/P2-1/P2-9）；R13-5 日历页头响应式与设置分组（P1-6/P1-7/P2-6/P2-7）；R13-6 子任务与快速录入撤销（P2-4）；R13-7 手机周/日视图区分与新建时段入口（P2-3）。相关旧任务已追加关联备注（`40fc954cb28e`、`20c4a6ea95bd`、`c0c8932a8b57`、`f758ac19daf4`、`13d2cbabf0bf`、`cb50b3e7bfd5`）。
+
 ### 2026-12-25 基准 P2/P3 与 R12 遗漏项收口批次（快捷键、重复管理、Windows 桌面悬浮窗、桌面/手机一致性、语音输入等）
 
 - **可自定义快捷键（R12 P3）**：桌面设置 → 通用新增「应用内快捷键」录制页；`N` / `E` / `Ctrl/Cmd+K` / `Esc` 可改、冲突与非法组合拒绝、本机持久化、恢复默认；顶栏搜索徽标与搜索页提示按平台显示 `Ctrl+K` / `⌘K`；修正输入框焦点判定（`EditableTextState` 祖先）避免输入时误触发。规范 R9.1_SPEC §50；测试 `shortcuts_provider_test.dart`、`r9_shortcuts_settings_test.dart`。
