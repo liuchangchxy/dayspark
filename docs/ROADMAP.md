@@ -16,6 +16,11 @@
 - **第四批（文档）**：README 标注 Linux/Web 无本地通知、Apple 包不再由 release 产出、后台同步未重建、Widget 快速添加为应用内深链、真机响铃待验收；更新 R9.1_SPEC §5.3.1/§15.8/§22.3/§27.2/§27.7、CONSTRAINTS、DESIGN 与本文件；功能测试矩阵同步真实覆盖与缺口。
 - **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 上用临时 Patrol 探针（未入库）从设置页实际点击「测试响铃（3 秒后）」：前台响铃时通知与前台 `AlarmService` 正常；锁屏/后台场景发现全屏 Intent 唤醒后前台恢复对账会误停测试响铃，已修复为对账保留 `testAlarmId` 槽位并补单测。修复后复测：锁屏状态下 `AlarmService` 前台启动，`USAGE_ALARM` 音频焦点与 `MediaPlayer` 启动，全屏 Intent 点亮屏幕后声音持续到测试主动停止（约 24 秒）；`dart analyze .` 与 `flutter test --no-pub`（849 项）通过。物理 Android/iOS 真机、杀进程与通知点击仍待验收，`docs/FEATURE_TEST_MATRIX.md` 已同步真实覆盖与缺口。
 
+### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，未推送，待真实桌面/真机验收）
+
+- R13-1…R13-7 七项已在分支提交并由主线程复核，DaySpark 对应子任务已标 COMPLETED；`dart analyze lib test` 零 issue，`flutter test --no-pub` 1390 项全绿。
+- 关键批次：`1cd72d43` R13-3 AI 开关/单配置入口、R13-5 页头紧凑标题与英文溢出、待办空间筛选入工作区；`479bf56f` R13-2 搜索事件时间、R13-6 撤销、R13-4 优先级与单筛选；`dc61ed20` R13-1 单一“今天”时钟、跨零点 Today 事件过滤、browseDate 跟随跨日与冷启动回今天；`fbb7549e` R13-7 手机周总览/日视图新建时段、周/日初滚、composer 草稿持久化；`c02e610d` R13-4 P2-5 特大字号与 1600 宽标题、子任务短元信息、生命周期观察改为 WidgetsBindingObserver；`76132552` R13-5 英文日抽屉溢出与手机日头不截断回归测试。
+- 仍待真实环境验收：Windows 桌面版需用当前分支代码重新构建（12-24 的旧 Release 只支持 schema v23，打不开当前用户库 v25）；Linux golden 基线 `test/ui/r9/goldens/linux/` 未随本轮 Windows 刷新（CI 的 Ubuntu 测试需要按 `0e14b2a4` 的临时 workflow 方式刷新）；本地 MCP 验证走 12-25 Debug 构建（支持 v25）成功，旧发现文件在应用重启后由桥自动重读。
 ### 2026-12-25 R13 UI/UX 实机对比报告（DaySpark 0.36.0 vs Todo清单 5.0.3）待修清单
 
 - 来源：用户 2026-12-25 提供的 `DaySpark-R13-UIUX-REA.zip`（实测 2026-12-24 23:20–12-25 01:15，Windows 桌面 pid 48184 + MuMu Android 15；主报告解压到 `D:\Work\tmp\r13_report_extract`）。9 条 P1 + 9 条 P2，无 P0。
