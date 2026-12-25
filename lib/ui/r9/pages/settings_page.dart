@@ -18,6 +18,8 @@ import 'settings/tag_settings.dart';
 import 'settings/template_settings.dart';
 import 'settings/todo_settings.dart';
 import 'settings/trash_settings.dart';
+import 'stats_page.dart';
+import 'system_calendar_page.dart';
 
 /// Marks AI chosen from Settings' own left column, as opposed to the
 /// assistant page's configure sub-page (`'ai'`). The former closes Settings
@@ -65,6 +67,20 @@ class R9SettingsPage extends ConsumerWidget {
   }
 
   void _select(WidgetRef ref, R9SettingsSection section) {
+    // Stats and the system calendar are auxiliary pages of their own (the same
+    // overlays Me opens), not Settings bodies; selecting them leaves Settings.
+    switch (section) {
+      case R9SettingsSection.stats:
+        ref.read(r9WorkspaceProvider.notifier).openOverlay(R9Overlay.stats);
+        return;
+      case R9SettingsSection.systemCalendar:
+        ref
+            .read(r9WorkspaceProvider.notifier)
+            .openOverlay(R9Overlay.systemCalendar);
+        return;
+      default:
+        break;
+    }
     // Selecting AI from the desktop Settings column is a primary-section move,
     // not the assistant page's "configure" sub-page; back/Esc must close
     // Settings instead of jumping to the assistant.
@@ -255,6 +271,10 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9TrashSettings();
       case R9SettingsSection.about:
         return const R9AboutSettings();
+      case R9SettingsSection.stats:
+        return const R9StatsPage();
+      case R9SettingsSection.systemCalendar:
+        return const R9SystemCalendarPage();
       case R9SettingsSection.ai:
         return const R9AiSettings();
     }

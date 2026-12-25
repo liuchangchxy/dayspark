@@ -101,6 +101,9 @@ class R9Strings {
   String get toSchedule => zh ? '安排未完成' : 'Plan unscheduled';
   String unplannedCount(int count) =>
       zh ? '未安排 $count' : 'Unscheduled $count';
+  /// Phone Todo entry into the 待安排 planning sheet.
+  String planningEntry(int count) =>
+      zh ? '待安排 $count 项' : '$count to schedule';
   String get backToToday => zh ? '回今天' : 'Back to today';
   String get prevWeek => zh ? '上一周' : 'Previous week';
   String get nextWeek => zh ? '下一周' : 'Next week';
@@ -119,6 +122,7 @@ class R9Strings {
   String get toggleTheme => zh ? '切换深浅主题' : 'Toggle light / dark';
   String get aiAssistant => zh ? 'AI 助手' : 'AI assistant';
   String get accountAndSync => zh ? '账号与同步' : 'Account & sync';
+  String get accountMenu => zh ? '账号与更多' : 'Account and more';
   String minutes(int value) => zh ? '$value 分钟' : '$value min';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
   String rolloverTitle(int count) =>

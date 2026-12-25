@@ -838,7 +838,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
           ),
           const SizedBox(width: 26),
           // Same persisted order as the mobile dock; `me` is omitted because
-          // desktop reaches account/settings from the top-bar tools.
+          // desktop reaches Me, account and settings from the avatar menu in
+          // the top-bar tools.
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
@@ -889,10 +890,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
             initial: loggedIn && account!.email!.isNotEmpty
                 ? (account.email!.substring(0, 1).toUpperCase())
                 : null,
-            active: workspace.overlay == R9Overlay.account,
-            onTap: () => ref
-                .read(r9WorkspaceProvider.notifier)
-                .openOverlay(R9Overlay.account),
+            active:
+                workspace.overlay == R9Overlay.account ||
+                (workspace.overlay == R9Overlay.none &&
+                    workspace.view == R9View.me),
           ),
           const SizedBox(width: 4),
           R9IconButton(
@@ -1223,23 +1224,55 @@ class _TopBarTabs extends ConsumerWidget {
   }
 }
 
-class _AvatarButton extends StatelessWidget {
-  const _AvatarButton({
-    required this.initial,
-    required this.active,
-    required this.onTap,
-  });
+enum _AvatarMenuAction { account, me, settings }
+
+class _AvatarButton extends ConsumerWidget {
+  const _AvatarButton({required this.initial, required this.active});
 
   final String? initial;
   final bool active;
-  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
-    return InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
+    return PopupMenuButton<_AvatarMenuAction>(
+      key: const ValueKey('r9-avatar-menu'),
+      tooltip: r9s.accountMenu,
+      position: PopupMenuPosition.under,
+      borderRadius: BorderRadius.circular(15),
+      padding: EdgeInsets.zero,
+      color: ds.surface,
+      onSelected: (action) {
+        final notifier = ref.read(r9WorkspaceProvider.notifier);
+        switch (action) {
+          case _AvatarMenuAction.account:
+            notifier.openOverlay(R9Overlay.account);
+          case _AvatarMenuAction.me:
+            notifier.setView(R9View.me);
+          case _AvatarMenuAction.settings:
+            notifier.openOverlay(R9Overlay.settings);
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:account'),
+          value: _AvatarMenuAction.account,
+          height: 40,
+          child: Text(r9s.accountAndSync),
+        ),
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:me'),
+          value: _AvatarMenuAction.me,
+          height: 40,
+          child: Text(r9s.me),
+        ),
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:settings'),
+          value: _AvatarMenuAction.settings,
+          height: 40,
+          child: Text(r9s.settings),
+        ),
+      ],
       child: Container(
         width: 30,
         height: 30,

@@ -342,6 +342,12 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       allocationMap.putIfAbsent(item.todo.id, () => []).add(item);
     }
 
+    // The desktop head and the phone 待安排 door count the same rows the
+    // planning sheet lists: unscheduled todos visible under the workspace
+    // filters and not hidden from the calendar.
+    final unscheduledCount = (unplanned.valueOrNull ?? const [])
+        .where((todo) => _passFilter(todo, workspace, tagMap))
+        .length;
     final allPending = [
       ...pending.valueOrNull ?? const <Todo>[],
       ...unplanned.valueOrNull ?? const <Todo>[],
@@ -478,9 +484,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             today,
             workspace,
             uniqueActive,
-            unscheduledCount: (unplanned.valueOrNull ?? const [])
-                .where((todo) => _passFilter(todo, workspace, tagMap))
-                .length,
+            unscheduledCount: unscheduledCount,
           ),
         // todo.js `todoDesktop` puts the rail under the head in All and Due;
         // mobile.js keeps it for the Due tab only (`.m-rail`), so a phone's
@@ -541,7 +545,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 ),
               ],
             ),
-          if (!_selectionMode) _mobileFilters(context, ref, workspace),
+          if (!_selectionMode)
+            _mobileFilters(context, ref, workspace, unscheduledCount),
           if (workspace.todoMode == R9TodoMode.due)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -790,6 +795,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     BuildContext context,
     WidgetRef ref,
     R9Workspace workspace,
+    int unscheduledCount,
   ) {
     final ds = context.r9;
     final tabs = R9Segmented<R9TodoMode>(
@@ -805,20 +811,44 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       ],
     );
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: tabs),
-          const SizedBox(width: 8),
-          R9IconButton(
-            icon: Icons.filter_alt_outlined,
-            size: R9Size.touchTarget,
-            iconSize: 17,
-            tooltip: _hasActiveFilter(workspace) ? r9s.filtered : r9s.filter,
-            onPressed: () => showFilterSheet(context, ref),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            child: Row(
+              children: [
+                Expanded(child: tabs),
+                const SizedBox(width: 8),
+                R9IconButton(
+                  icon: Icons.filter_alt_outlined,
+                  size: R9Size.touchTarget,
+                  iconSize: 17,
+                  tooltip: _hasActiveFilter(workspace)
+                      ? r9s.filtered
+                      : r9s.filter,
+                  onPressed: () => showFilterSheet(context, ref),
+                ),
+              ],
+            ),
+          ),
+          // R9.1 §54: the phone Todo page opens the same planning sheet as the
+          // Calendar footer; this is what _openPlanning's mobile branch serves.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: R9Button(
+              key: const ValueKey('todo:planning-entry'),
+              label: r9s.planningEntry(unscheduledCount),
+              icon: R9Icons.plan,
+              variant: R9ButtonVariant.ghost,
+              small: true,
+              stretch: true,
+              onPressed: () => _openPlanning(context, ref),
+            ),
           ),
         ],
       ),

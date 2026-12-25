@@ -6,6 +6,7 @@ import '../../../domain/providers/ai_provider.dart';
 import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/feature_flags_provider.dart';
 import '../../../domain/providers/privacy_lock_provider.dart';
+import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/sync_client_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
 import '../../../domain/providers/theme_provider.dart';
@@ -44,6 +45,7 @@ class R9MePage extends ConsumerWidget {
     final calendars = ref.watch(calendarsProvider).valueOrNull ?? const [];
     final templates = ref.watch(todoTemplatesProvider).valueOrNull ?? const [];
     final tags = ref.watch(tagsProvider).valueOrNull ?? const [];
+    final spaces = ref.watch(spacesProvider).valueOrNull ?? const [];
     final deletedTodos =
         ref.watch(deletedTodosProvider).valueOrNull ?? const [];
     final deletedEvents =
@@ -132,6 +134,12 @@ class R9MePage extends ConsumerWidget {
             label: s.meEntryTags,
             value: s.meCount(tags.length),
             onTap: () => openSection(R9SettingsSection.tags),
+          ),
+          _MeEntry(
+            icon: Icons.workspaces_outline,
+            label: s.sectionSpaces,
+            value: s.meCount(spaces.length),
+            onTap: () => openSection(R9SettingsSection.spaces),
           ),
           _MeEntry(
             icon: Icons.bookmarks_outlined,

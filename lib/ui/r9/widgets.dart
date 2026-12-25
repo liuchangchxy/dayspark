@@ -108,6 +108,94 @@ class R9TodoRow extends ConsumerWidget {
   final VoidCallback? onSelect;
   final VoidCallback? onLongPress;
 
+  bool get _hasRowMenu =>
+      !selectionMode &&
+      (onArrange != null ||
+          onDelete != null ||
+          onPinTop != null ||
+          onPinBottom != null ||
+          onUnpin != null);
+
+  List<PopupMenuEntry<R9RowMenuAction>> _menuItems(BuildContext context) {
+    return [
+      PopupMenuItem(
+        value: R9RowMenuAction.open,
+        height: 40,
+        child: Text(r9s.openDetail),
+      ),
+      if (onArrange != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.arrange,
+          height: 40,
+          child: Text(r9s.arrangeToTime),
+        ),
+      if (onPinTop != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.pinTop,
+          height: 40,
+          child: Text(r9s.pinToTop),
+        ),
+      if (onPinBottom != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.pinBottom,
+          height: 40,
+          child: Text(r9s.pinToBottom),
+        ),
+      if (onUnpin != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.unpin,
+          height: 40,
+          child: Text(r9s.unpin),
+        ),
+      if (onDelete != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.delete,
+          height: 40,
+          child: Text(deleteLabel ?? r9s.moveToTrash),
+        ),
+    ];
+  }
+
+  void _handleMenuAction(R9RowMenuAction action) {
+    switch (action) {
+      case R9RowMenuAction.open:
+        onOpen?.call();
+      case R9RowMenuAction.arrange:
+        onArrange?.call();
+      case R9RowMenuAction.pinTop:
+        onPinTop?.call();
+      case R9RowMenuAction.pinBottom:
+        onPinBottom?.call();
+      case R9RowMenuAction.unpin:
+        onUnpin?.call();
+      case R9RowMenuAction.delete:
+        onDelete?.call();
+    }
+  }
+
+  /// R9.1 §54: a secondary (right) click opens the same row menu as the
+  /// trailing popup, on desktop and on compact phone rows alike.
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    if (!_hasRowMenu) return;
+    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (overlay is! RenderBox || !overlay.hasSize) return;
+    final local = overlay.globalToLocal(globalPosition);
+    final action = await showMenu<R9RowMenuAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        local.dx,
+        local.dy,
+        overlay.size.width - local.dx,
+        overlay.size.height - local.dy,
+      ),
+      items: _menuItems(context),
+    );
+    if (action != null) _handleMenuAction(action);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
@@ -374,96 +462,46 @@ class R9TodoRow extends ConsumerWidget {
         // deadline itself now lives under the row's meta line.
         if (!selectionMode && compact && onArrange != null)
           R9IconButton(icon: R9Icons.plan, iconSize: 17, onPressed: onArrange),
-        if (!selectionMode &&
-            !compact &&
-            (onArrange != null ||
-                onDelete != null ||
-                onPinTop != null ||
-                onPinBottom != null ||
-                onUnpin != null))
+        if (_hasRowMenu && !compact)
           PopupMenuButton<R9RowMenuAction>(
             tooltip: r9s.more,
             padding: EdgeInsets.zero,
             icon: Icon(Icons.more_horiz, size: 14, color: ds.muted),
             iconSize: 14,
             splashRadius: 14,
-            onSelected: (action) {
-              switch (action) {
-                case R9RowMenuAction.open:
-                  onOpen?.call();
-                case R9RowMenuAction.arrange:
-                  onArrange?.call();
-                case R9RowMenuAction.pinTop:
-                  onPinTop?.call();
-                case R9RowMenuAction.pinBottom:
-                  onPinBottom?.call();
-                case R9RowMenuAction.unpin:
-                  onUnpin?.call();
-                case R9RowMenuAction.delete:
-                  onDelete?.call();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: R9RowMenuAction.open,
-                height: 40,
-                child: Text(r9s.openDetail),
-              ),
-              if (onArrange != null)
-                PopupMenuItem(
-                  value: R9RowMenuAction.arrange,
-                  height: 40,
-                  child: Text(r9s.arrangeToTime),
-                ),
-              if (onPinTop != null)
-                PopupMenuItem(
-                  value: R9RowMenuAction.pinTop,
-                  height: 40,
-                  child: Text(r9s.pinToTop),
-                ),
-              if (onPinBottom != null)
-                PopupMenuItem(
-                  value: R9RowMenuAction.pinBottom,
-                  height: 40,
-                  child: Text(r9s.pinToBottom),
-                ),
-              if (onUnpin != null)
-                PopupMenuItem(
-                  value: R9RowMenuAction.unpin,
-                  height: 40,
-                  child: Text(r9s.unpin),
-                ),
-              if (onDelete != null)
-                PopupMenuItem(
-                  value: R9RowMenuAction.delete,
-                  height: 40,
-                  child: Text(deleteLabel ?? r9s.moveToTrash),
-                ),
-            ],
+            onSelected: _handleMenuAction,
+            itemBuilder: _menuItems,
           ),
       ],
     );
 
-    return Container(
-      constraints: BoxConstraints(
-        minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
-      ),
-      margin: EdgeInsets.zero,
-      decoration: BoxDecoration(
-        color: selectionMode && selected
-            ? ds.primary.withValues(alpha: 0.07)
-            : Colors.transparent,
-        border: Border(bottom: BorderSide(color: ds.lineSoft)),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          hoverColor: ds.free,
-          onTap: null,
-          onLongPress: selectionMode ? null : (selectable ? onLongPress : null),
-          child: Padding(
-            padding: EdgeInsets.only(right: compact ? 0 : 4),
-            child: content,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (details) =>
+          _showContextMenu(context, details.globalPosition),
+      child: Container(
+        constraints: BoxConstraints(
+          minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
+        ),
+        margin: EdgeInsets.zero,
+        decoration: BoxDecoration(
+          color: selectionMode && selected
+              ? ds.primary.withValues(alpha: 0.07)
+              : Colors.transparent,
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            hoverColor: ds.free,
+            onTap: null,
+            onLongPress: selectionMode
+                ? null
+                : (selectable ? onLongPress : null),
+            child: Padding(
+              padding: EdgeInsets.only(right: compact ? 0 : 4),
+              child: content,
+            ),
           ),
         ),
       ),

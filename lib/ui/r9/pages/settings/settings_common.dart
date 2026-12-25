@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../data/local/database/app_database.dart';
 import '../../../../domain/providers/database_provider.dart';
+import '../../../../l10n/r9_me_strings.dart';
 import '../../../../l10n/r9_settings_strings.dart';
 import '../../feedback.dart';
 import '../../primitives.dart';
@@ -25,6 +26,8 @@ enum R9SettingsSection {
   privacy,
   trash,
   about,
+  stats,
+  systemCalendar,
   ai,
 }
 
@@ -44,6 +47,8 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.privacy => s.sectionPrivacy,
     R9SettingsSection.trash => s.sectionTrash,
     R9SettingsSection.about => s.sectionAbout,
+    R9SettingsSection.stats => s.meEntryStats,
+    R9SettingsSection.systemCalendar => s.meEntrySystemCalendar,
     R9SettingsSection.ai => s.sectionAi,
   };
 
@@ -60,6 +65,8 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.privacy => Icons.lock_outline,
     R9SettingsSection.trash => Icons.delete_outline,
     R9SettingsSection.about => Icons.info_outline,
+    R9SettingsSection.stats => Icons.insights_outlined,
+    R9SettingsSection.systemCalendar => Icons.event_available_outlined,
     R9SettingsSection.ai => Icons.auto_awesome_outlined,
   };
 }
