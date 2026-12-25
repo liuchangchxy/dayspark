@@ -99,8 +99,7 @@ void main() {
       if (!$('Granted').exists) {
         await $('Request notification permission').scrollTo();
         await $('Request notification permission').tap();
-        await $('Turn on notifications so reminders arrive')
-            .waitUntilVisible();
+        await $('Turn on notifications so reminders arrive').waitUntilVisible();
         await $('Allow notifications').tap();
         await grantNotificationPermission($);
         // The permission row above the Request button now re-reads Granted;
@@ -110,9 +109,13 @@ void main() {
       await $('Granted').waitUntilVisible();
 
       if (Platform.isAndroid) {
-        // Exercise the system notification shade, then close it.
+        // Exercise the system notification shade, then close it. Patrol's
+        // `closeNotifications()` throws when UiDevice's wait-for-idle after
+        // the back press times out on a slow emulator (observed 500 on CI),
+        // even though the shade does close; `pressBack()` ignores that
+        // return value and the resume checks below still verify the app.
         await $.platform.mobile.openNotifications();
-        await $.platform.mobile.closeNotifications();
+        await $.platform.android.pressBack();
       }
 
       await $.platform.mobile.pressHome();
