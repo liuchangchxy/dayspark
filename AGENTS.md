@@ -13,7 +13,7 @@
 - 优先使用现有工具和成熟能力；写代码前主动搜索适合的现成方案。代码改动后执行 `dart analyze .`（零 issue）和 `flutter test`（全绿），并按风险补充服务端、平台与真实产品验证。文档或资产变更选择针对性验证。
 - 用户授权自动执行整段流程时，收尾披露行为、范围或代价级裁定，格式为 `裁定 → 判错的代价`；长期决定记录在 [DECISIONS.md](DECISIONS.md)。
 - 所有 DaySpark 的开发、构建、QA 脚本、截图、备份、调查和临时产物只放在 DaySpark 项目目录内（仓库内被 git 忽略的 `.local/` 等位置）。禁止在 `D:\Work\Code` 等仓库外位置创建 `dayspark-*` 工作目录、构建目录、worktree 或调查目录，也不要改动同级其他项目的目录。
-- 在 T3 Code 中开发本项目时，主 Agent 使用 **DeepSeek**（`remote-magpie/group/deepseek-v4.1-flash`，已设为 dayspark 项目默认模型），sub-agent 使用 **nas-hy**：调用 `delegate_task` 时显式传 `target: {"providerInstanceId":"claudeAgent","model":"group/nas-hy"}`。主 Agent 尽可能减少 token 消耗，只做架构判断、决策、验收和关键总结；代码检索、大范围只读调查、日志/文档整理等重活优先委派给 sub-agent 执行。
+- 在 T3 Code 中开发本项目时，主 Agent 使用 **DeepSeek**（`remote-magpie/group/deepseek-v4.1-flash`，已设为 dayspark 项目默认模型）。**优先使用 sub-agent** 执行实现、检索、大范围只读调查、日志/文档整理等重活，主 Agent 只做架构判断、决策、验收和关键总结。sub-agent 模型优先用 **hy-free**（`delegate_task` 显式传 `target: {"providerInstanceId":"claudeAgent","model":"remote-magpie/group/hy-free"}`）；hy-free 不可用、返回 `model_unavailable` 或限流（429）时，回退到 **deepseek-slow**（`remote-magpie/group/deepseek-slow[1m]`）。派发任务必须含六字段合约与交付格式（见下方「任务执行约束」）。
 
 ## 任务执行约束（DeepSeek 等易过度思考的模型）
 
