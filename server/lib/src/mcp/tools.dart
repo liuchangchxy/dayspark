@@ -136,6 +136,11 @@ String? _payloadIso(Object? raw) {
   return parsed == null ? raw : isoZ(parsed);
 }
 
+DateTime? _payloadInstant(Object? raw) {
+  if (raw is! String || raw.isEmpty) return null;
+  return DateTime.tryParse(raw);
+}
+
 Future<RecordRow?> _findRow(
   McpToolContext ctx,
   String id, {
@@ -340,6 +345,8 @@ Map<String, Object?> taskJson(
         : (payload['tags'] is List ? payload['tags'] : const <String>[]),
     'percent': payload['percentComplete'] ?? 0,
     'effort_minutes': payload['effortMinutes'],
+    'ai_autonomy': payload['aiAutonomy'],
+    'ai_autonomy_reason': payload['aiAutonomyReason'],
     'completed_at': _payloadIso(payload['completedAt']),
     'trashed': _trashed(row),
     'created_at': _payloadIso(payload['createdAt']),
@@ -611,6 +618,35 @@ String _requireTitle(Object? raw, String field) {
   return raw.trim();
 }
 
+/// R9.1 §53: MCP boundary for the AI autonomy judgement. Accepts null, a
+/// blank string (not judged) or one of the canonical wire tokens after trim;
+/// anything else is a VALIDATION error with a hint naming the valid values.
+String? _parseAiAutonomy(Object? raw, String field) {
+  try {
+    return normalizeAiAutonomyWire(raw);
+  } on FormatException {
+    throw mcpValidation(
+      '$field must be "$aiAutonomyAutonomous", "$aiAutonomyHumanRequired" or null',
+      hint:
+          'Use "$aiAutonomyAutonomous" when an agent can finish the task alone, '
+          '"$aiAutonomyHumanRequired" when the human must take part, or null to '
+          'clear the judgement (its reason is cleared too).',
+    );
+  }
+}
+
+String? _parseAiAutonomyReason(Object? raw, String field) {
+  try {
+    return normalizeAiAutonomyReasonWire(raw);
+  } on FormatException {
+    throw mcpValidation(
+      '$field must be a string of at most $aiAutonomyReasonMaxLength characters or null',
+      hint:
+          'Write one short sentence explaining the judgement, or pass null to clear it.',
+    );
+  }
+}
+
 int _limitOf(Object? raw, {int fallback = _defaultListLimit}) {
   if (raw == null) {
     return fallback;
@@ -699,6 +735,8 @@ Map<String, Object?> _taskPayloadCreate({
   String? parentSyncId,
   String? rrule,
   int? effortMinutes,
+  String? aiAutonomy,
+  String? aiAutonomyReason,
   String space = personalSpaceSlug,
 }) {
   return <String, Object?>{
@@ -714,6 +752,9 @@ Map<String, Object?> _taskPayloadCreate({
     'effortMinutes': effortMinutes != null && effortMinutes > 0
         ? effortMinutes
         : null,
+    // R9.1 §53: a null (or absent) judgement forces its reason to null.
+    'aiAutonomy': aiAutonomy,
+    'aiAutonomyReason': aiAutonomy == null ? null : aiAutonomyReason,
     'deletedAt': null,
     'createdAt': isoZ(now),
     'updatedAt': isoZ(now),
@@ -2344,6 +2385,22 @@ final List<McpTool> mcpTools = <McpTool>[
           'type': ['integer', 'null'],
           'minimum': 0,
         },
+        'ai_autonomy': {
+          'type': ['string', 'null'],
+          'description':
+              'Whether an AI agent can finish this task alone: '
+              '"$aiAutonomyAutonomous" (AI can finish it), '
+              '"$aiAutonomyHumanRequired" (human must take part), or null '
+              '(not judged; clears ai_autonomy_reason too).',
+        },
+        'ai_autonomy_reason': {
+          'type': ['string', 'null'],
+          'maxLength': aiAutonomyReasonMaxLength,
+          'description':
+              'One-line reason for the judgement (at most '
+              '$aiAutonomyReasonMaxLength characters). Forced to null when '
+              'ai_autonomy is null.',
+        },
         'description': {
           'type': ['string', 'null'],
         },
@@ -2382,6 +2439,13 @@ final List<McpTool> mcpTools = <McpTool>[
       final rrule = args['recurrence'] == null
           ? null
           : parseRruleStructured(args['recurrence'], 'recurrence');
+      final aiAutonomy = _parseAiAutonomy(args['ai_autonomy'], 'ai_autonomy');
+      final aiAutonomyReason = aiAutonomy == null
+          ? null
+          : _parseAiAutonomyReason(
+              args['ai_autonomy_reason'],
+              'ai_autonomy_reason',
+            );
       final parentId = args['parent_id'] as String?;
       if (parentId != null) {
         final parent = await _findRow(ctx, parentId, type: 'todo');
@@ -2424,6 +2488,8 @@ final List<McpTool> mcpTools = <McpTool>[
         parentSyncId: parentId,
         rrule: rrule,
         effortMinutes: args['effort_minutes'] as int?,
+        aiAutonomy: aiAutonomy,
+        aiAutonomyReason: aiAutonomyReason,
         space: targetSpace,
       );
       final result = await _writeChecked(
@@ -2499,6 +2565,21 @@ final List<McpTool> mcpTools = <McpTool>[
           'type': ['integer', 'null'],
           'minimum': 0,
         },
+        'ai_autonomy': {
+          'type': ['string', 'null'],
+          'description':
+              'Whether an AI agent can finish this task alone: '
+              '"$aiAutonomyAutonomous", "$aiAutonomyHumanRequired", or null '
+              '(clear the judgement and its reason).',
+        },
+        'ai_autonomy_reason': {
+          'type': ['string', 'null'],
+          'maxLength': aiAutonomyReasonMaxLength,
+          'description':
+              'One-line reason for the judgement (at most '
+              '$aiAutonomyReasonMaxLength characters). Forced to null when the '
+              'judgement is null.',
+        },
         'description': {
           'type': ['string', 'null'],
         },
@@ -2550,6 +2631,27 @@ final List<McpTool> mcpTools = <McpTool>[
       if (args.containsKey('effort_minutes')) {
         final effort = args['effort_minutes'] as int?;
         fields['effortMinutes'] = effort != null && effort > 0 ? effort : null;
+      }
+      if (args.containsKey('ai_autonomy')) {
+        final autonomy = _parseAiAutonomy(args['ai_autonomy'], 'ai_autonomy');
+        fields['aiAutonomy'] = autonomy;
+        if (autonomy == null) {
+          // A null judgement always clears its reason in the same write.
+          fields['aiAutonomyReason'] = null;
+        }
+      }
+      if (args.containsKey('ai_autonomy_reason')) {
+        final reason = _parseAiAutonomyReason(
+          args['ai_autonomy_reason'],
+          'ai_autonomy_reason',
+        );
+        // When ai_autonomy is cleared in the same call the reason stays null.
+        // A reason-only update keeps the current judgement; if that judgement
+        // is null the record writer forces the reason to null as well.
+        fields['aiAutonomyReason'] =
+            fields.containsKey('aiAutonomy') && fields['aiAutonomy'] == null
+            ? null
+            : reason;
       }
       if (args.containsKey('description')) {
         fields['description'] = args['description'];
@@ -2607,7 +2709,7 @@ final List<McpTool> mcpTools = <McpTool>[
         throw mcpValidation(
           'no updatable fields supplied',
           hint:
-              'Pass at least one of title, due, start_date, priority, effort_minutes, description, tags, calendar, parent_id, reminder, recurrence.',
+              'Pass at least one of title, due, start_date, priority, effort_minutes, ai_autonomy, ai_autonomy_reason, description, tags, calendar, parent_id, reminder, recurrence.',
         );
       }
       fields['updatedAt'] = isoZ(now);
@@ -2960,6 +3062,21 @@ final List<McpTool> mcpTools = <McpTool>[
                 'type': ['integer', 'null'],
                 'minimum': 0,
               },
+              'ai_autonomy': {
+                'type': ['string', 'null'],
+                'description':
+                    'Whether an AI agent can finish this task alone: '
+                    '"$aiAutonomyAutonomous", "$aiAutonomyHumanRequired", or '
+                    'null (not judged; clears ai_autonomy_reason too).',
+              },
+              'ai_autonomy_reason': {
+                'type': ['string', 'null'],
+                'maxLength': aiAutonomyReasonMaxLength,
+                'description':
+                    'One-line reason for the judgement (at most '
+                    '$aiAutonomyReasonMaxLength characters). Forced to null '
+                    'when ai_autonomy is null.',
+              },
               'description': {
                 'type': ['string', 'null'],
               },
@@ -2993,6 +3110,16 @@ final List<McpTool> mcpTools = <McpTool>[
           final due = item['due'] == null
               ? null
               : parseStrictUtc(item['due'], 'tasks[$i].due');
+          final aiAutonomy = _parseAiAutonomy(
+            item['ai_autonomy'],
+            'tasks[$i].ai_autonomy',
+          );
+          final aiAutonomyReason = aiAutonomy == null
+              ? null
+              : _parseAiAutonomyReason(
+                  item['ai_autonomy_reason'],
+                  'tasks[$i].ai_autonomy_reason',
+                );
           final now = ctx.now.toUtc();
           final calendar = item['calendar'];
           final calendarSyncId = await resolveCalendarSyncId(
@@ -3013,6 +3140,8 @@ final List<McpTool> mcpTools = <McpTool>[
               calendarId: calendar,
               calendarSyncId: calendarSyncId,
               effortMinutes: item['effort_minutes'] as int?,
+              aiAutonomy: aiAutonomy,
+              aiAutonomyReason: aiAutonomyReason,
               space: targetSpace,
             ),
             requestArgs: item,
@@ -3056,7 +3185,102 @@ final List<McpTool> mcpTools = <McpTool>[
       };
     },
   ),
+  McpTool(
+    name: 'claim_next_task',
+    description:
+        'Read-only. Return the next task an AI agent can clear on its own from '
+        'the session space: an open (NEEDS-ACTION), non-recurring task whose '
+        'ai_autonomy is "$aiAutonomyAutonomous". Ordered by priority (high to '
+        'low), due (soonest first, no due last), created_at (oldest first) then '
+        'record id. "skipped" lists the open "$aiAutonomyHumanRequired" tasks '
+        'in the session space with their reasons. Never writes. Call it '
+        'repeatedly until task is null; complete only the returned autonomous '
+        'task, and report skipped items to the user instead of completing them.',
+    readOnly: true,
+    destructive: false,
+    inputSchema: _objectSchema({}),
+    handler: (ctx, args) async {
+      await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+      final rows = await (ctx.db.select(ctx.db.records)..where(
+            (t) =>
+                t.userId.equals(ctx.userId) &
+                t.type.equals(RecordType.todo.wireName),
+          ))
+          .get();
+      final autonomous =
+          <({RecordRow row, Map<String, dynamic> payload})>[];
+      final humanRequired =
+          <({RecordRow row, Map<String, dynamic> payload})>[];
+      for (final row in rows) {
+        if (_trashed(row)) continue;
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (taskSpaceOfPayload(payload) != ctx.space) continue;
+        final status = payload['status'] ?? 'NEEDS-ACTION';
+        if (status != 'NEEDS-ACTION') continue;
+        final autonomy = normalizeAiAutonomyRead(payload['aiAutonomy']);
+        if (autonomy == aiAutonomyHumanRequired) {
+          humanRequired.add((row: row, payload: payload));
+        } else if (autonomy == aiAutonomyAutonomous &&
+            payload['rrule'] == null) {
+          autonomous.add((row: row, payload: payload));
+        }
+      }
+      autonomous.sort(_compareClaimCandidates);
+      humanRequired.sort(_compareClaimCandidates);
+      final skipped = <Map<String, Object?>>[
+        for (final candidate in humanRequired)
+          <String, Object?>{
+            'task_id': candidate.row.id,
+            'title': candidate.payload['summary'],
+            'reason': candidate.payload['aiAutonomyReason'],
+          },
+      ];
+      final next = autonomous.isEmpty ? null : autonomous.first.row;
+      return <String, Object?>{
+        'task': next == null ? null : await _taskJsonFor(ctx, next),
+        'skipped': skipped,
+        'session_space': ctx.space,
+      };
+    },
+  ),
 ];
+
+// R9.1 §53 claim_next_task order: priority high→low (missing = 0), due
+// soonest→none, created oldest→newest, then record id. Null due/created sort
+// last so undated tasks never jump ahead of dated ones.
+int _compareClaimCandidates(
+  ({RecordRow row, Map<String, dynamic> payload}) a,
+  ({RecordRow row, Map<String, dynamic> payload}) b,
+) {
+  final priorityA = a.payload['priority'] is num
+      ? (a.payload['priority'] as num).toInt()
+      : 0;
+  final priorityB = b.payload['priority'] is num
+      ? (b.payload['priority'] as num).toInt()
+      : 0;
+  if (priorityA != priorityB) return priorityB.compareTo(priorityA);
+  final dueA = _payloadInstant(a.payload['dueDate']);
+  final dueB = _payloadInstant(b.payload['dueDate']);
+  if (dueA != null && dueB != null) {
+    final compared = dueA.compareTo(dueB);
+    if (compared != 0) return compared;
+  } else if (dueA != null) {
+    return -1;
+  } else if (dueB != null) {
+    return 1;
+  }
+  final createdA = _payloadInstant(a.payload['createdAt']);
+  final createdB = _payloadInstant(b.payload['createdAt']);
+  if (createdA != null && createdB != null) {
+    final compared = createdA.compareTo(createdB);
+    if (compared != 0) return compared;
+  } else if (createdA != null) {
+    return -1;
+  } else if (createdB != null) {
+    return 1;
+  }
+  return a.row.id.compareTo(b.row.id);
+}
 
 void _fillSlots(
   List<Map<String, Object?>> slots,

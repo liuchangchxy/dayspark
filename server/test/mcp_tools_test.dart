@@ -2492,6 +2492,128 @@ void main() {
       expect((second['task'] as Map<String, dynamic>)['effort_minutes'], isNull);
     });
 
+    test('writes ai_autonomy and ai_autonomy_reason to taskJson and payload', () async {
+      final data = await _toolData(app, token, 'create_task', {
+        'title': 'Fix overflow',
+        'ai_autonomy': 'autonomous',
+        'ai_autonomy_reason': '  Code fix and local tests  ',
+      });
+      final task = data['task'] as Map<String, dynamic>;
+      expect(task['ai_autonomy'], 'autonomous');
+      expect(task['ai_autonomy_reason'], 'Code fix and local tests');
+      final row = await _row(app, userId, task['task_id'] as String);
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['aiAutonomy'], 'autonomous');
+      expect(payload['aiAutonomyReason'], 'Code fix and local tests');
+
+      // No judgement means no reason, even if a reason is passed.
+      final unjudged = await _toolData(app, token, 'create_task', {
+        'title': 'Unjudged task',
+        'ai_autonomy_reason': 'Orphan reason',
+      });
+      final unjudgedTask = unjudged['task'] as Map<String, dynamic>;
+      expect(unjudgedTask['ai_autonomy'], isNull);
+      expect(unjudgedTask['ai_autonomy_reason'], isNull);
+      final unjudgedRow = await _row(
+        app,
+        userId,
+        unjudgedTask['task_id'] as String,
+      );
+      final unjudgedPayload =
+          jsonDecode(unjudgedRow!.payloadJson) as Map<String, dynamic>;
+      expect(unjudgedPayload['aiAutonomy'], isNull);
+      expect(unjudgedPayload['aiAutonomyReason'], isNull);
+    });
+
+    test('rejects invalid ai_autonomy and ai_autonomy_reason as VALIDATION', () async {
+      final unknown = await _toolError(app, token, 'create_task', {
+        'title': 'Unknown token',
+        'ai_autonomy': 'autonomos',
+      });
+      expect(unknown['code'], 'VALIDATION');
+      expect(unknown['hint'], contains('autonomous'));
+
+      final overlong = await _toolError(app, token, 'create_task', {
+        'title': 'Long reason',
+        'ai_autonomy': 'autonomous',
+        'ai_autonomy_reason': 'x' * 501,
+      });
+      expect(overlong['code'], 'VALIDATION');
+
+      final nonStringReason = await _toolError(app, token, 'create_task', {
+        'title': 'Bad reason type',
+        'ai_autonomy': 'autonomous',
+        'ai_autonomy_reason': 42,
+      });
+      expect(nonStringReason['code'], 'VALIDATION');
+
+      final nonStringAutonomy = await _toolError(app, token, 'create_task', {
+        'title': 'Bad autonomy type',
+        'ai_autonomy': 7,
+      });
+      expect(nonStringAutonomy['code'], 'VALIDATION');
+
+      final page = await queryRecords(
+        app.db,
+        userId: userId,
+        type: RecordType.todo,
+      );
+      expect(page.records, isEmpty, reason: 'rejected calls must not write');
+    });
+
+    test(
+      'batch_create_tasks carries autonomy per item and isolates failures',
+      () async {
+        // A batch with a failed item reports isError: true, so call the tool
+        // directly instead of _toolData.
+        final result = await _callTool(app, token, 'batch_create_tasks', {
+          'tasks': [
+            {
+              'title': 'Batch autonomous',
+              'ai_autonomy': 'autonomous',
+              'ai_autonomy_reason': 'Runs locally',
+            },
+            {
+              'title': 'Batch human',
+              'ai_autonomy': 'human_required',
+              'ai_autonomy_reason': 'Needs a real device',
+            },
+            {'title': 'Batch invalid', 'ai_autonomy': 'sometimes'},
+            {'title': 'Batch unjudged'},
+          ],
+        });
+        expect(result['isError'], isTrue);
+        final data = jsonDecode(
+          (result['content'] as List).first['text'] as String,
+        ) as Map<String, dynamic>;
+        expect(data['created'], 3);
+      expect(data['failed'], 1);
+      final results = data['results'] as List;
+      expect(results, hasLength(4));
+      final first = results[0] as Map<String, dynamic>;
+      expect(first['status'], 'applied');
+      expect((first['task'] as Map)['ai_autonomy'], 'autonomous');
+      expect((first['task'] as Map)['ai_autonomy_reason'], 'Runs locally');
+      final second = results[1] as Map<String, dynamic>;
+      expect(second['status'], 'applied');
+      expect((second['task'] as Map)['ai_autonomy'], 'human_required');
+      expect((second['task'] as Map)['ai_autonomy_reason'], 'Needs a real device');
+      final third = results[2] as Map<String, dynamic>;
+      expect(third['status'], 'rejected');
+      expect(third['code'], 'VALIDATION');
+      final fourth = results[3] as Map<String, dynamic>;
+      expect(fourth['status'], 'applied');
+      expect((fourth['task'] as Map)['ai_autonomy'], isNull);
+      expect((fourth['task'] as Map)['ai_autonomy_reason'], isNull);
+
+      final page = await queryRecords(
+        app.db,
+        userId: userId,
+        type: RecordType.todo,
+      );
+      expect(page.records, hasLength(3));
+    });
+
     test('rejects a naive due datetime', () async {
       final payload = await _toolError(app, token, 'create_task', {
         'title': 'Naive due',
@@ -2629,6 +2751,107 @@ void main() {
       });
       expect(payload['code'], 'TASK_NOT_FOUND');
       expect(payload['hint'], contains('list_tasks'));
+    });
+
+    test('sets, edits and clears ai_autonomy and ai_autonomy_reason', () async {
+      await _seed(
+        app,
+        userId,
+        'td-autonomy',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Autonomy task',
+          'status': 'NEEDS-ACTION',
+          'percentComplete': 0,
+          'deletedAt': null,
+        },
+      );
+      final set = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': 'autonomous',
+        'ai_autonomy_reason': 'Local fix',
+      });
+      final setTask = set['task'] as Map<String, dynamic>;
+      expect(setTask['ai_autonomy'], 'autonomous');
+      expect(setTask['ai_autonomy_reason'], 'Local fix');
+
+      // Reason-only update keeps the current judgement.
+      final reasonOnly = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy_reason': 'Needs a phone check',
+      });
+      expect((reasonOnly['task'] as Map)['ai_autonomy'], 'autonomous');
+      expect(
+        (reasonOnly['task'] as Map)['ai_autonomy_reason'],
+        'Needs a phone check',
+      );
+
+      // Changing only the judgement keeps the reason.
+      final judgementOnly = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': 'human_required',
+      });
+      expect((judgementOnly['task'] as Map)['ai_autonomy'], 'human_required');
+      expect(
+        (judgementOnly['task'] as Map)['ai_autonomy_reason'],
+        'Needs a phone check',
+      );
+
+      // ai_autonomy: null clears both judgement and reason.
+      final cleared = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': null,
+      });
+      expect((cleared['task'] as Map)['ai_autonomy'], isNull);
+      expect((cleared['task'] as Map)['ai_autonomy_reason'], isNull);
+      final row = await _row(app, userId, 'td-autonomy');
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['aiAutonomy'], isNull);
+      expect(payload['aiAutonomyReason'], isNull);
+
+      // Explicit null autonomy with a reason in the same call stays null.
+      final nullWithReason = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': null,
+        'ai_autonomy_reason': 'Should be ignored',
+      });
+      expect((nullWithReason['task'] as Map)['ai_autonomy'], isNull);
+      expect((nullWithReason['task'] as Map)['ai_autonomy_reason'], isNull);
+
+      // Reason-only update while the judgement is null keeps the reason null.
+      final reasonWhileNull = await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy_reason': 'Orphan reason',
+      });
+      expect((reasonWhileNull['task'] as Map)['ai_autonomy'], isNull);
+      expect((reasonWhileNull['task'] as Map)['ai_autonomy_reason'], isNull);
+
+      // Invalid values are VALIDATION errors and do not touch the row.
+      await _toolData(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': 'autonomous',
+        'ai_autonomy_reason': 'Still local',
+      });
+      final badToken = await _toolError(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': 'maybe',
+      });
+      expect(badToken['code'], 'VALIDATION');
+      final tooLong = await _toolError(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy_reason': 'y' * 501,
+      });
+      expect(tooLong['code'], 'VALIDATION');
+      final badType = await _toolError(app, token, 'update_task', {
+        'task_id': 'td-autonomy',
+        'ai_autonomy': ['autonomous'],
+      });
+      expect(badType['code'], 'VALIDATION');
+      final after = await _toolData(app, token, 'get_task', {
+        'task_id': 'td-autonomy',
+      });
+      expect((after['task'] as Map)['ai_autonomy'], 'autonomous');
+      expect((after['task'] as Map)['ai_autonomy_reason'], 'Still local');
     });
   });
 
@@ -2920,6 +3143,379 @@ void main() {
         isEmpty,
         reason: 'schema validation runs before any write',
       );
+    });
+  });
+
+  group('claim_next_task', () {
+    Map<String, Object?> autonomousTask(
+      String title, {
+      int? priority,
+      String? due,
+      String? createdAt,
+      String? status,
+    }) => {
+      'summary': title,
+      'status': status ?? 'NEEDS-ACTION',
+      'percentComplete': 0,
+      'deletedAt': null,
+      'priority': priority ?? 0,
+      'dueDate': due,
+      'createdAt': createdAt,
+      'aiAutonomy': 'autonomous',
+      'createdBy': 'agent',
+      'lastModifiedBy': 'agent',
+    };
+
+    test(
+      'orders autonomous tasks by priority, due, created and id',
+      () async {
+        const base = '2026-12-01T00:00:00.000000Z';
+        await _seed(
+          app,
+          userId,
+          'td-claim-low',
+          type: RecordType.todo,
+          fields: autonomousTask(
+            'Low priority',
+            priority: 1,
+            due: '2026-12-10T00:00:00.000000Z',
+            createdAt: base,
+          ),
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-high-late',
+          type: RecordType.todo,
+          fields: autonomousTask(
+            'High, due later',
+            priority: 4,
+            due: '2026-12-20T00:00:00.000000Z',
+            createdAt: base,
+          ),
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-high-nodue',
+          type: RecordType.todo,
+          fields: autonomousTask('High, no due', priority: 4, createdAt: base),
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-high-soon',
+          type: RecordType.todo,
+          fields: autonomousTask(
+            'High, due soon',
+            priority: 4,
+            due: '2026-12-05T00:00:00.000000Z',
+            createdAt: base,
+          ),
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-high-tie-created',
+          type: RecordType.todo,
+          fields: autonomousTask(
+            'High, due soon, earlier',
+            priority: 4,
+            due: '2026-12-05T00:00:00.000000Z',
+            createdAt: '2026-11-01T00:00:00.000000Z',
+          ),
+        );
+
+        // The claim itself is read-only: records, ops and seq stay identical
+        // and the same task is returned again until it is completed.
+        final recordsBefore = (await app.db.select(app.db.records).get())
+            .map((r) => '${r.id}:${r.rev}:${r.payloadJson}')
+            .toList();
+        final opsBefore = await app.db.select(app.db.syncOps).get();
+        final seqBefore = (await app.db.select(app.db.revisions).get())
+            .map((r) => r.seq)
+            .toList();
+
+        final firstClaim = await _toolData(app, token, 'claim_next_task', {});
+        expect(firstClaim['session_space'], 'personal');
+        expect(firstClaim['skipped'], isEmpty);
+        expect(
+          (firstClaim['task'] as Map<String, dynamic>)['task_id'],
+          'td-claim-high-tie-created',
+        );
+        final secondClaim = await _toolData(app, token, 'claim_next_task', {});
+        expect(
+          (secondClaim['task'] as Map<String, dynamic>)['task_id'],
+          'td-claim-high-tie-created',
+          reason: 'claim_next_task never changes state; it returns the same head',
+        );
+        final recordsAfter = (await app.db.select(app.db.records).get())
+            .map((r) => '${r.id}:${r.rev}:${r.payloadJson}')
+            .toList();
+        final opsAfter = await app.db.select(app.db.syncOps).get();
+        final seqAfter = (await app.db.select(app.db.revisions).get())
+            .map((r) => r.seq)
+            .toList();
+        expect(recordsAfter, recordsBefore);
+        expect(opsAfter.map((o) => o.opId), opsBefore.map((o) => o.opId));
+        expect(seqAfter, seqBefore);
+
+        // Completing the returned task advances the head in the documented
+        // order: priority desc → due asc (none last) → created asc → id asc.
+        for (final expectedId in [
+          'td-claim-high-tie-created',
+          'td-claim-high-soon',
+          'td-claim-high-late',
+          'td-claim-high-nodue',
+          'td-claim-low',
+        ]) {
+          final data = await _toolData(app, token, 'claim_next_task', {});
+          final task = data['task'] as Map<String, dynamic>;
+          expect(task['task_id'], expectedId);
+          expect(task['ai_autonomy'], 'autonomous');
+          await _toolData(app, token, 'complete_task', {'task_id': expectedId});
+        }
+        final exhausted = await _toolData(app, token, 'claim_next_task', {});
+        expect(exhausted['task'], isNull);
+        expect(exhausted['skipped'], isEmpty);
+      },
+    );
+
+    test(
+      'skips completed, trashed, recurring, unjudged, human_required and other spaces',
+      () async {
+        Future<void> seedSpace(String slug, String name) => _seed(
+          app,
+          userId,
+          'space-$slug',
+          type: RecordType.space,
+          fields: {
+            'slug': slug,
+            'name': name,
+            'description': null,
+            'kind': 'project',
+            'color': '#5F7183',
+            'deletedAt': null,
+          },
+        );
+        await seedSpace('proj-a', 'Project A');
+        await seedSpace('proj-b', 'Project B');
+
+        await _seed(
+          app,
+          userId,
+          'td-claim-done',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Done already',
+            'status': 'COMPLETED',
+            'percentComplete': 100,
+            'deletedAt': null,
+            'aiAutonomy': 'autonomous',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-trashed',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'In trash',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': '2026-12-01T00:00:00.000000Z',
+            'aiAutonomy': 'autonomous',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-recurring',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Daily standup',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'rrule': 'FREQ=DAILY;COUNT=2',
+            'recurrenceSpec': {
+              'anchor': {
+                'source': 'start',
+                'valueType': 'dateTime',
+                'value': '2030-01-07T10:00:00',
+              },
+              'timeZone': 'UTC',
+              'rrule': 'FREQ=DAILY;COUNT=2',
+            },
+            'recurrenceRevision': 1,
+            'recurrenceLegacyState': 'knownZoned',
+            'deletedAt': null,
+            'aiAutonomy': 'autonomous',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-unjudged',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Not judged',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-human-2',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Check on phone',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+            'aiAutonomy': 'human_required',
+            'aiAutonomyReason': 'Needs a real device',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-human-1',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Decide product copy',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+            'aiAutonomy': 'human_required',
+            'aiAutonomyReason': 'Needs a product decision',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-other-space',
+          type: RecordType.todo,
+          fields: {
+            ...autonomousTask('Project B autonomous'),
+            'spaceId': 'proj-b',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-shared-autonomous',
+          type: RecordType.todo,
+          fields: {
+            ...autonomousTask('Shared autonomous'),
+            'spaceId': 'shared',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-claim-session-autonomous',
+          type: RecordType.todo,
+          fields: autonomousTask('Session autonomous', priority: 2),
+        );
+
+        final personal = await _toolData(app, token, 'claim_next_task', {});
+        expect(personal['session_space'], 'personal');
+        expect((personal['task'] as Map)['task_id'], 'td-claim-session-autonomous');
+        final skipped = personal['skipped'] as List;
+        expect(skipped, hasLength(2));
+        expect(
+          skipped.map((s) => (s as Map)['task_id']).toSet(),
+          {'td-claim-human-1', 'td-claim-human-2'},
+        );
+        final humanTwo = skipped
+            .cast<Map<String, dynamic>>()
+            .singleWhere((s) => s['task_id'] == 'td-claim-human-2');
+        expect(humanTwo['title'], 'Check on phone');
+        expect(humanTwo['reason'], 'Needs a real device');
+
+        // The session-space view never leaks other spaces' tasks.
+        final inA = await _toolDataInSpace(
+          app,
+          token,
+          'proj-a',
+          'claim_next_task',
+          {},
+        );
+        expect(inA['session_space'], 'proj-a');
+        expect(inA['task'], isNull);
+        expect(inA['skipped'], isEmpty);
+
+        final inB = await _toolDataInSpace(
+          app,
+          token,
+          'proj-b',
+          'claim_next_task',
+          {},
+        );
+        expect((inB['task'] as Map)['task_id'], 'td-claim-other-space');
+        expect(inB['skipped'], isEmpty);
+      },
+    );
+
+    test('returns task null with skipped items and writes nothing', () async {
+      await _seed(
+        app,
+        userId,
+        'td-claim-only-human',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Needs review',
+          'status': 'NEEDS-ACTION',
+          'percentComplete': 0,
+          'deletedAt': null,
+          'aiAutonomy': 'human_required',
+          'aiAutonomyReason': 'Thesis review',
+        },
+      );
+      final recordsBefore = (await app.db.select(app.db.records).get())
+          .map((r) => '${r.id}:${r.rev}:${r.payloadJson}')
+          .toList();
+      final opsBefore = await app.db.select(app.db.syncOps).get();
+
+      final data = await _toolData(app, token, 'claim_next_task', {});
+      expect(data['task'], isNull);
+      expect(data['session_space'], 'personal');
+      final skipped = data['skipped'] as List;
+      expect(skipped, hasLength(1));
+      final item = skipped.single as Map<String, dynamic>;
+      expect(item['task_id'], 'td-claim-only-human');
+      expect(item['title'], 'Needs review');
+      expect(item['reason'], 'Thesis review');
+
+      final recordsAfter = (await app.db.select(app.db.records).get())
+          .map((r) => '${r.id}:${r.rev}:${r.payloadJson}')
+          .toList();
+      final opsAfter = await app.db.select(app.db.syncOps).get();
+      expect(recordsAfter, recordsBefore);
+      expect(opsAfter.map((o) => o.opId), opsBefore.map((o) => o.opId));
+      final stored = await _row(app, userId, 'td-claim-only-human');
+      final payload = jsonDecode(stored!.payloadJson) as Map<String, dynamic>;
+      expect(payload['status'], 'NEEDS-ACTION');
+    });
+
+    test('an empty account returns task null and empty skipped', () async {
+      final data = await _toolData(app, token, 'claim_next_task', {});
+      expect(data['task'], isNull);
+      expect(data['skipped'], isEmpty);
+      expect(data['session_space'], 'personal');
+    });
+
+    test('unknown session space reports SPACE_NOT_FOUND', () async {
+      final payload = await _toolErrorInSpace(
+        app,
+        token,
+        'missing-space',
+        'claim_next_task',
+        {},
+      );
+      expect(payload['code'], 'SPACE_NOT_FOUND');
     });
   });
 }

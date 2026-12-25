@@ -89,7 +89,7 @@ void main() {
     final tools = (list['result']['tools'] as List)
         .map((tool) => (tool as Map<String, dynamic>)['name'])
         .toSet();
-    expect(tools, hasLength(25));
+    expect(tools, hasLength(26));
     expect(
       tools,
       containsAll(<String>[
@@ -441,5 +441,88 @@ void main() {
     final contents = decoded['result']['contents'] as List;
     final text = (contents.first as Map)['text'] as String;
     expect(text, contains('Today task'));
+  });
+
+  test('ai autonomy round-trips through the shuttle and claim_next_task',
+      () async {
+    final created = await callTool('create_task', <String, Object?>{
+      'title': 'Fix export overflow',
+      'ai_autonomy': 'autonomous',
+      'ai_autonomy_reason': 'Code and tests run locally',
+    });
+    final taskId = (created['task'] as Map)['task_id'] as String;
+
+    final fetched = await callTool('get_task', <String, Object?>{
+      'task_id': taskId,
+    });
+    final fetchedTask = fetched['task'] as Map;
+    expect(fetchedTask['ai_autonomy'], 'autonomous');
+    expect(fetchedTask['ai_autonomy_reason'], 'Code and tests run locally');
+
+    final listed = await callTool('list_tasks', <String, Object?>{});
+    final listedTask = (listed['tasks'] as List)
+        .cast<Map<String, dynamic>>()
+        .singleWhere((task) => task['task_id'] == taskId);
+    expect(listedTask['ai_autonomy'], 'autonomous');
+    expect(listedTask['ai_autonomy_reason'], 'Code and tests run locally');
+
+    final claimed = await callTool('claim_next_task', <String, Object?>{});
+    expect((claimed['task'] as Map)['task_id'], taskId);
+    expect((claimed['task'] as Map)['ai_autonomy'], 'autonomous');
+    expect(claimed['session_space'], 'personal');
+    expect(claimed['skipped'], isEmpty);
+
+    final outboxBefore = (await db.select(db.syncOutbox).get())
+        .map((op) => op.opId)
+        .toList();
+    final again = await callTool('claim_next_task', <String, Object?>{});
+    expect((again['task'] as Map)['task_id'], taskId);
+    final outboxAfter = (await db.select(db.syncOutbox).get())
+        .map((op) => op.opId)
+        .toList();
+    expect(outboxAfter, outboxBefore, reason: 'claim_next_task is read-only');
+
+    // The app row carries the judgement, and the outbox payload syncs it.
+    final todo = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals(taskId))).getSingle();
+    expect(todo.aiAutonomy, 'autonomous');
+    expect(todo.aiAutonomyReason, 'Code and tests run locally');
+    final todoOps = (await db.select(db.syncOutbox).get()).where(
+      (op) => op.recordId == taskId && op.op == OpType.upsert.name,
+    );
+    expect(todoOps, isNotEmpty);
+    final payload =
+        jsonDecode(todoOps.last.payloadJson!) as Map<String, dynamic>;
+    expect(payload['aiAutonomy'], 'autonomous');
+    expect(payload['aiAutonomyReason'], 'Code and tests run locally');
+
+    // A human-required task is listed in skipped with its reason.
+    final human = await callTool('create_task', <String, Object?>{
+      'title': 'Check on phone',
+      'ai_autonomy': 'human_required',
+      'ai_autonomy_reason': 'Needs a real device',
+    });
+    final humanId = (human['task'] as Map)['task_id'] as String;
+    final next = await callTool('claim_next_task', <String, Object?>{});
+    expect((next['task'] as Map)['task_id'], taskId);
+    final skipped = (next['skipped'] as List).cast<Map<String, dynamic>>();
+    expect(skipped, hasLength(1));
+    expect(skipped.single['task_id'], humanId);
+    expect(skipped.single['title'], 'Check on phone');
+    expect(skipped.single['reason'], 'Needs a real device');
+
+    // Clearing the judgement clears the reason on the app row too.
+    final cleared = await callTool('update_task', <String, Object?>{
+      'task_id': taskId,
+      'ai_autonomy': null,
+    });
+    expect((cleared['task'] as Map)['ai_autonomy'], isNull);
+    expect((cleared['task'] as Map)['ai_autonomy_reason'], isNull);
+    final clearedTodo = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals(taskId))).getSingle();
+    expect(clearedTodo.aiAutonomy, isNull);
+    expect(clearedTodo.aiAutonomyReason, isNull);
   });
 }

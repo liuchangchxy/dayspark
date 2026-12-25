@@ -167,6 +167,7 @@ void main() {
       'calendar_v1',
       'todo_effort_v1',
       'space_v1',
+      'todo_ai_autonomy_v1',
     ]);
 
     final unsupportedPush = await _push(
@@ -1737,5 +1738,266 @@ void main() {
     final row = (pull['changes'] as List<dynamic>).single as Map<String, dynamic>;
     expect((row['payload'] as Map<String, dynamic>)['effortMinutes'], isNull);
     expect((row['payload'] as Map<String, dynamic>)['summary'], 'Write weekly report');
+  });
+
+  test('todo aiAutonomy is capability-gated, validated and field-level LWW', () async {
+    final token = (await _register(app, 'autonomy@example.com'))['token']!;
+    Map<String, dynamic> payloadOf(Map<String, dynamic> push, int index) =>
+        ((_results(push)[index] as Map<String, dynamic>)['serverRecord']
+                as Map<String, dynamic>)['payload']
+            as Map<String, dynamic>;
+
+    // Without todo_ai_autonomy_v1 either field rejects the op and stores nothing.
+    final rejectedAutonomy = await _push(
+      app,
+      token,
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-no-cap',
+          recordId: 'rec-autonomy',
+          fields: {
+            'summary': 'Fix overflow',
+            'aiAutonomy': 'autonomous',
+            'aiAutonomyReason': 'Code fix and tests run locally',
+          },
+        ),
+      ],
+    );
+    expect(_results(rejectedAutonomy).single['status'], 'rejected');
+    expect(_results(rejectedAutonomy).single['code'], errValidation);
+    final rejectedReasonOnly = await _push(
+      app,
+      token,
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-reason-no-cap',
+          recordId: 'rec-autonomy',
+          fields: {'summary': 'Fix overflow', 'aiAutonomyReason': 'Code fix'},
+        ),
+      ],
+    );
+    expect(_results(rejectedReasonOnly).single['status'], 'rejected');
+    expect(_results(rejectedReasonOnly).single['code'], errValidation);
+    final storedAfterReject = await app.db.select(app.db.records).get();
+    expect(storedAfterReject, isEmpty);
+
+    // Declared capability: both fields are validated, trimmed and stored.
+    final created = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-create',
+          recordId: 'rec-autonomy',
+          fields: {
+            'summary': 'Fix overflow',
+            'status': 'NEEDS-ACTION',
+            'aiAutonomy': ' autonomous ',
+            'aiAutonomyReason': '  Code fix and tests run locally  ',
+            'updatedAt': '2026-12-01T08:00:00.000Z',
+          },
+        ),
+      ],
+    );
+    final createdResult = _results(created).single as Map<String, dynamic>;
+    expect(createdResult['status'], 'applied');
+    final createdPayload = payloadOf(created, 0);
+    expect(createdPayload['aiAutonomy'], 'autonomous');
+    expect(createdPayload['aiAutonomyReason'], 'Code fix and tests run locally');
+
+    // Device A changes only the judgement; device B (stale baseRev) edits only
+    // the summary — both survive (field-level LWW), reason is kept.
+    final fromA = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-a',
+          recordId: 'rec-autonomy',
+          baseRev: 1,
+          fields: {'aiAutonomy': 'human_required'},
+        ),
+      ],
+    );
+    expect(payloadOf(fromA, 0)['aiAutonomy'], 'human_required');
+    expect(
+      payloadOf(fromA, 0)['aiAutonomyReason'],
+      'Code fix and tests run locally',
+    );
+    final fromB = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-b',
+          recordId: 'rec-autonomy',
+          baseRev: 1,
+          fields: {'summary': 'Fix overflow on narrow screens'},
+        ),
+      ],
+    );
+    final merged = payloadOf(fromB, 0);
+    expect(merged['summary'], 'Fix overflow on narrow screens');
+    expect(merged['aiAutonomy'], 'human_required');
+    expect(merged['aiAutonomyReason'], 'Code fix and tests run locally');
+
+    // A newer op replaces only the reason; the judgement stays.
+    final reasonUpdate = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-reason',
+          recordId: 'rec-autonomy',
+          baseRev: 3,
+          fields: {'aiAutonomyReason': 'Needs a real device check'},
+        ),
+      ],
+    );
+    expect(payloadOf(reasonUpdate, 0)['aiAutonomy'], 'human_required');
+    expect(
+      payloadOf(reasonUpdate, 0)['aiAutonomyReason'],
+      'Needs a real device check',
+    );
+
+    // Unknown tokens are never guessed or mapped: VALIDATION, row untouched.
+    final unknownToken = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-unknown',
+          recordId: 'rec-autonomy',
+          baseRev: 4,
+          fields: {'aiAutonomy': 'autonomos'},
+        ),
+      ],
+    );
+    expect(_results(unknownToken).single['status'], 'rejected');
+    expect(_results(unknownToken).single['code'], errValidation);
+    final nonString = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-non-string',
+          recordId: 'rec-autonomy',
+          baseRev: 4,
+          fields: {'aiAutonomy': true},
+        ),
+      ],
+    );
+    expect(_results(nonString).single['status'], 'rejected');
+    expect(_results(nonString).single['code'], errValidation);
+    final overlongReason = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-reason-overlong',
+          recordId: 'rec-autonomy',
+          baseRev: 4,
+          fields: {'aiAutonomyReason': 'x' * 501},
+        ),
+      ],
+    );
+    expect(_results(overlongReason).single['status'], 'rejected');
+    expect(_results(overlongReason).single['code'], errValidation);
+    final nonStringReason = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-reason-non-string',
+          recordId: 'rec-autonomy',
+          baseRev: 4,
+          fields: {'aiAutonomyReason': 42},
+        ),
+      ],
+    );
+    expect(_results(nonStringReason).single['status'], 'rejected');
+    expect(_results(nonStringReason).single['code'], errValidation);
+
+    // Clearing the judgement (null) forces the reason to null as well.
+    final cleared = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-clear',
+          recordId: 'rec-autonomy',
+          baseRev: 4,
+          fields: {'aiAutonomy': null},
+        ),
+      ],
+    );
+    final clearedPayload = payloadOf(cleared, 0);
+    expect(clearedPayload['aiAutonomy'], isNull);
+    expect(clearedPayload['aiAutonomyReason'], isNull);
+
+    // A reason-only update while the judgement is null keeps the reason null.
+    final reasonWhileNull = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-reason-while-null',
+          recordId: 'rec-autonomy',
+          baseRev: 5,
+          fields: {'aiAutonomyReason': 'Orphan reason'},
+        ),
+      ],
+    );
+    final orphanPayload = payloadOf(reasonWhileNull, 0);
+    expect(orphanPayload['aiAutonomy'], isNull);
+    expect(orphanPayload['aiAutonomyReason'], isNull);
+
+    // A blank token means "not judged" and, like null, forces reason to null.
+    final blank = await _push(
+      app,
+      token,
+      capabilities: ['todo_ai_autonomy_v1'],
+      ops: [
+        _upsertOp(
+          opId: 'autonomy-set-again',
+          recordId: 'rec-autonomy',
+          baseRev: 6,
+          fields: {'aiAutonomy': 'autonomous', 'aiAutonomyReason': 'Local only'},
+        ),
+        _upsertOp(
+          opId: 'autonomy-blank',
+          recordId: 'rec-autonomy',
+          baseRev: 7,
+          fields: {'aiAutonomy': '   '},
+        ),
+      ],
+    );
+    expect(_results(blank)[0]['status'], 'applied');
+    expect(_results(blank)[1]['status'], 'applied');
+    final blankPayload = payloadOf(blank, 1);
+    expect(blankPayload['aiAutonomy'], isNull);
+    expect(blankPayload['aiAutonomyReason'], isNull);
+
+    // Push gate: a declared-capability client gets the fields in the pull.
+    final pull = await _pull(
+      app,
+      token,
+      cursor: 0,
+      capabilities: ['todo_ai_autonomy_v1'],
+    );
+    final row = (pull['changes'] as List<dynamic>).single as Map<String, dynamic>;
+    expect((row['payload'] as Map<String, dynamic>)['summary'], 'Fix overflow on narrow screens');
+    expect((row['payload'] as Map<String, dynamic>)['aiAutonomy'], isNull);
+    expect((row['payload'] as Map<String, dynamic>)['aiAutonomyReason'], isNull);
   });
 }

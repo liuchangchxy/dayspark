@@ -573,6 +573,27 @@ Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
       throw const FormatException('invalid effortMinutes');
     }
   }
+  // R9.1 §53: AI autonomy judgement on to-dos. The strict wire normalizers
+  // throw FormatException, which the per-op seam maps to VALIDATION. A null
+  // judgement always forces its reason to null (both on create and merge).
+  final hasAutonomyKey = normalized.containsKey('aiAutonomy');
+  final hasReasonKey = normalized.containsKey('aiAutonomyReason');
+  if (hasAutonomyKey) {
+    normalized['aiAutonomy'] = normalizeAiAutonomyWire(
+      normalized['aiAutonomy'],
+    );
+  }
+  if (hasReasonKey) {
+    normalized['aiAutonomyReason'] = normalizeAiAutonomyReasonWire(
+      normalized['aiAutonomyReason'],
+    );
+  }
+  if ((hasAutonomyKey || hasReasonKey) && normalized['aiAutonomy'] == null) {
+    normalized['aiAutonomyReason'] = null;
+  } else if (normalized['aiAutonomy'] == null &&
+      normalized['aiAutonomyReason'] != null) {
+    normalized['aiAutonomyReason'] = null;
+  }
   if (!_recurrenceKeys.any(normalized.containsKey) &&
       normalized['rrule'] is! String) {
     return normalized;

@@ -32,6 +32,7 @@ void registerSyncRoutes(
             SyncCapability.calendarV1,
             SyncCapability.todoEffortV1,
             SyncCapability.spaceV1,
+            SyncCapability.todoAiAutonomyV1,
           ],
         ).toJson(),
       );
@@ -86,6 +87,21 @@ void registerSyncRoutes(
             op.fields?.containsKey('effortMinutes') == true;
         if (hasEffortUpdate &&
             !push.capabilities.contains(SyncCapability.todoEffortV1)) {
+          results.add(
+            OpResult(
+              opId: op.opId,
+              status: OpStatus.rejected,
+              code: errValidation,
+            ),
+          );
+          continue;
+        }
+        final hasAutonomyUpdate =
+            op.type == RecordType.todo &&
+            (op.fields?.containsKey('aiAutonomy') == true ||
+                op.fields?.containsKey('aiAutonomyReason') == true);
+        if (hasAutonomyUpdate &&
+            !push.capabilities.contains(SyncCapability.todoAiAutonomyV1)) {
           results.add(
             OpResult(
               opId: op.opId,
