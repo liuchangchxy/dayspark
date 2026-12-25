@@ -1,8 +1,11 @@
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/action_projection_provider.dart';
+import 'package:dayspark/ui/r9/composer_draft.dart';
 import 'package:dayspark/ui/r9/pages/today_page.dart';
+import 'package:dayspark/ui/r9/pages/todo_page.dart';
 import 'package:dayspark/ui/r9/format.dart';
 import 'package:dayspark/ui/r9/state.dart';
+import 'package:dayspark/ui/r9/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,5 +170,134 @@ void main() {
       32,
     );
     expect(container.read(r9WorkspaceProvider).browseDate, custom);
+  });
+
+  test('cold start returns a yesterday-saved browse date to today, keeps older dates', () async {
+    Future<DateTime> restoreBrowse(DateTime saved) async {
+      SharedPreferences.setMockInitialValues({
+        'r9_workspace_browse': saved.millisecondsSinceEpoch,
+        'r9_workspace_rail': saved.subtract(const Duration(days: 1)).millisecondsSinceEpoch,
+      });
+      final container = ProviderContainer(
+        overrides: [
+          r9ClockProvider.overrideWith(
+            (ref) => DateTime(today.year, today.month, today.day, 0, 32),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(r9WorkspaceProvider.notifier);
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        if (container.read(r9WorkspaceProvider).browseDate != today) break;
+      }
+      return container.read(r9WorkspaceProvider).browseDate;
+    }
+
+    final yesterday = r9AddDays(today, -1);
+    final older = r9AddDays(today, -2);
+    expect(await restoreBrowse(yesterday), today);
+    expect(await restoreBrowse(older), older);
+  });
+
+  test('actionDateProvider keeps both overrideWith and state seams', () {
+    final fixed = DateTime(2026, 10, 6);
+    final container = ProviderContainer(
+      overrides: [actionDateProvider.overrideWith((ref) => fixed)],
+    );
+    addTearDown(container.dispose);
+    expect(container.read(actionDateProvider), fixed);
+    final next = DateTime(2026, 10, 7);
+    container.read(actionDateProvider.notifier).state = next;
+    expect(container.read(actionDateProvider), next);
+  });
+
+  r9TestWidgets('desktop todo header and composer anchor follow midnight to today', (
+    tester,
+  ) async {
+    final pinned = StateProvider<DateTime>((ref) => now);
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      desktop: true,
+      overrides: [
+        clock,
+        r9ClockProvider.overrideWith((ref) => ref.watch(pinned)),
+      ],
+    );
+    await tester.tap(find.text('待办').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TodoPage), findsOneWidget);
+    expect(find.text(r9Md(today)), findsWidgets);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TodoPage)),
+    );
+    // `_seed` rounds up the next half hour from DateTime.now(), so assert the
+    // *date* that anchors the draft, not the wall-clock minute.
+    await tester.tap(find.byType(R9ComposerBar).last);
+    await tester.pumpAndSettle();
+    var draft = container.read(r9ComposerProvider)!;
+    expect(r9Day(draft.eventStart!), today);
+    container.read(r9ComposerProvider.notifier).close();
+    await tester.pumpAndSettle();
+
+    container.read(pinned.notifier).state = DateTime(
+      tomorrow.year,
+      tomorrow.month,
+      tomorrow.day,
+      0,
+      32,
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(container.read(r9WorkspaceProvider).browseDate, tomorrow);
+    expect(find.text(r9Md(tomorrow)), findsWidgets);
+    expect(find.text(r9Md(today)), findsNothing);
+
+    await tester.tap(find.byType(R9ComposerBar).last);
+    await tester.pumpAndSettle();
+    draft = container.read(r9ComposerProvider)!;
+    expect(r9Day(draft.eventStart!), tomorrow);
+  });
+
+  r9TestWidgets('deselected browse date stays in desktop todo header across midnight', (
+    tester,
+  ) async {
+    final chosen = r9AddDays(today, -2);
+    final pinned = StateProvider<DateTime>((ref) => now);
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      desktop: true,
+      overrides: [
+        clock,
+        r9ClockProvider.overrideWith((ref) => ref.watch(pinned)),
+      ],
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TodayPage)),
+    );
+    container.read(r9WorkspaceProvider.notifier)
+      ..setBrowseDate(chosen)
+      ..setView(R9View.todo);
+    await tester.pumpAndSettle();
+    expect(find.byType(TodoPage), findsOneWidget);
+    expect(find.text(r9Md(chosen)), findsWidgets);
+
+    container.read(pinned.notifier).state = DateTime(
+      tomorrow.year,
+      tomorrow.month,
+      tomorrow.day,
+      0,
+      32,
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(container.read(r9WorkspaceProvider).browseDate, chosen);
+    expect(find.text(r9Md(chosen)), findsWidgets);
+    expect(find.text(r9Md(tomorrow)), findsNothing);
   });
 }
