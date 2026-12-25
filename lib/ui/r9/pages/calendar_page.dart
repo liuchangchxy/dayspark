@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
@@ -145,9 +146,15 @@ class CalendarPage extends ConsumerWidget {
     return body;
   }
 
-  /// Week / Day on desktop: the time grid with the 待安排 rail on the right
-  /// when it is open. The prototype only shows the rail at wide breakpoints
-  /// (`railWide || bp === 'wide'`), which matches desktop here.
+  /// Week / Day on desktop: the time grid, with the 待安排 rail on the right
+  /// when it is open.
+  ///
+  /// SPEC §10.3: 1180+ keeps Planning as a docked rail (252–280px below 1440,
+  /// ~400px at 1440+ where it shares the right rail with the Inspector). At
+  /// 1000–1179 the desktop is single-column, so Planning must not take a
+  /// column away from the grid: it opens as an overlay drawer on top of the
+  /// grid, closed by its own close button, a tap on the scrim, or Escape. A
+  /// phone (<1000) gets the sheet from `showR9PlanningSheet` instead.
   static Widget _withPlanning(
     BuildContext context,
     WidgetRef ref,
@@ -157,29 +164,30 @@ class CalendarPage extends ConsumerWidget {
     R9CalendarStrings strings,
     void Function(Todo todo, String? occurrence) openTodo,
   ) {
-    // Prototype `showPlan = calView !== 'month' && !detail && planOpen &&
-    // (railWide || bp === 'wide')`: the rail is desktop furniture, not phone.
-    final showPlan =
-        workspace.planOpen &&
-        !workspace.hasDetail &&
-        MediaQuery.sizeOf(context).width >= R9Size.narrowDesktop;
+    final width = MediaQuery.sizeOf(context).width;
+    final showPlan = workspace.planOpen && !workspace.hasDetail;
+    if (width < R9Size.desktopBreakpoint) return grid;
+    final panel = R9PlanningPanel(
+      today: today,
+      strings: strings,
+      // ≥1440: the prototype gives Planning the full ~400px rail it shares
+      // with the Inspector. 1180–1439 keeps the compact 252–280px rail.
+      width: width >= 1440 ? 400 : 272,
+      onClose: () => ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
+      onOpenTodo: (todo) => openTodo(todo, null),
+    );
+    if (width < R9Size.narrowDesktop) {
+      return _NarrowPlanningDrawer(
+        open: showPlan,
+        onDismiss: () =>
+            ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
+        panel: panel,
+        child: grid,
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(child: grid),
-        if (showPlan)
-          R9PlanningPanel(
-            today: today,
-            strings: strings,
-            // ≥1440: the prototype gives Planning the full ~400px rail it
-            // shares with the Inspector. Narrower desktops keep the compact
-            // 252–280px drawer.
-            width: MediaQuery.sizeOf(context).width >= 1440 ? 400 : 272,
-            onClose: () =>
-                ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
-            onOpenTodo: (todo) => openTodo(todo, null),
-          ),
-      ],
+      children: [Expanded(child: grid), if (showPlan) panel],
     );
   }
 
@@ -1993,12 +2001,13 @@ class _CalendarHeader extends StatelessWidget {
     }
 
     // The desktop toolbar must survive the English labels beside the 400px
-    // detail pane. Below 1100px (drawer open at 1180-1440 or a narrow
-    // desktop) it tightens: compact date, icon-only Today / calendar filter,
-    // smaller gutter — so the view switch and + never overflow.
+    // detail pane and across the whole narrow-desktop band (1000–1179).
+    // Below the 1180 wide breakpoint it tightens: compact date, icon-only
+    // Today / calendar filter, smaller gutter — so the view switch and +
+    // never overflow.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 1100;
+        final compact = constraints.maxWidth < R9Size.narrowDesktop;
         final titleLabel = compact ? _titleCompact : _title;
         final titleWidth = compact ? 148.0 : 220.0;
         final todayAction = compact
@@ -5026,6 +5035,113 @@ class _MobilePlanningBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// SPEC §10.3 (1000–1179): the Planning panel as a right-side overlay drawer
+/// on top of the time grid. It never takes a column from the grid: the grid
+/// keeps its full width, the drawer floats over its right edge with a scrim,
+/// and closing it (close button, scrim tap, Escape) returns to the untouched
+/// grid. When closed the grid stays in the same tree so its scroll position
+/// and drag targets are not rebuilt.
+class _NarrowPlanningDrawer extends StatelessWidget {
+  const _NarrowPlanningDrawer({
+    required this.open,
+    required this.onDismiss,
+    required this.child,
+    required this.panel,
+  });
+
+  final bool open;
+  final VoidCallback onDismiss;
+  final Widget child;
+  final Widget panel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Stack(
+      children: [
+        Positioned.fill(child: IgnorePointer(ignoring: open, child: child)),
+        if (open) ...[
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey('calendar-planning-drawer-scrim'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onDismiss,
+              child: ColoredBox(color: ds.scrim),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: _DrawerDismissHost(
+              onDismiss: onDismiss,
+              child: DecoratedBox(
+                key: const ValueKey('calendar-planning-drawer'),
+                decoration: BoxDecoration(
+                  color: ds.surface,
+                  border: Border(left: BorderSide(color: ds.line)),
+                  boxShadow: R9Shadows.two(context),
+                ),
+                child: panel,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Gives the overlay drawer keyboard focus so Escape closes it, the desktop
+/// counterpart of tapping the scrim. The focus scope is removed with the
+/// drawer, so Escape returns to the grid once it is closed.
+class _DrawerDismissHost extends StatefulWidget {
+  const _DrawerDismissHost({required this.onDismiss, required this.child});
+
+  final VoidCallback onDismiss;
+  final Widget child;
+
+  @override
+  State<_DrawerDismissHost> createState() => _DrawerDismissHostState();
+}
+
+class _DrawerDismissHostState extends State<_DrawerDismissHost> {
+  final _focus = FocusNode(debugLabel: 'calendar-planning-drawer');
+
+  @override
+  void initState() {
+    super.initState();
+    // Autofocus the drawer when it mounts so a keyboard user can press
+    // Escape immediately; the search field is one Tab away and typing there
+    // still closes the drawer with Escape (the scope sits above the field).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          widget.onDismiss();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: widget.child,
     );
   }
 }
