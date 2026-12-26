@@ -58,7 +58,8 @@
 
 - Todo 新增可空字段 `aiAutonomy`（`autonomous` | `human_required` | `null` = 未判定）与 `aiAutonomyReason`（可空，trim 后 1–500 字符）。规范化为 `null` 的判定必须同时把理由置 `null`；非字符串或未知 token 的判定、非字符串或超长理由在写入边界按 `VALIDATION` 拒绝，读边界（旧载荷/旧本机行）按“未判定”容错。未知 token 不得被猜测或映射到最近值。
 - 同步：字段级 LWW；客户端 outbox 以既有 Todo 字段级 LWW 发送这两个字段，推送声明能力 `todo_ai_autonomy_v1`；推送携带 `aiAutonomy` 或 `aiAutonomyReason` 但未声明该能力时按 `VALIDATION` 拒绝。旧客户端忽略未知载荷字段，旧服务端按普通字段合并保留。MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `ai_autonomy` 与 `ai_autonomy_reason`；`ai_autonomy: null` 清除判定与理由。`taskJson` 输出 `ai_autonomy` 与 `ai_autonomy_reason`。备份导出/恢复携带两字段，旧备份缺失时恢复为 `null`。
-- AI 清 todo：MCP `claim_next_task` 是只读工具，仅返回会话空间内 status 为 NEEDS-ACTION、未删除、非重复（`rrule == null`）且 `aiAutonomy == autonomous` 的待办，按优先级降序、截止时间升序（无截止在后）、创建时间升序、record id 升序排列。返回 `task`（无可自主项时为 `null`）与 `skipped`（会话空间内其余 open 的 `human_required` 项 id/标题/理由）。工具不写库、不改状态、不产生 outbox。
+- AI 清 todo：MCP `claim_next_task` 是只读工具，仅返回会话空间内 status 为 NEEDS-ACTION、未删除、非重复（`rrule == null`）、`aiAutonomy == autonomous` 且**父任务不为 open** 的待办，按优先级降序、截止时间升序（无截止在后）、创建时间升序、record id 升序排列。返回 `task`（无可自主项时为 `null`）、`skipped`（会话空间内其余 open 的 `human_required` 项 id/标题/理由）与 `blocked`（会话空间内 autonomous 但因父任务（`parentSyncId`）仍为 NEEDS-ACTION 而暂缓的子任务：id/标题/`parent_id`/`parent_title`）。父任务完成、取消、删除或不存在时不再阻塞；父任务不在会话空间内时不阻塞。工具不写库、不改状态、不产生 outbox。
+- MCP 规则下发：`initialize` 的 `instructions` 携带 Agent 工作规则（只经 `claim_next_task` 认领；只完成返回的自主项，`skipped`/`blocked` 只汇报；`create_task`/`update_task`/`batch_create_tasks` 如实给 `ai_autonomy` 判定，决策、真机验收、真实账号/密钥、用户确认一律 `human_required`；未拍板父任务的 autonomous 子任务不启动；同一范围内仍有未完成的 `human_required` 验收项时不主动开新功能）。规则为软约束，随每次 MCP 连接下发；硬约束由 `claim_next_task` 的父任务阻塞保证。
 - 本机人工整理遗留：2026-12-26 对本机 54 条 open 任务一次性追加标签 `AI可自主` / `需人类参与` 并在描述追加 `【AI/人类 判定】` 行；该标签只是历史整理标记，不是正式字段，不参与筛选，也不得被当作 `aiAutonomy` 的替代。
 
 ## 提醒投递与系统通知

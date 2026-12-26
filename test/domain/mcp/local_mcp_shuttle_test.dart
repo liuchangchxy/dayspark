@@ -84,6 +84,10 @@ void main() {
       'protocolVersion': '2025-03-26',
     });
     expect(init['result']['serverInfo']['name'], 'dayspark');
+    final instructions = init['result']['instructions'] as String;
+    expect(instructions, contains('claim_next_task'));
+    expect(instructions, contains('human_required'));
+    expect(instructions, contains('blocked'));
 
     final list = await rpc('tools/list');
     final tools = (list['result']['tools'] as List)
@@ -524,5 +528,39 @@ void main() {
     )..where((t) => t.syncId.equals(taskId))).getSingle();
     expect(clearedTodo.aiAutonomy, isNull);
     expect(clearedTodo.aiAutonomyReason, isNull);
+  });
+
+  test(
+      'claim_next_task holds back an autonomous subtask while the parent is '
+      'open, and releases it after the parent completes', () async {
+    final parent = await callTool('create_task', <String, Object?>{
+      'title': 'Decide sync direction',
+      'ai_autonomy': 'human_required',
+      'ai_autonomy_reason': 'Product decision',
+    });
+    final parentId = (parent['task'] as Map)['task_id'] as String;
+    final child = await callTool('create_task', <String, Object?>{
+      'title': 'Implement WebDAV provider',
+      'parent_id': parentId,
+      'ai_autonomy': 'autonomous',
+      'ai_autonomy_reason': 'Can be built locally',
+    });
+    final childId = (child['task'] as Map)['task_id'] as String;
+
+    final waiting = await callTool('claim_next_task', <String, Object?>{});
+    expect(waiting['task'], isNull);
+    // The open parent is human_required, so it stays in skipped as usual.
+    final skipped = (waiting['skipped'] as List).cast<Map<String, dynamic>>();
+    expect(skipped.map((s) => s['task_id']), [parentId]);
+    final blocked = (waiting['blocked'] as List).cast<Map<String, dynamic>>();
+    expect(blocked, hasLength(1));
+    expect(blocked.single['task_id'], childId);
+    expect(blocked.single['parent_id'], parentId);
+    expect(blocked.single['parent_title'], 'Decide sync direction');
+
+    await callTool('complete_task', <String, Object?>{'task_id': parentId});
+    final released = await callTool('claim_next_task', <String, Object?>{});
+    expect((released['task'] as Map)['task_id'], childId);
+    expect(released['blocked'], isEmpty);
   });
 }

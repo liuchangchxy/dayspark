@@ -328,7 +328,18 @@ class McpEndpoint {
           'Recurrence is a structured object, never an RFC string. Tasks and '
           'allocations live in explicit spaces (default session space plus the '
           'shared inbox; call list_spaces to see them). Business failures arrive '
-          'as isError tool results carrying code/message/hint.',
+          'as isError tool results carrying code/message/hint. '
+          'Agent work rules: claim work only through claim_next_task and loop '
+          'it until task is null; complete only the autonomous task it returns, '
+          'and report skipped (human_required) and blocked (parent still open) '
+          'items to the user instead of completing or starting them. Never pick '
+          'autonomous tasks yourself from list_tasks. When you create or edit a '
+          'task, judge ai_autonomy honestly: decisions, physical-device or real '
+          'environment acceptance, real accounts or keys, and anything the user '
+          'must confirm are human_required. A subtask whose parent decision is '
+          'still open stays human_required until the user decides. When unfinished '
+          'human_required acceptance items exist in the same area, do not start '
+          'new autonomous feature work there: report the backlog and ask first.',
     };
   }
 

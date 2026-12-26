@@ -167,6 +167,12 @@ void main() {
       expect((capabilities['resources'] as Map)['listChanged'], false);
       expect(body['id'], 1);
       expect(body['jsonrpc'], '2.0');
+      // R9.1 §53: the initialize instructions carry the agent work rules so
+      // every connected agent receives them without a separate prompt.
+      final instructions = result['instructions'] as String;
+      expect(instructions, contains('claim_next_task'));
+      expect(instructions, contains('human_required'));
+      expect(instructions, contains('blocked'));
     },
   );
 

@@ -24,6 +24,15 @@
 - 验证：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1421 项全绿；`server` 下 `dart analyze lib test` 零 issue、`dart test` 317 项全绿；`dayspark_contracts` 下 `dart test` 60 项全绿；`python tool/check_whitespace.py` clean。
 - 仍未闭合：用户库现为 v25，旧 Debug 应用（pid 50736）不支持 v26，需用当前分支重新构建桌面版后完成实机验收；Linux golden 已随本轮 `2a1c310a` / `7106ff00` 在 Flutter 3.47.3 上刷新，PR #145 已推送。
 
+### 2026-12-26 MCP 任务认领规则固化：父任务阻塞 + instructions 软约束（分支 `t3/fix-todo-space-filter-r13`，PR #145）
+
+- **来源**：用户 2026-12-26 提问「验收未完成却加了新 todo，Agent 怎么判断要不要做」「能不能在 MCP 把规则固定住或给提示词」。
+- **硬约束**：`claim_next_task` 在服务端跳过父任务（`parentSyncId`）仍为 open（NEEDS-ACTION）的 autonomous 子任务，列入返回新增的 `blocked` 数组（`task_id`/`title`/`reason`/`parent_id`/`parent_title`）；父任务完成、取消、删除或不存在后自动放行，父任务不在会话空间时不阻塞。`skipped` 保持原样（open 的 `human_required` 项）。
+- **软约束**：`McpEndpoint._initialize` 的 `instructions` 追加 Agent 工作规则（只经 `claim_next_task` 认领；只完成返回的自主项，`skipped`/`blocked` 只汇报；如实判定 `ai_autonomy`，决策/真机验收/真实账号密钥/用户确认一律 `human_required`；未拍板父任务下子任务保持 `human_required`；同一范围有未完成 `human_required` 验收项时不开新功能，先汇报并询问）。
+- **文档**：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定」、`docs/mcp-setup.md`。
+- **验证**：`server` 下 `dart analyze lib test` 零 issue；`dart test test/mcp_tools_test.dart test/mcp_protocol_test.dart` 107 项全绿（新增父任务阻塞、父任务已删/缺失不阻塞、instructions 断言）；`dart analyze lib test` 零 issue；`flutter test --no-pub test/domain/mcp/local_mcp_shuttle_test.dart` 9 项全绿（新增本机 MCP 阻塞/放行与 instructions 断言）；`python tool/check_whitespace.py` clean。
+- **未闭合**：本机运行中的 Debug 应用（pid 45756）仍为改动前的二进制，需重新 `flutter build windows --debug` 并重启后，本机 MCP 才返回 `blocked` 与新 instructions。
+
 ### 2026-12-26 CI 收口、入口一致性与窄桌面抽屉（分支 `t3/fix-todo-space-filter-r13`，PR #145）
 
 - **CI 收口（`230f7e4f` 起全绿）**：`58aab8b3` 修复重复日期系列「已结束」判定按宿主时区而非系列时区（UTC 运行 CI 在晚间把上海当天系列误判结束）；`2a1c310a`、`7106ff00` 在 Flutter 3.47.3 刷新 Linux golden 与 15 项设置左栏的 appearance 基线；Patrol 测试改走真实链路（设置页通知说明 → 系统弹窗授权；通知栏关闭改用 `pressBack()`，因 Patrol `closeNotifications()` 在慢模拟器上等待空闲超时时报 500，而返回键实际生效）；列表滚动后先 `scrollTo` 再点击/断言。

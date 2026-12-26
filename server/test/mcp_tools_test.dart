@@ -3504,8 +3504,151 @@ void main() {
       final data = await _toolData(app, token, 'claim_next_task', {});
       expect(data['task'], isNull);
       expect(data['skipped'], isEmpty);
+      expect(data['blocked'], isEmpty);
       expect(data['session_space'], 'personal');
     });
+
+    test(
+      'holds back an autonomous subtask while its parent task is still open',
+      () async {
+        await _seed(
+          app,
+          userId,
+          'td-parent-decision',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Decide sync direction',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+            'aiAutonomy': 'human_required',
+            'aiAutonomyReason': 'Product decision',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-child-blocked',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Implement WebDAV provider',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': null,
+            'aiAutonomy': 'autonomous',
+            'aiAutonomyReason': 'Can be built locally',
+            'parentSyncId': 'td-parent-decision',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-standalone-autonomous',
+          type: RecordType.todo,
+          fields: autonomousTask('Standalone autonomous'),
+        );
+
+        // The blocked subtask is not claimed; the standalone one is.
+        final first = await _toolData(app, token, 'claim_next_task', {});
+        expect(
+          (first['task'] as Map<String, dynamic>)['task_id'],
+          'td-standalone-autonomous',
+        );
+        final blocked = first['blocked'] as List;
+        expect(blocked, hasLength(1));
+        final item = blocked.single as Map<String, dynamic>;
+        expect(item['task_id'], 'td-child-blocked');
+        expect(item['title'], 'Implement WebDAV provider');
+        expect(item['parent_id'], 'td-parent-decision');
+        expect(item['parent_title'], 'Decide sync direction');
+        expect(item['reason'], 'Can be built locally');
+
+        // Completing the standalone task leaves only the blocked child:
+        // task is null and nothing is claimed until the parent closes.
+        await _toolData(
+          app,
+          token,
+          'complete_task',
+          {'task_id': 'td-standalone-autonomous'},
+        );
+        final waiting = await _toolData(app, token, 'claim_next_task', {});
+        expect(waiting['task'], isNull);
+        expect(waiting['blocked'], hasLength(1));
+
+        // Completing the parent releases the subtask in the same call.
+        await _toolData(
+          app,
+          token,
+          'complete_task',
+          {'task_id': 'td-parent-decision'},
+        );
+        final released = await _toolData(app, token, 'claim_next_task', {});
+        expect(
+          (released['task'] as Map<String, dynamic>)['task_id'],
+          'td-child-blocked',
+        );
+        expect(released['blocked'], isEmpty);
+        expect(released['skipped'], isEmpty);
+      },
+    );
+
+    test(
+      'a trashed, cancelled or missing parent does not hold back the subtask',
+      () async {
+        await _seed(
+          app,
+          userId,
+          'td-parent-trashed',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Old decision',
+            'status': 'NEEDS-ACTION',
+            'percentComplete': 0,
+            'deletedAt': '2026-12-01T00:00:00.000000Z',
+            'aiAutonomy': 'human_required',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-child-trashed-parent',
+          type: RecordType.todo,
+          fields: {
+            ...autonomousTask('Child with trashed parent', priority: 2),
+            'parentSyncId': 'td-parent-trashed',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-child-missing-parent',
+          type: RecordType.todo,
+          fields: {
+            ...autonomousTask('Child with missing parent', priority: 1),
+            'parentSyncId': 'td-parent-not-present',
+          },
+        );
+
+        final first = await _toolData(app, token, 'claim_next_task', {});
+        expect(
+          (first['task'] as Map<String, dynamic>)['task_id'],
+          'td-child-trashed-parent',
+        );
+        expect(first['blocked'], isEmpty);
+        await _toolData(
+          app,
+          token,
+          'complete_task',
+          {'task_id': 'td-child-trashed-parent'},
+        );
+        final second = await _toolData(app, token, 'claim_next_task', {});
+        expect(
+          (second['task'] as Map<String, dynamic>)['task_id'],
+          'td-child-missing-parent',
+        );
+        expect(second['blocked'], isEmpty);
+      },
+    );
 
     test('unknown session space reports SPACE_NOT_FOUND', () async {
       final payload = await _toolErrorInSpace(

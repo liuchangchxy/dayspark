@@ -51,12 +51,18 @@ Agent 通过 MCP 写入的任务会带上保留标签 `Agent`（紫色），应�
 
 Agent 写入或改写 todo 时，用 `ai_autonomy`（`autonomous` = AI 可自主完成；`human_required` = 需人类参与；`null` 清除）与 `ai_autonomy_reason`（一句话理由）标注该任务能否由 AI 独立完成；`create_task`、`update_task`、`batch_create_tasks` 均接受这两个参数，`taskJson` 输出 `ai_autonomy` / `ai_autonomy_reason`。应用在任务行、详情与筛选面板显示并允许人类修改。
 
-AI 清 todo 的循环：反复调用只读工具 `claim_next_task`，直到返回 `task: null`。它只给出会话空间内 open 且 `autonomous` 的待办（高优先级、近截止优先），并在 `skipped` 里列出 `human_required` 项及理由；Agent 只 `complete_task` 返回的自主项，对 `skipped` 只向用户说明，不调用 `complete_task`。
+AI 清 todo 的循环：反复调用只读工具 `claim_next_task`，直到返回 `task: null`。它只给出会话空间内 open、非重复、`autonomous` 且父任务不为 open 的待办（高优先级、近截止优先），并在 `skipped` 里列出 `human_required` 项及理由、在 `blocked` 里列出因父任务仍 open 而暂缓的自主子任务（含 `parent_id`、`parent_title`）及理由；Agent 只 `complete_task` 返回的自主项，对 `skipped` / `blocked` 只向用户说明，不调用 `complete_task`。父任务完成、取消或删除后，其自主子任务自动放行；Agent 不要绕过 `claim_next_task` 从 `list_tasks` 自选自主项。
 
 ```json
 {"name": "create_task", "arguments": {"title": "修复导出按钮溢出", "tags": ["Agent"], "ai_autonomy": "autonomous", "ai_autonomy_reason": "代码与测试在本机即可完成"}}
 {"name": "claim_next_task", "arguments": {}}
 ```
+
+服务端通过 MCP `initialize` 的 `instructions` 随每次连接下发同一组 Agent 工作规则（硬约束 + 软约束）：
+
+- **硬约束（工具行为）**：`claim_next_task` 只返回 `autonomous` 且父任务不为 open 的待办；仍 open 的父任务下自主子任务只出现在 `blocked`。
+- **软约束（instructions，写入每位连接 Agent 的上下文）**：只经 `claim_next_task` 认领；只完成返回的自主项，`skipped` / `blocked` 只汇报；写入任务时如实给 `ai_autonomy`（决策、真机/真实环境验收、真实账号/密钥、用户确认一律 `human_required`）；未拍板父任务下的子任务保持 `human_required`；同一范围内仍有未完成的 `human_required` 验收项时，不主动开新功能，先汇报并询问。
+
 
 ### Agent 任务描述模板（六字段）
 

@@ -3190,12 +3190,15 @@ final List<McpTool> mcpTools = <McpTool>[
     description:
         'Read-only. Return the next task an AI agent can clear on its own from '
         'the session space: an open (NEEDS-ACTION), non-recurring task whose '
-        'ai_autonomy is "$aiAutonomyAutonomous". Ordered by priority (high to '
-        'low), due (soonest first, no due last), created_at (oldest first) then '
-        'record id. "skipped" lists the open "$aiAutonomyHumanRequired" tasks '
-        'in the session space with their reasons. Never writes. Call it '
+        'ai_autonomy is "$aiAutonomyAutonomous" and whose parent task is not '
+        'open. Ordered by priority (high to low), due (soonest first, no due '
+        'last), created_at (oldest first) then record id. "skipped" lists the '
+        'open "$aiAutonomyHumanRequired" tasks in the session space with their '
+        'reasons; "blocked" lists autonomous subtasks held back because their '
+        'parent task is still open (NEEDS-ACTION). Never writes. Call it '
         'repeatedly until task is null; complete only the returned autonomous '
-        'task, and report skipped items to the user instead of completing them.',
+        'task, and report skipped and blocked items to the user instead of '
+        'completing or starting them.',
     readOnly: true,
     destructive: false,
     inputSchema: _objectSchema({}),
@@ -3207,10 +3210,22 @@ final List<McpTool> mcpTools = <McpTool>[
                 t.type.equals(RecordType.todo.wireName),
           ))
           .get();
+      // R9.1 §53: open (NEEDS-ACTION) session-space todos by record id, so an
+      // autonomous subtask can see whether its parent is still open.
+      final openTitles = <String, String?>{};
+      for (final row in rows) {
+        if (_trashed(row)) continue;
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (taskSpaceOfPayload(payload) != ctx.space) continue;
+        if ((payload['status'] ?? 'NEEDS-ACTION') != 'NEEDS-ACTION') continue;
+        openTitles[row.id] = payload['summary'] as String?;
+      }
       final autonomous =
           <({RecordRow row, Map<String, dynamic> payload})>[];
       final humanRequired =
           <({RecordRow row, Map<String, dynamic> payload})>[];
+      final blocked =
+          <({RecordRow row, Map<String, dynamic> payload, String parentId})>[];
       for (final row in rows) {
         if (_trashed(row)) continue;
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
@@ -3222,11 +3237,22 @@ final List<McpTool> mcpTools = <McpTool>[
           humanRequired.add((row: row, payload: payload));
         } else if (autonomy == aiAutonomyAutonomous &&
             payload['rrule'] == null) {
-          autonomous.add((row: row, payload: payload));
+          final parentId = payload['parentSyncId'];
+          if (parentId is String && openTitles.containsKey(parentId)) {
+            blocked.add((row: row, payload: payload, parentId: parentId));
+          } else {
+            autonomous.add((row: row, payload: payload));
+          }
         }
       }
       autonomous.sort(_compareClaimCandidates);
       humanRequired.sort(_compareClaimCandidates);
+      blocked.sort(
+        (a, b) => _compareClaimCandidates(
+          (row: a.row, payload: a.payload),
+          (row: b.row, payload: b.payload),
+        ),
+      );
       final skipped = <Map<String, Object?>>[
         for (final candidate in humanRequired)
           <String, Object?>{
@@ -3235,10 +3261,21 @@ final List<McpTool> mcpTools = <McpTool>[
             'reason': candidate.payload['aiAutonomyReason'],
           },
       ];
+      final blockedJson = <Map<String, Object?>>[
+        for (final candidate in blocked)
+          <String, Object?>{
+            'task_id': candidate.row.id,
+            'title': candidate.payload['summary'],
+            'reason': candidate.payload['aiAutonomyReason'],
+            'parent_id': candidate.parentId,
+            'parent_title': openTitles[candidate.parentId],
+          },
+      ];
       final next = autonomous.isEmpty ? null : autonomous.first.row;
       return <String, Object?>{
         'task': next == null ? null : await _taskJsonFor(ctx, next),
         'skipped': skipped,
+        'blocked': blockedJson,
         'session_space': ctx.space,
       };
     },
