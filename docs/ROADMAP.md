@@ -22,7 +22,7 @@
 - 规范与范围：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定（2026-12-26）」、`docs/mcp-setup.md`。
 - 已实现：schema v26 两列 `todos.ai_autonomy` / `ai_autonomy_reason`（迁移 + 生成快照）；同步字段级 LWW 与能力 `todo_ai_autonomy_v1`（服务端门控、客户端 push/pull 声明）；备份导出/恢复；MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `ai_autonomy` / `ai_autonomy_reason`，`taskJson` 输出两字段；新增只读工具 `claim_next_task`（会话空间内 open、非重复、autonomous 项按优先级/截止/创建排序，并列出 skipped 的 human_required 项）；客户端列表行徽章、详情页徽章与理由、编辑器两枚判定芯片 + 理由输入、待办筛选面板「AI 判定」与 `autonomyFilter`（含已筛选标记、单 chip 移除、持久化）。
 - 验证：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1421 项全绿；`server` 下 `dart analyze lib test` 零 issue、`dart test` 317 项全绿；`dayspark_contracts` 下 `dart test` 60 项全绿；`python tool/check_whitespace.py` clean。
-- 仍未闭合：用户库现为 v25，旧 Debug 应用（pid 50736）不支持 v26，需用当前分支重新构建桌面版后完成实机验收；Linux golden 已随本轮 `2a1c310a` / `7106ff00` 在 Flutter 3.47.3 上刷新，PR #145 已推送。
+- 仍未闭合：用户实机验收待做（2026-12-26 已用当前分支重建 Debug 桌面版并重启，pid 47896）；Linux golden 已随本轮 `2a1c310a` / `7106ff00` 在 Flutter 3.47.3 上刷新，PR #145 已推送。
 
 ### 2026-12-26 MCP 任务认领规则固化：父任务阻塞 + instructions 软约束（分支 `t3/fix-todo-space-filter-r13`，PR #145）
 
@@ -31,7 +31,7 @@
 - **软约束**：`McpEndpoint._initialize` 的 `instructions` 追加 Agent 工作规则（只经 `claim_next_task` 认领；只完成返回的自主项，`skipped`/`blocked` 只汇报；如实判定 `ai_autonomy`，决策/真机验收/真实账号密钥/用户确认一律 `human_required`；未拍板父任务下子任务保持 `human_required`；同一范围有未完成 `human_required` 验收项时不开新功能，先汇报并询问）。
 - **文档**：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定」、`docs/mcp-setup.md`。
 - **验证**：`server` 下 `dart analyze lib test` 零 issue；`dart test test/mcp_tools_test.dart test/mcp_protocol_test.dart` 107 项全绿（新增父任务阻塞、父任务已删/缺失不阻塞、instructions 断言）；`dart analyze lib test` 零 issue；`flutter test --no-pub test/domain/mcp/local_mcp_shuttle_test.dart` 9 项全绿（新增本机 MCP 阻塞/放行与 instructions 断言）；`python tool/check_whitespace.py` clean。
-- **未闭合**：本机运行中的 Debug 应用（pid 45756）仍为改动前的二进制，需重新 `flutter build windows --debug` 并重启后，本机 MCP 才返回 `blocked` 与新 instructions。
+- **已闭合（2026-12-26）**：停止旧 Debug 进程（pid 45756）后 `flutter build windows --debug` 重建并重启（pid 47896，MCP 端口 50263）；经 stdio 包装器（`tool/mcp_stdio_wrapper`）实测：`initialize.instructions` 1142 字符含工作规则，`claim_next_task` 返回 `task: null`、`skipped: 27`、`blocked: 2`（WebDAV 与中继子任务，父任务「DaySpark 同步方式方向决策」仍 open）。CI `flutter-test` 曾失败于既有的 `test/domain/sync/ai_autonomy_sync_test.dart` 跨秒时间戳抖动（Drift `currentDateAndTime` 秒级 vs `isoOf` 毫秒级），已由 `868a4b80` 固定测试行时间戳修复并推送。
 
 ### 2026-12-26 CI 收口、入口一致性与窄桌面抽屉（分支 `t3/fix-todo-space-filter-r13`，PR #145）
 
