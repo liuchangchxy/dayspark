@@ -145,6 +145,10 @@ void main() {
     test(
       'changing the judgement and reason marks only those fields dirty',
       () async {
+        // Pin the timestamps: Drift's currentDateAndTime default has second
+        // precision while isoOf serialises milliseconds, so rows inserted
+        // across a second boundary look dirty on createdAt/updatedAt.
+        final stamp = DateTime.utc(2026, 12, 26, 5, 41, 40);
         Future<Todo> todo({String? autonomy, String? reason}) async {
           final id = await db
               .into(db.todos)
@@ -154,6 +158,8 @@ void main() {
                   summary: 'Dirty check',
                   aiAutonomy: Value(autonomy),
                   aiAutonomyReason: Value(reason),
+                  createdAt: Value(stamp),
+                  updatedAt: Value(stamp),
                 ),
               );
           return (db.select(
