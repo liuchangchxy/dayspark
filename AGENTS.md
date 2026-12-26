@@ -25,3 +25,4 @@
 - 不扩任务：只做用户确认的任务清单。新发现记入父任务描述，由用户决定是否立项；禁止自行派生新任务。
 - 子代理任务书（`delegate_task`）必须含上述六项和交付格式；禁止「调研一下」「优化一下」这类开放指令。
 - 环境事实写死：本机 UAC 未提升、Windows Developer Mode 关闭、安装器需要管理员——已知环境限制不靠每次现场试探。
+- 验收手段：Agent 可用桌面 Debug 应用、MuMu 模拟器（`MuMuManager` 启动，adb 连接）和 T3 Code 链接的 `chang的MacBook Pro`（environmentId `83424400-6338-4afc-8135-2601dc68810d`，full-access）做验收，模拟器结果可作验收结论；人类只保留真实账号/密钥、实体设备体感与产品决策。macOS/iOS 项（Swift 编译、EventKit、Safari）派到 Mac 环境执行，不等同于「Windows 做不了」。
