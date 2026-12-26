@@ -87,7 +87,7 @@ void main() {
     final instructions = init['result']['instructions'] as String;
     expect(instructions, contains('claim_next_task'));
     expect(instructions, contains('human_required'));
-    expect(instructions, contains('blocked'));
+    expect(instructions, contains('autonomous'));
 
     final list = await rpc('tools/list');
     final tools = (list['result']['tools'] as List)
@@ -531,8 +531,8 @@ void main() {
   });
 
   test(
-      'claim_next_task holds back an autonomous subtask while the parent is '
-      'open, and releases it after the parent completes', () async {
+      'claim_next_task returns an autonomous subtask while its parent is '
+      'still open; the parent is only listed in skipped', () async {
     final parent = await callTool('create_task', <String, Object?>{
       'title': 'Decide sync direction',
       'ai_autonomy': 'human_required',
@@ -547,20 +547,10 @@ void main() {
     });
     final childId = (child['task'] as Map)['task_id'] as String;
 
-    final waiting = await callTool('claim_next_task', <String, Object?>{});
-    expect(waiting['task'], isNull);
-    // The open parent is human_required, so it stays in skipped as usual.
-    final skipped = (waiting['skipped'] as List).cast<Map<String, dynamic>>();
+    final first = await callTool('claim_next_task', <String, Object?>{});
+    expect((first['task'] as Map)['task_id'], childId);
+    final skipped = (first['skipped'] as List).cast<Map<String, dynamic>>();
     expect(skipped.map((s) => s['task_id']), [parentId]);
-    final blocked = (waiting['blocked'] as List).cast<Map<String, dynamic>>();
-    expect(blocked, hasLength(1));
-    expect(blocked.single['task_id'], childId);
-    expect(blocked.single['parent_id'], parentId);
-    expect(blocked.single['parent_title'], 'Decide sync direction');
-
-    await callTool('complete_task', <String, Object?>{'task_id': parentId});
-    final released = await callTool('claim_next_task', <String, Object?>{});
-    expect((released['task'] as Map)['task_id'], childId);
-    expect(released['blocked'], isEmpty);
+    expect(first.containsKey('blocked'), isFalse);
   });
 }

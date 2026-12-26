@@ -331,15 +331,17 @@ class McpEndpoint {
           'as isError tool results carrying code/message/hint. '
           'Agent work rules: claim work only through claim_next_task and loop '
           'it until task is null; complete only the autonomous task it returns, '
-          'and report skipped (human_required) and blocked (parent still open) '
-          'items to the user instead of completing or starting them. Never pick '
+          'and report skipped (human_required) items to the user instead of '
+          'completing or starting them. Never pick '
           'autonomous tasks yourself from list_tasks. When you create or edit a '
-          'task, judge ai_autonomy honestly: decisions, physical-device or real '
-          'environment acceptance, real accounts or keys, and anything the user '
-          'must confirm are human_required. A subtask whose parent decision is '
-          'still open stays human_required until the user decides. When unfinished '
-          'human_required acceptance items exist in the same area, do not start '
-          'new autonomous feature work there: report the backlog and ask first.',
+          'task, judge ai_autonomy honestly: product decisions, real accounts or '
+          'keys, physical-device feel, and anything the user must confirm are '
+          'human_required; acceptance that can run on a desktop app, emulator, or '
+          'linked Mac/Linux environment is autonomous. A subtask whose parent '
+          'decision is still human_required stays human_required until the user '
+          'decides. When unfinished human_required acceptance items exist in the '
+          'same area, do not start new autonomous feature work there: report the '
+          'backlog and ask first.',
     };
   }
 

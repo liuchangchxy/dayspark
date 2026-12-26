@@ -172,7 +172,7 @@ void main() {
       final instructions = result['instructions'] as String;
       expect(instructions, contains('claim_next_task'));
       expect(instructions, contains('human_required'));
-      expect(instructions, contains('blocked'));
+      expect(instructions, contains('autonomous'));
     },
   );
 
