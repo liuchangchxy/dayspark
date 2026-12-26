@@ -14,6 +14,7 @@ const Set<String> frozenTools = {
   'list_task_allocations',
   'list_tags',
   'list_calendars',
+  'list_spaces',
   'schedule_task',
   'reschedule_task_allocation',
   'cancel_task_allocation',
@@ -30,6 +31,7 @@ const Set<String> frozenTools = {
   'snooze_task',
   'trash_task',
   'batch_create_tasks',
+  'claim_next_task',
 };
 
 const Set<String> readOnlyTools = {
@@ -41,9 +43,11 @@ const Set<String> readOnlyTools = {
   'list_task_allocations',
   'list_tags',
   'list_calendars',
+  'list_spaces',
   'search',
   'find_free_time',
   'list_trash',
+  'claim_next_task',
 };
 
 const Set<String> destructiveTools = {
@@ -163,6 +167,12 @@ void main() {
       expect((capabilities['resources'] as Map)['listChanged'], false);
       expect(body['id'], 1);
       expect(body['jsonrpc'], '2.0');
+      // R9.1 §53: the initialize instructions carry the agent work rules so
+      // every connected agent receives them without a separate prompt.
+      final instructions = result['instructions'] as String;
+      expect(instructions, contains('claim_next_task'));
+      expect(instructions, contains('human_required'));
+      expect(instructions, contains('blocked'));
     },
   );
 

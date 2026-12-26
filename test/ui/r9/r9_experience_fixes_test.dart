@@ -1,6 +1,7 @@
 import 'package:dayspark/domain/providers/theme_provider.dart';
 import 'package:dayspark/ui/r9/pages/calendar_page.dart';
 import 'package:dayspark/ui/r9/pages/today_page.dart';
+import 'package:dayspark/ui/r9/pages/settings/settings_common.dart';
 import 'package:dayspark/ui/r9/pages/todo_page.dart';
 import 'package:dayspark/ui/r9/shell.dart';
 import 'package:dayspark/ui/r9/state.dart';
@@ -160,6 +161,87 @@ void main() {
     ]);
   });
 
+  r9TestWidgets('desktop top-bar tabs reorder by drag and share the dock order', (
+    tester,
+  ) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    final todoTab = find.byKey(const ValueKey('r9-top-tab-todo'));
+    final calendarTab = find.byKey(const ValueKey('r9-top-tab-calendar'));
+    expect(todoTab, findsOneWidget);
+    expect(
+      tester.getCenter(todoTab).dx,
+      lessThan(tester.getCenter(calendarTab).dx),
+    );
+
+    // A plain click still switches workspace; the drag listener must not
+    // swallow taps on the tab.
+    await tester.tap(find.text('To-dos').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(TodoPage), findsOneWidget);
+
+    final start = tester.getCenter(todoTab);
+    final distance = tester.getCenter(calendarTab).dx - start.dx;
+    final gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 80));
+    for (var i = 1; i <= 8; i++) {
+      await gesture.moveBy(Offset(distance / 8, 0));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    expect(container.read(r9WorkspaceProvider).dockOrder, [
+      R9View.today,
+      R9View.calendar,
+      R9View.todo,
+      R9View.me,
+    ]);
+    expect(
+      tester.getCenter(calendarTab).dx,
+      lessThan(tester.getCenter(todoTab).dx),
+    );
+
+    await tester.pump(const Duration(milliseconds: 50));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('r9_workspace_dock_order'), 'today,calendar,todo,me');
+  });
+
+  r9TestWidgets('reorderTabs preserves the hidden Me dock slot', (tester) async {
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    // Start from a phone-like order where Me sits in the middle.
+    container.read(r9WorkspaceProvider.notifier).reorderDock(0, 2);
+    await tester.pumpAndSettle();
+    expect(container.read(r9WorkspaceProvider).dockOrder, [
+      R9View.todo,
+      R9View.calendar,
+      R9View.today,
+      R9View.me,
+    ]);
+
+    // Drag on the desktop tabs (visible order: todo, calendar, today):
+    // moving calendar to the first slot keeps Me at the end.
+    container
+        .read(r9WorkspaceProvider.notifier)
+        .reorderTabs(
+          const [R9View.today, R9View.todo, R9View.calendar],
+          1,
+          0,
+        );
+    await tester.pumpAndSettle();
+    expect(container.read(r9WorkspaceProvider).dockOrder, [
+      R9View.calendar,
+      R9View.todo,
+      R9View.today,
+      R9View.me,
+    ]);
+  });
+
   r9TestWidgets('theme style selection persists and applies its accent', (
     tester,
   ) async {
@@ -210,7 +292,12 @@ void main() {
     );
 
     expect(find.text('TEXT SIZE'), findsOneWidget);
-    expect(find.text('Extra large'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Extra large'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Extra large'));
     await tester.pumpAndSettle();
 
@@ -235,5 +322,109 @@ void main() {
       tester.element(find.byType(R9AppShell)),
     );
     expect(restored.read(textScaleOptionProvider), TextScaleOption.xlarge);
+  });
+
+  r9TestWidgets(
+    'language and start page live in General and follow the dock order',
+    (tester) async {
+      final db = await pumpR9App(tester, locale: const Locale('en'));
+      await updateR9Query(
+        tester,
+        db,
+        const {'open': 'settings', 'section': 'general'},
+        locale: const Locale('en'),
+      );
+
+      // F-11: General owns language and start page, not Appearance.
+      expect(find.text('LANGUAGE'), findsOneWidget);
+      expect(find.text('START PAGE'), findsOneWidget);
+      expect(find.text('NAVIGATION ORDER'), findsOneWidget);
+
+      // F-09: every workspace view, including Me, is a start-page option in
+      // the shared dock order.
+      for (final label in ['Today', 'Todos', 'Calendars', 'Me']) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(R9AppShell)),
+      );
+      container
+          .read(r9WorkspaceProvider.notifier)
+          .reorderDock(3, 0);
+      await tester.pumpAndSettle();
+      // The start-page row reflects the new order: Me is now before Today.
+      final mePill = find.descendant(
+        of: find.byType(R9QuickRow<R9View>),
+        matching: find.text('Me'),
+      );
+      final todayPill = find.descendant(
+        of: find.byType(R9QuickRow<R9View>),
+        matching: find.text('Today'),
+      );
+      expect(tester.getCenter(mePill).dx, lessThan(tester.getCenter(todayPill).dx));
+
+      await tester.tap(mePill);
+      await tester.pumpAndSettle();
+      expect(container.read(r9WorkspaceProvider).startView, R9View.me);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('default_tab'), 'me');
+
+      await tester.tap(find.byKey(const ValueKey('settings:reset-nav-order')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(r9WorkspaceProvider).dockOrder,
+        R9Workspace.defaultDockOrder,
+      );
+    },
+  );
+
+  r9TestWidgets('Appearance no longer carries language or start page', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, locale: const Locale('en'));
+    await updateR9Query(
+      tester,
+      db,
+      const {'open': 'settings', 'section': 'appearance'},
+      locale: const Locale('en'),
+    );
+    expect(find.text('THEME STYLE'), findsOneWidget);
+    expect(find.text('LANGUAGE'), findsNothing);
+    expect(find.text('START PAGE'), findsNothing);
+  });
+
+  r9TestWidgets('theme style and accent are independent after a manual pick', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, locale: const Locale('en'));
+    await updateR9Query(
+      tester,
+      db,
+      const {'open': 'settings', 'section': 'appearance'},
+      locale: const Locale('en'),
+    );
+
+    // A fresh install follows the style's suggested accent.
+    await tester.tap(find.text('Mist'));
+    await tester.pumpAndSettle();
+    var prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('theme_color'), 'blue');
+
+    // Once the user picks an accent by hand, switching style keeps it.
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(R9AppShell)),
+    );
+    await container
+        .read(themeColorProvider.notifier)
+        .setAccent(AppAccent.terracotta);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sage'));
+    await tester.pumpAndSettle();
+    prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('theme_style'), 'sage');
+    expect(prefs.getString('theme_color'), 'terracotta');
+    expect(container.read(themeStyleProvider), AppThemeStyle.sage);
+    expect(container.read(themeColorProvider), AppAccent.terracotta);
   });
 }

@@ -247,6 +247,18 @@ class SyncOutbox {
       )..where((t) => t.id.equals(localId))).getSingle();
       payloadJson = jsonEncode(attachmentToPayload(refreshed));
       baseRev = refreshed.serverRev;
+    } else if (type == RecordType.space) {
+      final row = await (db.select(
+        db.spaces,
+      )..where((t) => t.id.equals(localId))).getSingleOrNull();
+      if (row == null) return;
+      if (isBuiltInSpaceSlug(row.slug)) return;
+      recordId = await _ensureSyncId(db, RecordType.space, localId, row.syncId);
+      final refreshed = await (db.select(
+        db.spaces,
+      )..where((t) => t.id.equals(localId))).getSingle();
+      payloadJson = jsonEncode(spaceToPayload(refreshed));
+      baseRev = refreshed.serverRev;
     } else if (type == RecordType.tagAssociation) {
       // localId not used; enqueueTagAssociation handles tagAssociation directly.
       return;
@@ -526,6 +538,20 @@ class SyncOutbox {
             ),
       ];
     }
+    if (type == RecordType.space) {
+      final rows = await (db.select(
+        db.spaces,
+      )..where((t) => t.id.isIn(localIds))).get();
+      return [
+        for (final row in rows)
+          if (row.syncId != null && !isBuiltInSpaceSlug(row.slug))
+            OutboxTarget(
+              type: RecordType.space,
+              recordId: row.syncId!,
+              baseRev: row.serverRev,
+            ),
+      ];
+    }
     final rows = await (db.select(
       db.todos,
     )..where((t) => t.id.isIn(localIds))).get();
@@ -599,6 +625,10 @@ class SyncOutbox {
     } else if (type == RecordType.calendar) {
       await (db.update(db.calendars)..where((t) => t.id.equals(localId))).write(
         CalendarsCompanion(syncId: Value(syncId)),
+      );
+    } else if (type == RecordType.space) {
+      await (db.update(db.spaces)..where((t) => t.id.equals(localId))).write(
+        SpacesCompanion(syncId: Value(syncId)),
       );
     } else {
       await (db.update(db.taskInstanceStates)

@@ -114,7 +114,7 @@ python3 tool/guard_test_tampering.py
 3. **pre-commit 不跑全量测试**：`flutter test` 太慢，仍由 CI 与发布流程卡口。这是有意的取舍，不是遗漏。
 4. **Patrol 移动 E2E 的 iOS 与 CI 模拟器尚未验证**：Android 3 条流程已于 2026-12-22 在本机 API 35 `google_apis` x86_64 模拟器 3/3 通过（覆盖待办创建/完成/撤销、真实偏好插件持久化、通知权限/通知面板/Home 恢复/返回栈）。GitHub Actions 的 Android emulator job、iOS simulator steps 尚未首次运行；iOS `RunnerUITests` target 未在 Xcode 打开，因此不能声称 iOS 移动端验收通过。
 5. **Golden 基线与平台渲染**：Windows 与 Linux 的 Skia 文字栅格化存在约 0.5% 像素差异，因此基线按宿主 OS 分目录（`goldens/windows/`、`goldens/linux/`），两套均已于 2026-12-22 本地通过（Linux 在 WSL Ubuntu 24.04 运行）；GitHub Ubuntu CI 首次运行仍需确认 Linux 基线一致。其他宿主回退使用 Linux 基线，尚未在 macOS 验证。不放宽容差（当前 Flutter 版本 `matchesGoldenFile` 无容差参数）。
-6. **服务端 recurrence 边界**：已由共享引擎展开 `payload.timezone` 墙钟时区与 `payload.exdates`，差异测试覆盖 DST gap/fold、本地化跳过过滤器、EXDATE 时区转换、截断与遗留 `RRULE:`/无 Z `UNTIL` 归一化。遗留事件缺少 `timezone` 时按 UTC 展开；客户端同步 payload 携带其固定的本地 IANA 时区。
+6. **服务端 recurrence 边界**：已由共享引擎展开 `payload.timezone` 墙钟时区与 `payload.exdates`，差异测试覆盖 DST gap/fold、本地化跳过过滤器、EXDATE 时区转换、截断与遗留 `RRULE:`/无 Z `UNTIL` 归一化。遗留事件缺少 `timezone` 时按 UTC 展开；客户端同步 payload 携带其固定的本地 IANA 时区。升级后的客户端对已同步的重复事件做一次性回填，并在拉取到缺少可用 `timezone` 的重复事件时只补发 `timezone`（字段级 LWW 合并），服务端无需数据迁移。
 7. **E2E 覆盖边界**：Playwright 仅覆盖 Chromium/Edge 的 5 条 smoke 流程；Patrol 覆盖 3 条核心流程，不等于全部 V1 功能或真机通知定时投递验收。
 
 ## 五、待办

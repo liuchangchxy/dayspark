@@ -64,6 +64,9 @@ void main() {
     addTearDown(db.close);
 
     await $('Me').tap();
+    // Manage now lists Spaces between Tags and Todo templates (SPEC §54), so
+    // Appearance sits below the fold on a phone; bring it into view first.
+    await $('Appearance').scrollTo();
     await $('Appearance').tap();
     await $('Mist').tap();
     await $('Dark').tap();
@@ -88,21 +91,47 @@ void main() {
       await $('Notifications & ringing').scrollTo();
       await $('Notifications & ringing').tap();
       await $('Local notifications available').waitUntilVisible();
+
+      // SPEC §15.8: launch never shows a permission prompt; Settings shows the
+      // real OS answer. A fresh emulator has not granted notifications yet, so
+      // go through the in-app rationale -> system prompt flow. A device that
+      // already granted notifications shows Granted straight away.
+      if (!$('Granted').exists) {
+        await $('Request notification permission').scrollTo();
+        await $('Request notification permission').tap();
+        await $('Turn on notifications so reminders arrive').waitUntilVisible();
+        await $('Allow notifications').tap();
+        await grantNotificationPermission($);
+        // The permission row above the Request button now re-reads Granted;
+        // the list was scrolled down to reach the button, so scroll back up.
+        await $('Granted').scrollTo(scrollDirection: AxisDirection.up);
+      }
       await $('Granted').waitUntilVisible();
 
       if (Platform.isAndroid) {
-        // Exercise the system notification shade, then close it.
+        // Exercise the system notification shade, then close it. Patrol's
+        // `closeNotifications()` throws when UiDevice's wait-for-idle after
+        // the back press times out on a slow emulator (observed 500 on CI),
+        // even though the shade does close; `pressBack()` ignores that
+        // return value and the resume checks below still verify the app.
         await $.platform.mobile.openNotifications();
-        await $.platform.mobile.closeNotifications();
+        await $.platform.android.pressBack();
       }
 
       await $.platform.mobile.pressHome();
       await $.platform.mobile.openApp();
+      // `openApp` re-delivers the launch intent (singleTop) and the slow CI
+      // emulator can take several seconds to re-render the resumed page; give
+      // the resumed frame a moment before the visibility waits.
+      await $.pump(const Duration(seconds: 1));
       await $('Local notifications available').waitUntilVisible();
       await $('Granted').waitUntilVisible();
 
       if (Platform.isAndroid) {
         await $.platform.android.pressBack();
+        // Back on the Me list at its previous scroll offset; the notification
+        // row sits below Appearance, so make sure the entry is on screen.
+        await $('Appearance').scrollTo(scrollDirection: AxisDirection.up);
         await $('Appearance').waitUntilVisible();
       }
     },

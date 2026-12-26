@@ -101,6 +101,7 @@ final class TaskAllocationWriter {
         startAt: Value(range.$1),
         endAt: Value(range.$2),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
     await SyncOutbox.enqueueUpsert(db, RecordType.taskAllocation, id);
@@ -122,6 +123,7 @@ final class TaskAllocationWriter {
       TaskAllocationsCompanion(
         state: const Value('cancelledByUser'),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
     await SyncOutbox.enqueueUpsert(db, RecordType.taskAllocation, id);
@@ -153,6 +155,7 @@ final class TaskAllocationWriter {
       TaskAllocationsCompanion(
         state: const Value('active'),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
     await SyncOutbox.enqueueUpsert(db, RecordType.taskAllocation, id);

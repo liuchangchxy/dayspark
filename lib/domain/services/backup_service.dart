@@ -2,6 +2,13 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart'
+    show
+        isBuiltInSpaceSlug,
+        normalizeAiAutonomyRead,
+        normalizeAiAutonomyReasonRead,
+        normalizeSpaceSlug,
+        personalSpaceSlug;
 
 import '../../data/local/database/app_database.dart';
 import 'attachment_files.dart';
@@ -44,6 +51,7 @@ class BackupService {
     final todos = await _db.select(_db.todos).get();
     final reminders = await _db.select(_db.reminders).get();
     final tags = await _db.select(_db.tags).get();
+    final spaces = await _db.select(_db.spaces).get();
     final eventTags = await _db.select(_db.eventTags).get();
     final todoTags = await _db.select(_db.todoTags).get();
     final attachments = await _db.select(_db.attachments).get();
@@ -54,6 +62,23 @@ class BackupService {
     return {
       'version': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'spaces': spaces
+          .map(
+            (sp) => {
+              'id': sp.id,
+              'slug': sp.slug,
+              'name': sp.name,
+              'description': sp.description,
+              'kind': sp.kind,
+              'color': sp.color,
+              'sortOrder': sp.sortOrder,
+              'createdAt': sp.createdAt.toUtc().toIso8601String(),
+              'updatedAt': sp.updatedAt.toUtc().toIso8601String(),
+              'deletedAt': sp.deletedAt?.toUtc().toIso8601String(),
+              'syncId': sp.syncId,
+            },
+          )
+          .toList(),
       'calendars': calendars
           .map(
             (c) => {
@@ -122,6 +147,12 @@ class BackupService {
                   ?.toUtc()
                   .toIso8601String(),
               'sortOrder': t.sortOrder,
+              'spaceId': t.spaceId,
+              'createdBy': t.createdBy,
+              'lastModifiedBy': t.lastModifiedBy,
+              // R9.1 §53: AI autonomy judgement and its one-line reason.
+              'aiAutonomy': t.aiAutonomy,
+              'aiAutonomyReason': t.aiAutonomyReason,
               'deletedAt': t.deletedAt?.toUtc().toIso8601String(),
               'syncId': t.syncId,
               'icsUid': t.icsUid,
@@ -199,6 +230,8 @@ class BackupService {
               'startAt': a.startAt.toUtc().toIso8601String(),
               'endAt': a.endAt.toUtc().toIso8601String(),
               'state': a.state,
+              'createdBy': a.createdBy,
+              'lastModifiedBy': a.lastModifiedBy,
               'syncId': a.syncId,
             },
           )
@@ -389,6 +422,7 @@ class BackupService {
       // ---------------------------------------------------------------- ids
       final localCalendars = await _db.select(_db.calendars).get();
       final localTags = await _db.select(_db.tags).get();
+      final localSpaces = await _db.select(_db.spaces).get();
       final localEvents = await _db.select(_db.events).get();
       final localTodos = await _db.select(_db.todos).get();
       final localReminders = await _db.select(_db.reminders).get();
@@ -451,6 +485,15 @@ class BackupService {
           '${row.todoSyncId}\u0000${row.occurrenceId}': row.id,
       };
 
+      final spaceById = {for (final row in localSpaces) row.id: row};
+      final spaceBySlug = {for (final row in localSpaces) row.slug: row};
+      final spaceBySync = bySync(
+        localSpaces,
+        (row) => row.id,
+        (row) => row.syncId,
+      );
+      final spaceIds = {for (final row in localSpaces) row.id};
+      final knownSpaceSlugs = {for (final row in localSpaces) row.slug};
       final calendarById = {for (final row in localCalendars) row.id: row};
       final calendarIds = {for (final row in localCalendars) row.id};
       final tagIds = {for (final row in localTags) row.id};
@@ -466,6 +509,61 @@ class BackupService {
       final tagMap = <int, int>{};
       final eventMap = <int, int>{};
       final todoMap = <int, int>{};
+
+      // --------------------------------------------------------------- spaces
+      for (final sp in rows('spaces')) {
+        final rawSlug = sp['slug'];
+        final slug = rawSlug is String ? normalizeSpaceSlug(rawSlug) : null;
+        if (slug == null || isBuiltInSpaceSlug(slug)) continue;
+        final backupId = sp['id'] as int?;
+        final syncId = sp['syncId'] as String?;
+        final now = DateTime.now();
+        final name = (sp['name'] as String?)?.trim();
+        final companion = SpacesCompanion(
+          slug: Value(slug),
+          name: Value(name == null || name.isEmpty ? slug : name),
+          description: Value(sp['description'] as String?),
+          kind: const Value('project'),
+          color: Value(sp['color'] as String? ?? '#5F7183'),
+          sortOrder: Value(sp['sortOrder'] as int? ?? 2),
+          createdAt: Value(
+            DateTime.tryParse(sp['createdAt'] as String? ?? '')?.toUtc() ??
+                now,
+          ),
+          updatedAt: Value(
+            DateTime.tryParse(sp['updatedAt'] as String? ?? '')?.toUtc() ??
+                now,
+          ),
+          deletedAt: Value(
+            DateTime.tryParse(sp['deletedAt'] as String? ?? '')?.toUtc(),
+          ),
+          syncId: Value(syncId),
+        );
+        final match =
+            spaceBySlug[slug]?.id ??
+            (syncId == null || syncId.isEmpty ? null : spaceBySync[syncId]);
+        final int targetId;
+        if (match != null) {
+          targetId = match;
+          await (_db.update(
+            _db.spaces,
+          )..where((row) => row.id.equals(match))).write(companion);
+        } else if (backupId != null && spaceIds.add(backupId)) {
+          targetId = backupId;
+          await _db
+              .into(_db.spaces)
+              .insert(companion.copyWith(id: Value(backupId)));
+        } else {
+          targetId = await _db.into(_db.spaces).insert(companion);
+          spaceIds.add(targetId);
+        }
+        spaceById[targetId] = (await (_db.select(
+          _db.spaces,
+        )..where((row) => row.id.equals(targetId))).getSingle());
+        spaceBySlug[slug] = spaceById[targetId]!;
+        if (syncId != null && syncId.isNotEmpty) spaceBySync[syncId] = targetId;
+        knownSpaceSlugs.add(slug);
+      }
 
       // ----------------------------------------------------------- calendars
       final backupCalendars = rows('calendars');
@@ -600,6 +698,12 @@ class BackupService {
         final mappedCalendar = calendarMap[t['calendarId'] as int];
         if (mappedCalendar == null) continue;
         final syncId = t['syncId'] as String?;
+        // R9.1 §53: read-boundary tolerant; an unjudged task has no reason,
+        // and older backups without the keys restore as null.
+        final aiAutonomy = normalizeAiAutonomyRead(t['aiAutonomy']);
+        final aiAutonomyReason = aiAutonomy == null
+            ? null
+            : normalizeAiAutonomyReasonRead(t['aiAutonomyReason']);
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
@@ -650,6 +754,16 @@ class BackupService {
           ),
           syncId: Value(syncId),
           icsUid: Value(t['icsUid'] as String?),
+          spaceId: Value(
+            switch (t['spaceId']) {
+              final String raw when knownSpaceSlugs.contains(raw) => raw,
+              _ => personalSpaceSlug,
+            },
+          ),
+          createdBy: Value(t['createdBy'] as String? ?? 'human'),
+          lastModifiedBy: Value(t['lastModifiedBy'] as String? ?? 'human'),
+          aiAutonomy: Value(aiAutonomy),
+          aiAutonomyReason: Value(aiAutonomyReason),
           // Parent links are remapped after every todo exists.
           parentId: const Value(null),
         );
@@ -770,6 +884,8 @@ class BackupService {
           startAt: Value(DateTime.parse(a['startAt'] as String).toUtc()),
           endAt: Value(DateTime.parse(a['endAt'] as String).toUtc()),
           state: Value(a['state'] as String? ?? 'active'),
+          createdBy: Value(a['createdBy'] as String? ?? 'human'),
+          lastModifiedBy: Value(a['lastModifiedBy'] as String? ?? 'human'),
           syncId: Value(syncId),
         );
         final match = syncId == null ? null : allocationBySync[syncId];

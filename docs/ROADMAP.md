@@ -16,6 +16,73 @@
 - **第四批（文档）**：README 标注 Linux/Web 无本地通知、Apple 包不再由 release 产出、后台同步未重建、Widget 快速添加为应用内深链、真机响铃待验收；更新 R9.1_SPEC §5.3.1/§15.8/§22.3/§27.2/§27.7、CONSTRAINTS、DESIGN 与本文件；功能测试矩阵同步真实覆盖与缺口。
 - **验证**：`dart analyze .`、`flutter test`、pre-commit 钩子通过；MuMu Android 15 上用临时 Patrol 探针（未入库）从设置页实际点击「测试响铃（3 秒后）」：前台响铃时通知与前台 `AlarmService` 正常；锁屏/后台场景发现全屏 Intent 唤醒后前台恢复对账会误停测试响铃，已修复为对账保留 `testAlarmId` 槽位并补单测。修复后复测：锁屏状态下 `AlarmService` 前台启动，`USAGE_ALARM` 音频焦点与 `MediaPlayer` 启动，全屏 Intent 点亮屏幕后声音持续到测试主动停止（约 24 秒）；`dart analyze .` 与 `flutter test --no-pub`（849 项）通过。物理 Android/iOS 真机、杀进程与通知点击仍待验收，`docs/FEATURE_TEST_MATRIX.md` 已同步真实覆盖与缺口。
 
+### 2026-12-26 待办 AI 可自主 / 需人类参与判定（分支 `t3/fix-todo-space-filter-r13`，已推送 PR #145，待新构建验收）
+
+- 用户 2026-12-26 拍板三个设计选项（字段而非标签、写入者判定且人类可改、AI 只自动完成可自主项并说明跳过项），要求实现「写入 todo 时判定是否需人类参与」。
+- 规范与范围：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定（2026-12-26）」、`docs/mcp-setup.md`。
+- 已实现：schema v26 两列 `todos.ai_autonomy` / `ai_autonomy_reason`（迁移 + 生成快照）；同步字段级 LWW 与能力 `todo_ai_autonomy_v1`（服务端门控、客户端 push/pull 声明）；备份导出/恢复；MCP `create_task` / `update_task` / `batch_create_tasks` 接受 `ai_autonomy` / `ai_autonomy_reason`，`taskJson` 输出两字段；新增只读工具 `claim_next_task`（会话空间内 open、非重复、autonomous 项按优先级/截止/创建排序，并列出 skipped 的 human_required 项）；客户端列表行徽章、详情页徽章与理由、编辑器两枚判定芯片 + 理由输入、待办筛选面板「AI 判定」与 `autonomyFilter`（含已筛选标记、单 chip 移除、持久化）。
+- 验证：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1421 项全绿；`server` 下 `dart analyze lib test` 零 issue、`dart test` 317 项全绿；`dayspark_contracts` 下 `dart test` 60 项全绿；`python tool/check_whitespace.py` clean。
+- 仍未闭合：用户实机验收待做（2026-12-26 已用当前分支重建 Debug 桌面版并重启，pid 47896）；Linux golden 已随本轮 `2a1c310a` / `7106ff00` 在 Flutter 3.47.3 上刷新，PR #145 已推送。
+
+### 2026-12-26 MCP 任务认领规则固化：父任务阻塞 + instructions 软约束（分支 `t3/fix-todo-space-filter-r13`，PR #145）
+
+- **来源**：用户 2026-12-26 提问「验收未完成却加了新 todo，Agent 怎么判断要不要做」「能不能在 MCP 把规则固定住或给提示词」。
+- **硬约束**：`claim_next_task` 在服务端跳过父任务（`parentSyncId`）仍为 open（NEEDS-ACTION）的 autonomous 子任务，列入返回新增的 `blocked` 数组（`task_id`/`title`/`reason`/`parent_id`/`parent_title`）；父任务完成、取消、删除或不存在后自动放行，父任务不在会话空间时不阻塞。`skipped` 保持原样（open 的 `human_required` 项）。
+- **软约束**：`McpEndpoint._initialize` 的 `instructions` 追加 Agent 工作规则（只经 `claim_next_task` 认领；只完成返回的自主项，`skipped`/`blocked` 只汇报；如实判定 `ai_autonomy`，决策/真机验收/真实账号密钥/用户确认一律 `human_required`；未拍板父任务下子任务保持 `human_required`；同一范围有未完成 `human_required` 验收项时不开新功能，先汇报并询问）。
+- **文档**：R9.1_SPEC §53、`docs/DATA_CONTRACTS.md`「AI 可自主 / 需人类参与判定」、`docs/mcp-setup.md`。
+- **验证**：`server` 下 `dart analyze lib test` 零 issue；`dart test test/mcp_tools_test.dart test/mcp_protocol_test.dart` 107 项全绿（新增父任务阻塞、父任务已删/缺失不阻塞、instructions 断言）；`dart analyze lib test` 零 issue；`flutter test --no-pub test/domain/mcp/local_mcp_shuttle_test.dart` 9 项全绿（新增本机 MCP 阻塞/放行与 instructions 断言）；`python tool/check_whitespace.py` clean。
+- **已闭合（2026-12-26）**：停止旧 Debug 进程（pid 45756）后 `flutter build windows --debug` 重建并重启（pid 47896，MCP 端口 50263）；经 stdio 包装器（`tool/mcp_stdio_wrapper`）实测：`initialize.instructions` 1142 字符含工作规则，`claim_next_task` 返回 `task: null`、`skipped: 27`、`blocked: 2`（WebDAV 与中继子任务，父任务「DaySpark 同步方式方向决策」仍 open）。CI `flutter-test` 曾失败于既有的 `test/domain/sync/ai_autonomy_sync_test.dart` 跨秒时间戳抖动（Drift `currentDateAndTime` 秒级 vs `isoOf` 毫秒级），已由 `868a4b80` 固定测试行时间戳修复并推送。
+
+### 2026-12-26 CI 收口、入口一致性与窄桌面抽屉（分支 `t3/fix-todo-space-filter-r13`，PR #145）
+
+- **CI 收口（`230f7e4f` 起全绿）**：`58aab8b3` 修复重复日期系列「已结束」判定按宿主时区而非系列时区（UTC 运行 CI 在晚间把上海当天系列误判结束）；`2a1c310a`、`7106ff00` 在 Flutter 3.47.3 刷新 Linux golden 与 15 项设置左栏的 appearance 基线；Patrol 测试改走真实链路（设置页通知说明 → 系统弹窗授权；通知栏关闭改用 `pressBack()`，因 Patrol `closeNotifications()` 在慢模拟器上等待空闲超时时报 500，而返回键实际生效）；列表滚动后先 `scrollTo` 再点击/断言。
+- **桌面/手机入口一致性（SPEC §54，`0879aa76`）**：桌面 Settings 左栏新增「统计与复盘」「系统日历」；手机「我的」管理分组新增「空间」；桌面顶栏头像改为菜单（账号与同步 / 我的 / 设置）；手机待办页新增「待安排 N 项」入口；`R9TodoRow` 桌面与手机行均响应右键弹出同一行菜单。
+- **窄桌面 Planning 抽屉（SPEC §10.3，`e998399c`）**：1000–1179 宽桌面日历的 Planning 由挤压式栏位改为右侧覆盖抽屉（遮罩点击、关闭按钮、Planning 开关与 Esc 均可关闭），1180–1439 维持固定 272px 栏；同时修英文窄桌面日历头 compact 阈值（`< R9Size.narrowDesktop`）消除 60px 溢出。
+- **验证**：CI run 51859519542 全部 job 通过（flutter-test 1441 项、build-android/build-linux/build-web/build-windows、Android Patrol e2e 3/3）；本地 `dart analyze lib test` 零 issue、`python tool/check_whitespace.py` clean。真实桌面视觉与真机验收仍由用户进行。
+
+### 2026-12-26 P3-1 桌面小组件增强：多实例 / 位置尺寸记忆 / 置顶 / 托盘快速添加（分支 `t3/fix-todo-space-filter-r13`，PR #145，`ee3276cf`）
+
+- **来源**：基准报告 P3-1（`docs/research/r10/DAYSPARK_TODO_BENCHMARK_REPORT.md`），待办 `01a2a829-45ce` 与父任务 `01a2a829-4370`；仅 Windows 桌面端。
+- **实现**：最多 3 个悬浮窗实例（`primary`、`secondary-1`、`secondary-2`；`kDesktopWidgetMaxInstances = 3`），新增槽位默认在 primary 左侧错开一个窗口宽加边距；每个实例的位置/尺寸/置顶/可见状态独立持久化到 `desktop_widget_state`（`desktopWidgetStateProvider` 为唯一写入者），启动按主屏工作区 clamp 并恢复；`alwaysOnTop` 回调按 id 写回本实例；关闭单个悬浮窗只隐藏该实例，最后一个可见实例关闭才关总开关；`hide` 原生通道支持可选 `{id}`（无参仍隐藏全部）；托盘菜单新增「添加桌面小组件 / Add desktop widget」（`trayAddDesktopWidget`，`DesktopShellService.initialize(onAddDesktopWidget:)`，`main.dart` 调用 `DesktopWidgetRuntime.addInstance()`）；设置 · 通用「桌面小组件」在开关下列出实例（显示/隐藏单实例、移除、添加按钮，满 3 个时禁用并显示「已达 3 个上限」）。
+- **规范**：R9.1_SPEC §52 更新为 P3-1 多实例版本；文案在 `r9_desktop_widget_strings.dart` 与 ARB 新键 `trayAddDesktopWidget`（中/英及生成文件手动同步）。
+- **验证**：`dart analyze lib test` 零 issue；`flutter test --no-pub` 1457 项全绿（新增 `r9_desktop_widget_runtime_test.dart` 13 项、`r9_desktop_widget_settings_test.dart` 3 项）；`python tool/check_whitespace.py` clean；`flutter build windows --debug` 成功（停止旧 Debug 进程 pid 39780 后重建；旧进程正是本 worktree 的 Debug exe，重建后已重新启动，pid 45756，本地 MCP 26 工具可用）。原生托盘点击与多窗口实机交互未在无头环境验证，待真实 Windows 桌面验收。
+
+### 2026-12-26 R13 待修清单收口（分支 `t3/fix-todo-space-filter-r13`，已推送，待真实桌面/真机验收）
+
+- R13-1…R13-7 七项已在分支提交并由主线程复核，DaySpark 对应子任务已标 COMPLETED；`dart analyze lib test` 零 issue，`flutter test --no-pub` 1390 项全绿。
+- 关键批次：`1cd72d43` R13-3 AI 开关/单配置入口、R13-5 页头紧凑标题与英文溢出、待办空间筛选入工作区；`479bf56f` R13-2 搜索事件时间、R13-6 撤销、R13-4 优先级与单筛选；`dc61ed20` R13-1 单一“今天”时钟、跨零点 Today 事件过滤、browseDate 跟随跨日与冷启动回今天；`fbb7549e` R13-7 手机周总览/日视图新建时段、周/日初滚、composer 草稿持久化；`c02e610d` R13-4 P2-5 特大字号与 1600 宽标题、子任务短元信息、生命周期观察改为 WidgetsBindingObserver；`76132552` R13-5 英文日抽屉溢出与手机日头不截断回归测试。
+- 仍待真实环境验收：Windows 桌面版需用当前分支代码重新构建（12-24 的旧 Release 只支持 schema v23，打不开当前用户库 v25）；Linux golden 基线 `test/ui/r9/goldens/linux/` 未随本轮 Windows 刷新（CI 的 Ubuntu 测试需要按 `0e14b2a4` 的临时 workflow 方式刷新）；本地 MCP 验证走 12-25 Debug 构建（支持 v25）成功，旧发现文件在应用重启后由桥自动重读。
+### 2026-12-25 R13 UI/UX 实机对比报告（DaySpark 0.36.0 vs Todo清单 5.0.3）待修清单
+
+- 来源：用户 2026-12-25 提供的 `DaySpark-R13-UIUX-REA.zip`（实测 2026-12-24 23:20–12-25 01:15，Windows 桌面 pid 48184 + MuMu Android 15；主报告解压到 `D:\Work\tmp\r13_report_extract`）。9 条 P1 + 9 条 P2，无 P0。
+- 主线程已对照 HEAD `845d8c5f` 复核：仍复现——P1-1 跨零点 Today 右栏错日期事件/“Happening now 00:00–10:00”、P1-2 搜索→事件详情 00:00、P1-3 AI 开关语义、P1-4 优先级旗子不可辨、P1-5 重复入口（待办双筛选 / AI 双配置 / 手机 AI 双标题）、P1-6 英文日历顶栏溢出 7.7px、P1-7 手机日历页头日期截断、P1-8 跨零点桌面待办页头与 composer 锚点停在昨天、P1-9 1600 宽今天页左栏标题被 Agent pill 压扁、P2-1..P2-8。已失效或部分过期：搜索回车已打开选中结果（`search_page.dart:172-175`）、列表行完成已有撤销、桌面设置已拆通用/外观（R9.1_SPEC §15.1）；P2-9 桌面“待安排 15”代码上也是未安排数（`todo_page.dart:482`），疑报告误读，待实测确认。报告 §6.3 未验证项不构成结论。
+- 已录入 DaySpark（根任务 `01a2ad33-4271-7bcb-a748-1bcfe695fdd3`，7 条子任务）：R13-1 日期与“今天”单一数据源（P1-1/P1-8/P2-2/P2-8）；R13-2 搜索→事件详情时间（P1-2）；R13-3 AI 开关语义与入口收敛（P1-3/P1-5 AI 部分，保留常驻入口方案 b）；R13-4 待办可读性/重复筛选/空态/术语（P1-4/P1-9/P2-5/P1-5 待办/P2-1/P2-9）；R13-5 日历页头响应式与设置分组（P1-6/P1-7/P2-6/P2-7）；R13-6 子任务与快速录入撤销（P2-4）；R13-7 手机周/日视图区分与新建时段入口（P2-3）。相关旧任务已追加关联备注（`40fc954cb28e`、`20c4a6ea95bd`、`c0c8932a8b57`、`f758ac19daf4`、`13d2cbabf0bf`、`cb50b3e7bfd5`）。
+
+### 2026-12-25 基准 P2/P3 与 R12 遗漏项收口批次（快捷键、重复管理、Windows 桌面悬浮窗、桌面/手机一致性、语音输入等）
+
+- **可自定义快捷键（R12 P3）**：桌面设置 → 通用新增「应用内快捷键」录制页；`N` / `E` / `Ctrl/Cmd+K` / `Esc` 可改、冲突与非法组合拒绝、本机持久化、恢复默认；顶栏搜索徽标与搜索页提示按平台显示 `Ctrl+K` / `⌘K`；修正输入框焦点判定（`EditableTextState` 祖先）避免输入时误触发。规范 R9.1_SPEC §50；测试 `shortcuts_provider_test.dart`、`r9_shortcuts_settings_test.dart`。
+- **重复任务统一管理页（R12 P3）**：我的 → 管理 → 「重复管理」列出全部重复待办与日程，按进行中/已暂停/需要确认/已结束分组，支持暂停、恢复、结束系列（确认后保留历史）与批量暂停/恢复/结束（逐项事务，失败项保留）；旧版未确认规则只读。规范 R9.1_SPEC §51；测试 `recurring_overview_test.dart`、`recurring_provider_test.dart`、`r9_recurring_page_test.dart`。批量改期未实现（进入单系列编辑器）。
+- **Windows 桌面悬浮窗（R10 桌面小组件）**：设置 → 通用开关；原生 Win32 无边框置顶窗口 + 第二 Flutter 引擎（`windows/runner/desktop_widget_window.{h,cpp}`，入口 `desktopWidgetMain`），显示今日/逾期/今日完成、勾选完成、快速添加、置顶、缩放、隐私锁占位与「打开 DaySpark」；位置尺寸置顶状态本机持久化，模型预留多实例（P3-1）。规范 R9.1_SPEC §52；测试 `desktop_widget_provider_test.dart`。**已在本机编译并在真实桌面实测**：首帧在视图按最终尺寸创建后不呈现（空白）已改为视图初始小 1px 触发 reparent 后的 WM_SIZE；`windowManager.setSkipTaskbar` 因未调用 `waitUntilReadyToShow` 空指针崩溃（退出码 139）已在 `desktop_shell_service_windows.dart` 补齐初始化；同时修复设置页 `R9SettingsScroll` 无控制器 `Scrollbar` 的滚动异常。实测通过：开关显示/隐藏、快速添加、勾选完成、置顶、拖动、右下角缩放、关闭、重开恢复位置尺寸、打开主窗口、主/小组件数据同步（完成数 52→53）。
+- **桌面/手机一致性**：桌面设置左栏 AI 的 Esc/返回回到 AI 页；手机 Me/Today/Calendar 与桌面 Today 补滚动位置恢复键（`PageStorageKey`）；搜索排序补 `id` 稳定次序，消除同秒并列时的偶发顺序漂移。排查发现的其余差异（桌面 stats/systemCalendar 入口、手机 Spaces 入口、窄桌面 Planning 抽屉、桌面 Me 可达性、手机 Todo 待安排/行菜单、桌面 Calendar 滚动键）记录为 `dayspark` 子任务，本批未实现。
+- **Windows Toast 冷启动注册**：runner `main.cpp` 启动时写入 `HKCU\Software\Classes\CLSID\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}\LocalServer32 = "<exe>" -ToastActivated`；通知响应在壳层未就绪时缓冲、就绪后投递（`notification_pending_launch_test.dart`）。
+- **macOS Widget 打开链接**：`WidgetLinks.todo/event/detail` 携带 `occurrence` / `occurrenceStart`，与 Dart `widgetDeepLinkLocation` 对齐（仅代码核对，macOS 未构建）。
+- **验证**：`dart analyze .` 零 issue；`flutter test --no-pub` 1353 项通过；`test/architecture` 14 项通过；`server` 307 项、`dayspark_contracts` 60 项通过；`python tool/check_whitespace.py` 256 个改动/新增文本文件干净；Windows 与 Linux golden 基线已更新（搜索徽标 `Ctrl+K`）。
+
+### 2026-12-25 基准报告 P2/P3 补齐（P3-4 S-10 游客登录迁移、P2-6 导入、P3-5 xlsx 导出、R12 P2 语音输入）
+
+- **游客/本地数据登录迁移（P3-4，S-10）**：首次登录基线扫描为所有无 `syncId` 的可同步记录（日历、事项、待办、标签、空间、标签关联、提醒、附件）分配身份并入 outbox（`serverRev=0`，不产生领域事件）；`event`/`todo` 载荷带 `icsUid`，服务端同账号同类型未删除记录同 `icsUid` 时返回 `duplicate` + 规范记录；客户端把本地游客行重键为规范身份并应用服务端字段，改挂提醒（保留提前/延后量并重算触发时刻）、附件、标签关联、Allocation、实例状态与子任务，丢弃旧身份 outbox 操作，旧身份已确认过时入队删除事实。规范见 R9.1_SPEC §49 与 DATA_CONTRACTS「同步与账号隔离」；测试 `guest_login_migration_test.dart` 与 `server/test/record_writer_test.dart`。
+- **语音输入（R12 P2）**：不自研识别、不新增录音权限；L0 速记与 L1/L2 Composer 标题框新增麦克风按钮，点击只显示当前平台系统语音输入方式的说明条（Win + H / Gboard 麦克风 / 听写等）并声明不录音、不上传。规范见 R9.1_SPEC §48 与 CONSTRAINTS「语音输入只做系统键盘引导」；测试 `r9_voice_input_test.dart` 12 项通过。
+- **验证**：`flutter test --no-pub test/domain/sync/ test/domain/mcp/` 96 项通过；`cd server && dart test` 307 项通过；改动文件 `dart analyze` 与 `python tool/check_whitespace.py` 干净。真实账号登录与托管服务器跨设备归并、真机系统语音输入仍待真实环境验收。
+
+### 2026-12-24 体验反馈修订：AI 统一入口、桌面标签排序、图标与子任务前置
+
+- **AI 统一入口**：新增共享 `R9AiEntryButton`；桌面顶栏（AI 胶囊按钮）与手机 Today/待办/日历/我的页头常驻同一个 AI 入口，未配置或关闭 AI 开关时也不隐藏；桌面设置主导航补回 AI 助手配置入口。保存 AI 配置自动开启开关，关闭开关只停用生成与对话，避免“已配置但无入口”。
+- **桌面/手机导航排序一致**：桌面顶栏 Today/待办/日历与手机底部导航共用 `R9Workspace.dockOrder` 与 `r9_workspace_dock_order`，桌面支持直接拖拽标签换序并保留隐藏的“我的”槽位，点击仍切换工作区。
+- **图标统一**：Windows `app_icon.ico` 由 Flutter 默认图标替换为手机端星芒蓝底图标（16/24/32/48/64/128/256 七档），托盘同步；Web favicon 与 PWA 图标统一，maskable 图标改为满底渐变并保留安全区。
+- **子任务前置**：待办详情把「子任务」及完成计数、AI 拆解、添加入口移到标题与状态之后、「时间」之前，手机与桌面无需长滚动即可看到。
+- **隐私锁桌面失焦修复**：桌面端窗口失去焦点（`inactive` / `hidden`）不再显示应用切换遮盖或锁屏，内容保持可见；应用切换遮盖只在 Android / iOS 且隐私锁启用时出现；桌面端 `paused` / `detached` 且未在认证时仍正常锁定；隐私锁关闭时所有平台忽略生命周期变化。
+- **验证**：`dart analyze .`、`python tool/check_whitespace.py` 通过；相关 widget/provider 测试新增 AI 入口常驻、桌面拖拽排序、手机子任务首屏可见、桌面失焦不遮盖且暂停仍锁定用例；Windows 与 Linux golden 基线已更新。
+
 ### R11 日历交互与系统日历双向同步（2026-12-22 起，进行中）
 
 用户已确认日历交互方案并授权启动本轮（先更新规范，再按批次实施），排在 R10 遗留项之前。
@@ -73,6 +140,7 @@
 - **平台实测**：Android widget 启动器布局、iOS 通知冷启动及 widget / Quick Add 交互仍需真机或模拟器证据；Windows Android 验收与 APK 构建优先派到 Windows 环境；旧 CI 或构建通过不代表这些交互已验收。
 - **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android（MuMu Android 15）已验证排期/回读/替换/取消、精确闹钟（`RTC_WAKEUP`，`exactAllowReason=policy_permission`）与真实投递（`dumpsys notification` 可见标题、正文与动作），详见 [CONSTRAINTS](CONSTRAINTS.md)「Android 真机（MuMu）验证记录」。**仍未验收**：设备重启后提醒恢复（MuMu 对清单接收器跳过 `BOOT_COMPLETED` 派发，属模拟器策略限制，需真机复验）、iOS 真机投递与冷启动、通知动作点击写入、权限撤回/时区变化/跨 DST 真机行为。
 - **跨设备同步**：多人/多设备的冲突与离线合并仍以服务器与真实账号环境为准；本机验证覆盖的是状态显示与失败提示，不等同于同步语义全链路验收。
+- **Windows 桌面悬浮窗（剩余项）**：本机真实桌面已验证显示/隐藏、快速添加、勾选完成、置顶、拖动、缩放、关闭、重开恢复、打开主窗口与主/小组件数据同步；**未验证**：隐私锁开启时的锁定占位（需先设 PIN）、多显示器/不同 DPI 切换下的位置校正、第二引擎的 `path_provider_windows`/`shared_preferences_windows` 插件注册（本机 debug 构建下均正常工作，但 release 构建未实测）、高并发写下的 SQLite 锁竞争。P3-1 多实例/托盘快速添加仍为待办。
 - **后台同步**：后台同步仍未重建（见 [START_HERE](START_HERE.md)），当前同步依赖前台触发与手动 Sync Now。
 
 Phase 3 / PR #123 的差异清单与阶段证据（`docs/evidence/r9.1-phase3-*`、`docs/evidence/r9.1-integration/`）是历史资料，不再作为当前验收清单；其中仍然真实的缺陷已并入上述问题域。其他历史待办保留在 [历史路线图](archive/baseline-2026-12/ROADMAP-legacy.md)，状态可能过期。

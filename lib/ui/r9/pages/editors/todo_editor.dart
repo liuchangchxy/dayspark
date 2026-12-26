@@ -14,8 +14,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   late final TextEditingController _title;
   late final TextEditingController _notes;
   late int _calendarId;
+  late String _spaceSlug;
   late int _priority;
   late int? _effortMinutes;
+  // R9.1 §53: the AI autonomy judgement and its optional one-line reason.
+  // Null means "not judged"; the two chips toggle either value on and off.
+  String? _aiAutonomy;
+  late final TextEditingController _aiAutonomyReason;
   late String _status;
   late DateTime? _due;
   late bool _dueHasTime;
@@ -44,8 +49,15 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     _title = TextEditingController(text: todo.summary);
     _notes = TextEditingController(text: todo.description ?? '');
     _calendarId = todo.calendarId;
+    _spaceSlug = todo.spaceId ?? personalSpaceSlug;
     _priority = todo.priority;
     _effortMinutes = normalizeEffortMinutes(todo.effortMinutes);
+    _aiAutonomy = normalizeAiAutonomyRead(todo.aiAutonomy);
+    _aiAutonomyReason = TextEditingController(
+      text: _aiAutonomy == null
+          ? ''
+          : normalizeAiAutonomyReasonRead(todo.aiAutonomyReason) ?? '',
+    );
     _status = todo.status;
     _due = todo.dueDate;
     _dueHasTime = dueHasClock(todo.dueDate, explicit: todo.dueHasTime);
@@ -62,6 +74,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   void dispose() {
     _title.dispose();
     _notes.dispose();
+    _aiAutonomyReason.dispose();
     super.dispose();
   }
 
@@ -268,8 +281,16 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     if (_title.text.trim() != _todo.summary.trim()) return true;
     if (_notes.text.trim() != (_todo.description ?? '').trim()) return true;
     if (_calendarId != _todo.calendarId) return true;
+    if (_spaceSlug != (_todo.spaceId ?? personalSpaceSlug)) return true;
     if (_priority != _todo.priority) return true;
     if (_effortMinutes != normalizeEffortMinutes(_todo.effortMinutes)) {
+      return true;
+    }
+    if (_aiAutonomy != normalizeAiAutonomyRead(_todo.aiAutonomy)) return true;
+    if (_autonomyReasonForSave() !=
+        (_aiAutonomy == null
+            ? null
+            : normalizeAiAutonomyReasonRead(_todo.aiAutonomyReason))) {
       return true;
     }
     if (_status != _todo.status) return true;
@@ -324,12 +345,29 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   }
 
   Future<void> _pickEffort() async {
-    final picked = await showR9EffortPicker(
-      context,
-      initial: _effortMinutes,
-    );
+    final picked = await showR9EffortPicker(context, initial: _effortMinutes);
     if (picked == null || !mounted) return;
     setState(() => _effortMinutes = normalizeEffortMinutes(picked));
+  }
+
+  /// The reason as it is written: trimmed, empty reads as null, and a no
+  /// judgement never carries a reason (`R9.1 §53`).
+  String? _autonomyReasonForSave() {
+    if (_aiAutonomy == null) return null;
+    final trimmed = _aiAutonomyReason.text.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// Selecting the active chip again clears the judgement (and its reason).
+  void _toggleAutonomy(String? value) {
+    setState(() {
+      if (_aiAutonomy == value) {
+        _aiAutonomy = null;
+        _aiAutonomyReason.clear();
+      } else {
+        _aiAutonomy = value;
+      }
+    });
   }
 
   Future<void> _aiParse() async {
@@ -401,6 +439,9 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
         if (tagById[id] != null) tagById[id]!,
     ];
     final anchor = _due != null && _dueHasTime ? _due : null;
+    final spaces =
+        ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    final spaceLabel = _spaceLabelFor(l, spaces, _spaceSlug);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
       child: Column(
@@ -503,6 +544,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
             title: l.organizer,
             children: [
               _EditorField(
+                label: l.space,
+                value: spaceLabel,
+                icon: Icons.workspaces_outline,
+                onTap: _pickSpace,
+              ),
+              const SizedBox(height: 8),
+              _EditorField(
                 label: l.calendar,
                 value:
                     ref.watch(r9CalendarsProvider)[_calendarId]?.name ??
@@ -545,6 +593,39 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                 onTap: _pickEffort,
               ),
               const SizedBox(height: 14),
+              Text(
+                l.autonomySection,
+                style: R9Type.fieldValue.copyWith(color: ds.ink2),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  R9Chip(
+                    key: const ValueKey('autonomy:autonomous'),
+                    label: l.autonomyAutonomous,
+                    selected: _aiAutonomy == aiAutonomyAutonomous,
+                    onTap: () => _toggleAutonomy(aiAutonomyAutonomous),
+                  ),
+                  R9Chip(
+                    key: const ValueKey('autonomy:human_required'),
+                    label: l.autonomyHumanRequired,
+                    selected: _aiAutonomy == aiAutonomyHumanRequired,
+                    onTap: () => _toggleAutonomy(aiAutonomyHumanRequired),
+                  ),
+                ],
+              ),
+              if (_aiAutonomy != null)
+                _AutonomyReasonInput(
+                  key: const ValueKey('autonomy:reason'),
+                  label: l.autonomyReason,
+                  controller: _aiAutonomyReason,
+                  hint: l.autonomyReasonHint,
+                  maxLength: aiAutonomyReasonMaxLength,
+                  onChanged: (_) => setState(() {}),
+                ),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Text(
@@ -721,6 +802,102 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     setState(() => _reminders = result);
   }
 
+  String _spaceLabelFor(
+    R9EditorStrings l,
+    List<SpaceRecord> spaces,
+    String slug,
+  ) {
+    if (slug == personalSpaceSlug) return l.spacePersonal;
+    if (slug == sharedSpaceSlug) return l.spaceShared;
+    for (final space in spaces) {
+      if (space.slug == slug) return space.name;
+    }
+    return slug;
+  }
+
+  Future<void> _pickSpace() async {
+    final l = R9EditorStrings.of(context);
+    final spaces = await ref.read(spacesProvider.future);
+    if (!mounted) return;
+    final picked = await _showR9Dialog<String>(
+      context,
+      maxWidth: 380,
+      builder: (dialogContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _DialogHead(
+            title: l.spacePickerTitle,
+            onClose: () => Navigator.of(dialogContext).pop(),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final space in spaces)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(
+                        dialogContext.r9.r(R9Size.r4),
+                      ),
+                      onTap: () => Navigator.of(dialogContext).pop(space.slug),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              space.slug == sharedSpaceSlug
+                                  ? Icons.inbox_outlined
+                                  : space.slug == personalSpaceSlug
+                                  ? Icons.person_outline
+                                  : Icons.workspaces_outline,
+                              size: 16,
+                              color: dialogContext.r9.muted,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _spaceLabelFor(l, spaces, space.slug),
+                                    style: R9Type.body.copyWith(
+                                      color: dialogContext.r9.ink2,
+                                    ),
+                                  ),
+                                  if (!isBuiltInSpaceSlug(space.slug))
+                                    Text(
+                                      space.slug,
+                                      style: R9Type.micro.copyWith(
+                                        color: dialogContext.r9.faint,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (_spaceSlug == space.slug)
+                              Icon(
+                                Icons.check,
+                                size: 15,
+                                color: dialogContext.r9.primary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _spaceSlug = picked);
+  }
+
   Future<void> _pickCalendar() async {
     final picked = await showR9CalendarPicker(
       context,
@@ -807,8 +984,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               )..where((row) => row.todoSyncId.equals(syncId))).get();
         final targetIsCompleted = states.any(
           (state) =>
-              state.occurrenceId == occurrenceId &&
-              state.status == 'completed',
+              state.occurrenceId == occurrenceId && state.status == 'completed',
         );
         final index = seriesIndex(existingSpec, target);
         final isFirst = index == 0;
@@ -871,6 +1047,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           ? null
           : dueValueFor(_due, withTime: _dueHasTime);
       final notes = _notes.text.trim();
+      final autonomy = _aiAutonomy;
+      final autonomyReason = _autonomyReasonForSave();
       final newAttachmentBytes = await _resolveNewAttachmentBytes();
       final db = ref.read(databaseProvider);
 
@@ -890,8 +1068,11 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           summary: Value(title),
           description: Value(notes.isEmpty ? null : notes),
           calendarId: Value(_calendarId),
+          spaceId: Value(_spaceSlug),
           priority: Value(_priority),
           effortMinutes: Value(_effortMinutes),
+          aiAutonomy: Value(autonomy),
+          aiAutonomyReason: Value(autonomyReason),
           status: scope == _EditScope.thisOccurrence
               ? Value(_status)
               : const Value.absent(),
@@ -962,8 +1143,11 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               summary: Value(title),
               description: Value(notes.isEmpty ? null : notes),
               calendarId: Value(_calendarId),
+              spaceId: Value(_spaceSlug),
               priority: Value(_priority),
               effortMinutes: Value(_effortMinutes),
+              aiAutonomy: Value(autonomy),
+              aiAutonomyReason: Value(autonomyReason),
               status: targetCompleted ? const Value.absent() : Value(_status),
               dueDate: _unknownLegacy ? const Value.absent() : Value(due),
               dueHasTime: _unknownLegacy
@@ -1236,9 +1420,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     var newIndex = 0;
     for (final draft in _attachments) {
       final id = draft.id;
-      final data = id != null
-          ? copiedById[id]
-          : newAttachmentBytes[newIndex++];
+      final data = id != null ? copiedById[id] : newAttachmentBytes[newIndex++];
       if (data == null) continue;
       final stage = await ref.read(insertAttachmentRowProvider)(
         tx,
@@ -1430,7 +1612,7 @@ class _EditScopeDialog extends StatelessWidget {
   }) {
     final ds = context.r9;
     return InkWell(
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       onTap: enabled ? () => Navigator.of(context).pop(scope) : null,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
@@ -1450,9 +1632,7 @@ class _EditScopeDialog extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               body,
-              style: R9Type.meta.copyWith(
-                color: enabled ? ds.muted : ds.faint,
-              ),
+              style: R9Type.meta.copyWith(color: enabled ? ds.muted : ds.faint),
             ),
             if (note != null)
               Padding(
@@ -1466,6 +1646,61 @@ class _EditScopeDialog extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// R9.1 §53: the optional one-line reason beside the judgement chips. Unlike
+/// [_EditorInput] it caps the text at [maxLength] and grows to two lines, so
+/// the saved value always fits the contract's 500-character bound.
+class _AutonomyReasonInput extends StatelessWidget {
+  const _AutonomyReasonInput({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.hint,
+    required this.maxLength,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String hint;
+  final int maxLength;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
+          const SizedBox(height: 4),
+          TextField(
+            controller: controller,
+            minLines: 1,
+            maxLines: 2,
+            maxLength: maxLength,
+            onChanged: onChanged,
+            style: R9Type.body.copyWith(color: ds.ink),
+            decoration: InputDecoration(
+              isCollapsed: true,
+              hintText: hint,
+              hintStyle: R9Type.body.copyWith(color: ds.faint),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Divider(height: 1, color: ds.lineSoft),
+        ],
       ),
     );
   }

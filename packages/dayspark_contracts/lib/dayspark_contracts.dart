@@ -1,4 +1,6 @@
 export 'src/agent_tag.dart';
+export 'src/ai_autonomy.dart';
+export 'src/spaces.dart';
 export 'src/attachment_api.dart' show AttachmentUploadResponse;
 export 'src/device_dto.dart' show DeviceDto, DeviceListResponse;
 export 'src/errors.dart';

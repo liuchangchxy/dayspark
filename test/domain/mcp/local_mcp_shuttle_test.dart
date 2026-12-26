@@ -37,14 +37,34 @@ void main() {
 
   Future<Map<String, dynamic>> callTool(
     String name,
-    Map<String, Object?> args,
-  ) async {
-    final decoded = await rpc('tools/call', <String, Object?>{
-      'name': name,
-      'arguments': args,
-    });
+    Map<String, Object?> args, {
+    String? space,
+  }) async {
+    final id = nextId++;
+    final response = await shuttle.handleJsonRpc(
+      jsonEncode(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': id,
+        'method': 'tools/call',
+        'params': <String, Object?>{'name': name, 'arguments': args},
+      }),
+      space: space,
+    );
+    expect(response.statusCode, 200, reason: response.body);
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    expect(decoded['error'], isNull, reason: response.body);
     final result = decoded['result'] as Map<String, dynamic>;
-    expect(result['isError'], isNot(true), reason: responseText(result));
+    if (result['isError'] == true) return result;
+    return jsonDecode(responseText(result)) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> callToolError(
+    String name,
+    Map<String, Object?> args, {
+    String? space,
+  }) async {
+    final result = await callTool(name, args, space: space);
+    expect(result['isError'], isTrue, reason: responseText(result));
     return jsonDecode(responseText(result)) as Map<String, dynamic>;
   }
 
@@ -64,12 +84,16 @@ void main() {
       'protocolVersion': '2025-03-26',
     });
     expect(init['result']['serverInfo']['name'], 'dayspark');
+    final instructions = init['result']['instructions'] as String;
+    expect(instructions, contains('claim_next_task'));
+    expect(instructions, contains('human_required'));
+    expect(instructions, contains('blocked'));
 
     final list = await rpc('tools/list');
     final tools = (list['result']['tools'] as List)
         .map((tool) => (tool as Map<String, dynamic>)['name'])
         .toSet();
-    expect(tools, hasLength(24));
+    expect(tools, hasLength(26));
     expect(
       tools,
       containsAll(<String>[
@@ -183,6 +207,152 @@ void main() {
     expect(linkedTodoIds, containsAll(<int>[parentRow.id, childRow.id]));
   });
 
+  test('spaces scope tasks, keep shared visible, and record provenance',
+      () async {
+    await db.into(db.spaces).insert(
+          SpacesCompanion.insert(slug: 'proj-a', name: 'Project A'),
+        );
+    await db.into(db.spaces).insert(
+          SpacesCompanion.insert(slug: 'proj-b', name: 'Project B'),
+        );
+
+    final taskA = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project A task'},
+      space: 'proj-a',
+    );
+    final taskB = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project B task'},
+      space: 'proj-b',
+    );
+    final sharedTask = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Shared task'},
+      space: 'shared',
+    );
+    final personalTask = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Personal task'},
+    );
+    final mapA = taskA['task'] as Map;
+    final mapB = taskB['task'] as Map;
+    final idA = mapA['task_id'] as String;
+    final idB = mapB['task_id'] as String;
+    expect(mapA['space'], 'proj-a');
+    expect(mapA['created_by'], 'agent');
+    expect(mapA['last_modified_by'], 'agent');
+    expect(mapA['tags'], [agentTagName]);
+    expect(mapB['space'], 'proj-b');
+    expect((sharedTask['task'] as Map)['space'], 'shared');
+    expect((personalTask['task'] as Map)['space'], 'personal');
+
+    final listA = await callTool(
+      'list_tasks',
+      <String, Object?>{'status': 'any'},
+      space: 'proj-a',
+    );
+    expect(listA['session_space'], 'proj-a');
+    final titlesA = (listA['tasks'] as List)
+        .map((task) => (task as Map)['title'])
+        .toSet();
+    expect(titlesA, {'Project A task', 'Shared task'});
+
+    final personalList = await callTool(
+      'list_tasks',
+      <String, Object?>{'status': 'any'},
+    );
+    expect(
+      (personalList['tasks'] as List)
+          .map((task) => (task as Map)['title'])
+          .toSet(),
+      {'Personal task', 'Shared task'},
+    );
+
+    final crossUpdate = await callToolError(
+      'update_task',
+      <String, Object?>{'task_id': idB, 'title': 'Hijacked'},
+      space: 'proj-a',
+    );
+    expect(crossUpdate['code'], 'SPACE_SCOPE');
+    final explicitUpdate = await callTool(
+      'update_task',
+      <String, Object?>{
+        'task_id': idB,
+        'space': 'proj-b',
+        'title': 'Project B renamed',
+      },
+      space: 'proj-a',
+    );
+    expect((explicitUpdate['task'] as Map)['title'], 'Project B renamed');
+    expect((explicitUpdate['task'] as Map)['last_modified_by'], 'agent');
+
+    final crossComplete = await callToolError(
+      'complete_task',
+      <String, Object?>{'task_id': idB},
+      space: 'proj-a',
+    );
+    expect(crossComplete['code'], 'SPACE_SCOPE');
+    final explicitComplete = await callTool(
+      'complete_task',
+      <String, Object?>{'task_id': idB, 'space': 'proj-b'},
+      space: 'proj-a',
+    );
+    expect((explicitComplete['task'] as Map)['space'], 'proj-b');
+
+    final ownChild = await callTool(
+      'create_task',
+      <String, Object?>{'title': 'Project A subtask', 'parent_id': idA},
+      space: 'proj-a',
+    );
+    expect((ownChild['task'] as Map)['space'], 'proj-a');
+    expect((ownChild['task'] as Map)['tags'], [agentTagName]);
+    final crossParent = await callToolError(
+      'create_task',
+      <String, Object?>{'title': 'Wrong parent', 'parent_id': idB},
+      space: 'proj-a',
+    );
+    expect(crossParent['code'], 'SPACE_SCOPE');
+
+    final rows = await db.select(db.todos).get();
+    final rowA = rows.singleWhere((todo) => todo.syncId == idA);
+    final rowB = rows.singleWhere((todo) => todo.syncId == idB);
+    final rowShared = rows.singleWhere(
+      (todo) => todo.summary == 'Shared task',
+    );
+    final rowPersonal = rows.singleWhere(
+      (todo) => todo.summary == 'Personal task',
+    );
+    expect(rowA.spaceId, 'proj-a');
+    expect(rowB.spaceId, 'proj-b');
+    expect(rowShared.spaceId, 'shared');
+    expect(rowPersonal.spaceId, 'personal');
+    expect(rowA.createdBy, 'agent');
+    expect(rowA.lastModifiedBy, 'agent');
+
+    final tags = await db.select(db.tags).get();
+    expect(
+      tags.where((tag) => tag.name.startsWith('project:')),
+      isEmpty,
+    );
+
+    final spaces = await db.select(db.spaces).get();
+    final projA = spaces.singleWhere((space) => space.slug == 'proj-a');
+    expect(projA.syncId, isNotNull);
+    expect(projA.syncId, isNotEmpty);
+
+    final listed = await callTool(
+      'list_spaces',
+      <String, Object?>{},
+      space: 'proj-a',
+    );
+    final slugs = (listed['spaces'] as List)
+        .map((space) => (space as Map)['slug'])
+        .toSet();
+    expect(slugs, containsAll(['personal', 'shared', 'proj-a', 'proj-b']));
+    expect(listed['session_space'], 'proj-a');
+  });
+
   test('complete, reopen, update and trash round-trip onto app rows', () async {
     final created = await callTool('create_task', <String, Object?>{
       'title': 'Write report',
@@ -275,5 +445,122 @@ void main() {
     final contents = decoded['result']['contents'] as List;
     final text = (contents.first as Map)['text'] as String;
     expect(text, contains('Today task'));
+  });
+
+  test('ai autonomy round-trips through the shuttle and claim_next_task',
+      () async {
+    final created = await callTool('create_task', <String, Object?>{
+      'title': 'Fix export overflow',
+      'ai_autonomy': 'autonomous',
+      'ai_autonomy_reason': 'Code and tests run locally',
+    });
+    final taskId = (created['task'] as Map)['task_id'] as String;
+
+    final fetched = await callTool('get_task', <String, Object?>{
+      'task_id': taskId,
+    });
+    final fetchedTask = fetched['task'] as Map;
+    expect(fetchedTask['ai_autonomy'], 'autonomous');
+    expect(fetchedTask['ai_autonomy_reason'], 'Code and tests run locally');
+
+    final listed = await callTool('list_tasks', <String, Object?>{});
+    final listedTask = (listed['tasks'] as List)
+        .cast<Map<String, dynamic>>()
+        .singleWhere((task) => task['task_id'] == taskId);
+    expect(listedTask['ai_autonomy'], 'autonomous');
+    expect(listedTask['ai_autonomy_reason'], 'Code and tests run locally');
+
+    final claimed = await callTool('claim_next_task', <String, Object?>{});
+    expect((claimed['task'] as Map)['task_id'], taskId);
+    expect((claimed['task'] as Map)['ai_autonomy'], 'autonomous');
+    expect(claimed['session_space'], 'personal');
+    expect(claimed['skipped'], isEmpty);
+
+    final outboxBefore = (await db.select(db.syncOutbox).get())
+        .map((op) => op.opId)
+        .toList();
+    final again = await callTool('claim_next_task', <String, Object?>{});
+    expect((again['task'] as Map)['task_id'], taskId);
+    final outboxAfter = (await db.select(db.syncOutbox).get())
+        .map((op) => op.opId)
+        .toList();
+    expect(outboxAfter, outboxBefore, reason: 'claim_next_task is read-only');
+
+    // The app row carries the judgement, and the outbox payload syncs it.
+    final todo = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals(taskId))).getSingle();
+    expect(todo.aiAutonomy, 'autonomous');
+    expect(todo.aiAutonomyReason, 'Code and tests run locally');
+    final todoOps = (await db.select(db.syncOutbox).get()).where(
+      (op) => op.recordId == taskId && op.op == OpType.upsert.name,
+    );
+    expect(todoOps, isNotEmpty);
+    final payload =
+        jsonDecode(todoOps.last.payloadJson!) as Map<String, dynamic>;
+    expect(payload['aiAutonomy'], 'autonomous');
+    expect(payload['aiAutonomyReason'], 'Code and tests run locally');
+
+    // A human-required task is listed in skipped with its reason.
+    final human = await callTool('create_task', <String, Object?>{
+      'title': 'Check on phone',
+      'ai_autonomy': 'human_required',
+      'ai_autonomy_reason': 'Needs a real device',
+    });
+    final humanId = (human['task'] as Map)['task_id'] as String;
+    final next = await callTool('claim_next_task', <String, Object?>{});
+    expect((next['task'] as Map)['task_id'], taskId);
+    final skipped = (next['skipped'] as List).cast<Map<String, dynamic>>();
+    expect(skipped, hasLength(1));
+    expect(skipped.single['task_id'], humanId);
+    expect(skipped.single['title'], 'Check on phone');
+    expect(skipped.single['reason'], 'Needs a real device');
+
+    // Clearing the judgement clears the reason on the app row too.
+    final cleared = await callTool('update_task', <String, Object?>{
+      'task_id': taskId,
+      'ai_autonomy': null,
+    });
+    expect((cleared['task'] as Map)['ai_autonomy'], isNull);
+    expect((cleared['task'] as Map)['ai_autonomy_reason'], isNull);
+    final clearedTodo = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals(taskId))).getSingle();
+    expect(clearedTodo.aiAutonomy, isNull);
+    expect(clearedTodo.aiAutonomyReason, isNull);
+  });
+
+  test(
+      'claim_next_task holds back an autonomous subtask while the parent is '
+      'open, and releases it after the parent completes', () async {
+    final parent = await callTool('create_task', <String, Object?>{
+      'title': 'Decide sync direction',
+      'ai_autonomy': 'human_required',
+      'ai_autonomy_reason': 'Product decision',
+    });
+    final parentId = (parent['task'] as Map)['task_id'] as String;
+    final child = await callTool('create_task', <String, Object?>{
+      'title': 'Implement WebDAV provider',
+      'parent_id': parentId,
+      'ai_autonomy': 'autonomous',
+      'ai_autonomy_reason': 'Can be built locally',
+    });
+    final childId = (child['task'] as Map)['task_id'] as String;
+
+    final waiting = await callTool('claim_next_task', <String, Object?>{});
+    expect(waiting['task'], isNull);
+    // The open parent is human_required, so it stays in skipped as usual.
+    final skipped = (waiting['skipped'] as List).cast<Map<String, dynamic>>();
+    expect(skipped.map((s) => s['task_id']), [parentId]);
+    final blocked = (waiting['blocked'] as List).cast<Map<String, dynamic>>();
+    expect(blocked, hasLength(1));
+    expect(blocked.single['task_id'], childId);
+    expect(blocked.single['parent_id'], parentId);
+    expect(blocked.single['parent_title'], 'Decide sync direction');
+
+    await callTool('complete_task', <String, Object?>{'task_id': parentId});
+    final released = await callTool('claim_next_task', <String, Object?>{});
+    expect((released['task'] as Map)['task_id'], childId);
+    expect(released['blocked'], isEmpty);
   });
 }

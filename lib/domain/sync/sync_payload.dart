@@ -4,6 +4,8 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark/domain/utils/effort.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart';
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:uuid/uuid.dart';
 
 const Uuid _calendarUuid = Uuid();
@@ -25,8 +27,15 @@ Map<String, dynamic> dirtyFields(
 ) {
   final dirty = <String, dynamic>{};
   for (final field in current.entries) {
-    if (!lastKnownServer.containsKey(field.key) ||
-        lastKnownServer[field.key] != field.value) {
+    if (!lastKnownServer.containsKey(field.key)) {
+      // A key the last-known payload never carried (an older snapshot written
+      // before the field existed) means "absent", which equals null: a new
+      // nullable field must not look like a local edit just because the
+      // snapshot predates it.
+      if (field.value != null) dirty[field.key] = field.value;
+      continue;
+    }
+    if (lastKnownServer[field.key] != field.value) {
       dirty[field.key] = field.value;
     }
   }
@@ -67,14 +76,38 @@ Future<String> ensureCalendarSyncId(AppDatabase db, int calendarId) async {
   return newSyncId;
 }
 
-String _localTimeZoneName() {
+void _ensureTimeZoneData() {
+  if (!tz.timeZoneDatabase.isInitialized) {
+    tzdata.initializeTimeZones();
+  }
+}
+
+/// The device's pinned IANA wall-clock zone, carried on every event payload
+/// as `timezone`. Falls back to `UTC` when the database is unavailable.
+String localTimeZoneName() {
   try {
-    if (!tz.timeZoneDatabase.isInitialized) {
-      tzdata.initializeTimeZones();
-    }
+    _ensureTimeZoneData();
     return tz.local.name;
   } on Object {
     return 'UTC';
+  }
+}
+
+/// Mirrors the server's `_resolveTimeZone`: a payload timezone is usable only
+/// when it passes [IanaTimeZone.validateSyntax] and names a known location.
+/// Missing, malformed or unknown values fall back to UTC on the server, so
+/// clients treat them as "needs backfill".
+bool isValidIanaTimeZone(Object? raw) {
+  if (raw is! String) return false;
+  final name = raw.trim();
+  if (name.isEmpty) return false;
+  try {
+    IanaTimeZone.validateSyntax(name);
+    _ensureTimeZoneData();
+    tz.getLocation(name);
+    return true;
+  } on Object {
+    return false;
   }
 }
 
@@ -93,7 +126,10 @@ Future<Map<String, Object?>> eventToPayload(AppDatabase db, Event e) async {
     'exdates': e.exdates,
     // The series wall-clock zone lets the server expand recurring events with
     // the same DST semantics as the client; startDt/endDt stay UTC instants.
-    'timezone': _localTimeZoneName(),
+    'timezone': localTimeZoneName(),
+    // S-10: the ICS identity travels so the same imported item is recognised
+    // on another device instead of being imported twice. Null for local rows.
+    'icsUid': e.icsUid,
     'deletedAt': isoOf(e.deletedAt),
     'createdAt': isoOf(e.createdAt),
     'updatedAt': isoOf(e.updatedAt),
@@ -110,6 +146,9 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     parentSyncId = parent?.syncId;
   }
   final calSyncId = await ensureCalendarSyncId(db, t.calendarId);
+  // R9.1 §53: both keys always travel; a null judgement forces the reason
+  // to null, and malformed local values read as "not judged".
+  final aiAutonomy = normalizeAiAutonomyRead(t.aiAutonomy);
   return <String, Object?>{
     'calendarId': t.calendarId,
     'calendarSyncId': calSyncId,
@@ -137,6 +176,16 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     // Local integer ids are device-scoped and cannot cross devices; the
     // parent travels as its sync UUID and is resolved back on apply.
     'parentSyncId': parentSyncId,
+    // S-10: the ICS / import identity travels for cross-device dedup.
+    'icsUid': t.icsUid,
+    'spaceId': t.spaceId ?? personalSpaceSlug,
+    'createdBy': t.createdBy ?? 'human',
+    'lastModifiedBy': t.lastModifiedBy ?? 'human',
+    // R9.1 §53: AI autonomy judgement and its one-line reason.
+    'aiAutonomy': aiAutonomy,
+    'aiAutonomyReason': aiAutonomy == null
+        ? null
+        : normalizeAiAutonomyReasonRead(t.aiAutonomyReason),
     ...TodoRecurrence.fromTodo(t).toJson(),
   };
 }
@@ -150,6 +199,8 @@ Map<String, Object?> taskAllocationToPayload(TaskAllocation allocation) =>
       'state': allocation.state,
       'createdAt': isoOf(allocation.createdAt),
       'updatedAt': isoOf(allocation.updatedAt),
+      'createdBy': allocation.createdBy,
+      'lastModifiedBy': allocation.lastModifiedBy,
     };
 
 Map<String, Object?> taskInstanceStateToPayload(TaskInstanceState state) =>
@@ -170,6 +221,18 @@ Map<String, Object?> reminderToPayload(Reminder reminder) => <String, Object?>{
   // the move, which made reminder/parent arrival order decide the result.
   'offsetSeconds': reminder.offsetSeconds,
   'isTriggered': reminder.isTriggered,
+};
+
+Map<String, Object?> spaceToPayload(SpaceRecord space) => <String, Object?>{
+  'slug': space.slug,
+  'name': space.name,
+  'description': space.description,
+  'kind': space.kind,
+  'color': space.color,
+  'sortOrder': space.sortOrder,
+  'deletedAt': isoOf(space.deletedAt),
+  'createdAt': isoOf(space.createdAt),
+  'updatedAt': isoOf(space.updatedAt),
 };
 
 Map<String, Object?> tagToPayload(Tag tag) => <String, Object?>{

@@ -3,6 +3,7 @@ import '../app_database.dart';
 import '../tables/todos_table.dart';
 import '../tables/tags_table.dart';
 import '../tables/calendars_table.dart';
+import '../../../../domain/services/search_filter.dart';
 import '../../../../domain/services/search_relevance.dart';
 import '../tables/todo_tags_table.dart';
 import '../tables/attachments_table.dart';
@@ -37,6 +38,7 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         completedAt: Value(DateTime.now()),
         percentComplete: const Value(100),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
   }
@@ -48,6 +50,7 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         completedAt: const Value(null),
         percentComplete: const Value(0),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
   }
@@ -110,7 +113,10 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
-  Stream<List<Todo>> watchOrdinaryOverdue(DateTime startOfDay) {
+  Stream<List<Todo>> watchOrdinaryOverdue(
+    DateTime startOfDay, {
+    DateTime? earliest,
+  }) {
     return (select(todos)
           ..where(
             (t) =>
@@ -119,7 +125,10 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
                 t.rrule.isNull() &
                 t.recurrenceRule.isNull() &
                 t.dueDate.isNotNull() &
-                t.dueDate.isSmallerThanValue(startOfDay),
+                (earliest == null
+                    ? t.dueDate.isSmallerThanValue(startOfDay)
+                    : t.dueDate.isBiggerOrEqualValue(earliest) &
+                          t.dueDate.isSmallerThanValue(startOfDay)),
           )
           ..orderBy([
             (t) => OrderingTerm.asc(t.dueDate),
@@ -151,9 +160,12 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
     String query, {
     int limit = 100,
     int offset = 0,
+    SearchFilter filter = const SearchFilter(),
+    DateTime? now,
   }) {
     final pattern = SearchPattern(query);
     if (pattern.needle.isEmpty) return Future.value(const <Todo>[]);
+    final range = filter.resolveRange(now ?? DateTime.now());
     final summary = todos.summary.lower();
     final notes = todos.description.lower();
     final tagHit = existsQuery(
@@ -205,7 +217,8 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
                 (summary.like(pattern.contains, escapeChar: kSearchLikeEscape) |
                     notes.like(pattern.contains, escapeChar: kSearchLikeEscape) |
                     tagHit |
-                    calendarHit),
+                    calendarHit) &
+                _searchFilterCondition(t, filter, range),
           )
           ..orderBy([
             (t) => OrderingTerm.desc(rank),
@@ -213,9 +226,46 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
             (t) => OrderingTerm.desc(hasDue),
             (t) => OrderingTerm.asc(t.dueDate),
             (t) => OrderingTerm.desc(t.updatedAt),
+            // Stable tiebreak: rows inserted in the same second share the
+            // default updatedAt, so relevance ties must still be repeatable.
+            (t) => OrderingTerm.asc(t.id),
           ])
           ..limit(limit, offset: offset))
         .get();
+  }
+
+  Expression<bool> _searchFilterCondition(
+    $TodosTable t,
+    SearchFilter filter,
+    ({DateTime? from, DateTime? to}) range,
+  ) {
+    Expression<bool> condition = const Constant(true);
+    switch (filter.status) {
+      case SearchStatusFilter.any:
+        break;
+      case SearchStatusFilter.open:
+        condition = condition & t.status.isNotIn(const ['COMPLETED', 'CANCELLED']);
+      case SearchStatusFilter.completed:
+        condition = condition & t.status.equals('COMPLETED');
+    }
+    if (range.from != null) {
+      condition = condition & t.dueDate.isBiggerOrEqualValue(range.from!);
+    }
+    if (range.to != null) {
+      condition = condition & t.dueDate.isSmallerThanValue(range.to!);
+    }
+    if (filter.calendarId != null) {
+      condition = condition & t.calendarId.equals(filter.calendarId!);
+    }
+    if (filter.tagId != null) {
+      final tagHit = existsQuery(
+        select(todoTags)..where(
+          (tt) => tt.todoId.equalsExp(t.id) & tt.tagId.equals(filter.tagId!),
+        ),
+      );
+      condition = condition & tagHit;
+    }
+    return condition;
   }
 
   Stream<List<Todo>> watchDeleted() {
@@ -238,8 +288,15 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
-  Future<void> emptyTrash() async {
-    final deleted = await (select(todos)..where((t) => t.deletedAt.isNotNull())).get();
+  /// Removes soft-deleted to-dos and their child rows. With [before], only
+  /// rows whose `deletedAt` is strictly earlier than [before] are removed;
+  /// rows deleted at exactly [before] stay.
+  Future<void> emptyTrash({DateTime? before}) async {
+    final query = select(todos)..where((t) => t.deletedAt.isNotNull());
+    if (before != null) {
+      query.where((t) => t.deletedAt.isSmallerThanValue(before));
+    }
+    final deleted = await query.get();
     final ids = deleted.map((t) => t.id).toList();
     if (ids.isEmpty) return;
     await transaction(() async {

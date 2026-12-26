@@ -4,6 +4,7 @@ import '../tables/events_table.dart';
 import '../tables/event_tags_table.dart';
 import '../tables/tags_table.dart';
 import '../tables/calendars_table.dart';
+import '../../../../domain/services/search_filter.dart';
 import '../../../../domain/services/search_relevance.dart';
 import '../tables/reminders_table.dart';
 import '../tables/attachments_table.dart';
@@ -59,9 +60,12 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
     String query, {
     int limit = 100,
     int offset = 0,
+    SearchFilter filter = const SearchFilter(),
+    DateTime? now,
   }) {
     final pattern = SearchPattern(query);
     if (pattern.needle.isEmpty) return Future.value(const <Event>[]);
+    final range = filter.resolveRange(now ?? DateTime.now());
     final summary = events.summary.lower();
     final notes = events.description.lower();
     final location = events.location.lower();
@@ -115,15 +119,53 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
                     notes.like(pattern.contains, escapeChar: kSearchLikeEscape) |
                     location.like(pattern.contains, escapeChar: kSearchLikeEscape) |
                     tagHit |
-                    calendarHit),
+                    calendarHit) &
+                _searchFilterCondition(t, filter, range),
           )
           ..orderBy([
             (t) => OrderingTerm.desc(rank),
             (t) => OrderingTerm.asc(t.startDt),
             (t) => OrderingTerm.desc(t.updatedAt),
+            // Stable tiebreak for rows sharing the same updatedAt second.
+            (t) => OrderingTerm.asc(t.id),
           ])
           ..limit(limit, offset: offset))
         .get();
+  }
+
+  Expression<bool> _searchFilterCondition(
+    $EventsTable t,
+    SearchFilter filter,
+    ({DateTime? from, DateTime? to}) range,
+  ) {
+    Expression<bool> condition = const Constant(true);
+    // Events carry no completion state, so a status filter leaves them out:
+    // "open" and "completed" are both to-do concepts.
+    switch (filter.status) {
+      case SearchStatusFilter.any:
+        break;
+      case SearchStatusFilter.open:
+      case SearchStatusFilter.completed:
+        condition = condition & const Constant(false);
+    }
+    if (range.from != null) {
+      condition = condition & t.startDt.isBiggerOrEqualValue(range.from!);
+    }
+    if (range.to != null) {
+      condition = condition & t.startDt.isSmallerThanValue(range.to!);
+    }
+    if (filter.calendarId != null) {
+      condition = condition & t.calendarId.equals(filter.calendarId!);
+    }
+    if (filter.tagId != null) {
+      final tagHit = existsQuery(
+        select(eventTags)..where(
+          (et) => et.eventId.equalsExp(t.id) & et.tagId.equals(filter.tagId!),
+        ),
+      );
+      condition = condition & tagHit;
+    }
+    return condition;
   }
 
   Stream<List<Event>> watchDeletedEvents() {
@@ -159,9 +201,15 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
     });
   }
 
-  Future<void> emptyEventTrash() async {
-    final deleted =
-        await (select(events)..where((t) => t.deletedAt.isNotNull())).get();
+  /// Removes soft-deleted events and their child rows. With [before], only
+  /// rows whose `deletedAt` is strictly earlier than [before] are removed;
+  /// rows deleted at exactly [before] stay.
+  Future<void> emptyEventTrash({DateTime? before}) async {
+    final query = select(events)..where((t) => t.deletedAt.isNotNull());
+    if (before != null) {
+      query.where((t) => t.deletedAt.isSmallerThanValue(before));
+    }
+    final deleted = await query.get();
     final ids = deleted.map((e) => e.id).toList();
     if (ids.isEmpty) return;
     await transaction(() async {

@@ -355,6 +355,65 @@ void main() {
     expect(child.parentId, isNull);
   });
 
+  test('todo hard-delete tombstone removes the local row and its children', () async {
+    final todoId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendarId,
+            summary: 'Purged remotely',
+            syncId: const Value('todo-hard'),
+            deletedAt: Value(DateTime.utc(2026, 9, 1)),
+          ),
+        );
+    await db
+        .into(db.reminders)
+        .insert(
+          RemindersCompanion.insert(
+            parentType: 'todo',
+            parentId: todoId,
+            triggerTime: DateTime(2026, 9, 2, 8),
+          ),
+        );
+    await db
+        .into(db.taskAllocations)
+        .insert(
+          TaskAllocationsCompanion.insert(
+            todoId: Value(todoId),
+            todoSyncId: const Value('todo-hard'),
+            startAt: DateTime.utc(2026, 9, 2, 9),
+            endAt: DateTime.utc(2026, 9, 2, 10),
+          ),
+        );
+    await db
+        .into(db.taskInstanceStates)
+        .insert(
+          TaskInstanceStatesCompanion.insert(
+            syncId: 'todo-hard-state',
+            todoSyncId: 'todo-hard',
+            todoId: Value(todoId),
+            occurrenceId: 'v2:DATE:2026-09-02',
+          ),
+        );
+
+    final applied = await applyRecord(
+      SyncRecord(
+        id: 'todo-hard',
+        type: RecordType.todo,
+        payload: const {'hardDelete': true},
+        rev: 3,
+        deleted: true,
+        serverTs: DateTime.utc(2026, 9, 25),
+      ),
+    );
+    expect(applied, true);
+    expect(await db.select(db.todos).get(), isEmpty);
+    expect(await db.select(db.reminders).get(), isEmpty);
+    expect(await db.select(db.taskAllocations).get(), isEmpty);
+    expect(await db.select(db.taskInstanceStates).get(), isEmpty);
+    expect(await db.select(db.syncOutbox).get(), isEmpty);
+  });
+
   test('malformed payload is skipped, not thrown', () async {
     final applied = await applyRecord(
       SyncRecord(

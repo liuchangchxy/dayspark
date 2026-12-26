@@ -1,14 +1,15 @@
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/events_provider.dart';
+import '../../../domain/providers/shortcuts_provider.dart';
 import '../../../domain/providers/todo_templates_provider.dart';
+import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_template.dart';
 import '../../../domain/utils/default_calendar.dart';
 import '../../../domain/utils/effort.dart';
-import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
@@ -16,9 +17,11 @@ import '../composer_submit.dart';
 import '../data.dart';
 import '../feedback.dart';
 import '../format.dart';
+import '../inline_tag_row.dart';
 import '../primitives.dart';
 import '../state.dart';
 import '../tokens.dart';
+import '../voice_input.dart';
 import 'editors.dart';
 import 'pickers/date_pickers.dart';
 import 'settings/settings_common.dart';
@@ -41,6 +44,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   final _notes = TextEditingController();
   final _titleFocus = FocusNode();
   bool _submitting = false;
+  bool _voiceHint = false;
   String? _syncedTitle;
   String? _syncedNotes;
 
@@ -107,15 +111,13 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
       decoration: BoxDecoration(
         color: ds.surface,
         borderRadius: widget.mobile
-            ? const BorderRadius.vertical(top: Radius.circular(R9Size.r7))
-            : BorderRadius.circular(R9Size.r6),
+            ? BorderRadius.vertical(top: Radius.circular(ds.r(R9Size.r7)))
+            : BorderRadius.circular(ds.r(R9Size.r6)),
         border: Border.all(color: ds.line),
         boxShadow: R9Shadows.two(context),
       ),
       child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-        },
+        shortcuts: r9DismissShortcuts(ref),
         child: Actions(
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(
@@ -138,6 +140,20 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _titleField(context, draft),
+                      if (_voiceHint)
+                        R9VoiceHint(
+                          mobile: widget.mobile,
+                          onDismiss: () => setState(() => _voiceHint = false),
+                        ),
+                      R9InlineTagRow(
+                        controller: _title,
+                        draftTitle: draft.title,
+                        mobile: widget.mobile,
+                        onTitleChanged: (value) {
+                          _syncedTitle = value;
+                          _notifier.setTitle(value);
+                        },
+                      ),
                       if (draft.suggestions.isNotEmpty)
                         _suggestions(context, draft),
                       _chips(context, draft),
@@ -244,60 +260,79 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         widget.mobile ? 16 : 12,
         widget.mobile ? 10 : 9,
       ),
-      child: TextField(
-        controller: _title,
-        focusNode: _titleFocus,
-        textInputAction: TextInputAction.done,
-        style: R9Type.composerInput.copyWith(
-          fontSize: widget.mobile ? 16 : 15,
-          color: ds.ink,
-        ),
-        decoration: InputDecoration(
-          isCollapsed: true,
-          hintText: draft.isTodo ? r9s.composerTodoHint : r9s.composerEventHint,
-          hintStyle: R9Type.composerInput.copyWith(
-            fontSize: widget.mobile ? 16 : 15,
-            color: ds.faint,
-            fontWeight: FontWeight.w400,
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _title,
+              focusNode: _titleFocus,
+              textInputAction: TextInputAction.done,
+              style: R9Type.composerInput.copyWith(
+                fontSize: widget.mobile ? 16 : 15,
+                color: ds.ink,
+              ),
+              decoration: InputDecoration(
+                isCollapsed: true,
+                hintText: draft.isTodo
+                    ? r9s.composerTodoHint
+                    : r9s.composerEventHint,
+                hintStyle: R9Type.composerInput.copyWith(
+                  fontSize: widget.mobile ? 16 : 15,
+                  color: ds.faint,
+                  fontWeight: FontWeight.w400,
+                ),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+              ),
+              onChanged: (value) {
+                _syncedTitle = value;
+                _notifier.setTitle(value);
+              },
+              onSubmitted: (_) => _submit(),
+            ),
           ),
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          disabledBorder: InputBorder.none,
-        ),
-        onChanged: (value) {
-          _syncedTitle = value;
-          _notifier.setTitle(value);
-        },
-        onSubmitted: (_) => _submit(),
+          R9VoiceInputButton(onPressed: _toggleVoiceHint),
+        ],
       ),
     );
+  }
+
+  /// Only reveals platform guidance and returns focus to the title field so
+  /// the system keyboard / Win+H can type; it never records audio.
+  void _toggleVoiceHint() {
+    setState(() => _voiceHint = !_voiceHint);
+    _titleFocus.requestFocus();
   }
 
   Widget _suggestions(BuildContext context, R9ComposerDraft draft) {
     final ds = context.r9;
     final nlp = draft.suggestions.first.result;
-    if (nlp.dateError != null || nlp.timeError != null) {
+    if (nlp.dateError != null || nlp.timeError != null || nlp.repeatError != null) {
       return Container(
         margin: EdgeInsets.symmetric(horizontal: widget.mobile ? 16 : 12),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
           color: ds.warnSoft,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         ),
         child: Text(
-          nlp.dateError != null ? r9s.nlpBadDate : r9s.nlpBadTime,
+          nlp.dateError != null
+              ? r9s.nlpBadDate
+              : nlp.timeError != null
+              ? r9s.nlpBadTime
+              : r9s.nlpBadRepeat,
           style: R9Type.micro.copyWith(color: ds.warn),
         ),
       );
     }
-    final label = _suggestionTarget(nlp);
     return Container(
       margin: EdgeInsets.symmetric(horizontal: widget.mobile ? 16 : 12),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
         color: ds.warnSoft,
-        borderRadius: BorderRadius.circular(R9Size.r3),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       ),
       child: Wrap(
         spacing: 6,
@@ -306,13 +341,22 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         children: [
           Icon(Icons.auto_awesome_outlined, size: 12, color: ds.warn),
           for (final suggestion in draft.suggestions)
-            _suggestionButton(context, draft, suggestion, label),
+            _suggestionButton(
+              context,
+              draft,
+              suggestion,
+              _suggestionTarget(suggestion),
+            ),
         ],
       ),
     );
   }
 
-  String _suggestionTarget(R9NlpResult nlp) {
+  String _suggestionTarget(R9Suggestion suggestion) {
+    final nlp = suggestion.result;
+    if (suggestion.action == R9SuggestionAction.repeat) {
+      return r9RepeatLabel(nlp.repeatRule);
+    }
     final date = nlp.date;
     final parts = <String>[];
     if (date != null) {
@@ -340,6 +384,8 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         suggestion.replace
             ? r9s.nlpReplaceEventTime(label)
             : r9s.nlpSetEventTime(label),
+      R9SuggestionAction.repeat =>
+        suggestion.replace ? r9s.nlpReplaceRepeat(label) : r9s.nlpSetRepeat(label),
       R9SuggestionAction.ignore => r9s.nlpIgnore,
     };
     return GestureDetector(
@@ -357,7 +403,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: ds.surface,
-          borderRadius: BorderRadius.circular(R9Size.r2),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
           border: Border.all(color: ds.warn.withValues(alpha: 0.45)),
         ),
         alignment: Alignment.center,
@@ -691,7 +737,12 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   Widget _moreOptionsRow(BuildContext context, R9ComposerDraft draft) {
     final ds = context.r9;
     return Padding(
-      padding: EdgeInsets.fromLTRB(widget.mobile ? 8 : 4, 0, widget.mobile ? 8 : 4, 0),
+      padding: EdgeInsets.fromLTRB(
+        widget.mobile ? 8 : 4,
+        0,
+        widget.mobile ? 8 : 4,
+        0,
+      ),
       child: Align(
         alignment: Alignment.centerLeft,
         child: TextButton(
@@ -955,7 +1006,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
                 Container(
                   decoration: BoxDecoration(
                     color: ds.surface,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     border: Border.all(color: ds.lineSoft),
                   ),
                   padding: const EdgeInsets.symmetric(
@@ -1392,10 +1443,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     }
   }
 
-  Future<void> _pickEffort(
-    BuildContext context,
-    R9ComposerDraft draft,
-  ) async {
+  Future<void> _pickEffort(BuildContext context, R9ComposerDraft draft) async {
     final picked = await showR9EffortPicker(
       context,
       initial: draft.effortMinutes,
@@ -1443,6 +1491,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     final controller = TextEditingController(text: draft.location);
     final value = await showDialog<String>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (dialogContext) {
         final ds = dialogContext.r9;
@@ -1502,6 +1551,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: dialogContext.r9.surface,
@@ -1545,6 +1595,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: dialogContext.r9.surface,
@@ -1594,6 +1645,9 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
           // capture the workspace notifier before that: the toast's action
           // outlives this widget and must not read a disposed `ref`.
           final workspace = ref.read(r9WorkspaceProvider.notifier);
+          final deleteTodo = ref.read(deleteTodoProvider);
+          final deleteEvent = ref.read(deleteEventProvider);
+          final undoLabel = R9EditorStrings.of(context).undo;
           ref.read(r9ComposerProvider.notifier).close();
           ref.read(r9ComposerOpenProvider.notifier).state = false;
           _toast(
@@ -1601,12 +1655,20 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
             created.planDropped
                 ? '${r9s.added(created.title)} · ${r9s.planOutsideRule}'
                 : r9s.added(created.title),
-            action: SnackBarAction(
-              label: r9s.viewAction,
-              onPressed: () => created.isTodo
-                  ? workspace.openTodo(created.id)
-                  : workspace.openEvent(created.id),
-            ),
+            actions: [
+              SnackBarAction(
+                label: undoLabel,
+                onPressed: () => created.isTodo
+                    ? deleteTodo(created.id)
+                    : deleteEvent(created.id),
+              ),
+              SnackBarAction(
+                label: r9s.viewAction,
+                onPressed: () => created.isTodo
+                    ? workspace.openTodo(created.id)
+                    : workspace.openEvent(created.id),
+              ),
+            ],
           );
         case R9ComposerSubmitFailure.titleRequired:
           _toast(context, r9s.composerTitleRequired);
@@ -1628,14 +1690,43 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   int? _defaultCalendarId(Map<int, Calendar> calendars) =>
       resolveDefaultCalendar(calendars.values)?.id;
 
-  void _toast(BuildContext context, String message, {SnackBarAction? action}) {
+  void _toast(
+    BuildContext context,
+    String message, {
+    SnackBarAction? action,
+    List<SnackBarAction> actions = const [],
+  }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     messenger?.hideCurrentSnackBar();
+    final allActions = <SnackBarAction>[
+      if (action != null) action,
+      ...actions,
+    ];
     messenger?.showR9SnackBar(
       SnackBar(
-        content: Text(message),
-        action: action,
+        content: allActions.length > 1
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Expanded(child: Text(message)),
+                  for (final item in allActions)
+                    TextButton(
+                      onPressed: item.onPressed,
+                      child: Text(item.label),
+                    ),
+                ],
+              )
+            : Text(message),
+        // SnackBar.action accepts only one SnackBarAction; multiple actions
+        // live inside content so both Undo and View stay reachable. The
+        // close affordance follows the actionable window: with the actions
+        // inline there is no `action` for the snackbar to infer it from.
+        action: allActions.length == 1 ? allActions.single : null,
+        showCloseIcon: allActions.length > 1 ? true : null,
         behavior: SnackBarBehavior.floating,
+        duration: allActions.isNotEmpty
+            ? const Duration(seconds: 6)
+            : const Duration(seconds: 2),
       ),
     );
   }

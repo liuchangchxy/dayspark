@@ -44,10 +44,26 @@ final class _Candidate {
 }
 
 /// The complete set of notifications that should exist right now.
+///
+/// [horizonAt] is the latest planned fire time. A series reminder is capped at
+/// [kMaxSeriesSlotsPerReminder] slots, so this is also how far ahead the plan
+/// currently reaches; the settings summary and diagnostics page print it as
+/// "已排到 X" (R9.1 §43).
 final class ReminderPlan {
-  const ReminderPlan(this.desired);
+  ReminderPlan(this.desired) : horizonAt = _latestFireAt(desired);
 
   final List<ScheduledNotification> desired;
+  final DateTime? horizonAt;
+
+  static DateTime? _latestFireAt(List<ScheduledNotification> desired) {
+    DateTime? latest;
+    for (final notification in desired) {
+      if (latest == null || notification.fireAt.isAfter(latest)) {
+        latest = notification.fireAt;
+      }
+    }
+    return latest;
+  }
 }
 
 /// Pure, IO-free planner.

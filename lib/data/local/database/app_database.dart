@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 
 import 'tables/calendars_table.dart';
 import 'tables/events_table.dart';
@@ -13,6 +17,8 @@ import 'tables/task_allocations_table.dart';
 import 'tables/task_instance_states_table.dart';
 import 'tables/system_calendar_links_table.dart';
 import 'tables/todo_templates_table.dart';
+import 'tables/spaces_table.dart';
+import 'tables/import_checkpoints_table.dart';
 
 import 'daos/calendars_dao.dart';
 import 'daos/events_dao.dart';
@@ -92,6 +98,8 @@ String _quoteIdentifier(String name) => '"${name.replaceAll('"', '""')}"';
     TaskInstanceStates,
     SystemCalendarLinks,
     TodoTemplates,
+    Spaces,
+    ImportCheckpoints,
   ],
   daos: [CalendarsDao, EventsDao, TodosDao, TodoTemplatesDao],
 )
@@ -107,7 +115,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -124,6 +132,7 @@ class AppDatabase extends _$AppDatabase {
           isDefault: const Value(true),
         ),
       );
+      await _seedBuiltInSpaces();
     },
     onUpgrade: (Migrator m, int from, int to) async {
       // Drift calls onUpgrade for any version difference, including a
@@ -343,9 +352,42 @@ class AppDatabase extends _$AppDatabase {
       // row keeps its data.
       await m.createTable(todoTemplates);
     }
+    if (from < 24) {
+      // Explicit spaces and task provenance. Additive schema first; data
+      // backfill runs below once every column exists.
+      await m.createTable(spaces);
+      await _addColumnIfMissing(m, todos, todos.spaceId);
+      await _addColumnIfMissing(m, todos, todos.createdBy);
+      await _addColumnIfMissing(m, todos, todos.lastModifiedBy);
+      await _addColumnIfMissing(m, taskAllocations, taskAllocations.createdBy);
+      await _addColumnIfMissing(
+        m,
+        taskAllocations,
+        taskAllocations.lastModifiedBy,
+      );
+    }
+    if (from < 25) {
+      // P2-6: local-only tabular import checkpoints (S-09). Additive; every
+      // existing row keeps its data.
+      await m.createTable(importCheckpoints);
+      await customStatement(
+        'CREATE UNIQUE INDEX IF NOT EXISTS import_checkpoints_source_calendar '
+        'ON import_checkpoints (source_hash, calendar_id)',
+      );
+    }
+    if (from < 26) {
+      // R9.1 §53: AI autonomy judgement on todos. Existing rows stay NULL
+      // (not judged) — nothing guesses a judgement for old todos.
+      await _addColumnIfMissing(m, todos, todos.aiAutonomy);
+      await _addColumnIfMissing(m, todos, todos.aiAutonomyReason);
+    }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {
       await _ensureDefaultCalendar();
+      await _seedBuiltInSpaces();
+    }
+    if (from < 24) {
+      await _migrateLegacyProjectTagsToSpaces();
     }
   }
 
@@ -436,6 +478,10 @@ class AppDatabase extends _$AppDatabase {
       'updated_at',
       'sync_id',
       'server_rev',
+      // v24 provenance columns: a freshly created table already carries them,
+      // while a rebuild from a physical v10 table adds them in the v24 step.
+      'created_by',
+      'last_modified_by',
     };
     final unexpected = columns.difference(targetColumns).toList()..sort();
     if (unexpected.isNotEmpty) {
@@ -522,6 +568,213 @@ class AppDatabase extends _$AppDatabase {
     ''');
     await customStatement('DROP TABLE task_allocations_v10');
     await _createAllocationIndexes();
+  }
+
+  Future<void> _seedBuiltInSpaces() async {
+    final existing = await (select(spaces)).get();
+    final slugs = {for (final row in existing) row.slug};
+    if (!slugs.contains(personalSpaceSlug)) {
+      await into(spaces).insert(
+        SpacesCompanion.insert(
+          slug: personalSpaceSlug,
+          name: personalSpaceName,
+          description: const Value('Personal and daily tasks'),
+          kind: const Value(spaceKindPersonal),
+          color: const Value('#5F7183'),
+          sortOrder: const Value(0),
+        ),
+      );
+    }
+    if (!slugs.contains(sharedSpaceSlug)) {
+      await into(spaces).insert(
+        SpacesCompanion.insert(
+          slug: sharedSpaceSlug,
+          name: sharedSpaceName,
+          description: const Value(sharedSpaceDescription),
+          kind: const Value(spaceKindShared),
+          color: const Value('#0EA5E9'),
+          sortOrder: const Value(1),
+        ),
+      );
+    }
+  }
+
+  /// Converts legacy `project:<slug>` tags into explicit project spaces and
+  /// task `spaceId` values. Legacy tags and their links are removed after
+  /// conversion; affected synced records get outbox ops so peers converge.
+  Future<void> _migrateLegacyProjectTagsToSpaces() async {
+    await customStatement(
+      "UPDATE todos SET space_id = 'personal' WHERE space_id IS NULL",
+    );
+    await customStatement(
+      "UPDATE todos SET created_by = 'human' WHERE created_by IS NULL",
+    );
+    await customStatement(
+      "UPDATE todos SET last_modified_by = 'human' WHERE last_modified_by IS NULL",
+    );
+
+    final agentTagRows = await customSelect(
+      "SELECT id FROM tags WHERE name = 'Agent'",
+    ).get();
+    if (agentTagRows.isNotEmpty) {
+      final agentTagId = agentTagRows.first.data['id'] as int;
+      await customStatement(
+        'UPDATE todos SET created_by = \'agent\', last_modified_by = \'agent\' '
+        'WHERE id IN (SELECT todo_id FROM todo_tags WHERE tag_id = ?)',
+        [agentTagId],
+      );
+    }
+
+    final legacyTags = await customSelect(
+      "SELECT id, name, sync_id, server_rev FROM tags WHERE name LIKE 'project:%'",
+    ).get();
+    if (legacyTags.isEmpty) return;
+
+    final uuid = const Uuid();
+    final nowInstant = DateTime.now().toUtc();
+    final now = nowInstant.toIso8601String();
+    final nowSeconds = nowInstant.millisecondsSinceEpoch ~/ 1000;
+    final tagIdToSlug = <int, String>{};
+    final tagIdToRow = <int, Map<String, Object?>>{};
+    for (final row in legacyTags) {
+      final id = row.data['id'] as int;
+      final rawName = (row.data['name'] as String).substring('project:'.length);
+      final slug = normalizeSpaceSlug(rawName);
+      if (slug == null || isBuiltInSpaceSlug(slug)) continue;
+      tagIdToSlug[id] = slug;
+      tagIdToRow[id] = row.data;
+      final existing = await customSelect(
+        'SELECT id FROM spaces WHERE slug = ?',
+        variables: [Variable.withString(slug)],
+      ).get();
+      if (existing.isEmpty) {
+        final syncId = uuid.v7();
+        await customStatement(
+          'INSERT INTO spaces (slug, name, description, kind, color, sort_order, '
+          'created_at, updated_at, sync_id, server_rev) '
+          "VALUES (?, ?, NULL, 'project', '#5F7183', 2, ?, "
+          '?, ?, 0)',
+          [
+            slug,
+            rawName.trim().isEmpty ? slug : rawName.trim(),
+            nowSeconds,
+            nowSeconds,
+            syncId,
+          ],
+        );
+        final payload = jsonEncode(<String, Object?>{
+          'slug': slug,
+          'name': rawName.trim().isEmpty ? slug : rawName.trim(),
+          'description': null,
+          'kind': spaceKindProject,
+          'color': '#5F7183',
+          'sortOrder': 2,
+          'deletedAt': null,
+          'createdAt': now,
+          'updatedAt': now,
+        });
+        await customStatement(
+          'INSERT INTO sync_outbox (op_id, record_id, type, op, payload_json, '
+          'base_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            uuid.v7(),
+            syncId,
+            RecordType.space.wireName,
+            'upsert',
+            payload,
+            0,
+            nowSeconds,
+          ],
+        );
+      }
+    }
+
+    for (final entry in tagIdToSlug.entries) {
+      final tagId = entry.key;
+      final slug = entry.value;
+      final links = await customSelect(
+        'SELECT todo_id FROM todo_tags WHERE tag_id = ?',
+        variables: [Variable.withInt(tagId)],
+      ).get();
+      for (final link in links) {
+        final todoId = link.data['todo_id'] as int;
+        final todoRows = await customSelect(
+          'SELECT sync_id, server_rev FROM todos WHERE id = ?',
+          variables: [Variable.withInt(todoId)],
+        ).get();
+        await customStatement(
+          'UPDATE todos SET space_id = ? WHERE id = ?',
+          [slug, todoId],
+        );
+        if (todoRows.isNotEmpty) {
+          final syncId = todoRows.first.data['sync_id'] as String?;
+          final baseRev = todoRows.first.data['server_rev'] as int? ?? 0;
+          if (syncId != null && syncId.isNotEmpty) {
+            await customStatement(
+              'INSERT INTO sync_outbox (op_id, record_id, type, op, payload_json, '
+              'base_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              [
+                uuid.v7(),
+                syncId,
+                RecordType.todo.wireName,
+                'upsert',
+                jsonEncode({'spaceId': slug}),
+                baseRev,
+                nowSeconds,
+              ],
+            );
+          }
+        }
+      }
+    }
+
+    // Remove legacy project tag links and tag rows, queueing tombstones for
+    // any that already had a sync identity.
+    for (final row in legacyTags) {
+      final tagId = row.data['id'] as int;
+      final linkRows = await customSelect(
+        'SELECT sync_id, server_rev FROM todo_tags WHERE tag_id = ?',
+        variables: [Variable.withInt(tagId)],
+      ).get();
+      for (final link in linkRows) {
+        final syncId = link.data['sync_id'] as String?;
+        final baseRev = link.data['server_rev'] as int? ?? 0;
+        if (syncId != null && syncId.isNotEmpty) {
+          await customStatement(
+            'INSERT INTO sync_outbox (op_id, record_id, type, op, payload_json, '
+            'base_rev, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)',
+            [
+              uuid.v7(),
+              syncId,
+              RecordType.tagAssociation.wireName,
+              'delete',
+              baseRev,
+              nowSeconds,
+            ],
+          );
+        }
+      }
+      await customStatement('DELETE FROM todo_tags WHERE tag_id = ?', [tagId]);
+      final tagSyncId = row.data['sync_id'] as String?;
+      final tagBaseRev = row.data['server_rev'] as int? ?? 0;
+      if (tagSyncId != null && tagSyncId.isNotEmpty) {
+        await customStatement(
+          'INSERT INTO sync_outbox (op_id, record_id, type, op, payload_json, '
+          'base_rev, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)',
+          [
+            uuid.v7(),
+            tagSyncId,
+            RecordType.tag.wireName,
+            'delete',
+            tagBaseRev,
+            nowSeconds,
+          ],
+        );
+      }
+      await customStatement('DELETE FROM tags WHERE id = ?', [tagId]);
+    }
+    // Unused local map guard (keeps analyzer quiet about row snapshots).
+    assert(tagIdToRow.length == tagIdToSlug.length);
   }
 
   Future<void> _ensureDefaultCalendar() async {

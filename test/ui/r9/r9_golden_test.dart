@@ -35,7 +35,9 @@ void main() {
       locale: const Locale('en'),
       desktop: true,
       preferences: preferences,
-      overrides: [r9ClockProvider.overrideWith((ref) => fixedNow)],
+      overrides: [
+        r9ClockProvider.overrideWith((ref) => fixedNow),
+      ],
     );
     final calendarId = (await db.select(db.calendars).get()).first.id;
     await seedTodo(

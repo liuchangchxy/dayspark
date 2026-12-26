@@ -11,6 +11,7 @@ Future<void> main() async {
     exit(exitConfig);
   }
   final client = HttpClient();
+  final spaceSlug = resolveSpaceSlug(env: env, cwd: Directory.current.path);
 
   Future<HttpPostResult> postTo(Uri url, String? token, String body) async {
     final request = await client.postUrl(url);
@@ -18,6 +19,7 @@ Future<void> main() async {
     if (token != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     }
+    request.headers.set(spaceHeader, spaceSlug);
     final bytes = utf8.encode(body);
     request.headers.contentLength = bytes.length;
     request.add(bytes);

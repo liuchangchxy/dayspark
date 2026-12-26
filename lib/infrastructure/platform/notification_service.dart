@@ -196,7 +196,9 @@ class NotificationService implements NotificationGateway {
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >();
-      await android?.requestNotificationsPermission();
+      // Permission is requested only after the user sees the rationale in
+      // Settings (R11): a startup prompt without context gets denied once and
+      // cannot be asked again on Android 13+.
       // Create notification channel with action support
       await android?.createNotificationChannel(
         const AndroidNotificationChannel(
@@ -209,19 +211,8 @@ class NotificationService implements NotificationGateway {
     }
 
     _initialized = true;
-    // Keep the startup permission prompt on Apple platforms without letting
-    // an unanswered system dialog block the service.
-    if (isIOS || isMacOS) {
-      unawaited(_requestDarwinPermissionOnInit());
-    }
-  }
-
-  Future<void> _requestDarwinPermissionOnInit() async {
-    try {
-      await requestPermission();
-    } catch (error) {
-      debugPrint('notification: permission request failed: $error');
-    }
+    // Apple platforms also wait for the Settings rationale before prompting;
+    // init() never shows a permission dialog on its own.
   }
 
   NotificationResponse? _pendingLaunch;
@@ -308,6 +299,19 @@ class NotificationService implements NotificationGateway {
     final decoded = _decodeResponse(response);
     if (decoded == null) return;
     final actionId = decoded.actionId;
+    final isAction =
+        actionId == NotificationActions.markComplete ||
+        actionId == NotificationActions.snooze;
+    // The shell wires its handlers after the first frame. A cold-start tap
+    // (Windows COM activation, or a launch tap that arrives after init())
+    // can be delivered before that; keep it until a handler exists instead of
+    // dropping the tap that started the app.
+    if (isAction
+        ? _onNotificationAction == null
+        : _onNotificationTapped == null) {
+      _pendingLaunch = response;
+      return;
+    }
     final parsed = decoded.payload;
 
     if (actionId == NotificationActions.markComplete) {
@@ -465,6 +469,7 @@ class NotificationService implements NotificationGateway {
   }
 
   /// Whether exact alarms may currently be scheduled (Android 12+ gate).
+  @override
   Future<bool> canScheduleExactAlarms() async {
     if (!isAndroid) return true;
     final android = _plugin
@@ -476,6 +481,7 @@ class NotificationService implements NotificationGateway {
 
   /// Asks for notification permission. On macOS and iOS the ask is a single
   /// system prompt, and a user who dismissed it needs a way back to it.
+  @override
   Future<void> requestPermission() async {
     if (!_initialized) await init();
     if (isIOS) {
@@ -559,6 +565,7 @@ class NotificationService implements NotificationGateway {
   }
 
   /// Opens the system screen that grants the exact-alarm permission.
+  @override
   Future<void> requestExactAlarmsPermission() async {
     if (!isAndroid) return;
     final android = _plugin

@@ -5,12 +5,15 @@ import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/action_projection_provider.dart';
 import '../../../domain/providers/calendar_view_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
+import '../../../domain/providers/todo_pin.dart';
+import '../../../domain/providers/todo_pin_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/services/todo_rollover.dart';
 import '../../../domain/models/calendar_event_adapter.dart';
 import '../../../l10n/r9_strings.dart';
+import '../ai_entry.dart';
 import '../composer_draft.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -21,6 +24,14 @@ import '../state.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'sheets.dart';
+
+/// True when a timed block has any part on [today]. Used before building a
+/// timeline entry so a stale block from a previous day can never be clipped to
+/// 00:00 and misreported as "正在进行".
+bool r9AgendaIntersectsDay(DateTime start, DateTime end, DateTime today) {
+  final day = r9Day(today);
+  return !r9Day(end).isBefore(day) && r9Day(start).isBefore(r9AddDays(day, 1));
+}
 
 class TodayPage extends ConsumerWidget {
   const TodayPage({super.key});
@@ -232,7 +243,7 @@ class TodayPage extends ConsumerWidget {
 
   Widget _composer(BuildContext context, WidgetRef ref) => R9ComposerSlot(
     origin: R9ComposerOrigin.today,
-    fallbackDate: r9Day(DateTime.now()),
+    fallbackDate: r9Day(ref.read(r9ClockProvider)),
   );
 
   Widget _desktop(
@@ -255,7 +266,7 @@ class TodayPage extends ConsumerWidget {
     required Map<int, Todo> pinnedTodo,
   }) {
     final left = Container(
-      width: (MediaQuery.sizeOf(context).width * 0.29).clamp(360.0, 440.0),
+      width: (MediaQuery.sizeOf(context).width * 0.30).clamp(400.0, 480.0),
       decoration: BoxDecoration(
         border: Border(right: BorderSide(color: context.r9.line)),
       ),
@@ -327,11 +338,20 @@ class TodayPage extends ConsumerWidget {
     final overdueInstances = instances
         .where((item) => r9OccurrenceOverdue(item.occurrence, today))
         .toList();
-    final allDay = events.where((event) => event.isAllDay).toList();
+    final allDay = events
+        .where((event) => event.isAllDay && r9Day(event.end).isAfter(today))
+        .toList();
     final items = <_AgendaEntry>[
       for (final event in events)
-        if (!event.isAllDay) _AgendaEntry.event(event, today),
-      for (final item in allocations) _AgendaEntry.allocation(item, today),
+        if (!event.isAllDay && r9AgendaIntersectsDay(event.start, event.end, today))
+          _AgendaEntry.event(event, today),
+      for (final item in allocations)
+        if (r9AgendaIntersectsDay(
+          item.allocation.startAt.toLocal(),
+          item.allocation.endAt.toLocal(),
+          today,
+        ))
+          _AgendaEntry.allocation(item, today),
       // A deadline is an instant: it is drawn on the timeline as a point row,
       // never as a thirty-minute block and never as "running now".
       for (final todo in due)
@@ -450,6 +470,7 @@ class TodayPage extends ConsumerWidget {
           title: r9Md(today),
           contextLabel: r9WeekdayShort(today),
           actions: [
+            const R9AiEntryButton(),
             R9IconButton(
               icon: Icons.search,
               size: R9Size.touchTarget,
@@ -466,6 +487,7 @@ class TodayPage extends ConsumerWidget {
         ),
         Expanded(
           child: ListView(
+            key: const PageStorageKey('today-mobile'),
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
             children: [
               if (current != null || next != null)
@@ -483,7 +505,7 @@ class TodayPage extends ConsumerWidget {
                   decoration: BoxDecoration(
                     color: ds.surface,
                     border: Border.all(color: ds.line),
-                    borderRadius: BorderRadius.circular(R9Size.r5),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: Stack(
@@ -573,7 +595,8 @@ class TodayPage extends ConsumerWidget {
                       ),
                     ),
                     // §13.5.4: the folded tail still says how much it hid.
-                    if (missedHidden > 0) _none(context, r9s.moreItems(missedHidden)),
+                    if (missedHidden > 0)
+                      _none(context, r9s.moreItems(missedHidden)),
                   ],
                 ),
               if (overdue.isNotEmpty ||
@@ -774,6 +797,7 @@ class TodayPage extends ConsumerWidget {
     }
 
     return ListView(
+      key: const PageStorageKey('today-tasks'),
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 22),
       children: [
         _pageHead(
@@ -837,8 +861,7 @@ class TodayPage extends ConsumerWidget {
                       missedCount: missedTotals[item.todoId] ?? 1,
                     ),
                   ),
-              if (missedHidden > 0)
-                _none(context, r9s.moreItems(missedHidden)),
+              if (missedHidden > 0) _none(context, r9s.moreItems(missedHidden)),
             ],
           ),
         if (overdue.isNotEmpty || overdueInstances.isNotEmpty)
@@ -861,7 +884,7 @@ class TodayPage extends ConsumerWidget {
                   group: 'overdue',
                 ),
               ),
-              ...overdue
+              ...applyTodoPins(overdue, (todo) => todo)
                   .take(
                     workspace.groupOpen('today:overdue', fallback: false)
                         ? overdue.length
@@ -885,6 +908,21 @@ class TodayPage extends ConsumerWidget {
                       onArrange: () =>
                           showArrangeSheet(context, ref, todo: todo),
                       onDelete: () => _delete(context, ref, todo),
+                      onPinTop: r9TodoPinnedTop(todo)
+                          ? null
+                          : () =>
+                                _setPin(context, ref, todo, TodoPinPosition.top),
+                      onPinBottom: r9TodoPinnedBottom(todo)
+                          ? null
+                          : () => _setPin(
+                              context,
+                              ref,
+                              todo,
+                              TodoPinPosition.bottom,
+                            ),
+                      onUnpin: r9TodoPinned(todo)
+                          ? () => _setPin(context, ref, todo, null)
+                          : null,
                     ),
                   ),
             ],
@@ -930,11 +968,12 @@ class TodayPage extends ConsumerWidget {
     // 23:59 — never at midnight — then by priority. Sorting instances and plain
     // due rows separately put every recurring row above a 17:00 deadline.
     final rows =
-        <({int minutes, int priority, Widget row})>[
+        <({int rank, int minutes, int priority, Widget row})>[
           for (final item in instances)
             if (!hidden.contains(item.todo.calendarId) &&
                 !r9OccurrenceOverdue(item.occurrence, today))
               (
+                rank: 1,
                 minutes: r9OccurrenceHasTime(item.occurrence)
                     ? switch (r9OccurrenceDue(item.occurrence)) {
                         final due? => r9Minutes(due),
@@ -953,6 +992,7 @@ class TodayPage extends ConsumerWidget {
               ),
           for (final todo in due)
             (
+              rank: r9TodoPinRank(todo),
               minutes: r9TodoHasTime(todo) && todo.dueDate != null
                   ? r9Minutes(todo.dueDate!)
                   : 23 * 60 + 59,
@@ -968,9 +1008,21 @@ class TodayPage extends ConsumerWidget {
                     ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),
                 onArrange: () => showArrangeSheet(context, ref, todo: todo),
                 onDelete: () => _delete(context, ref, todo),
+                onPinTop: r9TodoPinnedTop(todo)
+                    ? null
+                    : () => _setPin(context, ref, todo, TodoPinPosition.top),
+                onPinBottom: r9TodoPinnedBottom(todo)
+                    ? null
+                    : () =>
+                          _setPin(context, ref, todo, TodoPinPosition.bottom),
+                onUnpin: r9TodoPinned(todo)
+                    ? () => _setPin(context, ref, todo, null)
+                    : null,
               ),
             ),
         ]..sort((a, b) {
+          final byRank = a.rank.compareTo(b.rank);
+          if (byRank != 0) return byRank;
           final byClock = a.minutes.compareTo(b.minutes);
           return byClock != 0 ? byClock : b.priority.compareTo(a.priority);
         });
@@ -990,11 +1042,12 @@ class TodayPage extends ConsumerWidget {
         projection?.todayTaskInstances ?? const <ProjectedTaskInstance>[];
     final hidden = ref.watch(r9HiddenCalendarsProvider);
     final rows =
-        <({int minutes, int priority, Widget row})>[
+        <({int rank, int minutes, int priority, Widget row})>[
           for (final item in instances)
             if (!hidden.contains(item.todo.calendarId) &&
                 !r9OccurrenceOverdue(item.occurrence, today))
               (
+                rank: 1,
                 minutes: r9OccurrenceHasTime(item.occurrence)
                     ? switch (r9OccurrenceDue(item.occurrence)) {
                         final due? => r9Minutes(due),
@@ -1013,6 +1066,7 @@ class TodayPage extends ConsumerWidget {
               ),
           for (final todo in due)
             (
+              rank: r9TodoPinRank(todo),
               minutes: r9TodoHasTime(todo) && todo.dueDate != null
                   ? r9Minutes(todo.dueDate!)
                   : 23 * 60 + 59,
@@ -1040,6 +1094,8 @@ class TodayPage extends ConsumerWidget {
               ),
             ),
         ]..sort((a, b) {
+          final byRank = a.rank.compareTo(b.rank);
+          if (byRank != 0) return byRank;
           final byClock = a.minutes.compareTo(b.minutes);
           return byClock != 0 ? byClock : b.priority.compareTo(a.priority);
         });
@@ -1233,12 +1289,12 @@ class TodayPage extends ConsumerWidget {
           ..pushView(R9View.todo)
           ..setTodoMode(R9TodoMode.unscheduled);
       },
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       // today.js `.weak` / mobile.js `.m-weak`: a *dashed* doorway — the broken
       // edge marks it as an invitation, not a card.
       child: R9DashedBorder(
         color: ds.line,
-        radius: R9Size.r4,
+        radius: ds.r(R9Size.r4),
         child: Container(
           constraints: BoxConstraints(minHeight: mobile ? 46 : 44),
           padding: const EdgeInsets.symmetric(horizontal: 11),
@@ -1290,11 +1346,20 @@ class TodayPage extends ConsumerWidget {
   }) {
     final now = ref.watch(r9ClockProvider);
     final nowMin = r9Minutes(now);
-    final allDay = events.where((event) => event.isAllDay).toList();
+    final allDay = events
+        .where((event) => event.isAllDay && r9Day(event.end).isAfter(today))
+        .toList();
     final items = <_AgendaEntry>[
       for (final event in events)
-        if (!event.isAllDay) _AgendaEntry.event(event, today),
-      for (final item in allocations) _AgendaEntry.allocation(item, today),
+        if (!event.isAllDay && r9AgendaIntersectsDay(event.start, event.end, today))
+          _AgendaEntry.event(event, today),
+      for (final item in allocations)
+        if (r9AgendaIntersectsDay(
+          item.allocation.startAt.toLocal(),
+          item.allocation.endAt.toLocal(),
+          today,
+        ))
+          _AgendaEntry.allocation(item, today),
       // A deadline is an instant: it is drawn on the timeline as a point row,
       // never as a thirty-minute block and never as "running now".
       for (final todo in due)
@@ -1318,6 +1383,7 @@ class TodayPage extends ConsumerWidget {
     final next = items.where((entry) => entry.startMin > nowMin).firstOrNull;
 
     return ListView(
+      key: const PageStorageKey('today-timeline'),
       padding: const EdgeInsets.fromLTRB(32, 18, 32, 24),
       children: [
         if (allDay.isNotEmpty)
@@ -1627,6 +1693,32 @@ class TodayPage extends ConsumerWidget {
     await run(skipped);
   }
 
+  Future<void> _setPin(
+    BuildContext context,
+    WidgetRef ref,
+    Todo todo,
+    TodoPinPosition? position,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await ref.read(setTodoPinProvider)(todo.id, position);
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(
+            switch (position) {
+              TodoPinPosition.top => r9s.pinnedToTop,
+              TodoPinPosition.bottom => r9s.pinnedToBottom,
+              null => r9s.unpinned,
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 today pin: write failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+    }
+  }
+
   Future<void> _delete(BuildContext context, WidgetRef ref, Todo todo) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -1717,7 +1809,7 @@ class _AgendaEntry {
 
   /// A block that began before today is clipped to 00:00; one that runs past
   /// midnight is clipped to 24:00. Today's timeline draws today, not the
-  /// record's whole span.
+  /// record's whole span. Callers only pass entries intersecting [today].
   int get startMin =>
       r9Day(start).isBefore(r9Day(today)) ? 0 : r9Minutes(start);
 
@@ -1731,7 +1823,13 @@ class _AgendaEntry {
       event?.calendarId ?? allocation?.todo.calendarId ?? dueTodo?.calendarId;
 
   /// A due row is never "currently running": it names one minute, not a span.
-  bool contains(int minute) => !isDue && minute >= startMin && minute < endMin;
+  /// An entry from before today is not running either — its clipped 00:00 slot
+  /// must never be mistaken for a live event.
+  bool contains(int minute) =>
+      !isDue &&
+      !r9Day(end).isBefore(r9Day(today)) &&
+      minute >= startMin &&
+      minute < endMin;
 
   String get title =>
       event?.title ?? allocation?.todo.summary ?? dueTodo!.summary;
@@ -1807,7 +1905,7 @@ class _AllDayChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(R9Size.r2),
+          borderRadius: BorderRadius.circular(context.r9.r(R9Size.r2)),
           border: Border(left: BorderSide(color: color, width: 3)),
         ),
         child: Row(
@@ -1829,7 +1927,6 @@ class _AllDayChip extends StatelessWidget {
   }
 }
 
-
 /// One-per-day prompt offering to move unfinished overdues to today. Actions
 /// go through [rolloverTodosProvider]; dismissing or applying records today's
 /// date so the prompt stays hidden until the next civil day.
@@ -1850,9 +1947,7 @@ class _RolloverBanner extends ConsumerWidget {
         todos: selected,
         today: today,
       );
-      await ref
-          .read(todoRolloverPromptProvider.notifier)
-          .markHandled(today);
+      await ref.read(todoRolloverPromptProvider.notifier).markHandled(today);
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(
           context,
@@ -1877,7 +1972,7 @@ class _RolloverBanner extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
         color: ds.warnSoft,
-        borderRadius: BorderRadius.circular(R9Size.r6),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
         border: Border.all(color: ds.warn.withValues(alpha: 0.25)),
       ),
       child: Column(
@@ -1889,10 +1984,7 @@ class _RolloverBanner extends ConsumerWidget {
             style: R9Type.fieldValue.copyWith(color: ds.ink),
           ),
           const SizedBox(height: 2),
-          Text(
-            r9s.rolloverBody,
-            style: R9Type.meta.copyWith(color: ds.muted),
-          ),
+          Text(r9s.rolloverBody, style: R9Type.meta.copyWith(color: ds.muted)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -1912,9 +2004,9 @@ class _RolloverBanner extends ConsumerWidget {
                 onPressed: () async {
                   final selected = await showDialog<List<Todo>>(
                     context: context,
-                    builder: (_) => _RolloverPickerDialog(
-                      candidates: candidates,
-                    ),
+                    animationStyle: R9Motion.dialogStyle(context),
+                    builder: (_) =>
+                        _RolloverPickerDialog(candidates: candidates),
                   );
                   if (selected != null && context.mounted) {
                     await _apply(context, ref, selected);
@@ -1998,9 +2090,11 @@ class _RolloverPickerDialogState extends State<_RolloverPickerDialog> {
           small: true,
           onPressed: _selected.isEmpty
               ? null
-              : () => Navigator.of(
-                  context,
-                ).pop(widget.candidates.where((t) => _selected.contains(t.id)).toList()),
+              : () => Navigator.of(context).pop(
+                  widget.candidates
+                      .where((t) => _selected.contains(t.id))
+                      .toList(),
+                ),
         ),
       ],
     );

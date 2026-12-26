@@ -9,13 +9,22 @@ import 'settings/ai_settings.dart';
 import 'settings/appearance_settings.dart';
 import 'settings/calendar_settings.dart';
 import 'settings/data_settings.dart';
+import 'settings/general_settings.dart';
 import 'settings/notification_settings.dart';
 import 'settings/privacy_settings.dart';
 import 'settings/settings_common.dart';
+import 'settings/space_settings.dart';
 import 'settings/tag_settings.dart';
 import 'settings/template_settings.dart';
 import 'settings/todo_settings.dart';
 import 'settings/trash_settings.dart';
+import 'stats_page.dart';
+import 'system_calendar_page.dart';
+
+/// Marks AI chosen from Settings' own left column, as opposed to the
+/// assistant page's configure sub-page (`'ai'`). The former closes Settings
+/// on back/Esc; the latter returns to the assistant.
+const String _aiFromSettings = 'ai:primary';
 
 /// R9.1 settings: the prototype's eight-section left column on desktop. On
 /// the phone the prototype has no settings index at all — every entry in 我的
@@ -31,10 +40,11 @@ class R9SettingsPage extends ConsumerWidget {
   final R9SettingsSection? initialSection;
 
   R9SettingsSection _resolveSection(String? name) {
+    if (name == _aiFromSettings) return R9SettingsSection.ai;
     for (final section in R9SettingsSection.values) {
       if (section.name == name) return section;
     }
-    return initialSection ?? R9SettingsSection.appearance;
+    return initialSection ?? R9SettingsSection.general;
   }
 
   @override
@@ -57,12 +67,35 @@ class R9SettingsPage extends ConsumerWidget {
   }
 
   void _select(WidgetRef ref, R9SettingsSection section) {
-    ref.read(r9WorkspaceProvider.notifier).setSettingsSection(section.name);
+    // Stats and the system calendar are auxiliary pages of their own (the same
+    // overlays Me opens), not Settings bodies; selecting them leaves Settings.
+    switch (section) {
+      case R9SettingsSection.stats:
+        ref.read(r9WorkspaceProvider.notifier).openOverlay(R9Overlay.stats);
+        return;
+      case R9SettingsSection.systemCalendar:
+        ref
+            .read(r9WorkspaceProvider.notifier)
+            .openOverlay(R9Overlay.systemCalendar);
+        return;
+      default:
+        break;
+    }
+    // Selecting AI from the desktop Settings column is a primary-section move,
+    // not the assistant page's "configure" sub-page; back/Esc must close
+    // Settings instead of jumping to the assistant.
+    ref
+        .read(r9WorkspaceProvider.notifier)
+        .setSettingsSection(
+          section == R9SettingsSection.ai ? _aiFromSettings : section.name,
+        );
   }
 
   void _back(BuildContext context, WidgetRef ref, R9SettingsSection section) {
     final notifier = ref.read(r9WorkspaceProvider.notifier);
-    if (section == R9SettingsSection.ai) {
+    if (section == R9SettingsSection.ai &&
+        ref.read(r9WorkspaceProvider).settingsSection ==
+            R9SettingsSection.ai.name) {
       // AI configuration is reached from the assistant page; its back returns
       // there instead of a settings landing the user never visited.
       notifier.openOverlay(R9Overlay.ai);
@@ -214,6 +247,8 @@ class R9SettingsPage extends ConsumerWidget {
 
   Widget _sectionBody(WidgetRef ref, R9SettingsSection section) {
     switch (section) {
+      case R9SettingsSection.general:
+        return const R9GeneralSettings();
       case R9SettingsSection.appearance:
         return const R9AppearanceSettings();
       case R9SettingsSection.todo:
@@ -222,6 +257,8 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9CalendarSettings();
       case R9SettingsSection.tags:
         return const R9TagSettings();
+      case R9SettingsSection.spaces:
+        return const R9SpaceSettings();
       case R9SettingsSection.templates:
         return const R9TemplateSettingsPage();
       case R9SettingsSection.data:
@@ -234,6 +271,10 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9TrashSettings();
       case R9SettingsSection.about:
         return const R9AboutSettings();
+      case R9SettingsSection.stats:
+        return const R9StatsPage();
+      case R9SettingsSection.systemCalendar:
+        return const R9SystemCalendarPage();
       case R9SettingsSection.ai:
         return const R9AiSettings();
     }
@@ -262,10 +303,10 @@ class _NavItem extends StatelessWidget {
     final resolvedIcon = icon ?? section!.icon;
     return Material(
       color: selected ? ds.navActive : Colors.transparent,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(R9Size.r3),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: Container(
           height: 38,
           margin: const EdgeInsets.only(bottom: 1),

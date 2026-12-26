@@ -24,6 +24,51 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
 
 ## 历史决策流
 
+### [2026-12-24→2026-12-26] Windows 桌面悬浮窗按 P3-1 增强为最多 3 个实例
+- **触发背景**：基准报告 P3-1（Todo清单多实例/置顶/托盘窗口管理 vs DaySpark 单实例悬浮窗）；待办 `01a2a829-45ce` 为 AI 可自主项，前置「实现 Windows 桌面悬浮窗」已完成（R10 桌面小组件）。
+- **核心决策**：
+  1. 实例 id 固定槽位 `primary`/`secondary-1`/`secondary-2`，上限 3；新实例默认向左错开（`defaultDesktopWidgetBoundsForSlot`），并沿用主屏工作区 clamp。
+  2. 状态模型沿用已有 `desktop_widget_state` JSON v1，不升版本：`desktopWidgetStateProvider` 成为唯一写入者，`DesktopWidgetRuntime` 汇总开关、列表、原生回调并按实例差异 show/hide；关闭或移除只影响对应实例，最后一个可见实例关闭/移除才关总开关。
+  3. 托盘「添加桌面小组件」经 `DesktopShellService.initialize(onAddDesktopWidget:)` 调 `DesktopWidgetRuntime.addInstance()`，无提示、满 3 个不加；`hide` 通道向后兼容（无参=全部，带 id=单个）。
+  4. 原生窗口/引擎沿用 `DesktopWidgetManager` 既有 `map<string, window>`，无需新协议；悬浮窗引擎按 `instanceId` 启动，仍走独立 SQLite 连接与领域写入器。
+- **裁定 → 判错的代价**：上限 3 与向左错开是 AI 按基准报告默认值代拍；若用户希望更多实例或不同摆放，只需调整 `kDesktopWidgetMaxInstances`/`kDesktopWidgetInstanceIds` 与 `defaultDesktopWidgetBoundsForSlot` 一处常量/函数，回退成本低；原生托盘与多窗口实机交互未在无头环境验证，需真实 Windows 桌面验收。
+- **对应 SPEC 章节**：R9.1_SPEC §52（P3-1 多实例增强）
+- **影响范围**：`lib/domain/providers/desktop_widget_provider.dart`、`lib/ui/r9/desktop_widget/desktop_widget_runtime.dart`、`lib/ui/r9/pages/settings/desktop_widget_settings.dart`、`lib/infrastructure/platform/desktop_widget_service_{contract,windows}.dart`、`lib/infrastructure/platform/desktop_shell_service_{contract,windows}.dart`、`lib/l10n/r9_desktop_widget_strings.dart`、`lib/l10n/app_{zh,en}.arb` 与 `app_localizations*.dart`、`lib/main.dart`、`windows/runner/desktop_widget_window.cpp`；测试 `r9_desktop_widget_runtime_test.dart`、`r9_desktop_widget_settings_test.dart`。
+
+### [2026-12-26] 桌面/手机入口一致性默认方案与窄桌面 Planning 抽屉
+- **触发背景**：R13 实机对比报告与桌面/手机一致性排查发现 6 处入口/行为差异；用户在 2026-12-26 明确授权 AI 按推荐默认值决定产品项并落实（PR #145）。
+- **核心决策**：
+  1. 桌面 Settings 左栏加入「统计与复盘」「系统日历」，与手机「我的」入口同页（沿用 `R9Overlay.stats` / `systemCalendar`），左栏 13→15 项。
+  2. 手机「我的」管理分组加入「空间」入口，复用桌面 Settings「空间」页；桌面入口不变。
+  3. 桌面顶栏头像改为菜单（账号与同步 / 我的 / 设置），在「我的」工作区与账号页显示选中态；顶栏同步状态点与设置齿轮行为不变。
+  4. 手机待办页显示「待安排 N 项」入口，与日历底部「打开待安排」走同一条 `_openPlanning`；桌面工具栏原「未安排 N」按钮不变。桌面与手机待办行均响应右键弹出行菜单同一组项，行尾按钮不变。
+  5. 1000–1179 窄桌面日历的 Planning 采用右侧覆盖抽屉（遮罩 / 关闭按钮 / 开关 / Esc 可关），不再占用挤压网格的栏位；1180–1439 维持 272px 固定栏，≥1440 为 400px 右 Rail。日历页头紧凑阈值与 `R9Size.narrowDesktop` 对齐。
+- **裁定 → 判错的代价**：上述默认值由 AI 代拍，若与用户在真实桌面/手机上的使用偏好不符，需回退入口位置或抽屉宽度（改动集中在 `me_page.dart`、`settings_common.dart`、`shell.dart`、`todo_page.dart`、`calendar_page.dart`，各自有对应 widget 测试，回退成本为单页级）。
+- **对应 SPEC 章节**：R9.1_SPEC §54（新增）、§10.3、§15.1、§16
+- **影响范围**：`lib/ui/r9/pages/me_page.dart`、`settings/settings_common.dart`、`settings_page.dart`、`todo_page.dart`、`widgets.dart`、`shell.dart`、`calendar_page.dart`、`lib/l10n/r9_strings.dart`；测试 `r9_parity_entry_test.dart`、`r9_narrow_planning_drawer_test.dart`。
+- **附带裁定**：重复日期系列「已结束」按系列时区民用日判断（修复 CI UTC 晚间误判），不改规则语义；Patrol e2e 通知栏关闭改用 `pressBack()`，因 Patrol `closeNotifications()` 在慢模拟器等待空闲超时时返回 500，而返回键已实际关闭通知栏，后续 resume 断言不变。
+
+### [2026-12-25] Linux 本地提醒维持明确不支持；系统日历「可选镜像」不启动；专注计时增强随 FocusSessions 冻结
+- **触发背景**：基准报告剩余评估项——P0-2 剩余项「评估 Linux 本地提醒投递」、P3-3「评估系统日历可选镜像兜底」、P3-2「专注计时增强」。
+- **核查事实**：
+  - `flutter_local_notifications_linux 8.0.2` 只实现 `show` / `cancel` / `cancelAll` / `getCapabilities` / `getSystemIdMap`，没有 `zonedSchedule` 与 `pendingNotificationRequests`；Linux 也没有应用级系统计划通知机制，要按时投递必须在应用退出后常驻进程（托盘常驻 + 定时器）或注册 systemd timer/daemon。
+  - 当前 `NotificationService.supportsScheduling` 在 Linux/Web 为 false；设置页、提醒诊断页、README、ROADMAP、FEATURE_TEST_MATRIX 均明示「Linux/Web 不支持本地通知」，对账器在不支持平台不排程也不宣称已排程（`reminder_reconciler.dart:112`）。
+  - P3-3 的触发条件是「P1-6 / 真机通知验收失败」；当前 Android 通知/响铃已在 MuMu Android 15 实测通过，物理真机验收尚未执行，没有「失败」证据。系统日历双向同步（R11）已只写 DaySpark 专用日历，不写主日历。
+  - P3-2 依赖 FocusSessions MVP；同日决策已维持 R10 冻结、不实现 FocusSessions（见上一条）。
+- **核心决策**：
+  1. Linux 本地提醒保持「明确不支持」：不引入常驻托盘进程或 systemd timer，不把 `show` 包装成伪排程；继续由设置页、诊断页与文档如实告知。若未来 Linux 成为正式桌面交付目标，再单独立项评估「托盘常驻 + 到期扫描」或「systemd user timer + 启动时补发」并补平台验收。
+  2. P3-3 可选镜像不启动：触发条件未成立（无真机通知失败证据），且会引入双份数据漂移与额外修复路径；保留在基准报告中作为未来兜底选项。
+  3. P3-2 不启动：随 FocusSessions 冻结，无代码改动。
+- **对应 SPEC 章节**：R9.1_SPEC §5.3.1 / §15.8；基准报告 P0-2、P3-2、P3-3
+- **影响范围**：无代码改动（仅决策记录与文档同步）
+
+### [2026-12-25] FocusSessions 冻结项维持冻结：无实现、无残留入口，无需清理
+- **触发背景**：R10 冻结新功能扩张，不启动 P2 `FocusSessions`；需决定解冻实现（基准报告 P1-5）或清理残留入口/文案，避免形成半成品承诺。
+- **核查事实**：`lib/`、`test/`、原生平台、l10n、数据库 schema v25、同步/备份/MCP 契约均无 `FocusSessions`、专注计时或番茄钟的实现、表、入口、设置项、路由或文案；`docs/ROADMAP.md`、`docs/changelog.md`、R9.1_SPEC §13.8 与 UX 审计均已如实写明未包含/无实现。
+- **核心决策**：维持 R10 冻结，不实现 P1-5；不清理（无可清理项）。既有提醒响铃链路使用的 Android `WAKE_LOCK`/`FOREGROUND_SERVICE` 与 iOS `audio` 后台模式不属于专注计时残留，保留不动。若后续解冻，按基准报告 P1-5 范围单独立项，并先更新 SPEC 与数据/同步契约。
+- **对应 SPEC 章节**：R9.1_SPEC §13.8；基准报告 P1-5
+- **影响范围**：无代码改动（仅本决策记录）
+
 ### [2026-12-20] 本地库迁移以物理 schema 为准，拒绝降级并防止 v11 重建丢列
 - **触发背景**：R9.1 Windows 实机验收中，真实用户库 `user_version=9` 但物理 schema 已是 v16，启动迁移在 v10 `CREATE INDEX task_allocations_todo_id` 处报「索引已存在」。追查确认：旧构建 v0.26.0（schemaVersion 9）打开 v16 库时，Drift 对有差异的版本（含降级）都调用 `onUpgrade` 并在回调后无条件写入 `user_version=to`；旧 `from < N` 步骤全跳过，标记被写回 9 而物理结构未动。此前修复 `25f5e261` 只让 v16–v19 的 `addColumn` 幂等，v1–v15 的建表/建索引/删列仍非幂等；即使只把 v10 索引改成 `IF NOT EXISTS`，后续 v11 会按 7 列重建 `task_allocations`，静默丢掉 `occurrence_id`/`todo_sync_id`/`sync_id`/`server_rev`，v12 的无条件 `UPDATE` 也会把 `knownZoned` 降级为 `unknownLegacy`。此前仓库存在未合并的 `t3/database-migration-safety` 分支仅针对 v16 设计了同类方案，本次按其思路适配到现行 v20 与 v17–v20 迁移。
 - **核心决策**：打开路径先核对物理 schema（表/列/可空性/主键/声明类型/期望索引定义）：① 严格等于当前目标 → 只写 `user_version`，跳过全部 DDL；② 否则在单个事务内执行带存在性守卫的幂等迁移链（v1–v20 全覆盖，`CREATE TABLE/INDEX IF NOT EXISTS`、增删列前查 `PRAGMA table_info`），事务同时写入 `PRAGMA user_version`，提交前按同一套「缺失 + 多余 + 不匹配」校验复验，不通过即回滚；③ 混合/超前/无法识别 → fail closed，抛 `DatabaseSchemaMismatchException`；④ `user_version > schemaVersion` → 抛 `DatabaseDowngradeException`，不改标记、不执行 DDL。任何 DDL 前先拒绝遗留 `task_allocations_v10`；v11 只在缺新列时重建，复制旧表所有现存列，遇未知列或缺少基础列拒绝重建；v10 不建索引，索引统一在 v11 确保表与列后创建；v12 的 legacy 标记只作用于 `rrule IS NOT NULL AND recurrence_legacy_state IS NULL`；v20 回填只补 NULL。

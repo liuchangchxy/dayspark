@@ -171,7 +171,7 @@ void main() {
     // clock rule as Todo, so this row is overdue and 今天截止 is empty.
     expect(find.text('Early timed'), findsOneWidget);
     expect(
-      find.text('Nothing is due today. Blank space is part of today.'),
+      find.text('Nothing is due today. Pick one from Unscheduled.'),
       findsOneWidget,
     );
   });

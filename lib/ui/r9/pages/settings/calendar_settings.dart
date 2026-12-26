@@ -204,10 +204,7 @@ class _CalendarRow extends StatelessWidget {
                 visible
                     ? s.itemsCount(count)
                     : '${s.itemsCount(count)} · ${s.hiddenInCalendar}',
-                style: R9Type.micro.copyWith(
-                  fontSize: 10.5,
-                  color: ds.muted,
-                ),
+                style: R9Type.micro.copyWith(fontSize: 10.5, color: ds.muted),
               ),
               if (canHide)
                 R9IconButton(
@@ -283,9 +280,7 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
       _busy = true;
       _error = null;
     });
-    final previous = widget.calendarId == null
-        ? null
-        : _current(calendars);
+    final previous = widget.calendarId == null ? null : _current(calendars);
     try {
       int? createdId;
       if (widget.calendarId == null) {
@@ -321,12 +316,12 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
             if (row.isDefault) return s.undoCannotDefaultCalendar(name);
             if (calendars.length <= 1) return s.undoCannotLastCalendar;
             final db = calRef.read(databaseProvider);
-            final todos = await (db.select(db.todos)
-                  ..where((t) => t.calendarId.equals(createdId!)))
-                .get();
-            final events = await (db.select(db.events)
-                  ..where((e) => e.calendarId.equals(createdId!)))
-                .get();
+            final todos = await (db.select(
+              db.todos,
+            )..where((t) => t.calendarId.equals(createdId!))).get();
+            final events = await (db.select(
+              db.events,
+            )..where((e) => e.calendarId.equals(createdId!))).get();
             if (todos.isNotEmpty || events.isNotEmpty) {
               return s.undoCannotUsedCalendar(name);
             }
@@ -497,18 +492,17 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
           s.deletedCalendar(calendar.name),
           success: s.undoDone,
           undo: () async {
-            final live =
-                calRef.read(calendarsProvider).valueOrNull ?? const [];
+            final live = calRef.read(calendarsProvider).valueOrNull ?? const [];
             if (live.any((row) => row.id == before.id)) {
               return s.undoRestoreAgainDeleted(before.name);
             }
             final db = calRef.read(databaseProvider);
-            final todos = await (db.select(db.todos)
-                  ..where((t) => t.calendarId.equals(before.id)))
-                .get();
-            final events = await (db.select(db.events)
-                  ..where((e) => e.calendarId.equals(before.id)))
-                .get();
+            final todos = await (db.select(
+              db.todos,
+            )..where((t) => t.calendarId.equals(before.id))).get();
+            final events = await (db.select(
+              db.events,
+            )..where((e) => e.calendarId.equals(before.id))).get();
             // Restoring the calendar as a fresh row would not bring back the
             // records that went to the trash with it. Say so rather than
             // restore an empty look-alike (U89).

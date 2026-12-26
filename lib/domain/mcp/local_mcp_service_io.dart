@@ -172,8 +172,11 @@ class _LocalMcpServer implements LocalMcpHandle {
         return;
       }
       final body = await utf8.decoder.bind(request).join();
+      final space =
+          request.headers.value('x-dayspark-space') ??
+          request.headers.value('x-dayspark-project');
       final result = await _serialize(
-        () => LocalMcpShuttle(db).handleJsonRpc(body),
+        () => LocalMcpShuttle(db).handleJsonRpc(body, space: space),
       );
       request.response
         ..statusCode = result.statusCode

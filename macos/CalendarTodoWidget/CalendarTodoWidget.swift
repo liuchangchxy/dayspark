@@ -21,6 +21,7 @@ struct WidgetTimelineItem: Decodable {
     let todoId: Int?
     let todoSyncId: String?
     let occurrenceId: String?
+    let occurrenceStart: Int?
 }
 
 struct WidgetTaskItem: Decodable {
@@ -91,6 +92,7 @@ struct WidgetMonthItem: Decodable {
     let todoSyncId: String?
     let allocationId: String?
     let occurrenceId: String?
+    let occurrenceStart: Int?
 }
 
 struct WidgetMonthDay: Decodable {
@@ -492,12 +494,23 @@ enum WidgetLinks {
         URL(string: "dayspark://open/todos?view=\(filter.rawValue)")!
     }
 
-    static func todo(_ id: Int) -> URL {
-        URL(string: "dayspark://open/todo?id=\(id)")!
+    static func todo(_ id: Int, occurrenceId: String? = nil) -> URL {
+        let base = "dayspark://open/todo?id=\(id)"
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        guard let occurrenceId, !occurrenceId.isEmpty,
+              let encoded = occurrenceId.addingPercentEncoding(
+                withAllowedCharacters: allowed
+              )
+        else { return URL(string: base)! }
+        return URL(string: "\(base)&occurrence=\(encoded)")!
     }
 
-    static func event(_ id: Int) -> URL {
-        URL(string: "dayspark://open/event?id=\(id)")!
+    static func event(_ id: Int, occurrenceStart: Int? = nil) -> URL {
+        if let occurrenceStart, occurrenceStart > 0 {
+            return URL(string: "dayspark://open/event?id=\(id)&occurrenceStart=\(occurrenceStart)")!
+        }
+        return URL(string: "dayspark://open/event?id=\(id)")!
     }
 
     static func calendar(_ dateIso: String) -> URL {
@@ -515,9 +528,14 @@ enum WidgetLinks {
         return URL(string: "dayspark://quick-add?date=\(dateIso)")!
     }
 
-    static func detail(eventId: Int?, todoId: Int?) -> URL? {
-        if let eventId, eventId > 0 { return event(eventId) }
-        if let todoId, todoId > 0 { return todo(todoId) }
+    static func detail(
+        eventId: Int?,
+        todoId: Int?,
+        occurrenceId: String? = nil,
+        occurrenceStart: Int? = nil
+    ) -> URL? {
+        if let eventId, eventId > 0 { return event(eventId, occurrenceStart: occurrenceStart) }
+        if let todoId, todoId > 0 { return todo(todoId, occurrenceId: occurrenceId) }
         return nil
     }
 }
@@ -989,7 +1007,7 @@ struct ActionWidgetView: View {
 
             if small {
                 body
-            } else if let url = WidgetLinks.detail(eventId: item.eventId, todoId: item.todoId) {
+            } else if let url = WidgetLinks.detail(eventId: item.eventId, todoId: item.todoId, occurrenceId: item.occurrenceId, occurrenceStart: item.occurrenceStart) {
                 Link(destination: url) { body }
             } else {
                 body
@@ -1042,7 +1060,7 @@ struct ActionWidgetView: View {
             if small {
                 body
             } else if item.todoId > 0 {
-                Link(destination: WidgetLinks.todo(item.todoId)) { body }
+                Link(destination: WidgetLinks.todo(item.todoId, occurrenceId: item.occurrenceId)) { body }
             } else {
                 body
             }
@@ -1576,7 +1594,7 @@ struct CalendarWidgetView: View {
         }
         .frame(minHeight: 24)
 
-        if let url = WidgetLinks.detail(eventId: item.eventId, todoId: item.todoId) {
+        if let url = WidgetLinks.detail(eventId: item.eventId, todoId: item.todoId, occurrenceId: item.occurrenceId, occurrenceStart: item.occurrenceStart) {
             Link(destination: url) { body }
         } else {
             body

@@ -8,7 +8,8 @@ import '../../primitives.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 
-/// Settings · AI 助手. The switch owns whether the assistant is on; the form
+/// Settings · AI 助手. The switch owns the online layer only (cloud
+/// generation and online chat); local rule proposals never read it. The form
 /// owns the OpenAI-compatible endpoint, key and model.
 class R9AiSettings extends ConsumerStatefulWidget {
   const R9AiSettings({super.key});
@@ -71,7 +72,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
           children: [
             R9SettingsToggleRow(
               label: s.enableAi,
-              description: s.aiToggleNote,
+              description: '${s.aiToggleScope}\n${s.aiToggleNote}',
               value: enabled,
               divider: false,
               onChanged: (value) => ref.read(setFeatureFlagProvider)(
@@ -125,21 +126,21 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
               Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
             ],
             const SizedBox(height: 14),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 R9Button(
                   label: _saving ? s.saving : s.saveConfig,
                   variant: R9ButtonVariant.primary,
                   onPressed: _saving ? null : () => _save(existing),
                 ),
-                if (configured) ...[
-                  const SizedBox(width: 8),
+                if (configured)
                   R9Button(
                     label: s.clearConfig,
                     variant: R9ButtonVariant.danger,
                     onPressed: _saving ? null : () => _clear(context, s),
                   ),
-                ],
               ],
             ),
             if (configured && existing != null)
@@ -272,6 +273,11 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         baseUrl: base,
         model: model,
       );
+      // A saved endpoint is ready to use: turn the online layer on so the
+      // global AI entry shows the connected state without a second trip to
+      // the toggle (and the switch can still turn it off again later, keeping
+      // the config).
+      await ref.read(setFeatureFlagProvider)(FeatureFlag.aiAssistant, true);
       if (!mounted) return;
       _key.clear();
       setState(() => _saving = false);

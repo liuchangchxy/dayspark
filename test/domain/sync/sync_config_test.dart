@@ -16,6 +16,7 @@ void main() {
     await store.writeTaskInstanceStateCapabilityState(true);
     await store.writeReminderTagAttachmentCapabilityState(true);
     await store.writeCalendarEntityState(true);
+    await store.writeEventTimezoneBackfillState(true);
 
     await store.clear();
 
@@ -25,5 +26,6 @@ void main() {
     expect(await store.readTaskInstanceStateCapabilityState(), isNull);
     expect(await store.readReminderTagAttachmentCapabilityState(), isNull);
     expect(await store.readCalendarEntityState(), isNull);
+    expect(await store.readEventTimezoneBackfillState(), isNull);
   });
 }

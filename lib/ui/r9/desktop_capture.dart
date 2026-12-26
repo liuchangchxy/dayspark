@@ -20,6 +20,7 @@ class R9DesktopCaptureModeNotifier extends Notifier<bool> {
   Future<void>? _pending;
   DesktopCaptureWindowState? _savedWindow;
   bool _disposed = false;
+  bool _dismissedByBlur = false;
 
   @override
   bool build() {
@@ -60,7 +61,9 @@ class R9DesktopCaptureModeNotifier extends Notifier<bool> {
     await lockNotifier.waitUntilUnlocked();
     if (_disposed || state) return;
     final snapshot = await shell.enterCaptureMode();
-    final previous = originHidden ? snapshot.copyWith(visible: false) : snapshot;
+    final previous = originHidden
+        ? snapshot.copyWith(visible: false)
+        : snapshot;
     if (_disposed) {
       await shell.exitCaptureMode(previous);
       return;
@@ -73,19 +76,33 @@ class R9DesktopCaptureModeNotifier extends Notifier<bool> {
   void _openCaptureDraft() {
     final now = DateTime.now();
     final today = r9Day(now);
-    ref.read(r9ComposerProvider.notifier).open(
-      R9ComposerSeed(
-        kind: R9ComposerKind.todo,
-        origin: R9ComposerOrigin.today,
-        date: today,
-        capture: true,
-        captureDate: today,
-        due: today,
-      ),
-      now: now,
-    );
+    ref
+        .read(r9ComposerProvider.notifier)
+        .open(
+          R9ComposerSeed(
+            kind: R9ComposerKind.todo,
+            origin: R9ComposerOrigin.today,
+            date: today,
+            capture: true,
+            captureDate: today,
+            due: today,
+          ),
+          now: now,
+        );
     ref.read(r9ComposerOpenProvider.notifier).state = true;
     ref.read(r9WorkspaceProvider.notifier).closeOverlay();
+  }
+
+  /// The compact window lost focus (user clicked another app). Behaves like
+  /// Esc — a resumed live draft survives, an untouched capture draft is
+  /// discarded — and restores the main window without stealing focus back.
+  void dismissByBlur() {
+    if (!state) return;
+    _dismissedByBlur = true;
+    cancelR9CaptureWith(ref.read);
+    // The composer listeners normally end capture mode synchronously; guard
+    // in case the draft was already gone and nothing changed.
+    if (state) _endCaptureMode();
   }
 
   void _syncIfCaptureEnded() {
@@ -98,13 +115,15 @@ class R9DesktopCaptureModeNotifier extends Notifier<bool> {
 
   void _endCaptureMode() {
     state = false;
+    final restoreFocus = !_dismissedByBlur;
+    _dismissedByBlur = false;
     final previous = _savedWindow;
     _savedWindow = null;
     if (previous == null) return;
     final shell = ref.read(desktopShellServiceProvider);
     unawaited(() async {
       try {
-        await shell.exitCaptureMode(previous);
+        await shell.exitCaptureMode(previous, restoreFocus: restoreFocus);
       } catch (error) {
         debugPrint('desktop capture: restore window failed: $error');
       }

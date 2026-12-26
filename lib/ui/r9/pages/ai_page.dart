@@ -19,9 +19,11 @@ enum _AiMode { proposal, chat }
 ///
 /// Two surfaces share one page:
 /// - 提案: the prototype's local, deterministic proposer over the real store —
-///   one sentence, a review card, then a guarded write.
+///   one sentence, a review card, then a guarded write. It never reads the
+///   online switch and always works offline.
 /// - 对话: the product's remote chat, using the OpenAI-compatible endpoint and
-///   key configured in Settings · AI. Chat never writes records.
+///   key configured from Settings · AI (reached via the mode's single
+///   configure entry). Chat never writes records.
 class R9AiPage extends ConsumerStatefulWidget {
   const R9AiPage({super.key, this.startInChat = false});
 
@@ -160,6 +162,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
   Future<void> _clearChat() async {
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       builder: (ctx) => AlertDialog(
         title: Text(r9s.aiChatClear),
         content: Text(r9s.aiChatClearConfirm),
@@ -190,24 +193,29 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     final config = ref.watch(aiConfigProvider).valueOrNull;
     final flags = ref.watch(featureFlagsProvider).valueOrNull;
     final aiEnabled = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
+    final configured = config != null;
     return Column(
       children: [
-        _header(context),
-        _modeBar(context),
+        _header(context, aiEnabled: aiEnabled, configured: configured),
+        _modeBar(context, aiEnabled: aiEnabled, configured: configured),
         Expanded(
           child: _mode == _AiMode.proposal
               ? _proposalBody(context)
               : _chatBody(
                   context,
                   aiEnabled: aiEnabled,
-                  configured: config != null,
+                  configured: configured,
                 ),
         ),
       ],
     );
   }
 
-  Widget _header(BuildContext context) {
+  Widget _header(
+    BuildContext context, {
+    required bool aiEnabled,
+    required bool configured,
+  }) {
     final ds = context.r9;
     final desktop = context.r9Desktop;
     final title = Text(
@@ -233,6 +241,19 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             onPressed: _chatBusy ? null : _clearChat,
           )
         : null;
+    // One configure entry per mode, never two at once. Proposals own the
+    // bottom "配置" button; a disabled or unconfigured chat owns the empty
+    // state's settings button. Only a ready chat — whose empty state carries
+    // no action — keeps this header icon, so configuration is always reachable.
+    final chatReady = _mode == _AiMode.chat && aiEnabled && configured;
+    final configure = chatReady
+        ? R9IconButton(
+            icon: Icons.tune,
+            iconSize: 17,
+            tooltip: r9s.aiConfig,
+            onPressed: _openAiSettings,
+          )
+        : null;
     return Container(
       // me.js aiView: desktop `.aux-top` is 50px with the title beside the back
       // arrow; phone `.m-sub-top` is 52px and centres it.
@@ -253,17 +274,27 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             const SizedBox(width: 10),
             Expanded(child: title),
             if (clear != null) clear,
+            if (configure != null) configure,
           ] else ...[
             Expanded(child: Center(child: title)),
             if (clear != null) clear,
-            const SizedBox(width: 40),
+            if (configure != null) configure,
+            const SizedBox(width: 4),
           ],
         ],
       ),
     );
   }
 
-  Widget _modeBar(BuildContext context) {
+  Widget _modeBar(
+    BuildContext context, {
+    required bool aiEnabled,
+    required bool configured,
+  }) {
+    final ds = context.r9;
+    final statusColor = !aiEnabled
+        ? ds.faint
+        : (configured ? ds.ok : ds.warn);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         context.r9Desktop ? 30 : 20,
@@ -271,16 +302,47 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
         context.r9Desktop ? 30 : 20,
         0,
       ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: R9Segmented<_AiMode>(
-          value: _mode,
-          options: [
-            R9SegmentedOption(_AiMode.proposal, r9s.aiModeProposal),
-            R9SegmentedOption(_AiMode.chat, r9s.aiModeChat),
-          ],
-          onChanged: (mode) => setState(() => _mode = mode),
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          R9Segmented<_AiMode>(
+            value: _mode,
+            options: [
+              R9SegmentedOption(_AiMode.proposal, r9s.aiModeProposal),
+              R9SegmentedOption(_AiMode.chat, r9s.aiModeChat),
+            ],
+            onChanged: (mode) => setState(() => _mode = mode),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: statusColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    r9s.aiStatusLine(
+                      enabled: aiEnabled,
+                      configured: configured,
+                    ),
+                    style: R9Type.meta.copyWith(
+                      fontSize: 11.5,
+                      color: ds.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -300,11 +362,15 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             28,
           ),
           children: [
-            Text(
-              r9s.aiLocalTitle,
-              style: R9Type.sectionTitle.copyWith(fontSize: 22, color: ds.ink),
-            ),
-            const SizedBox(height: 6),
+            // Phone keeps the single "AI 助手" title in the header band; only
+            // the desktop auxiliary top bar needs the content heading.
+            if (context.r9Desktop) ...[
+              Text(
+                r9s.aiLocalTitle,
+                style: R9Type.sectionTitle.copyWith(fontSize: 22, color: ds.ink),
+              ),
+              const SizedBox(height: 6),
+            ],
             Text(
               r9s.aiLocalIntro,
               style: R9Type.body.copyWith(color: ds.muted),
@@ -374,11 +440,11 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                 vertical: 11,
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                 borderSide: BorderSide(color: ds.line),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r4),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                 borderSide: BorderSide(color: ds.primary),
               ),
             ),
@@ -400,11 +466,16 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: R9Button(
-                  label: r9s.aiConfig,
-                  large: true,
-                  stretch: true,
-                  onPressed: _openAiSettings,
+                // Keeps the single proposal-mode configure entry discoverable
+                // by the same "Configure" tooltip the page used historically.
+                child: Tooltip(
+                  message: r9s.aiConfig,
+                  child: R9Button(
+                    label: r9s.aiConfig,
+                    large: true,
+                    stretch: true,
+                    onPressed: _openAiSettings,
+                  ),
                 ),
               ),
             ],
@@ -550,11 +621,11 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                           vertical: 11,
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R9Size.r4),
+                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                           borderSide: BorderSide(color: ds.line),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(R9Size.r4),
+                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                           borderSide: BorderSide(color: ds.primary),
                         ),
                       ),
@@ -598,7 +669,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
               ? ds.primarySoft
               : ds.surface,
           border: Border.all(color: error ? ds.danger : ds.line),
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         ),
         child: SelectableText(
           text,
@@ -624,7 +695,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
       decoration: BoxDecoration(
         color: ds.surface,
         border: Border.all(color: ds.line),
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

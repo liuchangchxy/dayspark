@@ -23,6 +23,12 @@ const Map<String, String> _allowlist = {
       '自然语言解析器的输入语法：中文词元是「用户可能输入什么」的识别表'
           '（明天/下午/周几/中文数字），不是面向用户的输出文案；'
           '任何展示给用户的结果都经 l10n 字典',
+  'lib/domain/services/tabular_import/tabular_export_service.dart':
+      'xlsx 表格格式本身：列头与状态/提醒单元格是导出文件的数据格式'
+          '（与导入端互为往返），不是界面文案',
+  'lib/domain/services/tabular_import/tabular_import_parser.dart':
+      '表格导入的输入语法：中文列头别名、状态/优先级/时间单位识别表'
+          '（用户可能导入什么），不是面向用户的输出文案',
 };
 
 /// 违规行：非注释且含中文。

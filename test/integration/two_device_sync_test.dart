@@ -11,6 +11,7 @@ import 'package:dayspark/domain/sync/sync_api_client.dart';
 import 'package:dayspark/domain/sync/sync_engine.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/providers/trash_retention_provider.dart';
 import 'package:dayspark/domain/records/writers/task_allocation_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
@@ -1118,6 +1119,54 @@ void main() {
         isEmpty,
         reason: 'cursor-zero backfill must not resurrect hard-deleted state',
       );
+    },
+  );
+
+  test(
+    'trash retention purge hard-deletes the to-do on both devices',
+    () async {
+      final todoId = await RecordScope.run(
+        a.db,
+        (tx) => TodoWriter.create(
+          a.db,
+          tx,
+          TodosCompanion.insert(
+            calendarId: a.calendarId,
+            summary: 'Expired trash',
+          ),
+        ),
+      );
+      await _round(a);
+      await _round(b);
+      final syncId = await _syncIdOfTodo(a.db, todoId);
+      expect(await b.db.select(b.db.todos).get(), hasLength(1));
+
+      await RecordScope.run(
+        a.db,
+        (tx) => TodoWriter.softDelete(a.db, tx, todoId),
+      );
+      await _round(a);
+      await _round(b);
+      expect((await _todoBySyncId(b.db, syncId)).deletedAt, isNotNull);
+
+      // Age the tombstone past retention and purge it through the same path
+      // the startup/daily sweep uses.
+      await (a.db.update(a.db.todos)..where((t) => t.id.equals(todoId))).write(
+        TodosCompanion(deletedAt: Value(DateTime.utc(2026, 1, 1))),
+      );
+      final purged = await purgeTrashBefore(a.db, DateTime.utc(2026, 2, 1));
+      expect(purged, 1);
+      expect(await a.db.select(a.db.todos).get(), isEmpty);
+
+      await _round(a);
+      await _round(b);
+      expect(
+        await (b.db.select(
+          b.db.todos,
+        )..where((t) => t.syncId.equals(syncId))).get(),
+        isEmpty,
+      );
+      expect(await b.db.select(b.db.syncOutbox).get(), isEmpty);
     },
   );
 

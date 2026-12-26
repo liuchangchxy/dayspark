@@ -8,6 +8,7 @@ import '../../domain/providers/database_provider.dart';
 import '../../domain/providers/events_provider.dart';
 import '../../domain/providers/reminders_provider.dart';
 import '../../domain/providers/tags_provider.dart';
+import '../../domain/providers/todo_defaults_provider.dart';
 import '../../domain/providers/task_allocations_provider.dart';
 import '../../domain/providers/todos_provider.dart';
 import '../../domain/records/record_scope.dart';
@@ -19,6 +20,7 @@ import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
 import 'data.dart';
 import 'format.dart';
+import 'inline_tags.dart';
 import 'tokens.dart';
 
 /// What a successful shared write produced. Both L0 capture and the L1/L2
@@ -69,12 +71,15 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
   required WidgetRef ref,
   required R9ComposerDraft draft,
 }) async {
-  final title = draft.title.trim();
+  // Inline `#tag` tokens become real tags on submit; the title keeps the rest.
+  final inline = parseR9InlineTags(draft.title);
+  final title = inline.cleanTitle;
   if (title.isEmpty) {
     return const R9ComposerSubmitResult.failed(
       R9ComposerSubmitFailure.titleRequired,
     );
   }
+  draft = await _withInlineTagIds(ref, draft, inline.names);
   final calendars = ref.read(r9CalendarsProvider);
   final calendarId =
       draft.calendarId ??
@@ -137,9 +142,34 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
   }
 }
 
+/// Maps inline `#tag` names onto tag ids, creating a tag the first time it is
+/// used. Existing names match case-insensitively; ids already on the draft are
+/// kept and deduplicated.
+Future<R9ComposerDraft> _withInlineTagIds(
+  WidgetRef ref,
+  R9ComposerDraft draft,
+  List<String> names,
+) async {
+  if (names.isEmpty) return draft;
+  final existing = ref.read(r9TagsProvider);
+  final idByName = {for (final tag in existing) tag.name.toLowerCase(): tag.id};
+  final ids = <int>[...draft.tags];
+  for (final name in names) {
+    final key = name.toLowerCase();
+    var id = idByName[key];
+    if (id == null) {
+      id = await ref.read(createTagProvider)(name: name);
+      idByName[key] = id;
+    }
+    if (!ids.contains(id)) ids.add(id);
+  }
+  return draft.copyWith(tags: ids);
+}
+
 Future<bool?> _confirmPlanOutsideRule(BuildContext context) {
   return showDialog<bool>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (dialogContext) => AlertDialog(
       backgroundColor: dialogContext.r9.surface,
@@ -246,6 +276,15 @@ Future<R9ComposerCreated> _createTodo(
 }) async {
   final anchor = draft.due ?? r9Day(DateTime.now());
   final spec = buildTodoRecurrenceSpec(draft, anchor);
+  // Default reminder time: only fills records that carry no reminder of their
+  // own, and only when the resulting instant is still in the future.
+  final defaultReminder = draft.reminders.isEmpty
+      ? defaultReminderFor(
+          anchor: draft.due ?? draft.planStart ?? r9Day(DateTime.now()),
+          minutesOfDay: await readDefaultReminderMinutes(),
+          now: DateTime.now(),
+        )
+      : null;
   final due = draft.due == null
       ? null
       : dueValueFor(draft.due, withTime: draft.dueHasTime);
@@ -283,6 +322,7 @@ Future<R9ComposerCreated> _createTodo(
         bytes: bytes,
         stagedFiles: stagedFiles,
         uploaded: uploaded,
+        extraReminders: [if (defaultReminder != null) defaultReminder],
       );
       // R12 #3: template subtasks become real child to-dos in the same
       // transaction. They inherit the parent calendar and carry no reminders,
@@ -330,6 +370,13 @@ Future<R9ComposerCreated> _createEvent(
 ) async {
   final start = draft.eventStart ?? DateTime.now();
   final end = draft.eventEnd ?? start.add(const Duration(hours: 1));
+  final defaultReminder = draft.reminders.isEmpty
+      ? defaultReminderFor(
+          anchor: draft.eventStart,
+          minutesOfDay: await readDefaultReminderMinutes(),
+          now: DateTime.now(),
+        )
+      : null;
   final bytes = await _resolveAttachmentBytes(ref, draft);
   final stagedFiles = <String?>[];
   final uploaded = <({int id, List<int>? bytes})>[];
@@ -359,6 +406,7 @@ Future<R9ComposerCreated> _createEvent(
         bytes: bytes,
         stagedFiles: stagedFiles,
         uploaded: uploaded,
+        extraReminders: [if (defaultReminder != null) defaultReminder],
       );
     });
   } catch (error) {
@@ -382,6 +430,7 @@ Future<void> _writeAssociations(
   required List<List<int>> bytes,
   required List<String?> stagedFiles,
   required List<({int id, List<int>? bytes})> uploaded,
+  List<DateTime> extraReminders = const [],
 }) async {
   for (final tagId in draft.tags) {
     if (parentType == 'todo') {
@@ -390,7 +439,7 @@ Future<void> _writeAssociations(
       await ref.read(addTagToEventProvider)(eventId: id, tagId: tagId);
     }
   }
-  for (final time in draft.reminders) {
+  for (final time in [...draft.reminders, ...extraReminders]) {
     await ref.read(createReminderProvider)(
       parentType: parentType,
       parentId: id,

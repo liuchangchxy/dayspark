@@ -9,6 +9,7 @@ extension R9MeStrings on R9SettingsStrings {
   String get meTitle => tr('我的', 'Me');
   String get meAccountGroup => tr('账号与服务', 'Account & services');
   String get meManageGroup => tr('管理', 'Manage');
+  String get mePersonalizeGroup => tr('个性化', 'Personalization');
   String get mePrefsGroup => tr('偏好', 'Preferences');
   String get meDataGroup => tr('数据与应用', 'Data & app');
 
@@ -24,7 +25,11 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryCalendar => tr('日历', 'Calendars');
   String get meEntryTags => tr('标签', 'Tags');
   String get meEntryTemplates => tr('待办模板', 'Todo templates');
+  String get meEntryRecurring => tr('重复管理', 'Repeating items');
+  String get meRecurringValue => tr('活跃 · 已暂停', 'Active · paused');
   String get meEntryTrash => tr('回收站', 'Trash');
+  String get meEntryGeneral => tr('通用', 'General');
+  String get meGeneralLabel => tr('语言 · 启动页', 'Language · start page');
   String get meEntryAppearance => tr('外观', 'Appearance');
   String get meEntryTodo => tr('待办', 'Todos');
   String get meEntryNotify => tr('通知与响铃', 'Notifications & ringing');
@@ -34,8 +39,9 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryData => tr('数据', 'Data');
   String get meEntryAbout => tr('关于', 'About');
 
-  String get meAiOn => tr('已启用', 'On');
-  String get meAiOff => tr('已关闭', 'Off');
+  String get meAiOn => tr('在线已连接', 'Online');
+  String get meAiNeedConfig => tr('待配置', 'Not configured');
+  String get meAiOff => tr('在线已关闭 · 本地可用', 'Online off · local available');
   String meCount(int count) =>
       tr('$count 个', '$count');
   String meItems(int count) => tr('$count 项', '$count');

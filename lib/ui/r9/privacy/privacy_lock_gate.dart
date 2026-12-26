@@ -40,15 +40,14 @@ class _PrivacyLockGateState extends ConsumerState<PrivacyLockGate>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
-    unawaited(
-      ref.read(privacyLockProvider.notifier).onLifecycleChanged(state),
-    );
+    unawaited(ref.read(privacyLockProvider.notifier).onLifecycleChanged(state));
   }
 
   @override
   Widget build(BuildContext context) {
     final lock = ref.watch(privacyLockProvider);
-    final blocked = !lock.initialized || lock.locked || lock.showAppSwitcherCover;
+    final showCover = lock.enabled && lock.showAppSwitcherCover;
+    final blocked = !lock.initialized || lock.locked || showCover;
     final scheme = Theme.of(context).colorScheme;
     return Stack(
       fit: StackFit.expand,
@@ -57,10 +56,7 @@ class _PrivacyLockGateState extends ConsumerState<PrivacyLockGate>
           enabled: !blocked,
           child: AbsorbPointer(
             absorbing: blocked,
-            child: ExcludeSemantics(
-              excluding: blocked,
-              child: widget.child,
-            ),
+            child: ExcludeSemantics(excluding: blocked, child: widget.child),
           ),
         ),
         if (!lock.initialized)
@@ -69,13 +65,21 @@ class _PrivacyLockGateState extends ConsumerState<PrivacyLockGate>
             child: ColoredBox(
               color: scheme.surface,
               child: Center(
-                child: Icon(Icons.lock_outline, color: scheme.primary, size: 40),
+                child: Icon(
+                  Icons.lock_outline,
+                  color: scheme.primary,
+                  size: 40,
+                ),
               ),
             ),
           ),
-        if (lock.initialized && lock.locked && !lock.showAppSwitcherCover)
-          Positioned.fill(child: PrivacyLockScreen(key: const ValueKey('privacy:lock-screen'))),
-        if (lock.initialized && lock.showAppSwitcherCover)
+        if (lock.initialized && lock.locked && !showCover)
+          Positioned.fill(
+            child: PrivacyLockScreen(
+              key: const ValueKey('privacy:lock-screen'),
+            ),
+          ),
+        if (lock.initialized && showCover)
           Positioned.fill(
             child: PrivacyAppSwitcherCover(
               key: const ValueKey('privacy:app-switcher-cover'),

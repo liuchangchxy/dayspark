@@ -141,6 +141,128 @@ String? localDiscoveryFilePath(Map<String, String> env) {
   return null;
 }
 
+/// Transport header that scopes a DaySpark MCP request to one space.
+const String spaceHeader = 'x-dayspark-space';
+
+/// Built-in fallback space used when no explicit space can be derived.
+const String personalSpaceSlug = 'personal';
+
+/// Normalizes a space identifier into the slug stored on space records.
+/// Mirrors `normalizeSpaceSlug` in dayspark_contracts.
+String? normalizeSpaceSlug(String raw) {
+  var slug = raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9._-]+'), '-')
+      .replaceAll(RegExp(r'-{2,}'), '-')
+      .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+  if (slug.isEmpty) return null;
+  if (slug.length > 48) {
+    slug = slug.substring(0, 48).replaceAll(RegExp(r'[-.]+$'), '');
+  }
+  return slug.isEmpty ? null : slug;
+}
+
+String _directoryName(Directory dir) {
+  final normalized = dir.path.replaceAll('\\', '/');
+  final trimmed = normalized.replaceAll(RegExp(r'/+$'), '');
+  final index = trimmed.lastIndexOf('/');
+  final name = index < 0 ? trimmed : trimmed.substring(index + 1);
+  return RegExp(r'^[A-Za-z]:$').hasMatch(name) ? '' : name;
+}
+
+bool _existsOnDisk(String path) =>
+    FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+
+String? _readTextOnDisk(String path) {
+  try {
+    return File(path).readAsStringSync();
+  } on Object {
+    return null;
+  }
+}
+
+String? _normalizeMarkerText(String? text) {
+  if (text == null) return null;
+  final line = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).firstWhere(
+        (l) => l.isNotEmpty,
+        orElse: () => '',
+      );
+  if (line.isEmpty) return null;
+  return normalizeSpaceSlug(line);
+}
+
+/// Derives the calling space from the agent's working directory.
+///
+/// Explicit configuration wins: `DAYSPARK_SPACE` (legacy fallback
+/// `DAYSPARK_PROJECT`), then the nearest `.dayspark-space` or legacy
+/// `.dayspark/project` marker file. Otherwise the nearest enclosing git root
+/// or common project manifest names a space. A plain directory with none of
+/// those falls back to `personal`; DaySpark never invents a project space
+/// from an arbitrary folder name.
+String resolveSpaceSlug({
+  required Map<String, String> env,
+  required String cwd,
+  bool Function(String path)? exists,
+  String? Function(String path)? readText,
+}) {
+  final override = (env['DAYSPARK_SPACE']?.trim().isNotEmpty ?? false)
+      ? env['DAYSPARK_SPACE']!.trim()
+      : env['DAYSPARK_PROJECT']?.trim();
+  if (override != null && override.isNotEmpty) {
+    return normalizeSpaceSlug(override) ?? personalSpaceSlug;
+  }
+  final check = exists ?? _existsOnDisk;
+  final read = readText ?? _readTextOnDisk;
+  final start = Directory(cwd).absolute;
+  final separator = Platform.pathSeparator;
+
+  var current = start;
+  while (true) {
+    for (final marker in <String>['.dayspark-space', '.dayspark/project']) {
+      final path = '${current.path}$separator$marker';
+      if (check(path)) {
+        final slug = _normalizeMarkerText(read(path));
+        if (slug != null) return slug;
+      }
+    }
+    final parent = current.parent;
+    if (parent.path == current.path) break;
+    current = parent;
+  }
+
+  current = start;
+  while (true) {
+    if (check('${current.path}$separator.git')) {
+      return normalizeSpaceSlug(_directoryName(current)) ?? personalSpaceSlug;
+    }
+    final parent = current.parent;
+    if (parent.path == current.path) break;
+    current = parent;
+  }
+
+  const markers = <String>[
+    'pubspec.yaml',
+    'package.json',
+    'Cargo.toml',
+    'go.mod',
+    'pyproject.toml',
+  ];
+  current = start;
+  while (true) {
+    for (final marker in markers) {
+      if (check('${current.path}$separator$marker')) {
+        return normalizeSpaceSlug(_directoryName(current)) ?? personalSpaceSlug;
+      }
+    }
+    final parent = current.parent;
+    if (parent.path == current.path) break;
+    current = parent;
+  }
+
+  return personalSpaceSlug;
+}
+
 typedef LocalBearerPoster =
     Future<HttpPostResult> Function(Uri url, String token, String body);
 

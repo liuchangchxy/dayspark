@@ -3,19 +3,55 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/local/database/app_database.dart';
+import '../records/todo_occurrence.dart';
 import '../utils/effort.dart';
 
 const sixThingsModePrefKey = 'six_things_mode';
 const _hideCompletedKey = 'hide_completed';
 const _showCalendarNameKey = 'todo_show_calendar';
 const _showDueKey = 'todo_show_due';
-const _seriesCapKey = 'todo_series_cap';
+const todoSeriesCapPrefKey = 'todo_series_cap';
+const todoOverdueLookbackPrefKey = 'todo_overdue_lookback_days';
+const todoUpcomingDaysPrefKey = 'todo_upcoming_days';
 const _sortModeKey = 'todo_sort_mode';
+
+/// Per-series display cap choices (R9.1 §13.5.4). 0 means "all".
+const kSeriesCapChoices = <int>[0, 1, 2, 3];
+const kDefaultSeriesCap = 2;
+
+/// Overdue lookback choices in civil days (R9.1 §43).
+const kOverdueLookbackChoices = <int>[7, 30, 90];
+
+/// Future preview choices in civil days for the occurrence picker (R9.1 §43).
+const kUpcomingDaysChoices = <int>[7, 30, 90, 365];
+
+/// Accepts only a known choice; anything else (including null) falls back to
+/// the default so an old or hand-edited preference never breaks a list.
+int normalizeSeriesCap(int? stored) =>
+    stored != null && kSeriesCapChoices.contains(stored)
+    ? stored
+    : kDefaultSeriesCap;
+
+int normalizeOverdueLookbackDays(int? stored) =>
+    stored != null && kOverdueLookbackChoices.contains(stored)
+    ? stored
+    : kDefaultOverdueLookbackDays;
+
+int normalizeUpcomingDays(int? stored) =>
+    stored != null && kUpcomingDaysChoices.contains(stored)
+    ? stored
+    : kDefaultUpcomingDays;
 
 /// How the to-do lists order items (R9.1 §13.8). The default keeps every
 /// surface's existing order (deadline, then priority); the other two order
 /// by estimated effort and always keep unestimated items last.
-enum TodoSortMode { defaultOrder, effortAsc, effortDesc }
+enum TodoSortMode {
+  defaultOrder,
+  effortAsc,
+  effortDesc,
+  createdNewest,
+  custom,
+}
 
 class TodoSortModeNotifier extends Notifier<TodoSortMode> {
   @override
@@ -68,52 +104,105 @@ List<T> applyTodoSortMode<T>(
     for (var i = 0; i < items.length; i++) (item: items[i], index: i),
   ];
   indexed.sort((a, b) {
-    final ae = normalizeEffortMinutes(todoOf(a.item).effortMinutes);
-    final be = normalizeEffortMinutes(todoOf(b.item).effortMinutes);
-    if (ae == null && be == null) return a.index.compareTo(b.index);
-    if (ae == null) return 1;
-    if (be == null) return -1;
-    final byEffort = mode == TodoSortMode.effortAsc
-        ? ae.compareTo(be)
-        : be.compareTo(ae);
-    return byEffort != 0 ? byEffort : a.index.compareTo(b.index);
+    final ta = todoOf(a.item);
+    final tb = todoOf(b.item);
+    int? primary;
+    switch (mode) {
+      case TodoSortMode.defaultOrder:
+        break;
+      case TodoSortMode.effortAsc:
+      case TodoSortMode.effortDesc:
+        final ae = normalizeEffortMinutes(ta.effortMinutes);
+        final be = normalizeEffortMinutes(tb.effortMinutes);
+        if (ae == null && be == null) break;
+        if (ae == null) return 1;
+        if (be == null) return -1;
+        primary = mode == TodoSortMode.effortAsc
+            ? ae.compareTo(be)
+            : be.compareTo(ae);
+      case TodoSortMode.createdNewest:
+        primary = tb.createdAt.compareTo(ta.createdAt);
+      case TodoSortMode.custom:
+        primary = ta.sortOrder.compareTo(tb.sortOrder);
+    }
+    if (primary != null && primary != 0) return primary;
+    return a.index.compareTo(b.index);
   });
   return [for (final entry in indexed) entry.item];
 }
 
-/// How many missed occurrences of one series a list shows before folding the
-/// rest into "还有 N 条" (R9.1 §13.5.4). 0 means no cap.
-class TodoSeriesCapNotifier extends Notifier<int> {
+/// A persisted integer choice validated against a fixed choice set (R9.1
+/// §43). The stored value is normalized on read and on write, so legacy
+/// defaults, out-of-range values and non-choice values all settle on a
+/// supported choice.
+class TodoWindowPrefNotifier extends Notifier<int> {
+  TodoWindowPrefNotifier(
+    this._key,
+    this._default,
+    this._normalize,
+  );
+
+  final String _key;
+  final int _default;
+  final int Function(int?) _normalize;
+
   @override
   int build() {
     Future.microtask(_load);
-    return 2;
+    return _default;
   }
 
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final stored = prefs.getInt(_seriesCapKey);
-      if (stored != null && stored >= 0) state = stored;
+      state = _normalize(prefs.getInt(_key));
     } catch (error) {
-      debugPrint('todo series cap preference: $error');
+      debugPrint('todo window preference $_key: $error');
     }
   }
 
   Future<void> set(int value) async {
-    state = value;
+    final normalized = _normalize(value);
+    state = normalized;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_seriesCapKey, value);
+      await prefs.setInt(_key, normalized);
     } catch (error) {
-      debugPrint('todo series cap preference: $error');
+      debugPrint('todo window preference $_key: $error');
     }
   }
 }
 
-/// Per-series list cap. Display only — the projection keeps every occurrence.
-final todoSeriesCapProvider = NotifierProvider<TodoSeriesCapNotifier, int>(
-  TodoSeriesCapNotifier.new,
+/// How many missed occurrences of one series a list shows before folding the
+/// rest into "还有 N 条" (R9.1 §13.5.4). 0 means no cap. Display only — the
+/// projection keeps every occurrence.
+final todoSeriesCapProvider = NotifierProvider<TodoWindowPrefNotifier, int>(
+  () => TodoWindowPrefNotifier(
+    todoSeriesCapPrefKey,
+    kDefaultSeriesCap,
+    normalizeSeriesCap,
+  ),
+);
+
+/// How many civil days back overdue and missed occurrences are shown (R9.1
+/// §43). Defaults to 30 and accepts 7 / 30 / 90.
+final todoOverdueLookbackProvider =
+    NotifierProvider<TodoWindowPrefNotifier, int>(
+      () => TodoWindowPrefNotifier(
+        todoOverdueLookbackPrefKey,
+        kDefaultOverdueLookbackDays,
+        normalizeOverdueLookbackDays,
+      ),
+    );
+
+/// How many civil days ahead the occurrence picker expands a series (R9.1
+/// §43). Defaults to 90 and accepts 7 / 30 / 90 / 365.
+final todoUpcomingDaysProvider = NotifierProvider<TodoWindowPrefNotifier, int>(
+  () => TodoWindowPrefNotifier(
+    todoUpcomingDaysPrefKey,
+    kDefaultUpcomingDays,
+    normalizeUpcomingDays,
+  ),
 );
 
 /// Six Things is a toggle the user flips and expects to see immediately.

@@ -13,6 +13,7 @@ import '../db.dart';
 import '../sync/idempotency.dart';
 import 'relations.dart';
 import 'schemas.dart';
+import 'spaces.dart';
 
 // The MCP tool surface: read and write workflow tools over
 // record_query / record_writer / rrule_window. Handlers never see JSON-RPC —
@@ -25,6 +26,7 @@ class McpToolContext {
     required this.notifySeq,
     required this.idempotency,
     required this.now,
+    this.space = personalSpaceSlug,
   });
 
   final AppDatabase db;
@@ -32,6 +34,32 @@ class McpToolContext {
   final void Function(String userId, int seq) notifySeq;
   final IdempotencyRegistry idempotency;
   final DateTime now;
+
+  /// Default session space slug, resolved from `x-dayspark-space`
+  /// (legacy alias `x-dayspark-project`); defaults to the personal space.
+  final String space;
+}
+
+class _SpaceContext {
+  const _SpaceContext(this.scope, this.registry);
+
+  final TaskSpaceScope scope;
+  final SpaceRegistry registry;
+}
+
+Future<_SpaceContext> _spaceContextFor(
+  McpToolContext ctx,
+  Map<String, Object?> args, {
+  bool allowAll = true,
+}) async {
+  final registry = await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+  final scope = resolveTaskScopeWithRegistry(
+    registry,
+    ctx.space,
+    args['space'],
+    allowAll: allowAll,
+  );
+  return _SpaceContext(scope, registry);
 }
 
 class McpTool {
@@ -108,6 +136,11 @@ String? _payloadIso(Object? raw) {
   return parsed == null ? raw : isoZ(parsed);
 }
 
+DateTime? _payloadInstant(Object? raw) {
+  if (raw is! String || raw.isEmpty) return null;
+  return DateTime.tryParse(raw);
+}
+
 Future<RecordRow?> _findRow(
   McpToolContext ctx,
   String id, {
@@ -120,10 +153,57 @@ Future<RecordRow?> _findRow(
       .getSingleOrNull();
 }
 
+Future<RecordRow?> _findTodoBySyncId(McpToolContext ctx, String syncId) async {
+  if (syncId.isEmpty) return null;
+  return (ctx.db.select(ctx.db.records)..where(
+        (t) =>
+            t.userId.equals(ctx.userId) &
+            t.id.equals(syncId) &
+            t.type.equals(RecordType.todo.wireName),
+      ))
+      .getSingleOrNull();
+}
+
+Future<String> _allocationParentSpace(
+  McpToolContext ctx,
+  Map<String, dynamic> allocationPayload,
+) async {
+  final todoSyncId = allocationPayload['todoSyncId'];
+  if (todoSyncId is! String) return personalSpaceSlug;
+  final parent = await _findTodoBySyncId(ctx, todoSyncId);
+  if (parent == null) return personalSpaceSlug;
+  return taskSpaceOfRecord(parent);
+}
+
+Future<void> _requireAllocationScope(
+  McpToolContext ctx,
+  RecordRow allocation,
+  Object? spaceArg,
+) async {
+  final payload = jsonDecode(allocation.payloadJson) as Map<String, dynamic>;
+  final parentSpace = await _allocationParentSpace(ctx, payload);
+  final registry = await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+  final scope = resolveTaskScopeWithRegistry(
+    registry,
+    ctx.space,
+    spaceArg,
+    allowAll: true,
+  );
+  if (!scope.allows(parentSpace)) {
+    throwTaskSpaceScope(
+      'task allocation ${allocation.id}',
+      parentSpace,
+      scope,
+      registry,
+    );
+  }
+}
+
 Future<RecordRow> _requireVisible(
   McpToolContext ctx, {
   required String id,
   required String type,
+  Object? spaceArg,
 }) async {
   final row = await _findRow(ctx, id, type: type);
   if (row == null || _trashed(row)) {
@@ -148,7 +228,75 @@ Future<RecordRow> _requireVisible(
     }
     throw mcpValidation('record not found: $id');
   }
+  if (type == 'todo') {
+    final registry = await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+    final scope = resolveTaskScopeWithRegistry(
+      registry,
+      ctx.space,
+      spaceArg,
+      allowAll: true,
+    );
+    requireTaskSpaceAccess(row, scope, registry);
+  } else if (type == RecordType.taskAllocation.wireName) {
+    await _requireAllocationScope(ctx, row, spaceArg);
+  }
   return row;
+}
+
+/// Guard for overwriting edits the human made after the agent last saw it.
+/// Re-reading with `expected_rev` from the current state is the stronger
+/// contract; otherwise an explicit `confirm: true` is required.
+void _guardHumanEdit(
+  Map<String, Object?> args,
+  Map<String, dynamic> payload,
+  int rowRev,
+) {
+  if (args.containsKey('expected_rev') &&
+      args['expected_rev'] is int &&
+      args['expected_rev'] != rowRev) {
+    throw McpToolException(
+      mcpCodeWriteConflict,
+      'task revision changed: expected ${args['expected_rev']}, current $rowRev',
+      'Re-read the task with get_task, merge your change, and retry with '
+          'expected_rev: $rowRev.',
+      details: {'current_rev': rowRev},
+    );
+  }
+  final confirmedByRev =
+      args['expected_rev'] is int && args['expected_rev'] == rowRev;
+  if (payload['lastModifiedBy'] == 'human' &&
+      args['confirm'] != true &&
+      !confirmedByRev) {
+    throw McpToolException(
+      mcpCodeConfirmationRequired,
+      'task was last modified by the human; agent edits need confirmation',
+      hintConfirmationRequired,
+      details: {'last_modified_by': 'human', 'rev': rowRev},
+    );
+  }
+}
+
+void _guardExpectedRev(Map<String, Object?> args, int rowRev) {
+  if (args.containsKey('expected_rev') &&
+      args['expected_rev'] is int &&
+      args['expected_rev'] != rowRev) {
+    throw McpToolException(
+      mcpCodeWriteConflict,
+      'record revision changed: expected ${args['expected_rev']}, current $rowRev',
+      'Re-read the record, merge your change, and retry with expected_rev: $rowRev.',
+      details: {'current_rev': rowRev},
+    );
+  }
+}
+
+void _requireConfirm(Map<String, Object?> args, String reason, {required Map<String, Object?> details}) {
+  if (args['confirm'] == true) return;
+  throw McpToolException(
+    mcpCodeConfirmationRequired,
+    'confirmation required: $reason',
+    hintConfirmationRequired,
+    details: details,
+  );
 }
 
 Map<String, Object?> eventJson(
@@ -197,6 +345,8 @@ Map<String, Object?> taskJson(
         : (payload['tags'] is List ? payload['tags'] : const <String>[]),
     'percent': payload['percentComplete'] ?? 0,
     'effort_minutes': payload['effortMinutes'],
+    'ai_autonomy': payload['aiAutonomy'],
+    'ai_autonomy_reason': payload['aiAutonomyReason'],
     'completed_at': _payloadIso(payload['completedAt']),
     'trashed': _trashed(row),
     'created_at': _payloadIso(payload['createdAt']),
@@ -207,6 +357,9 @@ Map<String, Object?> taskJson(
     'recurrence': payload['rrule'],
     'reminders': reminders,
     'reminder': reminders.isNotEmpty ? reminders.first : legacyReminder,
+    'space': taskSpaceOfPayload(payload),
+    'created_by': payload['createdBy'] ?? 'human',
+    'last_modified_by': payload['lastModifiedBy'] ?? 'human',
     'rev': row.rev,
   };
 }
@@ -293,6 +446,8 @@ Map<String, Object?> _allocationJsonFromComponents({
     'trashed': deleted || payload['deletedAt'] != null,
     'created_at': _payloadIso(payload['createdAt']),
     'updated_at': _payloadIso(payload['updatedAt']),
+    'created_by': payload['createdBy'] ?? 'human',
+    'last_modified_by': payload['lastModifiedBy'] ?? 'human',
     'rev': rev,
   };
 }
@@ -463,6 +618,35 @@ String _requireTitle(Object? raw, String field) {
   return raw.trim();
 }
 
+/// R9.1 §53: MCP boundary for the AI autonomy judgement. Accepts null, a
+/// blank string (not judged) or one of the canonical wire tokens after trim;
+/// anything else is a VALIDATION error with a hint naming the valid values.
+String? _parseAiAutonomy(Object? raw, String field) {
+  try {
+    return normalizeAiAutonomyWire(raw);
+  } on FormatException {
+    throw mcpValidation(
+      '$field must be "$aiAutonomyAutonomous", "$aiAutonomyHumanRequired" or null',
+      hint:
+          'Use "$aiAutonomyAutonomous" when an agent can finish the task alone, '
+          '"$aiAutonomyHumanRequired" when the human must take part, or null to '
+          'clear the judgement (its reason is cleared too).',
+    );
+  }
+}
+
+String? _parseAiAutonomyReason(Object? raw, String field) {
+  try {
+    return normalizeAiAutonomyReasonWire(raw);
+  } on FormatException {
+    throw mcpValidation(
+      '$field must be a string of at most $aiAutonomyReasonMaxLength characters or null',
+      hint:
+          'Write one short sentence explaining the judgement, or pass null to clear it.',
+    );
+  }
+}
+
 int _limitOf(Object? raw, {int fallback = _defaultListLimit}) {
   if (raw == null) {
     return fallback;
@@ -551,6 +735,9 @@ Map<String, Object?> _taskPayloadCreate({
   String? parentSyncId,
   String? rrule,
   int? effortMinutes,
+  String? aiAutonomy,
+  String? aiAutonomyReason,
+  String space = personalSpaceSlug,
 }) {
   return <String, Object?>{
     'summary': title,
@@ -565,6 +752,9 @@ Map<String, Object?> _taskPayloadCreate({
     'effortMinutes': effortMinutes != null && effortMinutes > 0
         ? effortMinutes
         : null,
+    // R9.1 §53: a null (or absent) judgement forces its reason to null.
+    'aiAutonomy': aiAutonomy,
+    'aiAutonomyReason': aiAutonomy == null ? null : aiAutonomyReason,
     'deletedAt': null,
     'createdAt': isoZ(now),
     'updatedAt': isoZ(now),
@@ -574,6 +764,9 @@ Map<String, Object?> _taskPayloadCreate({
     if (calendarId is int) 'calendarId': calendarId,
     if (calendarSyncId != null) 'calendarSyncId': calendarSyncId,
     if (parentSyncId != null) 'parentSyncId': parentSyncId,
+    'spaceId': space,
+    'createdBy': 'agent',
+    'lastModifiedBy': 'agent',
   };
 }
 
@@ -717,7 +910,8 @@ final List<McpTool> mcpTools = <McpTool>[
     description:
         'List tasks with filter (today|overdue|upcoming|inbox), status, due range and cursor pagination. '
         'Day buckets use `timezone` (IANA, default UTC); overdue/upcoming compare UTC instants. '
-        'Pass due_before/due_after for explicit ranges.',
+        'Pass due_before/due_after for explicit ranges. By default returns tasks in the '
+        'session space plus the shared inbox; pass space to target one space or "all" to read every space.',
     readOnly: true,
     destructive: false,
     inputSchema: _objectSchema({
@@ -738,6 +932,7 @@ final List<McpTool> mcpTools = <McpTool>[
       },
       'due_before': {'type': 'string'},
       'due_after': {'type': 'string'},
+      'space': {'type': 'string', 'description': 'Space slug, or "all" for every space (default: session space + shared inbox)'},
       'limit': _limitSchema,
       'cursor': {'type': 'string'},
     }),
@@ -778,6 +973,7 @@ final List<McpTool> mcpTools = <McpTool>[
       }
       final statusFilter = args['status'] as String? ?? 'any';
       final limit = _limitOf(args['limit']);
+      final spaceCtx = await _spaceContextFor(ctx, args);
 
       bool predicate(RecordRow row) {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
@@ -785,6 +981,9 @@ final List<McpTool> mcpTools = <McpTool>[
           return false;
         }
         if (requireOpen && !_isOpenStatus(payload['status'])) {
+          return false;
+        }
+        if (!spaceCtx.scope.allows(taskSpaceOfPayload(payload))) {
           return false;
         }
         return _matchesStatus(payload, statusFilter);
@@ -813,6 +1012,10 @@ final List<McpTool> mcpTools = <McpTool>[
         ],
         'next_cursor': collected.nextCursor,
         'has_more': collected.nextCursor != null,
+        'session_space': ctx.space,
+        if (spaceCtx.scope.explicitSpace != null)
+          'space_filter': spaceCtx.scope.explicitSpace,
+        if (spaceCtx.scope.all) 'space_filter': 'all',
       };
     },
   ),
@@ -822,12 +1025,16 @@ final List<McpTool> mcpTools = <McpTool>[
         'Fetch one task by id (live records only; see list_trash for discarded ones).',
     readOnly: true,
     destructive: false,
-    inputSchema: _objectSchema({'task_id': _idSchema}, required: ['task_id']),
+    inputSchema: _objectSchema({
+      'task_id': _idSchema,
+      'space': {'type': 'string', 'description': 'Explicitly target this space slug'},
+    }, required: ['task_id']),
     handler: (ctx, args) async {
       final row = await _requireVisible(
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
       return {'task': await _taskJsonFor(ctx, row)};
     },
@@ -841,6 +1048,7 @@ final List<McpTool> mcpTools = <McpTool>[
     inputSchema: _objectSchema(
       {
         'task_id': _idSchema,
+        'space': {'type': 'string', 'description': 'Explicitly target this space slug'},
         'from': {'type': 'string', 'description': 'ISO 8601 UTC datetime'},
         'to': {'type': 'string', 'description': 'ISO 8601 UTC datetime'},
       },
@@ -851,6 +1059,7 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
       final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
       final recurrence = TodoRecurrenceDto.fromTodoPayload(payload);
@@ -960,6 +1169,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'enum': ['active', 'cancelledByUser', 'invalidatedByCompletion', 'any'],
         'description': 'Filter by allocation state (default: any)',
       },
+      'space': {'type': 'string', 'description': 'Space slug, or "all" (default: session space + shared inbox)'},
       'limit': _limitSchema,
       'cursor': {'type': 'string'},
     }),
@@ -979,9 +1189,22 @@ final List<McpTool> mcpTools = <McpTool>[
         throw mcpValidation('to must be after from');
       }
       final limit = _limitOf(args['limit']);
+      final spaceCtx = await _spaceContextFor(ctx, args);
+      final todoRows = await (ctx.db.select(ctx.db.records)..where(
+            (r) =>
+                r.userId.equals(ctx.userId) &
+                r.type.equals(RecordType.todo.wireName),
+          )).get();
+      final todoSpaces = <String, String>{
+        for (final todo in todoRows) todo.id: taskSpaceOfRecord(todo),
+      };
 
       bool predicate(RecordRow row) {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final parentSpace =
+            todoSpaces[payload['todoSyncId'] as String? ?? ''] ??
+                personalSpaceSlug;
+        if (!spaceCtx.scope.allows(parentSpace)) return false;
         if (taskId != null && payload['todoSyncId'] != taskId) return false;
         if (occurrenceId != null && payload['occurrenceId'] != occurrenceId) {
           return false;
@@ -1010,9 +1233,19 @@ final List<McpTool> mcpTools = <McpTool>[
         predicate: predicate,
       );
       return <String, Object?>{
-        'allocations': collected.rows.map(allocationJson).toList(),
+        'allocations': [
+          for (final row in collected.rows)
+            <String, Object?>{
+              ...allocationJson(row),
+              'space':
+                  todoSpaces[(jsonDecode(row.payloadJson)
+                      as Map<String, dynamic>)['todoSyncId']] ??
+                      personalSpaceSlug,
+            },
+        ],
         'next_cursor': collected.nextCursor,
         'has_more': collected.nextCursor != null,
+        'session_space': ctx.space,
       };
     },
   ),
@@ -1040,6 +1273,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'description':
               'Default false. If true, allows scheduling overlapping with existing events or allocations.',
         },
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
         'idempotency_key': {'type': 'string', 'minLength': 1, 'maxLength': 128},
       },
       required: ['task_id', 'start', 'end'],
@@ -1059,7 +1293,12 @@ final List<McpTool> mcpTools = <McpTool>[
       }
 
       final taskId = args['task_id']! as String;
-      final todoRow = await _requireVisible(ctx, id: taskId, type: 'todo');
+      final todoRow = await _requireVisible(
+        ctx,
+        id: taskId,
+        type: 'todo',
+        spaceArg: args['space'],
+      );
       final todoPayload =
           jsonDecode(todoRow.payloadJson) as Map<String, dynamic>;
       if (todoPayload['status'] == 'COMPLETED') {
@@ -1191,6 +1430,8 @@ final List<McpTool> mcpTools = <McpTool>[
         'state': TaskAllocationState.active.wireName,
         'createdAt': isoZ(now),
         'updatedAt': isoZ(now),
+        'createdBy': 'agent',
+        'lastModifiedBy': 'agent',
       };
       final result = await _writeChecked(
         ctx,
@@ -1206,7 +1447,10 @@ final List<McpTool> mcpTools = <McpTool>[
         type: RecordType.taskAllocation.wireName,
       );
       return <String, Object?>{
-        'allocation': allocationJson(created!),
+        'allocation': <String, Object?>{
+          ...allocationJson(created!),
+          'space': taskSpaceOfRecord(todoRow),
+        },
         'op': await _opJson(result),
       };
     },
@@ -1229,6 +1473,9 @@ final List<McpTool> mcpTools = <McpTool>[
           'description':
               'Default false. If true, allows scheduling overlapping with existing events or allocations.',
         },
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if allocation is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0, 'description': 'Fail with WRITE_CONFLICT unless the allocation is still at this revision'},
+        'confirm': {'type': 'boolean', 'description': 'Acknowledge overwriting human edits or cross-space changes'},
         'idempotency_key': {'type': 'string', 'minLength': 1, 'maxLength': 128},
       },
       required: ['allocation_id', 'start', 'end'],
@@ -1252,8 +1499,22 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: allocationId,
         type: RecordType.taskAllocation.wireName,
+        spaceArg: args['space'],
       );
       final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      _guardExpectedRev(args, row.rev);
+      final parentSpace = await _allocationParentSpace(ctx, payload);
+      if ((parentSpace != ctx.space || payload['lastModifiedBy'] == 'human') &&
+          args['confirm'] != true &&
+          !(args['expected_rev'] is int && args['expected_rev'] == row.rev)) {
+        _requireConfirm(
+          args,
+          parentSpace != ctx.space
+              ? 'rescheduling an allocation outside the session space ($parentSpace)'
+              : 'rescheduling an allocation last modified by the human',
+          details: {'parent_space': parentSpace, 'session_space': ctx.space, 'rev': row.rev},
+        );
+      }
       if (payload['state'] != TaskAllocationState.active.wireName) {
         throw mcpValidation(
           'only active task allocations can be rescheduled',
@@ -1309,6 +1570,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'startAt': isoZ(start),
         'endAt': isoZ(end),
         'updatedAt': isoZ(now),
+        'lastModifiedBy': 'agent',
       };
       final result = await _writeChecked(
         ctx,
@@ -1324,7 +1586,10 @@ final List<McpTool> mcpTools = <McpTool>[
         type: RecordType.taskAllocation.wireName,
       );
       return <String, Object?>{
-        'allocation': allocationJson(updated!),
+        'allocation': <String, Object?>{
+          ...allocationJson(updated!),
+          'space': parentSpace,
+        },
         'op': await _opJson(result),
       };
     },
@@ -1339,6 +1604,9 @@ final List<McpTool> mcpTools = <McpTool>[
     inputSchema: _objectSchema(
       {
         'allocation_id': _idSchema,
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if allocation is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0},
+        'confirm': {'type': 'boolean', 'description': 'Required for destructive or cross-space cancellation'},
         'idempotency_key': {'type': 'string', 'minLength': 1, 'maxLength': 128},
       },
       required: ['allocation_id'],
@@ -1363,8 +1631,22 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: allocationId,
         type: RecordType.taskAllocation.wireName,
+        spaceArg: args['space'],
       );
       final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      _guardExpectedRev(args, row.rev);
+      final parentSpace = await _allocationParentSpace(ctx, payload);
+      final destructiveOutsideOwnLane =
+          parentSpace != ctx.space || payload['createdBy'] != 'agent';
+      if (destructiveOutsideOwnLane && args['confirm'] != true) {
+        _requireConfirm(
+          args,
+          parentSpace != ctx.space
+              ? 'cancelling an allocation outside the session space ($parentSpace)'
+              : 'cancelling an allocation not created by the agent',
+          details: {'parent_space': parentSpace, 'session_space': ctx.space, 'rev': row.rev},
+        );
+      }
       if (payload['state'] != TaskAllocationState.active.wireName) {
         throw mcpValidation(
           'only active task allocations can be cancelled',
@@ -1377,6 +1659,7 @@ final List<McpTool> mcpTools = <McpTool>[
       final fields = <String, Object?>{
         'state': TaskAllocationState.cancelledByUser.wireName,
         'updatedAt': isoZ(now),
+        'lastModifiedBy': 'agent',
       };
       final result = await _writeChecked(
         ctx,
@@ -1392,7 +1675,10 @@ final List<McpTool> mcpTools = <McpTool>[
         type: RecordType.taskAllocation.wireName,
       );
       return <String, Object?>{
-        'allocation': allocationJson(updated!),
+        'allocation': <String, Object?>{
+          ...allocationJson(updated!),
+          'space': parentSpace,
+        },
         'cancelled': true,
         'op': await _opJson(result),
       };
@@ -1410,6 +1696,51 @@ final List<McpTool> mcpTools = <McpTool>[
     handler: (ctx, args) async {
       final tags = await listTags(ctx.db, ctx.userId);
       return <String, Object?>{'tags': tags, 'count': tags.length};
+    },
+  ),
+  McpTool(
+    name: 'list_spaces',
+    description:
+        'List the explicit spaces tasks can live in: built-in personal and shared inbox, plus '
+        'human-created project spaces. The current session default space is identified; '
+        'task tools can target a space explicitly with the space argument.',
+    readOnly: true,
+    destructive: false,
+    inputSchema: _objectSchema({}),
+    handler: (ctx, args) async {
+      final registry = await loadSpaceRegistry(ctx.db, ctx.userId);
+      final rows = await (ctx.db.select(ctx.db.records)..where(
+            (r) =>
+                r.userId.equals(ctx.userId) &
+                r.type.equals(RecordType.todo.wireName) &
+                r.deleted.equals(false),
+          )).get();
+      final counts = <String, int>{};
+      for (final row in rows) {
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (payload['deletedAt'] != null) continue;
+        final status = payload['status'] ?? 'NEEDS-ACTION';
+        if (status == 'COMPLETED' || status == 'CANCELLED') continue;
+        final slug = taskSpaceOfPayload(payload);
+        counts[slug] = (counts[slug] ?? 0) + 1;
+      }
+      return <String, Object?>{
+        'spaces': [
+          for (final space in registry.spaces)
+            spaceJson(space, sessionSpace: ctx.space, counts: counts),
+        ],
+        'count': registry.spaces.length,
+        'session_space': ctx.space,
+        'session_space_known': registry.contains(ctx.space),
+        'shared_space': sharedSpaceSlug,
+        'default_read_scope': [ctx.space, sharedSpaceSlug],
+        'note':
+            'Events and calendars are shared across all spaces. Tasks and task allocations '
+            'are scoped by their space field; by default tools read the session space plus '
+            'shared, and accept space: "<slug>" or (for reads) space: "all". Project spaces '
+            'are managed by the human in the DaySpark app; agents cannot create, rename, '
+            'delete or move spaces/tasks between spaces.',
+      };
     },
   ),
   McpTool(
@@ -1441,6 +1772,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'type': 'string',
         'enum': ['event', 'task', 'all'],
       },
+      'space': {'type': 'string', 'description': 'Space slug, or "all" (default: session space + shared inbox)'},
       'limit': _limitSchema,
     }),
     handler: (ctx, args) async {
@@ -1466,6 +1798,7 @@ final List<McpTool> mcpTools = <McpTool>[
         limit: limit,
       );
       final extras = await _relationsForPage(ctx, page.records);
+      final spaceCtx = await _spaceContextFor(ctx, args);
       final results = <Map<String, Object?>>[];
       for (final row in page.records) {
         if (row.type == 'event') {
@@ -1474,13 +1807,20 @@ final List<McpTool> mcpTools = <McpTool>[
             ...eventJson(row, relations: extras.events),
           });
         } else {
+          if (!spaceCtx.scope.allows(taskSpaceOfRecord(row))) {
+            continue;
+          }
           results.add({
             'kind': 'task',
             ...taskJson(row, relations: extras.todos),
           });
         }
       }
-      return <String, Object?>{'results': results, 'count': results.length};
+      return <String, Object?>{
+        'results': results,
+        'count': results.length,
+        'session_space': ctx.space,
+      };
     },
   ),
   McpTool(
@@ -1659,6 +1999,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'type': 'string',
         'enum': ['event', 'task', 'all'],
       },
+      'space': {'type': 'string', 'description': 'Space slug, or "all" (default: session space + shared inbox)'},
     }),
     handler: (ctx, args) async {
       final kind = args['kind'] as String? ?? 'all';
@@ -1675,6 +2016,7 @@ final List<McpTool> mcpTools = <McpTool>[
         limit: _maxListLimit,
       );
       final extras = await _relationsForPage(ctx, page.records);
+      final spaceCtx = await _spaceContextFor(ctx, args);
       final items = <Map<String, Object?>>[];
       for (final row in page.records) {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
@@ -1688,6 +2030,9 @@ final List<McpTool> mcpTools = <McpTool>[
             'trashed_at': trashedAt,
           });
         } else {
+          if (!spaceCtx.scope.allows(taskSpaceOfPayload(payload))) {
+            continue;
+          }
           items.add({
             'id': row.id,
             'kind': 'task',
@@ -1700,6 +2045,7 @@ final List<McpTool> mcpTools = <McpTool>[
         'items': items,
         'count': items.length,
         'has_more': page.hasMore,
+        'session_space': ctx.space,
       };
     },
   ),
@@ -2023,8 +2369,10 @@ final List<McpTool> mcpTools = <McpTool>[
         'Create a task. due is ISO 8601 with explicit timezone. tags become tag '
         'entities, reminder becomes a reminder record, and calendar takes a name '
         'from list_calendars. Supports startDate, parent_id and structured '
-        'recurrence. Tasks written by agents should carry the reserved tag '
-        "'Agent' so the user can tell them apart from their own tasks.",
+        'recurrence. The task goes into the session space unless space is passed '
+        'explicitly. Tasks written by agents carry the reserved Agent tag and '
+        'record created_by/last_modified_by = agent; a parent_id must belong to '
+        'the same target space.',
     readOnly: false,
     destructive: false,
     inputSchema: _objectSchema(
@@ -2036,6 +2384,22 @@ final List<McpTool> mcpTools = <McpTool>[
         'effort_minutes': {
           'type': ['integer', 'null'],
           'minimum': 0,
+        },
+        'ai_autonomy': {
+          'type': ['string', 'null'],
+          'description':
+              'Whether an AI agent can finish this task alone: '
+              '"$aiAutonomyAutonomous" (AI can finish it), '
+              '"$aiAutonomyHumanRequired" (human must take part), or null '
+              '(not judged; clears ai_autonomy_reason too).',
+        },
+        'ai_autonomy_reason': {
+          'type': ['string', 'null'],
+          'maxLength': aiAutonomyReasonMaxLength,
+          'description':
+              'One-line reason for the judgement (at most '
+              '$aiAutonomyReasonMaxLength characters). Forced to null when '
+              'ai_autonomy is null.',
         },
         'description': {
           'type': ['string', 'null'],
@@ -2054,12 +2418,15 @@ final List<McpTool> mcpTools = <McpTool>[
           'type': ['string', 'null'],
         },
         'recurrence': recurrenceSchema(),
+        'space': {'type': 'string', 'description': 'Target space slug (default: session space). Must already exist.'},
         'idempotency_key': {'type': 'string', 'minLength': 1, 'maxLength': 128},
       },
       required: ['title'],
     ),
     handler: (ctx, args) async {
       final title = _requireTitle(args['title'], 'title');
+      final spaceCtx = await _spaceContextFor(ctx, args, allowAll: false);
+      final targetSpace = spaceCtx.scope.explicitSpace ?? ctx.space;
       final due = args['due'] == null
           ? null
           : parseStrictUtc(args['due'], 'due');
@@ -2072,7 +2439,35 @@ final List<McpTool> mcpTools = <McpTool>[
       final rrule = args['recurrence'] == null
           ? null
           : parseRruleStructured(args['recurrence'], 'recurrence');
+      final aiAutonomy = _parseAiAutonomy(args['ai_autonomy'], 'ai_autonomy');
+      final aiAutonomyReason = aiAutonomy == null
+          ? null
+          : _parseAiAutonomyReason(
+              args['ai_autonomy_reason'],
+              'ai_autonomy_reason',
+            );
       final parentId = args['parent_id'] as String?;
+      if (parentId != null) {
+        final parent = await _findRow(ctx, parentId, type: 'todo');
+        if (parent == null || _trashed(parent)) {
+          throw McpToolException(
+            mcpCodeTaskNotFound,
+            'parent task not found: $parentId',
+            hintTaskNotFound,
+          );
+        }
+        requireTaskSpaceAccess(
+          parent,
+          TaskSpaceScope(
+            sessionSpace: ctx.space,
+            explicitSpace: targetSpace,
+            all: false,
+            allowed: {targetSpace},
+          ),
+          spaceCtx.registry,
+          subject: 'parent task $parentId',
+        );
+      }
       final calendar = args['calendar'];
       final calendarSyncId = await resolveCalendarSyncId(
         ctx.db,
@@ -2093,6 +2488,9 @@ final List<McpTool> mcpTools = <McpTool>[
         parentSyncId: parentId,
         rrule: rrule,
         effortMinutes: args['effort_minutes'] as int?,
+        aiAutonomy: aiAutonomy,
+        aiAutonomyReason: aiAutonomyReason,
+        space: targetSpace,
       );
       final result = await _writeChecked(
         ctx,
@@ -2140,12 +2538,17 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'update_task',
     description:
         'PATCH a task: only the fields you pass are changed; pass null to clear '
-        'due/description. Use complete_task/reopen_task for status.',
+        'due/description. Use complete_task/reopen_task for status. Does not '
+        'move a task between spaces. Editing a task last modified by the human '
+        'requires confirm: true or a matching expected_rev.',
     readOnly: false,
     destructive: false,
     inputSchema: _objectSchema(
       {
         'task_id': _idSchema,
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0, 'description': 'Fail with WRITE_CONFLICT unless the task is still at this revision'},
+        'confirm': {'type': 'boolean', 'description': 'Acknowledge overwriting edits last modified by the human'},
         'title': {'type': 'string', 'minLength': 1},
         'due': {
           'type': ['string', 'null'],
@@ -2161,6 +2564,21 @@ final List<McpTool> mcpTools = <McpTool>[
         'effort_minutes': {
           'type': ['integer', 'null'],
           'minimum': 0,
+        },
+        'ai_autonomy': {
+          'type': ['string', 'null'],
+          'description':
+              'Whether an AI agent can finish this task alone: '
+              '"$aiAutonomyAutonomous", "$aiAutonomyHumanRequired", or null '
+              '(clear the judgement and its reason).',
+        },
+        'ai_autonomy_reason': {
+          'type': ['string', 'null'],
+          'maxLength': aiAutonomyReasonMaxLength,
+          'description':
+              'One-line reason for the judgement (at most '
+              '$aiAutonomyReasonMaxLength characters). Forced to null when the '
+              'judgement is null.',
         },
         'description': {
           'type': ['string', 'null'],
@@ -2188,7 +2606,10 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
+      final currentPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      _guardHumanEdit(args, currentPayload, row.rev);
       final now = ctx.now.toUtc();
       final fields = <String, Object?>{};
       if (args.containsKey('title')) {
@@ -2211,6 +2632,27 @@ final List<McpTool> mcpTools = <McpTool>[
         final effort = args['effort_minutes'] as int?;
         fields['effortMinutes'] = effort != null && effort > 0 ? effort : null;
       }
+      if (args.containsKey('ai_autonomy')) {
+        final autonomy = _parseAiAutonomy(args['ai_autonomy'], 'ai_autonomy');
+        fields['aiAutonomy'] = autonomy;
+        if (autonomy == null) {
+          // A null judgement always clears its reason in the same write.
+          fields['aiAutonomyReason'] = null;
+        }
+      }
+      if (args.containsKey('ai_autonomy_reason')) {
+        final reason = _parseAiAutonomyReason(
+          args['ai_autonomy_reason'],
+          'ai_autonomy_reason',
+        );
+        // When ai_autonomy is cleared in the same call the reason stays null.
+        // A reason-only update keeps the current judgement; if that judgement
+        // is null the record writer forces the reason to null as well.
+        fields['aiAutonomyReason'] =
+            fields.containsKey('aiAutonomy') && fields['aiAutonomy'] == null
+            ? null
+            : reason;
+      }
       if (args.containsKey('description')) {
         fields['description'] = args['description'];
       }
@@ -2229,7 +2671,28 @@ final List<McpTool> mcpTools = <McpTool>[
         }
       }
       if (args.containsKey('parent_id')) {
-        fields['parentSyncId'] = args['parent_id'];
+        final parentId = args['parent_id'] as String?;
+        if (parentId != null) {
+          final parent = await _findRow(ctx, parentId, type: 'todo');
+          if (parent == null || _trashed(parent)) {
+            throw McpToolException(
+              mcpCodeTaskNotFound,
+              'parent task not found: $parentId',
+              hintTaskNotFound,
+            );
+          }
+          final targetSpace = taskSpaceOfRecord(row);
+          final parentSpace = taskSpaceOfRecord(parent);
+          if (parentSpace != targetSpace) {
+            throw McpToolException(
+              mcpCodeSpaceScope,
+              'parent task $parentId belongs to space "$parentSpace", but the task belongs to "$targetSpace"',
+              'Subtasks must stay in the same space as their parent.',
+              details: {'task_space': targetSpace, 'parent_space': parentSpace},
+            );
+          }
+        }
+        fields['parentSyncId'] = parentId;
       }
       final reminderArg = args.containsKey('reminder')
           ? (args['reminder'] == null
@@ -2246,10 +2709,11 @@ final List<McpTool> mcpTools = <McpTool>[
         throw mcpValidation(
           'no updatable fields supplied',
           hint:
-              'Pass at least one of title, due, start_date, priority, effort_minutes, description, tags, calendar, parent_id, reminder, recurrence.',
+              'Pass at least one of title, due, start_date, priority, effort_minutes, ai_autonomy, ai_autonomy_reason, description, tags, calendar, parent_id, reminder, recurrence.',
         );
       }
       fields['updatedAt'] = isoZ(now);
+      fields['lastModifiedBy'] = 'agent';
       final result = await _writeChecked(
         ctx,
         recordId: row.id,
@@ -2297,6 +2761,8 @@ final List<McpTool> mcpTools = <McpTool>[
       {
         'task_id': _idSchema,
         'occurrence_id': {'type': 'string'},
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0},
       },
       required: ['task_id'],
     ),
@@ -2305,7 +2771,9 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
+      _guardExpectedRev(args, row.rev);
       final now = ctx.now.toUtc();
       final taskPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
       if (taskPayload['rrule'] != null) {
@@ -2342,6 +2810,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'task_id': row.id,
           'occurrence_id': occurrenceId,
           'status': 'completed',
+          'space': taskSpaceOfRecord(row),
           'completed_at': isoZ(now),
           'op': await _opJson(result),
         };
@@ -2355,6 +2824,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'percentComplete': 100,
           'completedAt': isoZ(now),
           'updatedAt': isoZ(now),
+          'lastModifiedBy': 'agent',
         },
         requestArgs: args,
       );
@@ -2375,6 +2845,8 @@ final List<McpTool> mcpTools = <McpTool>[
       {
         'task_id': _idSchema,
         'occurrence_id': {'type': 'string'},
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0},
       },
       required: ['task_id'],
     ),
@@ -2383,7 +2855,9 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
+      _guardExpectedRev(args, row.rev);
       final now = ctx.now.toUtc();
       final taskPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
       if (taskPayload['rrule'] != null &&
@@ -2415,6 +2889,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'task_id': row.id,
           'occurrence_id': occurrenceId,
           'status': 'pending',
+          'space': taskSpaceOfRecord(row),
           'op': await _opJson(result),
         };
       }
@@ -2427,6 +2902,7 @@ final List<McpTool> mcpTools = <McpTool>[
           'percentComplete': 0,
           'completedAt': null,
           'updatedAt': isoZ(now),
+          'lastModifiedBy': 'agent',
         },
         requestArgs: args,
       );
@@ -2447,6 +2923,9 @@ final List<McpTool> mcpTools = <McpTool>[
     inputSchema: _objectSchema(
       {
         'task_id': _idSchema,
+        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
+        'expected_rev': {'type': 'integer', 'minimum': 0},
+        'confirm': {'type': 'boolean', 'description': 'Acknowledge overwriting edits last modified by the human'},
         'until': {'type': 'string'},
       },
       required: ['task_id', 'until'],
@@ -2456,14 +2935,21 @@ final List<McpTool> mcpTools = <McpTool>[
         ctx,
         id: args['task_id']! as String,
         type: 'todo',
+        spaceArg: args['space'],
       );
+      final currentPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      _guardHumanEdit(args, currentPayload, row.rev);
       final until = parseStrictUtc(args['until'], 'until');
       final now = ctx.now.toUtc();
       final result = await _writeChecked(
         ctx,
         recordId: row.id,
         type: RecordType.todo,
-        fields: {'dueDate': isoZ(until), 'updatedAt': isoZ(now)},
+        fields: {
+          'dueDate': isoZ(until),
+          'updatedAt': isoZ(now),
+          'lastModifiedBy': 'agent',
+        },
         requestArgs: args,
       );
       final updated = await _findRow(ctx, row.id, type: 'todo');
@@ -2477,10 +2963,16 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'trash_task',
     description:
         'Move a task to the recycle bin (soft delete via deletedAt — restorable in the app). '
-        'Not a permanent delete.',
+        'Not a permanent delete. Human-created tasks and tasks outside the session space '
+        'require confirm: true.',
     readOnly: false,
     destructive: true,
-    inputSchema: _objectSchema({'task_id': _idSchema}, required: ['task_id']),
+    inputSchema: _objectSchema({
+      'task_id': _idSchema,
+      'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
+      'expected_rev': {'type': 'integer', 'minimum': 0},
+      'confirm': {'type': 'boolean', 'description': 'Required for human-created tasks or tasks outside the session space'},
+    }, required: ['task_id']),
     handler: (ctx, args) async {
       final row = await _findRow(ctx, args['task_id']! as String, type: 'todo');
       if (row == null) {
@@ -2490,6 +2982,14 @@ final List<McpTool> mcpTools = <McpTool>[
           hintTaskNotFound,
         );
       }
+      final registry = await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+      final scope = resolveTaskScopeWithRegistry(
+        registry,
+        ctx.space,
+        args['space'],
+        allowAll: true,
+      );
+      requireTaskSpaceAccess(row, scope, registry);
       if (_trashed(row)) {
         return <String, Object?>{
           'task': await _taskJsonFor(ctx, row),
@@ -2497,12 +2997,35 @@ final List<McpTool> mcpTools = <McpTool>[
           'changed': false,
         };
       }
+      _guardExpectedRev(args, row.rev);
+      final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      final taskSpace = taskSpaceOfPayload(payload);
+      final createdBy = payload['createdBy'] ?? 'human';
+      if ((createdBy == 'human' || taskSpace != ctx.space) &&
+          args['confirm'] != true) {
+        _requireConfirm(
+          args,
+          createdBy == 'human'
+              ? 'trashing a task created by the human'
+              : 'trashing a task outside the session space ($taskSpace)',
+          details: {
+            'task_space': taskSpace,
+            'session_space': ctx.space,
+            'created_by': createdBy,
+            'rev': row.rev,
+          },
+        );
+      }
       final now = ctx.now.toUtc();
       final result = await _writeChecked(
         ctx,
         recordId: row.id,
         type: RecordType.todo,
-        fields: {'deletedAt': isoZ(now), 'updatedAt': isoZ(now)},
+        fields: {
+          'deletedAt': isoZ(now),
+          'updatedAt': isoZ(now),
+          'lastModifiedBy': 'agent',
+        },
         requestArgs: args,
       );
       final updated = await _findRow(ctx, row.id, type: 'todo');
@@ -2518,12 +3041,14 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'batch_create_tasks',
     description:
         'Create many tasks in one call (Todoist-style batch). Each item may carry its own '
-        'idempotency_key; schema validation runs before any write. Tasks written by agents '
-        "should carry the reserved tag 'Agent'.",
+        'idempotency_key; schema validation runs before any write. All tasks go to the '
+        'session space unless space is passed explicitly. Tasks written by agents carry '
+        'the reserved Agent tag and record created_by/last_modified_by = agent.',
     readOnly: false,
     destructive: false,
     inputSchema: _objectSchema(
       {
+        'space': {'type': 'string', 'description': 'Target space slug for all tasks (default: session space)'},
         'tasks': {
           'type': 'array',
           'minItems': 1,
@@ -2536,6 +3061,21 @@ final List<McpTool> mcpTools = <McpTool>[
               'effort_minutes': {
                 'type': ['integer', 'null'],
                 'minimum': 0,
+              },
+              'ai_autonomy': {
+                'type': ['string', 'null'],
+                'description':
+                    'Whether an AI agent can finish this task alone: '
+                    '"$aiAutonomyAutonomous", "$aiAutonomyHumanRequired", or '
+                    'null (not judged; clears ai_autonomy_reason too).',
+              },
+              'ai_autonomy_reason': {
+                'type': ['string', 'null'],
+                'maxLength': aiAutonomyReasonMaxLength,
+                'description':
+                    'One-line reason for the judgement (at most '
+                    '$aiAutonomyReasonMaxLength characters). Forced to null '
+                    'when ai_autonomy is null.',
               },
               'description': {
                 'type': ['string', 'null'],
@@ -2557,6 +3097,8 @@ final List<McpTool> mcpTools = <McpTool>[
       required: ['tasks'],
     ),
     handler: (ctx, args) async {
+      final spaceCtx = await _spaceContextFor(ctx, args, allowAll: false);
+      final targetSpace = spaceCtx.scope.explicitSpace ?? ctx.space;
       final tasks = (args['tasks']! as List).cast<Map>();
       final results = <Map<String, Object?>>[];
       var created = 0;
@@ -2568,6 +3110,16 @@ final List<McpTool> mcpTools = <McpTool>[
           final due = item['due'] == null
               ? null
               : parseStrictUtc(item['due'], 'tasks[$i].due');
+          final aiAutonomy = _parseAiAutonomy(
+            item['ai_autonomy'],
+            'tasks[$i].ai_autonomy',
+          );
+          final aiAutonomyReason = aiAutonomy == null
+              ? null
+              : _parseAiAutonomyReason(
+                  item['ai_autonomy_reason'],
+                  'tasks[$i].ai_autonomy_reason',
+                );
           final now = ctx.now.toUtc();
           final calendar = item['calendar'];
           final calendarSyncId = await resolveCalendarSyncId(
@@ -2588,6 +3140,9 @@ final List<McpTool> mcpTools = <McpTool>[
               calendarId: calendar,
               calendarSyncId: calendarSyncId,
               effortMinutes: item['effort_minutes'] as int?,
+              aiAutonomy: aiAutonomy,
+              aiAutonomyReason: aiAutonomyReason,
+              space: targetSpace,
             ),
             requestArgs: item,
             idempotencyKey: item['idempotency_key'] as String?,
@@ -2630,7 +3185,139 @@ final List<McpTool> mcpTools = <McpTool>[
       };
     },
   ),
+  McpTool(
+    name: 'claim_next_task',
+    description:
+        'Read-only. Return the next task an AI agent can clear on its own from '
+        'the session space: an open (NEEDS-ACTION), non-recurring task whose '
+        'ai_autonomy is "$aiAutonomyAutonomous" and whose parent task is not '
+        'open. Ordered by priority (high to low), due (soonest first, no due '
+        'last), created_at (oldest first) then record id. "skipped" lists the '
+        'open "$aiAutonomyHumanRequired" tasks in the session space with their '
+        'reasons; "blocked" lists autonomous subtasks held back because their '
+        'parent task is still open (NEEDS-ACTION). Never writes. Call it '
+        'repeatedly until task is null; complete only the returned autonomous '
+        'task, and report skipped and blocked items to the user instead of '
+        'completing or starting them.',
+    readOnly: true,
+    destructive: false,
+    inputSchema: _objectSchema({}),
+    handler: (ctx, args) async {
+      await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+      final rows = await (ctx.db.select(ctx.db.records)..where(
+            (t) =>
+                t.userId.equals(ctx.userId) &
+                t.type.equals(RecordType.todo.wireName),
+          ))
+          .get();
+      // R9.1 §53: open (NEEDS-ACTION) session-space todos by record id, so an
+      // autonomous subtask can see whether its parent is still open.
+      final openTitles = <String, String?>{};
+      for (final row in rows) {
+        if (_trashed(row)) continue;
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (taskSpaceOfPayload(payload) != ctx.space) continue;
+        if ((payload['status'] ?? 'NEEDS-ACTION') != 'NEEDS-ACTION') continue;
+        openTitles[row.id] = payload['summary'] as String?;
+      }
+      final autonomous =
+          <({RecordRow row, Map<String, dynamic> payload})>[];
+      final humanRequired =
+          <({RecordRow row, Map<String, dynamic> payload})>[];
+      final blocked =
+          <({RecordRow row, Map<String, dynamic> payload, String parentId})>[];
+      for (final row in rows) {
+        if (_trashed(row)) continue;
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (taskSpaceOfPayload(payload) != ctx.space) continue;
+        final status = payload['status'] ?? 'NEEDS-ACTION';
+        if (status != 'NEEDS-ACTION') continue;
+        final autonomy = normalizeAiAutonomyRead(payload['aiAutonomy']);
+        if (autonomy == aiAutonomyHumanRequired) {
+          humanRequired.add((row: row, payload: payload));
+        } else if (autonomy == aiAutonomyAutonomous &&
+            payload['rrule'] == null) {
+          final parentId = payload['parentSyncId'];
+          if (parentId is String && openTitles.containsKey(parentId)) {
+            blocked.add((row: row, payload: payload, parentId: parentId));
+          } else {
+            autonomous.add((row: row, payload: payload));
+          }
+        }
+      }
+      autonomous.sort(_compareClaimCandidates);
+      humanRequired.sort(_compareClaimCandidates);
+      blocked.sort(
+        (a, b) => _compareClaimCandidates(
+          (row: a.row, payload: a.payload),
+          (row: b.row, payload: b.payload),
+        ),
+      );
+      final skipped = <Map<String, Object?>>[
+        for (final candidate in humanRequired)
+          <String, Object?>{
+            'task_id': candidate.row.id,
+            'title': candidate.payload['summary'],
+            'reason': candidate.payload['aiAutonomyReason'],
+          },
+      ];
+      final blockedJson = <Map<String, Object?>>[
+        for (final candidate in blocked)
+          <String, Object?>{
+            'task_id': candidate.row.id,
+            'title': candidate.payload['summary'],
+            'reason': candidate.payload['aiAutonomyReason'],
+            'parent_id': candidate.parentId,
+            'parent_title': openTitles[candidate.parentId],
+          },
+      ];
+      final next = autonomous.isEmpty ? null : autonomous.first.row;
+      return <String, Object?>{
+        'task': next == null ? null : await _taskJsonFor(ctx, next),
+        'skipped': skipped,
+        'blocked': blockedJson,
+        'session_space': ctx.space,
+      };
+    },
+  ),
 ];
+
+// R9.1 §53 claim_next_task order: priority high→low (missing = 0), due
+// soonest→none, created oldest→newest, then record id. Null due/created sort
+// last so undated tasks never jump ahead of dated ones.
+int _compareClaimCandidates(
+  ({RecordRow row, Map<String, dynamic> payload}) a,
+  ({RecordRow row, Map<String, dynamic> payload}) b,
+) {
+  final priorityA = a.payload['priority'] is num
+      ? (a.payload['priority'] as num).toInt()
+      : 0;
+  final priorityB = b.payload['priority'] is num
+      ? (b.payload['priority'] as num).toInt()
+      : 0;
+  if (priorityA != priorityB) return priorityB.compareTo(priorityA);
+  final dueA = _payloadInstant(a.payload['dueDate']);
+  final dueB = _payloadInstant(b.payload['dueDate']);
+  if (dueA != null && dueB != null) {
+    final compared = dueA.compareTo(dueB);
+    if (compared != 0) return compared;
+  } else if (dueA != null) {
+    return -1;
+  } else if (dueB != null) {
+    return 1;
+  }
+  final createdA = _payloadInstant(a.payload['createdAt']);
+  final createdB = _payloadInstant(b.payload['createdAt']);
+  if (createdA != null && createdB != null) {
+    final compared = createdA.compareTo(createdB);
+    if (compared != 0) return compared;
+  } else if (createdA != null) {
+    return -1;
+  } else if (createdB != null) {
+    return 1;
+  }
+  return a.row.id.compareTo(b.row.id);
+}
 
 void _fillSlots(
   List<Map<String, Object?>> slots,

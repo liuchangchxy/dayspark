@@ -6,6 +6,7 @@ import '../../../../data/local/database/app_database.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../../../domain/providers/todos_provider.dart';
+import '../../../../domain/providers/trash_retention_provider.dart';
 import '../../../../domain/utils/default_calendar.dart';
 import '../../../../l10n/r9_settings_strings.dart';
 import '../../primitives.dart';
@@ -31,10 +32,24 @@ class R9TrashSettings extends ConsumerWidget {
     };
     final empty = todos.isEmpty && events.isEmpty;
     final hasError = deletedTodos.hasError || deletedEvents.hasError;
+    final retention = ref.watch(trashRetentionDaysProvider);
 
     return R9SettingsScroll(
       children: [
         R9SettingsHeader(title: s.trashTitle, intro: s.trashIntro),
+        R9SettingsCard(
+          children: [
+            _TrashRetentionRow(
+              label: s.trashRetention,
+              description: s.trashRetentionDesc,
+              daysLabel: s.trashRetentionDays,
+              neverLabel: s.trashRetentionNever,
+              value: retention,
+              onChanged: (value) => _setRetention(ref, value),
+            ),
+          ],
+        ),
+        R9SettingsNote(s.trashRetentionNote),
         if (hasError)
           Row(
             children: [
@@ -123,6 +138,15 @@ class R9TrashSettings extends ConsumerWidget {
         ],
       ],
     );
+  }
+
+  Future<void> _setRetention(WidgetRef ref, int value) async {
+    await ref.read(trashRetentionDaysProvider.notifier).set(value);
+    try {
+      await ref.read(purgeExpiredTrashProvider)();
+    } catch (error) {
+      debugPrint('settings: trash retention purge failed: $error');
+    }
   }
 
   String _todoMeta(R9SettingsStrings s, Map<int, String> names, Todo todo) {
@@ -248,9 +272,9 @@ class R9TrashSettings extends ConsumerWidget {
               return s.undoRestoredIncomplete(todo.summary);
             }
             final db = restoreRef.read(databaseProvider);
-            final children = await (db.select(db.todos)
-                  ..where((t) => t.parentId.equals(todo.id)))
-                .get();
+            final children = await (db.select(
+              db.todos,
+            )..where((t) => t.parentId.equals(todo.id))).get();
             if (children.isNotEmpty) {
               return s.undoRestoredIncomplete(todo.summary);
             }
@@ -379,6 +403,62 @@ class R9TrashSettings extends ConsumerWidget {
       debugPrint('settings: empty trash failed: $error');
       if (context.mounted) r9Toast(context, s.error);
     }
+  }
+}
+
+class _TrashRetentionRow extends StatelessWidget {
+  const _TrashRetentionRow({
+    required this.label,
+    required this.description,
+    required this.daysLabel,
+    required this.neverLabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String description;
+  final String Function(int days) daysLabel;
+  final String neverLabel;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: R9Type.fieldLabel.copyWith(fontSize: 13, color: ds.ink)),
+          const SizedBox(height: 2),
+          Text(description, style: R9Type.meta.copyWith(color: ds.muted)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              R9Segmented<int>(
+                key: const ValueKey('settings:trash-retention'),
+                mini: true,
+                value: value,
+                onChanged: onChanged,
+                options: [
+                  for (final days in kTrashRetentionChoices)
+                    if (days > 0)
+                      R9SegmentedOption(days, daysLabel(days))
+                    else
+                      R9SegmentedOption(0, neverLabel),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 

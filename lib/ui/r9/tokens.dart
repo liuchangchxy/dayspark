@@ -220,16 +220,48 @@ abstract final class R9Size {
   static const double r7 = 18;
 }
 
+/// The one motion scale for the whole R9 surface: micro state changes, in-shell
+/// page switches, picker/pager slides and modal sheets/dialogs. Every custom
+/// animation and route transition reads these constants, and [reduce] turns
+/// them all into instant cuts when the platform asks for reduced motion.
 abstract final class R9Motion {
+  /// Buttons, pills, switches, checks, chevrons and other state changes.
   static const Duration fast = Duration(milliseconds: 140);
+
+  /// In-shell page switches, calendar/picker pager slides and editor pages.
+  static const Duration page = Duration(milliseconds: 220);
+
+  /// The outgoing half of a page switch.
+  static const Duration pageOut = Duration(milliseconds: 160);
+
+  /// Bottom-sheet enter and exit.
+  static const Duration sheetIn = Duration(milliseconds: 200);
+  static const Duration sheetOut = Duration(milliseconds: 140);
+
+  /// Modal dialog enter and exit.
+  static const Duration dialog = Duration(milliseconds: 150);
+
   static const Curve enter = Curves.easeOutCubic;
+  static const Curve exit = Curves.easeInCubic;
+
+  /// True when the platform asks for reduced motion.
+  static bool reduce(BuildContext context) =>
+      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
   /// Collapses an animation duration to zero when the platform asks for
   /// reduced motion.
-  static Duration of(BuildContext context, Duration duration) {
-    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    return reduce ? Duration.zero : duration;
-  }
+  static Duration of(BuildContext context, Duration duration) =>
+      reduce(context) ? Duration.zero : duration;
+
+  /// Sheet animation style, or no animation under reduced motion.
+  static AnimationStyle sheetStyle(BuildContext context) => reduce(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(duration: sheetIn, reverseDuration: sheetOut);
+
+  /// Dialog animation style, or no animation under reduced motion.
+  static AnimationStyle dialogStyle(BuildContext context) => reduce(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(duration: dialog, reverseDuration: dialog);
 }
 
 extension R9Context on BuildContext {
@@ -296,9 +328,12 @@ Color r9PriorityTone(DsColors colors, int level) => switch (level) {
   _ => colors.ink3,
 };
 
-/// Importance also has a shape, not only a colour: a high-priority item wears
-/// the filled flag, medium/low the outline. That keeps "important" legible
-/// beside the clock/red treatment that means "overdue" and keeps the two from
-/// being read as the same signal.
-IconData r9PriorityIcon(int level) =>
-    level >= 3 ? Icons.flag : Icons.outlined_flag;
+/// Importance also has a shape, not only a colour: high wears the filled flag,
+/// medium a half-flag, low the outline. That keeps "important" legible beside
+/// the clock/red treatment that means "overdue" and keeps the two from being
+/// read as the same signal.
+IconData r9PriorityIcon(int level) => switch (level) {
+  3 => Icons.flag,
+  2 => Icons.flag_outlined,
+  _ => Icons.outlined_flag,
+};

@@ -6,6 +6,7 @@ import '../data/record_query.dart';
 import '../data/rrule_window.dart';
 import '../db.dart';
 import 'schemas.dart';
+import 'spaces.dart';
 import 'tools.dart';
 
 // The three MCP resource snapshots. Resources carry no parameters, so the
@@ -89,6 +90,8 @@ Future<Map<String, Object?>> readMcpResource(
     'generatedAt': isoZ(generatedAt),
     'tasks': await tasks,
     'events': await events,
+    'session_space': ctx.space,
+    'visible_spaces': [ctx.space, sharedSpaceSlug],
   };
 }
 
@@ -104,7 +107,18 @@ Future<List<Map<String, Object?>>> _todayTasks(
     timezone: 'UTC',
     limit: recordQueryMaxLimit,
   );
-  return page.records.map(taskJson).toList();
+  return page.records
+      .where((row) {
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        return _defaultSpaceVisible(ctx, payload);
+      })
+      .map(taskJson)
+      .toList();
+}
+
+bool _defaultSpaceVisible(McpToolContext ctx, Map<String, dynamic> payload) {
+  final slug = taskSpaceOfPayload(payload);
+  return slug == ctx.space || slug == sharedSpaceSlug;
 }
 
 Future<List<Map<String, Object?>>> _overdueTasks(
@@ -123,7 +137,8 @@ Future<List<Map<String, Object?>>> _overdueTasks(
       .where((row) {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         return payload['status'] != 'COMPLETED' &&
-            payload['status'] != 'CANCELLED';
+            payload['status'] != 'CANCELLED' &&
+            _defaultSpaceVisible(ctx, payload);
       })
       .map(taskJson)
       .toList();
@@ -142,7 +157,7 @@ Future<List<Map<String, Object?>>> _inboxTasks(McpToolContext ctx) async {
     );
     for (final row in page.records) {
       final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-      if (payload['dueDate'] == null) {
+      if (payload['dueDate'] == null && _defaultSpaceVisible(ctx, payload)) {
         rows.add(row);
         if (rows.length >= recordQueryMaxLimit) {
           break;

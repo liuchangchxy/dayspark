@@ -91,4 +91,51 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  r9TestWidgets('returning from a to-do detail restores the Today scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(tester, locale: const Locale('en'));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    for (var i = 0; i < 18; i++) {
+      await seedTodo(db, summary: 'Due item $i', dueDate: today);
+    }
+    await tester.pumpAndSettle();
+    // The phone due group starts folded at three rows; expand it so the list
+    // is long enough to scroll.
+    await tester.tap(find.text('Due today').first);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Due item 12'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final offset = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .pixels;
+    expect(offset, greaterThan(0));
+
+    await tester.tap(find.text('Due item 12'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TodayPage), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(TodayPage), findsOneWidget);
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .pixels,
+      closeTo(offset, 1),
+    );
+  });
 }

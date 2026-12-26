@@ -548,4 +548,53 @@ void main() {
     expect(after.rule.canonical, 'FREQ=DAILY;COUNT=7');
     expect(seriesEndInfo(after, nowUtc: DateTime.utc(2026, 12, 2, 2)), isNull);
   });
+
+  test('scoped splits create new tasks in the same space with human provenance',
+      () async {
+    final todoId = await createSeries();
+    await RecordScope.run(
+      db,
+      (tx) => TodoWriter.updateTodo(
+        db,
+        tx,
+        todoId,
+        const TodosCompanion(spaceId: Value('dayspark')),
+      ),
+    );
+
+    final target = await occurrenceAt(todoId, '2026-12-02');
+    final singleId = await RecordScope.run(
+      db,
+      (tx) => TodoSeriesWriter.splitThisOccurrence(
+        db,
+        tx,
+        todoId: todoId,
+        occurrenceId: target.occurrenceId.value,
+        edits: const TodosCompanion(),
+      ),
+    );
+    final single = await readTodo(singleId);
+    expect(single.spaceId, 'dayspark');
+    expect(single.createdBy, 'human');
+    expect(single.lastModifiedBy, 'human');
+
+    final series = await readTodo(todoId);
+    final remainder = TodoRecurrence.fromTodo(series).spec!;
+    final next = await occurrenceAt(todoId, '2026-12-04');
+    final splitSeriesId = await RecordScope.run(
+      db,
+      (tx) => TodoSeriesWriter.splitThisAndFollowing(
+        db,
+        tx,
+        todoId: todoId,
+        occurrenceId: next.occurrenceId.value,
+        edits: const TodosCompanion(),
+        remainder: remainder,
+      ),
+    );
+    final splitSeries = await readTodo(splitSeriesId);
+    expect(splitSeries.spaceId, 'dayspark');
+    expect(splitSeries.createdBy, 'human');
+    expect(splitSeries.lastModifiedBy, 'human');
+  });
 }
