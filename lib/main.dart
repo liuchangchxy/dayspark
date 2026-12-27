@@ -16,6 +16,7 @@ import 'core/utils/platform_scroll_behavior.dart';
 import 'domain/mcp/local_mcp_service.dart';
 import 'domain/providers/home_widget_provider.dart';
 import 'domain/providers/database_provider.dart';
+import 'domain/providers/background_sync_provider.dart';
 import 'domain/providers/record_bus_provider.dart';
 import 'domain/providers/system_calendar_provider.dart';
 import 'domain/providers/sync_client_provider.dart'
@@ -181,6 +182,12 @@ class DaySparkApp extends ConsumerWidget {
     // Sync engine (outbox drain + SSE + connectivity triggers); no-op
     // until a server base URL and tokens are configured.
     ref.read(syncRuntimeProvider);
+    // OS background sync registration (WorkManager / BGAppRefreshTask);
+    // arms only while signed in to the self-hosted server with sync enabled,
+    // and cancels on logout or when a cloud-drive source (WebDAV) is active.
+    // Watched, not read: a non-disposed provider only recomputes on gate
+    // changes while it has a listener.
+    ref.watch(backgroundSyncRuntimeProvider);
     // Trash retention: cold-start sweep plus a once-per-day sweep on resume,
     // both through the writers' hard-delete paths (outbox delete facts).
     ref.read(trashRetentionRuntimeProvider);
