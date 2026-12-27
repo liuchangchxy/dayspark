@@ -282,7 +282,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       final choice = await confirmR9DraftReplacement(context);
       if (choice == null || !mounted) return;
       if (choice == R9DraftChoice.keep) {
-        ref.read(r9ComposerOpenProvider.notifier).state = true;
+        keepR9Draft(ref);
         ref.read(r9SearchProvider.notifier)
           ..setQuery(query)
           ..remember(scroll: scroll);

@@ -201,6 +201,135 @@ void main() {
   });
 
   test(
+    'an untouched capture resets to a new L0 landing date without persisting',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(r9ComposerProvider.notifier);
+      final prefs = await SharedPreferences.getInstance();
+
+      notifier.open(
+        R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          capture: true,
+          captureDate: DateTime(2026, 12, 27),
+          due: DateTime(2026, 12, 27),
+        ),
+        now: DateTime(2026, 12, 27, 9),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(prefs.getString('r9_composer_draft'), isNull);
+
+      notifier.open(
+        R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          capture: true,
+          captureDate: DateTime(2026, 12, 28),
+          due: DateTime(2026, 12, 28),
+        ),
+        now: DateTime(2026, 12, 27, 9, 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final moved = container.read(r9ComposerProvider)!;
+      expect(moved.capture, isTrue);
+      expect(moved.captureDate, DateTime(2026, 12, 28));
+      expect(moved.due, DateTime(2026, 12, 28));
+      expect(moved.hasContent, isFalse);
+      expect(prefs.getString('r9_composer_draft'), isNull);
+
+      notifier.open(
+        const R9ComposerSeed(kind: R9ComposerKind.todo, capture: true),
+        now: DateTime(2026, 12, 27, 9, 10),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final unscheduled = container.read(r9ComposerProvider)!;
+      expect(unscheduled.capture, isTrue);
+      expect(unscheduled.captureDate, isNull);
+      expect(unscheduled.due, isNull);
+      expect(unscheduled.hasContent, isFalse);
+      expect(prefs.getString('r9_composer_draft'), isNull);
+    },
+  );
+
+  test(
+    'an untouched capture resets to a same-kind L2 todo seed with all fields',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(r9ComposerProvider.notifier);
+      final prefs = await SharedPreferences.getInstance();
+
+      notifier.open(
+        R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          capture: true,
+          captureDate: DateTime(2026, 12, 27),
+          due: DateTime(2026, 12, 27),
+        ),
+        now: DateTime(2026, 12, 27, 9),
+      );
+
+      notifier.open(
+        R9ComposerSeed(
+          kind: R9ComposerKind.todo,
+          date: DateTime(2026, 12, 28),
+          due: DateTime(2026, 12, 28, 15),
+          dueHasTime: true,
+          priority: 3,
+          tags: const [1, 2],
+          notes: 'abc',
+          repeatRule: 'FREQ=WEEKLY',
+          more: true,
+        ),
+        now: DateTime(2026, 12, 27, 9, 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = container.read(r9ComposerProvider)!;
+      expect(draft.kind, R9ComposerKind.todo);
+      expect(draft.capture, isFalse);
+      expect(draft.captureResumed, isFalse);
+      expect(draft.captureDate, isNull);
+      expect(draft.more, isTrue);
+      expect(draft.due, DateTime(2026, 12, 28, 15));
+      expect(draft.dueHasTime, isTrue);
+      expect(draft.priority, 3);
+      expect(draft.tags, [1, 2]);
+      expect(draft.notes, 'abc');
+      expect(draft.repeatRule, 'FREQ=WEEKLY');
+      expect(draft.hasContent, isTrue);
+      expect(prefs.getString('r9_composer_draft'), isNotNull);
+    },
+  );
+
+  test(
+    'an empty event draft resets to a new event date',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(r9ComposerProvider.notifier);
+
+      notifier.open(
+        R9ComposerSeed(kind: R9ComposerKind.event, date: DateTime(2026, 12, 27)),
+        now: DateTime(2026, 12, 26, 9),
+      );
+      expect(
+        container.read(r9ComposerProvider)!.eventStart,
+        DateTime(2026, 12, 27, 9),
+      );
+
+      notifier.open(
+        R9ComposerSeed(kind: R9ComposerKind.event, date: DateTime(2026, 12, 29)),
+        now: DateTime(2026, 12, 26, 9, 5),
+      );
+      final draft = container.read(r9ComposerProvider)!;
+      expect(draft.kind, R9ComposerKind.event);
+      expect(draft.eventStart, DateTime(2026, 12, 29, 9));
+      expect(draft.eventEnd, DateTime(2026, 12, 29, 10));
+    },
+  );
+
+  test(
     'plain unit tests without a SharedPreferences mock do not throw',
     () async {
       final container = ProviderContainer();

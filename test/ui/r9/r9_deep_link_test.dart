@@ -6,6 +6,7 @@ import 'package:dayspark/ui/r9/pages/calendar_page.dart';
 import 'package:dayspark/ui/r9/pages/capture.dart';
 import 'package:dayspark/ui/r9/pages/composer.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
+import 'package:dayspark/ui/r9/pages/search_page.dart';
 import 'package:dayspark/ui/r9/pages/todo_page.dart';
 import 'package:dayspark/ui/r9/pages/settings_page.dart';
 import 'package:flutter/material.dart';
@@ -193,7 +194,7 @@ void main() {
       return db;
     }
 
-    r9TestWidgets('event deep link offers replacement and respects keep', (
+    r9TestWidgets('event deep link offers replacement', (
       tester,
     ) async {
       final db = await pumpWithDraft(tester);
@@ -214,6 +215,66 @@ void main() {
       expect(draft.title, isEmpty);
       expect(draft.eventStart, DateTime(2026, 12, 8, 9));
     });
+
+    r9TestWidgets('event deep link respects keep on a live L1 draft', (
+      tester,
+    ) async {
+      final db = await pumpWithDraft(tester);
+      await updateR9Query(
+        tester,
+        db,
+        quickAddFrom('dayspark://quick-add?type=event&date=2026-12-08'),
+      );
+      expect(find.text('现有草稿还在'), findsOneWidget);
+
+      await tester.tap(find.text('保留草稿，继续编辑'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(R9ComposerSurface), findsOneWidget);
+      final container = containerOf(tester, find.byType(R9ComposerSurface));
+      final draft = container.read(r9ComposerProvider)!;
+      expect(draft.kind, R9ComposerKind.todo);
+      expect(draft.title, '旧待办草稿');
+      expect(draft.capture, isFalse);
+    });
+
+    r9TestWidgets(
+      'search keep resolves a suspended capture draft to the full composer',
+      (tester) async {
+        final db = await pumpWithDraft(tester);
+        // L0 suspends the live draft with capture flags set.
+        await updateR9Query(
+          tester,
+          db,
+          quickAddFrom('dayspark://quick-add?date=2026-12-08'),
+        );
+        expect(find.byType(R9CaptureSurface), findsOneWidget);
+        final container = containerOf(tester, find.byType(R9CaptureSurface));
+        expect(container.read(r9ComposerProvider)!.capture, isTrue);
+        expect(container.read(r9ComposerProvider)!.captureResumed, isTrue);
+
+        // Navigating to Search hides the surface while keeping capture flags.
+        await updateR9Query(tester, db, const {'open': 'search'});
+        expect(find.byType(R9SearchPage), findsOneWidget);
+        expect(find.byType(R9CaptureSurface), findsNothing);
+
+        await tester.tap(find.text('新建待办').last);
+        await tester.pumpAndSettle();
+        expect(find.text('现有草稿还在'), findsOneWidget);
+
+        await tester.tap(find.text('保留草稿，继续编辑'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(R9SearchPage), findsNothing);
+        expect(find.byType(R9CaptureSurface), findsNothing);
+        expect(find.byType(R9ComposerSurface), findsOneWidget);
+        final draft = container.read(r9ComposerProvider)!;
+        expect(draft.title, '旧待办草稿');
+        expect(draft.capture, isFalse);
+        expect(draft.captureResumed, isFalse);
+        expect(draft.captureDate, isNull);
+      },
+    );
 
     r9TestWidgets('keep resolves a capture draft to the full composer', (
       tester,

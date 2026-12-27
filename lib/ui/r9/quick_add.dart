@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'composer_draft.dart';
 import 'draft_conflict.dart';
 import 'format.dart';
-import 'state.dart';
 
 /// R12 §6.8 clause 11: any field beyond `due` marks a quick-add link as an
 /// advanced context, so it opens L1/L2 instead of L0.
@@ -96,16 +95,7 @@ Future<void> r9OpenComposerFromQuery(
     if (!ref.context.mounted) return;
     if (choice == null) return;
     if (choice == R9DraftChoice.keep) {
-      if (draft.capture ||
-          draft.captureResumed ||
-          draft.captureDate != null) {
-        ref.read(r9ComposerProvider.notifier).update(
-          (d) =>
-              d.copyWith(capture: false, captureResumed: false, captureDate: null),
-        );
-      }
-      ref.read(r9ComposerOpenProvider.notifier).state = true;
-      ref.read(r9WorkspaceProvider.notifier).closeOverlay();
+      keepR9Draft(ref);
       return;
     }
     openR9Composer(ref, seed.confirmReplace());

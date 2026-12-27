@@ -661,14 +661,9 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     final existing = state;
     if (existing != null && seed.replace) {
       state = _seed(seed, now: now);
-      // The confirmed discard must also drop the old snapshot on disk: a new
-      // draft without content used to leave the previous one persisted, and it
-      // came back after the app was restarted.
-      if (state!.hasContent) {
-        _persist();
-      } else {
-        unawaited(_clearPersisted());
-      }
+      // The confirmed discard must also drop the old snapshot on disk: `_persist`
+      // clears it whenever the replacement draft has no content.
+      _persist();
       return;
     }
     // R12 §6.8: capture never replaces a live draft, even if the caller
@@ -677,16 +672,13 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     if (existing != null && wantsFresh && existing.hasContent) return;
     if (existing != null && !wantsFresh) {
       final hadContent = existing.hasContent;
-      if (!hadContent && seed.kind != existing.kind) {
-        // An empty draft has no fields of the other type to keep, so a new
-        // entry of a different type starts from its own seed instead of
-        // inheriting the old kind (an Event link must not become a to-do).
+      if (!hadContent) {
+        // An untouched empty draft (including an L0 capture carrying only its
+        // landing date) has no user edits to preserve, so any new entry — same
+        // kind or not — starts cleanly from its own seed instead of keeping
+        // stale dates or dropping the new seed's fields.
         state = _seed(seed, now: now);
-        if (state!.hasContent) {
-          _persist();
-        } else {
-          unawaited(_clearPersisted());
-        }
+        _persist();
         return;
       }
       var next = existing.copyWith(origin: seed.origin);
