@@ -142,11 +142,17 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearOffset = 1900;
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
-  static const double _miniRowHeight = 18;
-  static const double _miniMonthHeight = 128;
-  static const double _miniRowGap = 6;
-  static const double _yearViewHeight =
-      _miniMonthHeight * 4 + _miniRowGap * 3 + 4;
+  /// Rows grow with the app text scale so a larger font never clips the
+  /// digits. 18/128 are the standard-scale sizes; the cap keeps the 12-month
+  /// overview inside the dialog at the 1.6 maximum text scale.
+  static double _miniRowHeightFor(TextScaler scaler) =>
+      (18 * scaler.scale(1)).clamp(18, 27);
+  static double _miniMonthHeightFor(TextScaler scaler) =>
+      (128 * scaler.scale(1)).clamp(128, 190);
+  static double _miniRowGapFor(TextScaler scaler) =>
+      (6 * scaler.scale(1)).clamp(6, 8);
+  static double _yearViewHeightFor(TextScaler scaler) =>
+      _miniMonthHeightFor(scaler) * 4 + _miniRowGapFor(scaler) * 3 + 4;
 
   late DateTime _month;
   late _MonthGridPanel _panel;
@@ -531,6 +537,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _buildYears(BuildContext context, DsColors ds) {
     final today = r9Day(DateTime.now());
     final controller = _yearController!;
+    final scaler = MediaQuery.textScalerOf(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -551,7 +558,7 @@ class _MonthGridState extends State<_MonthGrid> {
                 ),
         ),
         SizedBox(
-          height: _yearViewHeight,
+          height: _yearViewHeightFor(scaler),
           child: PageView.builder(
             key: const ValueKey('year-overview-pager'),
             controller: controller,
@@ -563,7 +570,7 @@ class _MonthGridState extends State<_MonthGrid> {
               setState(() => _visibleYear = year);
             },
             itemBuilder: (context, page) =>
-                _buildYearPage(context, ds, _yearFromPage(page), today),
+                _buildYearPage(context, ds, scaler, _yearFromPage(page), today),
           ),
         ),
         const SizedBox(height: 8),
@@ -574,6 +581,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _buildYearPage(
     BuildContext context,
     DsColors ds,
+    TextScaler scaler,
     int year,
     DateTime today,
   ) {
@@ -584,7 +592,9 @@ class _MonthGridState extends State<_MonthGrid> {
         children: [
           for (var row = 0; row < 4; row++)
             Padding(
-              padding: EdgeInsets.only(bottom: row == 3 ? 0 : _miniRowGap),
+              padding: EdgeInsets.only(
+                bottom: row == 3 ? 0 : _miniRowGapFor(scaler),
+              ),
               child: Row(
                 children: [
                   for (var col = 0; col < 3; col++)
@@ -594,6 +604,7 @@ class _MonthGridState extends State<_MonthGrid> {
                         child: _miniMonth(
                           context,
                           ds,
+                          scaler,
                           year,
                           row * 3 + col + 1,
                           today,
@@ -611,6 +622,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _miniMonth(
     BuildContext context,
     DsColors ds,
+    TextScaler scaler,
     int year,
     int month,
     DateTime today,
@@ -619,6 +631,7 @@ class _MonthGridState extends State<_MonthGrid> {
     final grid = r9MonthGrid(monthDate);
     final selectedDay = widget.selected ?? _month;
     final isCurrentMonth = _month.year == year && _month.month == month;
+    final rowHeight = _miniRowHeightFor(scaler);
     return Semantics(
       button: true,
       label: r9MonthLabel(monthDate),
@@ -626,12 +639,12 @@ class _MonthGridState extends State<_MonthGrid> {
         behavior: HitTestBehavior.opaque,
         onTap: () => _chooseMonth(year, month),
         child: SizedBox(
-          height: _miniMonthHeight,
+          height: _miniMonthHeightFor(scaler),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: 20,
+                height: (20 * scaler.scale(1)).clamp(20, 28),
                 child: Center(
                   child: Text(
                     r9MonthShort(monthDate),
@@ -645,13 +658,14 @@ class _MonthGridState extends State<_MonthGrid> {
               ),
               for (var row = 0; row < 6; row++)
                 SizedBox(
-                  height: _miniRowHeight,
+                  height: rowHeight,
                   child: Row(
                     children: [
                       for (var col = 0; col < 7; col++)
                         Expanded(
                           child: _miniCell(
                             ds,
+                            rowHeight,
                             grid[row * 7 + col],
                             monthDate,
                             today,
@@ -670,6 +684,7 @@ class _MonthGridState extends State<_MonthGrid> {
 
   Widget _miniCell(
     DsColors ds,
+    double rowHeight,
     DateTime day,
     DateTime month,
     DateTime today,
@@ -686,7 +701,7 @@ class _MonthGridState extends State<_MonthGrid> {
         ? ds.primary
         : ds.ink2;
     return Container(
-      height: _miniRowHeight,
+      height: rowHeight,
       margin: const EdgeInsets.all(1),
       alignment: Alignment.center,
       decoration: BoxDecoration(
@@ -704,6 +719,10 @@ class _MonthGridState extends State<_MonthGrid> {
           height: 1,
           color: color,
           fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
+        ),
+        textHeightBehavior: const TextHeightBehavior(
+          applyHeightToFirstAscent: false,
+          applyHeightToLastDescent: false,
         ),
       ),
     );

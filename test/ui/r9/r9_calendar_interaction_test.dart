@@ -225,4 +225,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('选择日期'), findsNothing);
   });
+
+  r9TestWidgets('year overview rows grow with the extra-large text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      preferences: {'calendar_view_mode': 'month', 'text_scale': 'xlarge'},
+    );
+    await tester.pumpAndSettle();
+    await openCalendar(tester);
+
+    final now = DateTime.now();
+    await tester.tap(find.text('${now.year}年${now.month}月'));
+    await tester.pumpAndSettle();
+    expect(find.text('${now.year} 年'), findsOneWidget);
+
+    // At 1.25 the 6 mini rows are 6 * 22.5 = 135 (plus a 25px title), so a
+    // month card cannot stay at the 128px standard height.
+    final miniMonth = find
+        .ancestor(
+          of: find.text('3 月').hitTestable(),
+          matching: find.byType(SizedBox),
+        )
+        .first;
+    final heights = tester
+        .widgetList<SizedBox>(
+          find.ancestor(
+            of: find.text('3 月').hitTestable(),
+            matching: find.byType(SizedBox),
+          ),
+        )
+        .map((box) => box.height ?? 0)
+        .where((h) => h >= 130);
+    expect(heights, isNotEmpty, reason: 'mini month must grow past 128');
+    expect(miniMonth, findsOneWidget);
+  });
 }
