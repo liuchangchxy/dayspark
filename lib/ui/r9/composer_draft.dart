@@ -238,13 +238,20 @@ class R9ComposerDraft {
 
   /// Any real edit counts — including a calendar, all-day or time change — so
   /// the bar can show a draft dot and closing never silently throws work away.
+  /// An untouched L0 capture only carries its landing date ([captureDate] and
+  /// the date-only `due` seeded from it); that is not user content, so it must
+  /// neither be persisted nor block a new entry.
   bool get hasContent =>
       title.trim().isNotEmpty ||
       notes.trim().isNotEmpty ||
       tags.isNotEmpty ||
       reminders.isNotEmpty ||
       attachments.isNotEmpty ||
-      due != null ||
+      (due != null &&
+          !(capture &&
+              !dueHasTime &&
+              captureDate != null &&
+              r9SameDay(due!, captureDate!))) ||
       planStart != null ||
       priority > 0 ||
       effortMinutes != null ||
@@ -431,7 +438,10 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
 
   void _persist() {
     final draft = state;
-    if (draft == null || !draft.hasContent) return;
+    if (draft == null || !draft.hasContent) {
+      unawaited(_clearPersisted());
+      return;
+    }
     if (!_hasBinding) return;
     unawaited(() async {
       try {
@@ -651,7 +661,14 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     final existing = state;
     if (existing != null && seed.replace) {
       state = _seed(seed, now: now);
-      _persist();
+      // The confirmed discard must also drop the old snapshot on disk: a new
+      // draft without content used to leave the previous one persisted, and it
+      // came back after the app was restarted.
+      if (state!.hasContent) {
+        _persist();
+      } else {
+        unawaited(_clearPersisted());
+      }
       return;
     }
     // R12 §6.8: capture never replaces a live draft, even if the caller
@@ -660,6 +677,18 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     if (existing != null && wantsFresh && existing.hasContent) return;
     if (existing != null && !wantsFresh) {
       final hadContent = existing.hasContent;
+      if (!hadContent && seed.kind != existing.kind) {
+        // An empty draft has no fields of the other type to keep, so a new
+        // entry of a different type starts from its own seed instead of
+        // inheriting the old kind (an Event link must not become a to-do).
+        state = _seed(seed, now: now);
+        if (state!.hasContent) {
+          _persist();
+        } else {
+          unawaited(_clearPersisted());
+        }
+        return;
+      }
       var next = existing.copyWith(origin: seed.origin);
       if (seed.title != null && next.title.isEmpty) {
         next = next.copyWith(title: seed.title);

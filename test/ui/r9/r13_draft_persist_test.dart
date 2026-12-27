@@ -123,6 +123,83 @@ void main() {
     expect(badKind.read(r9ComposerProvider), isNull);
   });
 
+  test('a confirmed replacement clears the old draft on disk', () async {
+    final first = ProviderContainer();
+    addTearDown(first.dispose);
+    final notifier = first.read(r9ComposerProvider.notifier);
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo, title: '旧草稿'),
+      now: DateTime(2026, 12, 26, 9),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('r9_composer_draft'), isNotNull);
+
+    // Discard and start an empty event draft: nothing is persisted, so the old
+    // to-do draft must not come back after a restart.
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.event).confirmReplace(),
+      now: DateTime(2026, 12, 26, 9, 5),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(prefs.getString('r9_composer_draft'), isNull);
+
+    final second = ProviderContainer();
+    addTearDown(second.dispose);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(second.read(r9ComposerProvider), isNull);
+  });
+
+  test('an untouched capture carrying only its landing date is not content', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      R9ComposerSeed(
+        kind: R9ComposerKind.todo,
+        capture: true,
+        captureDate: DateTime(2026, 12, 27),
+        due: DateTime(2026, 12, 27),
+      ),
+      now: DateTime(2026, 12, 27, 9),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final prefs = await SharedPreferences.getInstance();
+    expect(container.read(r9ComposerProvider)!.hasContent, isFalse);
+    expect(prefs.getString('r9_composer_draft'), isNull);
+
+    // A new Event entry replaces that empty capture instead of merging into it.
+    notifier.open(
+      const R9ComposerSeed(
+        kind: R9ComposerKind.event,
+        date: null,
+        fresh: true,
+      ),
+      now: DateTime(2026, 12, 27, 9, 5),
+    );
+    final draft = container.read(r9ComposerProvider)!;
+    expect(draft.kind, R9ComposerKind.event);
+    expect(draft.capture, isFalse);
+    expect(draft.title, isEmpty);
+  });
+
+  test('a capture whose landing date the user moved is content', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      R9ComposerSeed(
+        kind: R9ComposerKind.todo,
+        capture: true,
+        captureDate: DateTime(2026, 12, 27),
+        due: DateTime(2026, 12, 27),
+      ),
+      now: DateTime(2026, 12, 27, 9),
+    );
+    notifier.update((d) => d.copyWith(due: DateTime(2026, 12, 28)));
+    expect(container.read(r9ComposerProvider)!.hasContent, isTrue);
+  });
+
   test(
     'plain unit tests without a SharedPreferences mock do not throw',
     () async {
