@@ -245,14 +245,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('${now.year} 年'), findsOneWidget);
 
-    // At 1.25 the 6 mini rows are 6 * 22.5 = 135 (plus a 25px title), so a
-    // month card cannot stay at the 128px standard height.
-    final miniMonth = find
-        .ancestor(
-          of: find.text('3 月').hitTestable(),
-          matching: find.byType(SizedBox),
-        )
-        .first;
+    // At 1.25 each row is 11 * 1.25 + 2 = 15.75 -> 18 (rounded), the title
+    // 25, so the mini month is 6 * 18 + 25 = 133, up from the 128 standard.
     final heights = tester
         .widgetList<SizedBox>(
           find.ancestor(
@@ -263,6 +257,22 @@ void main() {
         .map((box) => box.height ?? 0)
         .where((h) => h >= 130);
     expect(heights, isNotEmpty, reason: 'mini month must grow past 128');
-    expect(miniMonth, findsOneWidget);
+
+    // Two digits must stay on one line: the mini cell is only ~13dp wide, so
+    // an unconstrained Text wraps "29" into "2" + "9" and the clipped second
+    // line looked like an extra row of numbers. Every date is laid out on a
+    // single line and scaled down to fit its cell.
+    final dates = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(const ValueKey('year-overview-pager')),
+            matching: find.byType(Text),
+          ),
+        )
+        .where((text) => RegExp(r'^\d{1,2}$').hasMatch(text.data ?? ''));
+    expect(dates, isNotEmpty);
+    for (final text in dates) {
+      expect(text.maxLines, 1, reason: '${text.data} wrapped in its cell');
+    }
   });
 }

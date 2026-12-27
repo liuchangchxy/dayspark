@@ -142,13 +142,17 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearOffset = 1900;
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
-  /// Rows grow with the app text scale so a larger font never clips the
-  /// digits. 18/128 are the standard-scale sizes; the cap keeps the 12-month
-  /// overview inside the dialog at the 1.6 maximum text scale.
+  /// A mini cell is ~13dp wide. Two digits ("29") need ~12.2dp at 11px, so
+  /// the number is laid out on one line and scaled down to fit the cell
+  /// instead of wrapping into a second, clipped line. Rows still grow with
+  /// the text scale so the taller glyphs stay inside the row; the caps keep
+  /// the 12-month overview inside the picker dialog at the 1.6 maximum.
   static double _miniRowHeightFor(TextScaler scaler) =>
-      (18 * scaler.scale(1)).clamp(18, 27);
+      (11 * scaler.scale(1) + 2).clamp(18, 24);
+  static double _miniTitleHeightFor(TextScaler scaler) =>
+      (20 * scaler.scale(1)).clamp(20, 30);
   static double _miniMonthHeightFor(TextScaler scaler) =>
-      (128 * scaler.scale(1)).clamp(128, 190);
+      _miniTitleHeightFor(scaler) + 6 * _miniRowHeightFor(scaler);
   static double _miniRowGapFor(TextScaler scaler) =>
       (6 * scaler.scale(1)).clamp(6, 8);
   static double _yearViewHeightFor(TextScaler scaler) =>
@@ -644,7 +648,7 @@ class _MonthGridState extends State<_MonthGrid> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: (20 * scaler.scale(1)).clamp(20, 28),
+                height: _miniTitleHeightFor(scaler),
                 child: Center(
                   child: Text(
                     r9MonthShort(monthDate),
@@ -712,17 +716,22 @@ class _MonthGridState extends State<_MonthGrid> {
             : null,
         borderRadius: BorderRadius.circular(3),
       ),
-      child: Text(
-        '${day.day}',
-        style: R9Type.micro.copyWith(
-          fontSize: 11,
-          height: 1,
-          color: color,
-          fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
-        ),
-        textHeightBehavior: const TextHeightBehavior(
-          applyHeightToFirstAscent: false,
-          applyHeightToLastDescent: false,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          '${day.day}',
+          maxLines: 1,
+          softWrap: false,
+          style: R9Type.micro.copyWith(
+            fontSize: 11,
+            height: 1,
+            color: color,
+            fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
+          ),
+          textHeightBehavior: const TextHeightBehavior(
+            applyHeightToFirstAscent: false,
+            applyHeightToLastDescent: false,
+          ),
         ),
       ),
     );
