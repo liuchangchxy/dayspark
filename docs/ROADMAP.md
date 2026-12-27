@@ -34,6 +34,13 @@
 - **2026-12-27 修订（撤回父任务硬阻塞）**：父任务 open 阻塞自主子任务的硬约束会让「R10 收口 / R11 积压」这类保持 open 的容器父任务把其下所有自主项卡住（实测 `claim_next_task` 返回 `task: null`、`blocked: 23`），因此撤回：`claim_next_task` 只按待办自身的 `ai_autonomy` 判定，返回 `task`/`skipped`，不再有 `blocked` 数组；方向未拍板时不启动子任务改由写任务时的判定负责（子任务标 `human_required`）。`instructions` 软约束保留，并按新政策更新（桌面 / 模拟器 / 已连接 Mac、Linux 环境可完成的验收算 `autonomous`；产品决策、真实账号密钥、实体设备体感、用户确认算 `human_required`）。测试改为断言「父任务仍 open 时自主子任务照常返回，父任务只在 `skipped`」；`initialize.instructions` 断言改为含 `autonomous`。
 - **已闭合（2026-12-26）**：停止旧 Debug 进程（pid 45756）后 `flutter build windows --debug` 重建并重启（pid 47896，MCP 端口 50263）；经 stdio 包装器（`tool/mcp_stdio_wrapper`）实测：`initialize.instructions` 1142 字符含工作规则，`claim_next_task` 返回 `task: null`、`skipped: 27`、`blocked: 2`（WebDAV 与中继子任务，父任务「DaySpark 同步方式方向决策」仍 open）。CI `flutter-test` 曾失败于既有的 `test/domain/sync/ai_autonomy_sync_test.dart` 跨秒时间戳抖动（Drift `currentDateAndTime` 秒级 vs `isoOf` 毫秒级），已由 `868a4b80` 固定测试行时间戳修复并推送。
 
+### 2026-12-27 p9 Windows Toast 冷启动验收闭合（分支 `t3/fix-todo-space-filter-r13`，无代码改动）
+
+- **来源**：`dayspark` 待办 `01a2a829-413b`（验证 Windows 未打包 Toast 冷启动激活链）与试验待办 `01a2b3fd-7bba`（Toast 冷启动验收），均由 `claim_next_task` 认领后由 Agent 在本机 Debug 桌面版验收并标 COMPLETED。
+- **结论**：`main.cpp` 现有注册（`LocalServer32 = "<exe>" -ToastActivated`）与插件 `UpdateRegistry`/`CustomActivator` 链路有效，无需改代码。已验证：① 应用进程退出后，插件排的计划 Toast 到点由系统成功投递（事件日志 `Microsoft-Windows-PushNotification-Platform/Operational` 2416→2418→3052→3153，tracking 2833/2834/2837，`Scheduled`，session 1）；② 在通知中心真实点击 DaySpark 卡片后，Windows 以 `"...Debug\calendar_todo_app.exe" -ToastActivated -Embedding` 冷启动新进程（pid 26252），应用直接打开试验待办 3b03 详情页（标题「Toast 冷启动验收：点击系统通知应唤起 DaySpark 并打开本待办」）；③ 裸 COM 激活（`Activator.CreateInstance`）也经 `CustomActivator` 拉起同一命令行。
+- **过程发现**：04:22/04:25/05:14/05:17 的 4 次 2416→2417（`0x80070490` 找不到元素）为历史状态，之后多轮冷启动复测均未复现，根因未定位；用户机器的勿扰（`QuietHoursServiceState`/`QUNS_BUSY`）会压制横幅，关闭勿扰后（`SHQueryUserNotificationState=5 QUNS_ACCEPTS_NOTIFICATIONS`）通知进入通知中心可点；2560×1440 物理屏（125% DPI）下截屏需用物理像素，否则右下角横幅被裁掉。`SHQueryUserNotificationState=6` 才是 `QUNS_QUIET_TIME`，5 为可自由通知。
+- **遗留**：未验证「横幅」直点（本机只验证了通知中心卡片点击，同一 launch payload）；便携/安装版未打包 `windows/app_installer.iss` 的快捷方式未设 AppUserModelId，不影响已注册 AUMID 的日程提醒投递。
+
 ### 2026-12-26 CI 收口、入口一致性与窄桌面抽屉（分支 `t3/fix-todo-space-filter-r13`，PR #145）
 
 - **CI 收口（`230f7e4f` 起全绿）**：`58aab8b3` 修复重复日期系列「已结束」判定按宿主时区而非系列时区（UTC 运行 CI 在晚间把上海当天系列误判结束）；`2a1c310a`、`7106ff00` 在 Flutter 3.47.3 刷新 Linux golden 与 15 项设置左栏的 appearance 基线；Patrol 测试改走真实链路（设置页通知说明 → 系统弹窗授权；通知栏关闭改用 `pressBack()`，因 Patrol `closeNotifications()` 在慢模拟器上等待空闲超时时报 500，而返回键实际生效）；列表滚动后先 `scrollTo` 再点击/断言。
