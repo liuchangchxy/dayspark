@@ -149,7 +149,7 @@
 - **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android（MuMu Android 15）已验证排期/回读/替换/取消、精确闹钟（`RTC_WAKEUP`，`exactAllowReason=policy_permission`）与真实投递（`dumpsys notification` 可见标题、正文与动作），详见 [CONSTRAINTS](CONSTRAINTS.md)「Android 真机（MuMu）验证记录」。**仍未验收**：设备重启后提醒恢复（MuMu 对清单接收器跳过 `BOOT_COMPLETED` 派发，属模拟器策略限制，需真机复验）、iOS 真机投递与冷启动、通知动作点击写入、权限撤回/时区变化/跨 DST 真机行为。
 - **跨设备同步**：多人/多设备的冲突与离线合并仍以服务器与真实账号环境为准；本机验证覆盖的是状态显示与失败提示，不等同于同步语义全链路验收。
 - **Windows 桌面悬浮窗（剩余项）**：本机真实桌面已验证显示/隐藏、快速添加、勾选完成、置顶、拖动、缩放、关闭、重开恢复、打开主窗口与主/小组件数据同步；**未验证**：隐私锁开启时的锁定占位（需先设 PIN）、多显示器/不同 DPI 切换下的位置校正、第二引擎的 `path_provider_windows`/`shared_preferences_windows` 插件注册（本机 debug 构建下均正常工作，但 release 构建未实测）、高并发写下的 SQLite 锁竞争。P3-1 多实例/托盘快速添加仍为待办。
-- **后台同步**：后台同步仍未重建（见 [START_HERE](START_HERE.md)），当前同步依赖前台触发与手动 Sync Now。
+- **后台同步**：已重建（移植自 `2cafec98`，2026-12-28），只走系统调度（Android WorkManager / iOS BGAppRefreshTask，15 分钟最小间隔，不接推送）；当前仅服务自托管 `SyncEngine`，`cloud_sync_source=webdav` 等云盘源激活时自动取消并跳过（WebDAV 后台唤醒不在本轮范围）。真实双设备与 iOS 真机唤醒仍待验收。
 
 Phase 3 / PR #123 的差异清单与阶段证据（`docs/evidence/r9.1-phase3-*`、`docs/evidence/r9.1-integration/`）是历史资料，不再作为当前验收清单；其中仍然真实的缺陷已并入上述问题域。其他历史待办保留在 [历史路线图](archive/baseline-2026-12/ROADMAP-legacy.md)，状态可能过期。
 
