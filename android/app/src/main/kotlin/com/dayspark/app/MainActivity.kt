@@ -589,10 +589,14 @@ class MainActivity : FlutterFragmentActivity() {
     if (existing["calendarId"] != calendarId) return null
     if (!isDaySparkCalendarByNameAndAccount(calendarId)) return null
     val values = eventValues(draft) ?: return null
+    // Android 15's CalendarProvider2 rejects a selection on this single-row
+    // item URI (verifyTransactionAllowed throws "Selection not permitted");
+    // readEventById already proved the row is live and in the dedicated
+    // calendar, so no selection is needed.
     val updated = contentResolver.update(
       ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
       values,
-      "${CalendarContract.Events.DELETED} = 0",
+      null,
       null,
     )
     if (updated <= 0) return null
@@ -605,9 +609,12 @@ class MainActivity : FlutterFragmentActivity() {
     val existing = readEventById(eventId) ?: return true
     val calendarId = existing["calendarId"] as? String ?: return false
     if (!isDaySparkCalendarByNameAndAccount(calendarId)) return false
+    // Same CalendarProvider2 rule as updateCalendarEvent: a selection on the
+    // item URI is rejected on Android 15. The checks above already limit the
+    // delete to a live event inside the dedicated DaySpark calendar.
     val deleted = contentResolver.delete(
       ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
-      "${CalendarContract.Events.DELETED} = 0",
+      null,
       null,
     )
     return deleted > 0
