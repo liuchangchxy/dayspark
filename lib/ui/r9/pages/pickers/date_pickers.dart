@@ -142,21 +142,32 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearOffset = 1900;
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
-  /// A mini cell is ~13dp wide. Two digits ("29") need ~12.2dp at 11px, so
-  /// the number is laid out on one line and scaled down to fit the cell
-  /// instead of wrapping into a second, clipped line. Rows still grow with
-  /// the text scale so the taller glyphs stay inside the row; the caps keep
-  /// the 12-month overview inside the picker dialog at the 1.6 maximum.
-  static double _miniRowHeightFor(TextScaler scaler) =>
-      (11 * scaler.scale(1) + 2).clamp(18, 24);
+  /// A mini cell is ~13dp wide, so a two-digit date is fitted to the cell
+  /// instead of wrapping into a second, clipped line.
+  ///
+  /// The 12-month overview must stay inside the browse dialog
+  /// (0.9 * screen height) without scrolling on a 360x800 phone. Below the
+  /// dialog's title row the scroll view leaves 615/596/595dp at text scale
+  /// 1.0/1.12/1.25; the quick chips take 52dp above the grid, the year header
+  /// 48dp and the spacer 8dp, leaving 507/488/487dp for the pager (the year
+  /// page adds 2dp padding above and below, counted in the +4). Rows give way
+  /// as the scale rises (17dp down to the scaled digit line 11 * scale + 2dp
+  /// cell margin), keeping the pager at 506/488/488dp. Past 1.25 the grid
+  /// keeps its glyphs and the dialog scrolls instead.
+  static double _miniRowHeightFor(TextScaler scaler) {
+    final f = scaler.scale(1);
+    final fit = 17 - 7 * (f - 1);
+    final glyph = 11 * f + 2;
+    return (fit > glyph ? fit : glyph).clamp(0.0, 26.0);
+  }
+
   static double _miniTitleHeightFor(TextScaler scaler) =>
-      (20 * scaler.scale(1)).clamp(20, 30);
+      (12.5 * scaler.scale(1) * 1.45).clamp(20.0, 32.0);
   static double _miniMonthHeightFor(TextScaler scaler) =>
       _miniTitleHeightFor(scaler) + 6 * _miniRowHeightFor(scaler);
-  static double _miniRowGapFor(TextScaler scaler) =>
-      (6 * scaler.scale(1)).clamp(6, 8);
+  static const double _miniRowGap = 5;
   static double _yearViewHeightFor(TextScaler scaler) =>
-      _miniMonthHeightFor(scaler) * 4 + _miniRowGapFor(scaler) * 3 + 4;
+      _miniMonthHeightFor(scaler) * 4 + _miniRowGap * 3 + 4;
 
   late DateTime _month;
   late _MonthGridPanel _panel;
@@ -597,7 +608,7 @@ class _MonthGridState extends State<_MonthGrid> {
           for (var row = 0; row < 4; row++)
             Padding(
               padding: EdgeInsets.only(
-                bottom: row == 3 ? 0 : _miniRowGapFor(scaler),
+                bottom: row == 3 ? 0 : _miniRowGap,
               ),
               child: Row(
                 children: [

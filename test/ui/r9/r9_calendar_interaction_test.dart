@@ -226,53 +226,111 @@ void main() {
     expect(find.text('选择日期'), findsNothing);
   });
 
-  r9TestWidgets('year overview rows grow with the extra-large text scale', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(420, 860);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await pumpR9App(
+  for (final (scale, factor) in [
+    ('standard', 1.0),
+    ('large', 1.12),
+    ('xlarge', 1.25),
+  ]) {
+    r9TestWidgets('year overview fits and stays legible at $scale text', (
       tester,
-      locale: const Locale('zh'),
-      preferences: {'calendar_view_mode': 'month', 'text_scale': 'xlarge'},
-    );
-    await tester.pumpAndSettle();
-    await openCalendar(tester);
+    ) async {
+      // MuMu's phone viewport: 1080x2400 at density 3.
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        preferences: {'calendar_view_mode': 'month', 'text_scale': scale},
+      );
+      await openCalendar(tester);
 
-    final now = DateTime.now();
-    await tester.tap(find.text('${now.year}年${now.month}月'));
-    await tester.pumpAndSettle();
-    expect(find.text('${now.year} 年'), findsOneWidget);
+      final now = DateTime.now();
+      await tester.tap(find.text('${now.year}年${now.month}月'));
+      await tester.pumpAndSettle();
+      expect(find.text('${now.year} 年'), findsOneWidget);
 
-    // At 1.25 each row is 11 * 1.25 + 2 = 15.75 -> 18 (rounded), the title
-    // 25, so the mini month is 6 * 18 + 25 = 133, up from the 128 standard.
-    final heights = tester
-        .widgetList<SizedBox>(
-          find.ancestor(
-            of: find.text('3 月').hitTestable(),
-            matching: find.byType(SizedBox),
-          ),
-        )
-        .map((box) => box.height ?? 0)
-        .where((h) => h >= 130);
-    expect(heights, isNotEmpty, reason: 'mini month must grow past 128');
+      // The dialog must show all 12 mini months without vertical scrolling:
+      // the last date row used to end up under the note.
+      final dialogScrollables = tester
+          .stateList<ScrollableState>(
+            find.descendant(
+              of: find.byType(Dialog).first,
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .where((s) => s.axisDirection == AxisDirection.down);
+      expect(dialogScrollables, isNotEmpty);
+      for (final scrollable in dialogScrollables) {
+        expect(
+          scrollable.position.maxScrollExtent,
+          0,
+          reason: 'year overview needs vertical scrolling at $scale',
+        );
+      }
 
-    // Two digits must stay on one line: the mini cell is only ~13dp wide, so
-    // an unconstrained Text wraps "29" into "2" + "9" and the clipped second
-    // line looked like an extra row of numbers. Every date is laid out on a
-    // single line and scaled down to fit its cell.
-    final dates = tester
-        .widgetList<Text>(
-          find.descendant(
-            of: find.byKey(const ValueKey('year-overview-pager')),
-            matching: find.byType(Text),
-          ),
-        )
-        .where((text) => RegExp(r'^\d{1,2}$').hasMatch(text.data ?? ''));
-    expect(dates, isNotEmpty);
-    for (final text in dates) {
-      expect(text.maxLines, 1, reason: '${text.data} wrapped in its cell');
-    }
-  });
+      final pager = tester.getRect(
+        find.byKey(const ValueKey('year-overview-pager')),
+      );
+      final scroll = tester.getRect(find.byType(SingleChildScrollView).first);
+      expect(pager.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
+
+      // Two digits stay on one line: the mini cell is only ~13dp wide, so an
+      // unconstrained Text wrapped "29" into "2" + "9" and the clipped second
+      // line looked like a second row of numbers. Each date is fitted to its
+      // cell instead.
+      final days = tester
+          .elementList(
+            find.descendant(
+              of: find.byKey(const ValueKey('year-overview-pager')),
+              matching: find.byType(Text),
+            ),
+          )
+          .where(
+            (e) => RegExp(r'^\d{1,2}$').hasMatch((e.widget as Text).data ?? ''),
+          )
+          .toList();
+      expect(days.length, greaterThanOrEqualTo(12 * 42));
+      var lastBottom = 0.0;
+      for (final element in days) {
+        final text = element.widget as Text;
+        expect(text.maxLines, 1, reason: '${text.data} wrapped in its cell');
+        final rect = tester.getRect(find.byWidget(text));
+        expect(
+          rect.width,
+          lessThanOrEqualTo(13),
+          reason: '${text.data} is wider than its cell at $scale',
+        );
+        if (rect.bottom > lastBottom) lastBottom = rect.bottom;
+      }
+      expect(
+        lastBottom,
+        lessThanOrEqualTo(pager.bottom - 2),
+        reason: 'the last date row is clipped at $scale',
+      );
+
+      // Rows never shrink below the scaled digit line, and the month card
+      // grows past the original 128px at larger scales.
+      final cardHeights = tester
+          .widgetList<SizedBox>(
+            find.ancestor(
+              of: find.text('1 月').hitTestable(),
+              matching: find.byType(SizedBox),
+            ),
+          )
+          .map((box) => box.height ?? 0)
+          .toList();
+      const titleLine = 12.5 * 1.45;
+      final minMonth = titleLine * factor + 6 * (11 * factor + 2);
+      expect(
+        cardHeights.any((h) => h >= minMonth - 0.5),
+        isTrue,
+        reason: 'month card heights $cardHeights at $scale',
+      );
+      if (factor > 1) {
+        expect(cardHeights.any((h) => h > 128), isTrue);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
