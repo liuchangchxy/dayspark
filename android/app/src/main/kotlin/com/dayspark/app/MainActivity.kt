@@ -31,8 +31,12 @@ class MainActivity : FlutterFragmentActivity() {
   private val PRIVACY_CHANNEL = "com.dayspark.app/privacy"
   private val APP_SETTINGS_CHANNEL = "com.dayspark.app/app_settings"
   private val SHARE_CHANNEL = "com.dayspark.app/share"
+  private val DEEP_LINK_CHANNEL = "com.dayspark.app/deep_link"
   private var shareChannel: MethodChannel? = null
   private var pendingSharedText: String? = null
+  private var deepLinkChannel: MethodChannel? = null
+  private var pendingDeepLinkUri: String? = null
+  private var deepLinkListenerReady = false
   private val CALENDAR_PERMISSION_REQUEST = 4701
   private val CALENDAR_PREFS = "system_calendar"
   private val CALENDAR_REQUESTED_KEY = "requested"
@@ -45,9 +49,30 @@ class MainActivity : FlutterFragmentActivity() {
   private val calendarExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
 
+  // Route all dayspark:// ACTION_VIEW intents through DEEP_LINK_CHANNEL so
+  // cold-kill relaunches (onCreate gets MAIN, onNewIntent gets VIEW before
+  // Dart mounts the router) cannot drop the link or deliver it twice.
+  override fun shouldHandleDeeplinking(): Boolean = false
+
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
     pendingSharedText = extractSharedText(intent)
+    deepLinkListenerReady = false
+    extractDeepLinkUri(intent)?.let { pendingDeepLinkUri = it }
+
+    deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_CHANNEL).also { channel ->
+      channel.setMethodCallHandler { call, result ->
+        when (call.method) {
+          "consumeInitialDeepLink" -> {
+            deepLinkListenerReady = true
+            val uri = pendingDeepLinkUri
+            pendingDeepLinkUri = null
+            result.success(uri)
+          }
+          else -> result.notImplemented()
+        }
+      }
+    }
 
     shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).also { channel ->
       channel.setMethodCallHandler { call, result ->
@@ -212,6 +237,13 @@ class MainActivity : FlutterFragmentActivity() {
     return if (asked) "denied" else "notDetermined"
   }
 
+  private fun extractDeepLinkUri(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    val uri = intent.data ?: return null
+    if (uri.scheme != "dayspark") return null
+    return uri.toString()
+  }
+
   private fun extractSharedText(intent: Intent?): String? {
     if (intent?.action != Intent.ACTION_SEND) return null
     val type = intent.type ?: return null
@@ -223,12 +255,25 @@ class MainActivity : FlutterFragmentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    extractDeepLinkUri(intent)?.let { uri ->
+      if (deepLinkListenerReady && deepLinkChannel != null) {
+        deepLinkChannel?.invokeMethod("onDeepLink", uri)
+      } else {
+        pendingDeepLinkUri = uri
+      }
+    }
     val text = extractSharedText(intent) ?: return
     if (shareChannel != null) {
       shareChannel?.invokeMethod("onSharedText", text)
     } else {
       pendingSharedText = text
     }
+  }
+
+  override fun onDestroy() {
+    deepLinkListenerReady = false
+    deepLinkChannel = null
+    super.onDestroy()
   }
 
   private fun openNotificationSettings(): Boolean {

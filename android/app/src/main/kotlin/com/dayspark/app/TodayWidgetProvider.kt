@@ -49,9 +49,9 @@ class TodayWidgetProvider : AppWidgetProvider() {
       appWidgetId: Int,
     ) {
       val size = WidgetSupport.sizeOf(manager, appWidgetId)
-      val heightDp = WidgetSupport.dimensionsOf(manager, appWidgetId).second
+      val (widthDp, heightDp) = WidgetSupport.dimensionsOf(manager, appWidgetId)
       WidgetSupport.render(context, manager, appWidgetId) {
-        build(context, appWidgetId, size, heightDp)
+        build(context, appWidgetId, size, heightDp, widthDp)
       }
     }
 
@@ -69,6 +69,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
       appWidgetId: Int,
       size: WidgetSize,
       heightDp: Int,
+      widthDp: Int = 0,
     ): RemoteViews {
       val snapshot = WidgetSnapshot.read(context)
         ?: return WidgetSupport.fallback(context, appWidgetId)
@@ -114,6 +115,16 @@ class TodayWidgetProvider : AppWidgetProvider() {
           17f,
         )
         views.setViewVisibility(R.id.action_weekday, View.GONE)
+      } else if (widthDp in 1..280) {
+        // A 2-column Medium/Large card (e.g. ~261dp reported on Lawnchair)
+        // shares the header row with weekday and two 48dp action buttons.
+        // Stepping the date down from 24sp to 18sp keeps the full date legible
+        // alongside both actions without affecting wider 3/4-column cards.
+        views.setTextViewTextSize(
+          R.id.action_date,
+          TypedValue.COMPLEX_UNIT_SP,
+          18f,
+        )
       }
       views.setViewVisibility(R.id.action_overdue_chip, View.GONE)
 

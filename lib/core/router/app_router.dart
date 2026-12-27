@@ -63,7 +63,6 @@ String _initialLocationFromPlatform() {
 /// or as path + query (`/todo?id=5`); both forms go through the same
 /// `widgetDeepLinkLocation` translator, and the result is then passed through
 /// [_legacyRedirect] so detail paths land on their shell query.
-@visibleForTesting
 String appRouterInitialLocation(String raw) {
   final location = widgetDeepLinkLocation(Uri.tryParse(raw));
   if (location == null) return '/';

@@ -20,7 +20,7 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:maxWidth="78dp"
+            android:maxWidth="120dp"
             android:singleLine="true"
             android:textColor="@color/widget_text_primary"
             android:textSize="24sp" />

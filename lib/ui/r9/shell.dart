@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/router/app_router.dart';
 import '../../core/security/notification_masking.dart';
 import '../../data/local/database/app_database.dart';
 import '../../domain/providers/account_provider.dart';
@@ -22,6 +23,8 @@ import '../../domain/providers/system_calendar_provider.dart';
 import '../../domain/providers/theme_provider.dart';
 import '../../domain/providers/todos_provider.dart';
 import '../../domain/records/todo_occurrence.dart';
+import '../../infrastructure/platform/deep_link_intake.dart';
+import '../../infrastructure/platform/home_widget_interactivity.dart';
 import '../../infrastructure/platform/notification_service.dart';
 import '../../infrastructure/platform/shared_text_intake.dart';
 import '../../l10n/r9_locale.dart';
@@ -67,6 +70,9 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
   Timer? _ticker;
   bool _applied = false;
   SharedTextIntake? _sharedIntake;
+  DeepLinkIntake? _deepLinkIntake;
+  Object? _deepLinkToken;
+  static Object? _activeDeepLinkOwner;
 
   /// One-shot values carried by a deep link. The search query is cleared after
   /// the overlay has consumed it, so a later manual search does not resurrect
@@ -95,6 +101,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     // and some platforms emit without the intermediate hidden state.
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _wireDeepLinkIntake();
       _applyInitial();
       _wireNativeEntryPoints();
       _wireSharedTextIntake();
@@ -140,12 +147,66 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     service.onNotificationTapped = null;
     service.onNotificationAction = null;
     _sharedIntake?.setListener(null);
+    if (_deepLinkToken != null &&
+        identical(_activeDeepLinkOwner, _deepLinkToken)) {
+      _deepLinkIntake?.setListener(null);
+      _activeDeepLinkOwner = null;
+    }
     super.dispose();
+  }
+
+  void _wireDeepLinkIntake() {
+    if (!mounted) return;
+    final intake = ref.read(deepLinkIntakeProvider);
+    _deepLinkIntake = intake;
+    final token = _deepLinkToken = Object();
+    _activeDeepLinkOwner = token;
+    intake.setListener((raw) {
+      if (!mounted || !identical(_activeDeepLinkOwner, token)) return;
+      _navigateDeepLink(raw, isLive: true);
+    });
+  }
+
+  bool _navigateDeepLink(String raw, {bool isLive = false}) {
+    final location = widgetDeepLinkLocation(Uri.tryParse(raw));
+    if (location == null) return false;
+    final resolved = appRouterInitialLocation(raw);
+    if (resolved == '/') {
+      if (isLive) {
+        AppRouter.router.go('/');
+        unawaited(_applyQuery(const {}, first: false));
+        return true;
+      }
+      return false;
+    }
+    final targetUri = Uri.parse(resolved);
+    final currentUri = AppRouter.router.routerDelegate.currentConfiguration.uri;
+    if (isLive &&
+        targetUri.path == currentUri.path &&
+        mapEquals(targetUri.queryParameters, currentUri.queryParameters)) {
+      final query = targetUri.path == '/quick-add'
+          ? quickAddInitialQuery(targetUri.queryParameters)
+          : targetUri.queryParameters;
+      unawaited(_applyQuery(query, first: false));
+      return true;
+    }
+    AppRouter.router.go(resolved);
+    return true;
   }
 
   void _applyInitial() {
     if (_applied || !mounted) return;
     _applied = true;
+    unawaited(_consumeInitialOrApply());
+  }
+
+  Future<void> _consumeInitialOrApply() async {
+    final intake = _deepLinkIntake;
+    final pending = intake == null
+        ? await ref.read(deepLinkIntakeProvider).consumeInitial()
+        : await intake.consumeInitial();
+    if (!mounted) return;
+    if (pending != null && _navigateDeepLink(pending)) return;
     unawaited(_applyQuery(widget.initialQuery, first: true));
   }
 
