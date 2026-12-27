@@ -736,8 +736,105 @@ class R9SettingsStrings {
 
   String get accountTitle => _t('账号与同步', 'Account & sync');
   String get accountIntro => _t(
-    '本地优先：不登录也能完整使用所有功能。登录后，数据会同步到你自己搭建的 DaySpark 服务器。同步目前在前台运行，也可以随时手动触发；离线改动会自动排队，联网后上传。',
-    'Local first: every feature works without an account. Sign in to sync your data to a DaySpark server you host yourself. Syncing runs in the foreground and can also be triggered manually; offline changes queue automatically and upload once you are back online.',
+    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器，或使用你自己的 WebDAV 目录（支持端到端加密）。',
+    'Local first: every feature works without sync. Choose a self-hosted DaySpark server or a WebDAV folder you own (with optional end-to-end encryption).',
+  );
+
+  // ----------------------------------------------------------------- sources
+
+  String get syncSourceTitle => _t('同步源', 'Sync source');
+  String get syncSourceNote => _t(
+    '一次只有一个同步源在运行。切换后会清理旧游标/快照/ETag 并在新位置重新登记本机数据，本机内容不会删除。',
+    'One source runs at a time. Switching clears the old cursor, snapshots and ETag, then re-registers local data at the new destination without deleting local content.',
+  );
+  String get sourceServerTitle => _t('自托管 Server', 'Self-hosted Server');
+  String get sourceServerSubtitle => _t(
+    '登录你运行的 DaySpark 服务端',
+    'Sign in to the DaySpark server you run',
+  );
+  String get sourceWebDavTitle => _t('WebDAV', 'WebDAV');
+  String get sourceWebDavSubtitle => _t(
+    '在你自己拥有的网盘或目录里同步一个文件',
+    'Sync one document on a drive or folder you own',
+  );
+
+  String get webDavAddress => _t('WebDAV 地址', 'WebDAV address');
+  String get webDavAddressHint =>
+      _t('https://dav.example.com', 'https://dav.example.com');
+  String get webDavPath => _t('文档路径', 'Document path');
+  String get webDavPathHint => '/dayspark/state.json';
+  String get webDavUsername => _t('用户名', 'Username');
+  String get webDavUsernameHint => _t('可留空', 'Optional');
+  String get webDavPassword => _t('密码', 'Password');
+  String get webDavPasswordHint => _t('可留空', 'Optional');
+  String get webDavPassphrase => _t('加密口令', 'Encryption passphrase');
+  String get webDavPassphraseHint => _t(
+    '可选：口令或 base64:/hex: 32 字节密钥',
+    'Optional: passphrase or base64:/hex: 32-byte key',
+  );
+  String get webDavEncryptionLabel => _t('端到端加密', 'End-to-end encryption');
+  String get webDavEncryptionOn => _t('已启用（AES-256-GCM）', 'On (AES-256-GCM)');
+  String get webDavEncryptionOff => _t('未启用', 'Off');
+  String get webDavTestConnection => _t('测试连接', 'Test connection');
+  String get webDavTestOkEmpty => _t(
+    '连接成功，远端尚无同步文件（首次同步时创建）。',
+    'Connected. No remote sync document yet; it will be created on first sync.',
+  );
+  String get webDavTestOkPlain => _t(
+    '连接成功，已找到明文同步文件。',
+    'Connected. Found an unencrypted sync document.',
+  );
+  String get webDavTestOkEncrypted => _t(
+    '连接成功，已找到加密同步文件。',
+    'Connected. Found an encrypted sync document.',
+  );
+  String get webDavClear => _t('清除 WebDAV 配置', 'Clear WebDAV settings');
+  String get webDavClearTitle =>
+      _t('清除 WebDAV 配置？', 'Clear WebDAV settings?');
+  String get webDavClearBody => _t(
+    '仅清除本机保存的 WebDAV 地址、凭据、加密口令与同步状态，本地数据与远端文件均保留。',
+    'Clears the saved WebDAV address, credentials, passphrase and sync state on this device. Local data and the remote document are kept.',
+  );
+  String get webDavCleared => _t('WebDAV 配置已清除', 'WebDAV settings cleared');
+  String get webDavSaved => _t('WebDAV 设置已保存', 'WebDAV settings saved');
+  String get webDavInvalidAddress => _t(
+    '地址需要是完整的 http(s) URL。',
+    'The address must be a complete http(s) URL.',
+  );
+  String get webDavInvalidPath =>
+      _t('文档路径需要以 / 开头。', 'The document path must start with /.');
+  String get webDavTarget => _t('同步文件', 'Sync document');
+  String get webDavNoEtag => _t(
+    '这个服务端没有提供 ETag，无法安全地条件写入。请换一个支持 ETag 的 WebDAV 服务。',
+    'This server exposes no ETag, so conditional writes cannot be safe. Use a WebDAV server that provides ETags.',
+  );
+  String get webDavFolderFailed => _t(
+    '无法创建同步目录，请检查地址与权限。',
+    'Could not create the sync folder. Check the address and permissions.',
+  );
+  String get webDavUnauthorized => _t(
+    'WebDAV 拒绝了这个用户名或密码。',
+    'WebDAV rejected that username or password.',
+  );
+  String get webDavDecryptFailed => _t(
+    '无法解密远端文档，请核对加密口令或 32 字节密钥；远端文件未被覆盖。',
+    'Could not decrypt the remote document. Check your passphrase or 32-byte key; the remote file was not overwritten.',
+  );
+  String get webDavEncryptedNeedsSecret => _t(
+    '远端文档已加密，请先输入加密口令或 32 字节密钥；远端文件未被覆盖。',
+    'The remote document is encrypted. Enter your passphrase or 32-byte key first; the remote file was not overwritten.',
+  );
+  String get webDavSyncFailed => _t(
+    '同步失败，请检查地址、网络与服务端。',
+    'Sync failed. Check the address, network and server.',
+  );
+  String get webDavSecurityNote => _t(
+    '用户名、密码与加密口令仅保存在系统安全存储中，不写入业务数据、云端文档、日志或仓库。',
+    'Credentials and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
+  );
+  String get webDavScopeNote => _t(
+    '当前仅接入自托管 Server 与 WebDAV；S3 与托管云盘 OAuth 不在本次范围。',
+    'Only the self-hosted server and WebDAV are wired today; S3 and hosted-drive OAuth are out of scope.',
   );
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>

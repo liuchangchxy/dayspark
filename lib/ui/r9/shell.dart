@@ -17,8 +17,8 @@ import '../../domain/providers/locale_provider.dart';
 import '../../domain/providers/onboarding_provider.dart';
 import '../../domain/providers/privacy_lock_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
+import '../../domain/providers/cloud_sync_provider.dart';
 import '../../domain/providers/shortcuts_provider.dart';
-import '../../domain/providers/sync_client_provider.dart';
 import '../../domain/providers/system_calendar_provider.dart';
 import '../../domain/providers/theme_provider.dart';
 import '../../domain/providers/todos_provider.dart';
@@ -830,15 +830,16 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     final workspace = ref.watch(r9WorkspaceProvider);
     final now = ref.watch(r9ClockProvider);
     final account = ref.watch(accountAuthProvider).valueOrNull;
-    final sync = ref.watch(syncStatusProvider);
+    final sync = ref.watch(activeSyncStatusProvider);
+    final syncConfigured = ref.watch(syncConfiguredProvider);
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final loggedIn = account?.email != null;
-    // Prototype rule: the dot is green only when logged in AND the last round
-    // actually finished cleanly *and* nothing is still queued. One shared
-    // state keeps the top bar, Me and Account from describing the same
-    // situation differently.
+    // Prototype rule: the dot is green only when the active transport is
+    // configured AND the last round actually finished cleanly *and* nothing
+    // is still queued. One shared state keeps the top bar, Me and Account
+    // from describing the same situation differently.
     final syncState = r9SyncStateOf(
-      loggedIn: loggedIn,
+      configured: syncConfigured,
       status: sync,
       pending: pendingSync,
     );

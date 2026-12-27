@@ -80,6 +80,7 @@ dependencies:
   web: ^1.1.1
   local_auth: ^3.0.4
   crypto: ^3.0.8
+  pointycastle: ^4.0.0
 
   # Windows desktop shell: tray, global hotkey, compact L0 window.
   # Stay on the pre-nativeapi stable line: the newer releases require a
