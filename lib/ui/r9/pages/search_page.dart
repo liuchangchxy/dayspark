@@ -12,6 +12,7 @@ import '../../../l10n/r9_shortcut_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
 import '../data.dart';
+import '../draft_conflict.dart';
 import '../format.dart';
 import '../primitives.dart';
 import '../state.dart';
@@ -278,9 +279,9 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       // S36: creating from Search is an explicit new object; a live draft of
       // another kind goes through the same keep/discard confirmation as every
       // other entry instead of being silently replaced.
-      final choice = await _confirmDraftReplacement();
+      final choice = await confirmR9DraftReplacement(context);
       if (choice == null || !mounted) return;
-      if (choice == _DraftChoice.keep) {
+      if (choice == R9DraftChoice.keep) {
         ref.read(r9ComposerOpenProvider.notifier).state = true;
         ref.read(r9SearchProvider.notifier)
           ..setQuery(query)
@@ -298,40 +299,6 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     ref.read(r9SearchProvider.notifier)
       ..setQuery(query)
       ..remember(scroll: scroll);
-  }
-
-  Future<_DraftChoice?> _confirmDraftReplacement() {
-    return showDialog<_DraftChoice>(
-      context: context,
-      animationStyle: R9Motion.dialogStyle(context),
-      barrierColor: context.r9.scrim,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: dialogContext.r9.surface,
-        title: Text(r9s.draftExistsTitle, style: R9Type.sheetTitle),
-        content: Text(
-          r9s.draftExistsBody,
-          style: R9Type.body.copyWith(color: dialogContext.r9.muted),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(r9s.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(_DraftChoice.keep),
-            child: Text(r9s.keepDraft),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(_DraftChoice.replace),
-            child: Text(
-              r9s.discardAndNew,
-              style: TextStyle(color: dialogContext.r9.danger),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -879,8 +846,6 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     );
   }
 }
-
-enum _DraftChoice { keep, replace }
 
 enum _SearchKind { todo, event }
 

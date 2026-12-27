@@ -158,6 +158,13 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     // park here and apply automatically right after unlock or disable.
     await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
     if (!mounted) return;
+    // A target deep link (detail/overlay) hides the composer surface without
+    // discarding the live draft, so it cannot cover the linked destination.
+    if (query['composer'] == null &&
+        ref.read(r9ComposerProvider) != null &&
+        ref.read(r9ComposerOpenProvider)) {
+      ref.read(r9ComposerOpenProvider.notifier).state = false;
+    }
     final workspace = ref.read(r9WorkspaceProvider.notifier);
 
     final tab = query['tab'];
@@ -249,7 +256,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     }
 
     if (query['composer'] != null) {
-      r9OpenComposerFromQuery(ref, query, first: first);
+      await r9OpenComposerFromQuery(ref, query, first: first);
     }
   }
 
@@ -273,7 +280,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     if (query == null) return;
     await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
     if (!mounted) return;
-    r9OpenComposerFromQuery(ref, query, first: false);
+    await r9OpenComposerFromQuery(ref, query, first: false);
   }
 
   /// Notification taps and actions are native entry points like deep links.
