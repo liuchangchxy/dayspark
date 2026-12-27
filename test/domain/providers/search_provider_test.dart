@@ -175,6 +175,26 @@ void main() {
       expect(rows.single.summary, '100% done');
     });
 
+    test('fullwidth text matches itself, like SQLite lower()', () async {
+      await insert(make('3FAB 全角ＰＤＦ文档'));
+      await insert(make('３ＦＡＢ 半角查询对照'));
+      await insert(make('3FAB Weekly Report'));
+
+      // SQLite's lower() only folds ASCII A-Z. The Dart side must fold the
+      // same way, or 'ＰＤＦ' -> 'ｐｄｆ' never matches the column's 'ＰＤＦ'.
+      final fullwidth = await db.todosDao.searchTodos('ＰＤＦ', limit: 50);
+      expect(fullwidth.single.summary, '3FAB 全角ＰＤＦ文档');
+      final fullwidthTitle = await db.todosDao.searchTodos('３ＦＡＢ', limit: 50);
+      expect(fullwidthTitle.single.summary, '３ＦＡＢ 半角查询对照');
+      final combined = await db.todosDao.searchTodos('全角ＰＤＦ', limit: 50);
+      expect(combined.single.summary, '3FAB 全角ＰＤＦ文档');
+
+      // Halfwidth does not fold into fullwidth; ASCII case still folds.
+      expect(await db.todosDao.searchTodos('PDF', limit: 50), isEmpty);
+      final ascii = await db.todosDao.searchTodos('WEEKLY', limit: 50);
+      expect(ascii.single.summary, '3FAB Weekly Report');
+    });
+
     test('events search location, notes, tags and the calendar name', () async {
       await db
           .into(db.events)
