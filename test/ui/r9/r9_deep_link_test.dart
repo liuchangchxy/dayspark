@@ -81,6 +81,37 @@ void main() {
       // `/quick-add` is a real route, so the redirect stays out of its way.
       expect(legacyRedirectForTest(Uri.parse('/quick-add?type=event')), isNull);
     });
+
+    test('cold-start initial routes map to shell locations', () {
+      // Android reports a cold-start `dayspark://quick-add…` intent only with
+      // scheme + host (empty path); the initial location must still be the
+      // `/quick-add` route, not `/?date=…` with the host lost.
+      final quickAdd = Uri.parse(
+        appRouterInitialLocation('dayspark://quick-add?date=2026-12-27'),
+      );
+      expect(quickAdd.path, '/quick-add');
+      expect(quickAdd.queryParameters['date'], '2026-12-27');
+
+      // A widget detail link is not a registered route; the initial location
+      // must already be the shell query, not the `/todo/detail` path.
+      final todo = Uri.parse(
+        appRouterInitialLocation('dayspark://open/todo?id=7'),
+      );
+      expect(todo.path, '/');
+      expect(todo.queryParameters, {
+        'tab': '2',
+        'open': 'todo',
+        'id': '7',
+      });
+      // Path-only form reported for cold-start ACTION_VIEW on some engines.
+      expect(
+        Uri.parse(appRouterInitialLocation('/todo?id=7')).queryParameters,
+        {'tab': '2', 'open': 'todo', 'id': '7'},
+      );
+      // A bare launch keeps the default home location.
+      expect(appRouterInitialLocation('/'), '/');
+      expect(appRouterInitialLocation(''), '/');
+    });
   });
 
   group('the shell applies a deep link', () {

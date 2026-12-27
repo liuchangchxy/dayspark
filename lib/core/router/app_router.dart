@@ -15,7 +15,11 @@ Page<void> _page(Widget child) => NoTransitionPage(child: child);
 String? _legacyRedirect(Uri uri) {
   final schemeLocation = widgetDeepLinkLocation(uri);
   if (schemeLocation != null && schemeLocation != uri.toString()) {
-    return schemeLocation;
+    // A widget link can land on a detail path (`/todo/detail…`) that is not a
+    // registered route; map it on to its shell location in the same redirect.
+    // Returning the detail path here made go_router fail with "no routes for
+    // location" before the path rule below could run.
+    return _legacyRedirect(Uri.parse(schemeLocation)) ?? schemeLocation;
   }
   final path = uri.path;
   final query = uri.queryParameters;
@@ -49,7 +53,21 @@ String? _legacyRedirect(Uri uri) {
 
 String _initialLocationFromPlatform() {
   final raw = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
-  return widgetDeepLinkLocation(Uri.tryParse(raw)) ?? '/';
+  return appRouterInitialLocation(raw);
+}
+
+/// Translates the platform's initial route (cold-start deep link or `/`) into
+/// the shell's first location.
+///
+/// Android reports a VIEW-launch URI either whole (`dayspark://open/todo?id=5`)
+/// or as path + query (`/todo?id=5`); both forms go through the same
+/// `widgetDeepLinkLocation` translator, and the result is then passed through
+/// [_legacyRedirect] so detail paths land on their shell query.
+@visibleForTesting
+String appRouterInitialLocation(String raw) {
+  final location = widgetDeepLinkLocation(Uri.tryParse(raw));
+  if (location == null) return '/';
+  return _legacyRedirect(Uri.parse(location)) ?? location;
 }
 
 /// The legacy-path mapping, exposed so route-contract tests can assert it
@@ -74,7 +92,14 @@ Map<String, String> quickAddInitialQuery(Map<String, String> params) {
 
 abstract final class AppRouter {
   static final GoRouter router = GoRouter(
+    // Android reports a cold-start `dayspark://quick-add…` intent only by its
+    // scheme+host (the path is empty), and go_router would otherwise replace
+    // the location with `/?date=…` — the host, and with it the quick-add
+    // entry, is lost. Take the location from `_initialLocationFromPlatform`
+    // instead, which already translates scheme URIs through the single
+    // `widgetDeepLinkLocation` mapping.
     initialLocation: _initialLocationFromPlatform(),
+    overridePlatformDefaultLocation: true,
     redirect: (context, state) => _legacyRedirect(state.uri),
     errorBuilder: (context, state) {
       if (!kReleaseMode) {
