@@ -6,12 +6,9 @@ import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
-bool _recurrenceZoneDataReady = false;
-
 void ensureTodoRecurrenceTimeZonesInitialized() {
-  if (_recurrenceZoneDataReady) return;
+  if (tz.timeZoneDatabase.isInitialized) return;
   tzdata.initializeTimeZones();
-  _recurrenceZoneDataReady = true;
 }
 
 enum TodoRecurrenceLegacyState { knownZoned, unknownLegacy }

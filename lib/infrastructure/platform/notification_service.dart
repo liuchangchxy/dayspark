@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -71,20 +72,26 @@ class NotificationService implements NotificationGateway {
 
   static bool _tzReady = false;
 
+  static const MethodChannel _androidNotificationsChannel = MethodChannel(
+    'com.dayspark.app/notifications',
+  );
+
   /// Re-reads the device timezone. The app pins `tz.local` once at startup, but
   /// a device that travels or changes its timezone must re-plan wall-clock
   /// reminders against the new zone; a permanently pinned zone silently keeps
   /// scheduling at the old offset (G08).
   static Future<void> refreshLocalTimeZone() async {
     if (kIsWeb) return;
-    tz.initializeTimeZones();
+    if (!tz.timeZoneDatabase.isInitialized) {
+      tz.initializeTimeZones();
+    }
     try {
       final info = await FlutterTimezone.getLocalTimezone();
       tz.setLocalLocation(tz.getLocation(info.identifier));
+      _tzReady = true;
     } catch (e) {
       debugPrint('notification: timezone resolve failed: $e');
     }
-    _tzReady = true;
   }
 
   /// Initializes the timezone database and pins tz.local to the device
@@ -629,12 +636,50 @@ class NotificationService implements NotificationGateway {
   int get notificationBudget =>
       supportsScheduling ? platformNotificationBudget() : 0;
 
+  /// Filters FLN's cached pending requests against Android's live
+  /// [PendingIntent] table. Returns null when the check is unavailable (e.g.
+  /// headless isolate or channel failure), in which case callers keep the
+  /// plugin's reported list.
+  @visibleForTesting
+  static Future<Set<int>?> queryAndroidLivePendingIds(
+    List<int> ids, {
+    MethodChannel? channel,
+  }) async {
+    if (ids.isEmpty) return const <int>{};
+    try {
+      final result = await (channel ?? _androidNotificationsChannel)
+          .invokeListMethod<int>('livePendingIds', <String, Object>{
+            'ids': ids,
+          });
+      if (result == null) return null;
+      return result.toSet();
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      debugPrint('notification: livePendingIds check failed: $error');
+      return null;
+    }
+  }
+
+  /// Intersects [pending] with [liveIds] when non-null.
+  @visibleForTesting
+  static List<PendingNotification> filterPendingByLiveIds(
+    List<PendingNotification> pending,
+    Set<int>? liveIds,
+  ) {
+    if (liveIds == null) return pending;
+    return <PendingNotification>[
+      for (final item in pending)
+        if (liveIds.contains(item.id)) item,
+    ];
+  }
+
   @override
   Future<List<PendingNotification>> pendingNotifications() async {
     if (!supportsScheduling) return const <PendingNotification>[];
     if (!_initialized) await init();
     final pending = await _plugin.pendingNotificationRequests();
-    return <PendingNotification>[
+    final mapped = <PendingNotification>[
       for (final request in pending)
         PendingNotification(
           id: request.id,
@@ -645,6 +690,11 @@ class NotificationService implements NotificationGateway {
               : NotificationPayload.tryParse(request.payload!),
         ),
     ];
+    if (!isAndroid || mapped.isEmpty) return mapped;
+    final liveIds = await queryAndroidLivePendingIds(<int>[
+      for (final item in mapped) item.id,
+    ]);
+    return filterPendingByLiveIds(mapped, liveIds);
   }
 
   @override

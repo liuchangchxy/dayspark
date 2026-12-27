@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark/domain/sync/sync_payload.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -99,6 +100,16 @@ void main() {
     expect(payload['startDt'], '2026-03-06T14:00:00.000Z');
     expect(payload['exdates'], '2026-03-07T09:00:00');
   });
+
+  test(
+    'localTimeZoneName preserves pinned zone after recurrence tz init',
+    () {
+      tzdata.initializeTimeZones();
+      tz.setLocalLocation(tz.getLocation('America/Los_Angeles'));
+      ensureTodoRecurrenceTimeZonesInitialized();
+      expect(localTimeZoneName(), 'America/Los_Angeles');
+    },
+  );
 
   test('isValidIanaTimeZone accepts only known IANA names', () {
     tzdata.initializeTimeZones();

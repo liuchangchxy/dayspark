@@ -1,6 +1,7 @@
 package com.dayspark.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -16,6 +17,7 @@ import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.WindowManager
+import com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -30,6 +32,7 @@ class MainActivity : FlutterFragmentActivity() {
   private val CALENDAR_CHANNEL = "com.dayspark.app/system_calendar"
   private val PRIVACY_CHANNEL = "com.dayspark.app/privacy"
   private val APP_SETTINGS_CHANNEL = "com.dayspark.app/app_settings"
+  private val NOTIFICATIONS_CHANNEL = "com.dayspark.app/notifications"
   private val SHARE_CHANNEL = "com.dayspark.app/share"
   private val DEEP_LINK_CHANNEL = "com.dayspark.app/deep_link"
   private var shareChannel: MethodChannel? = null
@@ -131,6 +134,17 @@ class MainActivity : FlutterFragmentActivity() {
       }
     }
 
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "livePendingIds" -> {
+          val rawIds = call.argument<List<*>>("ids") ?: emptyList<Any>()
+          val ids = rawIds.mapNotNull { (it as? Number)?.toInt() }
+          result.success(livePendingIds(ids))
+        }
+        else -> result.notImplemented()
+      }
+    }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALENDAR_CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
         "status" -> result.success(calendarStatus())
@@ -210,6 +224,24 @@ class MainActivity : FlutterFragmentActivity() {
         else -> result.notImplemented()
       }
     }
+  }
+
+  private fun livePendingIds(ids: List<Int>): List<Int> {
+    var flags = PendingIntent.FLAG_NO_CREATE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags = flags or PendingIntent.FLAG_IMMUTABLE
+    }
+    // Matches FlutterLocalNotificationsPlugin.getBroadcastPendingIntent
+    // (requestCode = notification id, component = ScheduledNotificationReceiver,
+    // FLAG_IMMUTABLE on API 23+). Extras are ignored by Intent.filterEquals.
+    val intent = Intent(applicationContext, ScheduledNotificationReceiver::class.java)
+    val live = ArrayList<Int>(ids.size)
+    for (id in ids) {
+      if (PendingIntent.getBroadcast(applicationContext, id, intent, flags) != null) {
+        live.add(id)
+      }
+    }
+    return live
   }
 
   private fun hasReadPermission(): Boolean {

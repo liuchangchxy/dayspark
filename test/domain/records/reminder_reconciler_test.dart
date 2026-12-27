@@ -1,6 +1,7 @@
 import 'package:alarm/alarm.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,7 +14,7 @@ import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/infrastructure/platform/alarm_service.dart';
-import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
+import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -53,9 +54,13 @@ final class _FakeOs implements NotificationGateway {
   @override
   Future<void> requestExactAlarmsPermission() async {}
 
+  /// When non-null, simulates Android's live PendingIntent table intersecting
+  /// FLN's cached `pendingNotificationRequests()` list.
+  Set<int>? liveOsIds;
+
   @override
   Future<List<PendingNotification>> pendingNotifications() async {
-    return <PendingNotification>[
+    final mapped = <PendingNotification>[
       for (final entry in held.values)
         PendingNotification(
           id: entry.id,
@@ -64,6 +69,7 @@ final class _FakeOs implements NotificationGateway {
           payload: entry.payload,
         ),
     ];
+    return NotificationService.filterPendingByLiveIds(mapped, liveOsIds);
   }
 
   @override
@@ -1154,4 +1160,90 @@ void main() {
       reason: 'expanding an old daily series must not scan its history',
     );
   });
+
+  test(
+    'cold start reschedules when cached pending outlives cancelled OS alarms',
+    () async {
+      final todoId = await insertTodo(dueDate: due);
+      final reminderId = await addReminder(todoId, trigger);
+      await reconciler.reconcileAll();
+      final seriesId = seriesSlotId(reminderId, 0);
+      expect(os.held.containsKey(seriesId), isTrue);
+      expect(os.scheduleCalls, 1);
+
+      // Simulate `am force-stop`: FLN XML cache (`held`) still has the entry,
+      // but Android cancelled all PendingIntents (`liveOsIds` is empty).
+      os.liveOsIds = <int>{};
+      os.scheduleCalls = 0;
+
+      final coldStarted = ReminderReconciler(
+        db: db,
+        notifications: os,
+        clock: () => now,
+      );
+      await coldStarted.reconcileAll();
+
+      expect(
+        os.scheduleCalls,
+        1,
+        reason: 'dropped OS alarms must be rescheduled despite stale cache',
+      );
+
+      // Once re-armed in OS, a warm reconcile must not reschedule again.
+      os.liveOsIds = <int>{seriesId};
+      os.scheduleCalls = 0;
+      await coldStarted.reconcileAll();
+      expect(os.scheduleCalls, 0);
+    },
+  );
+
+  test(
+    'queryAndroidLivePendingIds keeps live series and snooze slots and falls back when unavailable',
+    () async {
+      const channel = MethodChannel('com.dayspark.app/notifications_test');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final seriesId = seriesSlotId(1, 0);
+      final snoozeId = snoozeSlotId(1);
+      final deadId = seriesSlotId(2, 0);
+      final pending = <PendingNotification>[
+        PendingNotification(id: seriesId, title: 'S1', body: '', payload: null),
+        PendingNotification(id: snoozeId, title: 'SN', body: '', payload: null),
+        PendingNotification(id: deadId, title: 'S2', body: '', payload: null),
+      ];
+
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'livePendingIds');
+        final args = call.arguments as Map<dynamic, dynamic>;
+        expect(args['ids'], <int>[seriesId, snoozeId, deadId]);
+        return <int>[seriesId, snoozeId];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final liveIds = await NotificationService.queryAndroidLivePendingIds(
+        <int>[seriesId, snoozeId, deadId],
+        channel: channel,
+      );
+      final filtered = NotificationService.filterPendingByLiveIds(
+        pending,
+        liveIds,
+      );
+      expect(filtered.map((item) => item.id).toList(), <int>[
+        seriesId,
+        snoozeId,
+      ]);
+
+      // Unavailable channel (e.g. headless isolate) falls back cleanly.
+      messenger.setMockMethodCallHandler(channel, null);
+      final fallback = await NotificationService.queryAndroidLivePendingIds(
+        <int>[seriesId, deadId],
+        channel: channel,
+      );
+      expect(fallback, isNull);
+      expect(
+        NotificationService.filterPendingByLiveIds(pending, fallback).length,
+        pending.length,
+      );
+    },
+  );
 }
