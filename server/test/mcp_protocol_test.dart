@@ -131,7 +131,12 @@ void main() {
 
   setUp(() async {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
     token = (await _register(app, 'mcp-proto@example.com'))['token']!;
   });

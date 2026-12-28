@@ -335,7 +335,12 @@ void main() {
 
   setUp(() {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
   });
 

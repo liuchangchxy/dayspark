@@ -149,7 +149,12 @@ void main() {
 
   setUp(() async {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
     final reg = await _register(app, 'alloc-mcp@example.com');
     userId = reg['userId']!;

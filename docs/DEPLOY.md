@@ -10,8 +10,8 @@ All state lives inside the `dayspark-data` volume: the SQLite file `/data/dayspa
 
 ## 1. Generate a JWT secret / 生成 JWT 密钥
 
-The container refuses to start without `JWT_SECRET` (`REQUIRE_JWT_SECRET=1` → `Config.fromEnv` throws).
-容器启动时强制要求 `JWT_SECRET`（缺失即快速失败退出）。
+The server refuses to start without a non-default `JWT_SECRET` (both in Docker where `REQUIRE_JWT_SECRET=1` is pinned, and for direct local launches). Only local non-Docker development can opt out with `ALLOW_INSECURE_DEV_SECRET=1`; when `REQUIRE_JWT_SECRET=1`, that escape hatch is ignored.
+服务端在缺失或使用默认 `JWT_SECRET` 时拒绝启动（Docker 内固定 `REQUIRE_JWT_SECRET=1`，本地直接启动也默认拒绝）。仅非 Docker 本地开发可显式设置 `ALLOW_INSECURE_DEV_SECRET=1` 放行；当 `REQUIRE_JWT_SECRET=1` 时该开发开关无效。
 
 ```bash
 openssl rand -hex 32
@@ -120,8 +120,31 @@ server {
 
 If a health check or monitor probes `/health` through the proxy it works unchanged; only `/sync/stream` needs the settings above（`/health` 经反代照常可用，仅 `/sync/stream` 需要上述配置）.
 
-`/auth/register`, `/auth/login` (including unknown-email dummy verification) and `/oauth/register` are all anonymous password-hashing entry points. Put the `/auth/*` prefix and `/oauth/register` behind per-IP rate limits at the proxy too, similar to the `dcr` zone above; do not rate-limit the whole site (it would starve sync/SSE traffic). Note this is defense in depth: the app-side hardening (closing open registration by default, in-app sliding-window rate limits, mandatory `JWT_SECRET`) is tracked separately and the proxy rule alone does not replace it.
-`/auth/register`、`/auth/login`（未知邮箱也会跑 dummyVerify）与 `/oauth/register` 都是匿名可达的密码哈希入口。反代侧同样要对 `/auth/*` 前缀与 `/oauth/register` 做按 IP 限流（参照上方 `dcr` zone），不要整站限流（会饿死 sync/SSE 流量）。这只是纵深防御：应用层加固（默认关闭开放注册、内存滑动窗口限流、强制 `JWT_SECRET`）另行推进，反代规则不能替代它。
+`/auth/register`, `/auth/login` (including unknown-email dummy verification) and `/oauth/register` are all anonymous password-hashing entry points. Put the `/auth/*` prefix and `/oauth/register` behind per-IP rate limits at the proxy too, similar to the `dcr` zone above; do not rate-limit the whole site (it would starve sync/SSE traffic).
+
+### In-app security defaults (Scheme A) / 应用层安全默认值（方案 A）
+
+In addition to reverse-proxy rules, the server enforces conservative in-app defaults out of the box (no client protocol changes required):
+除反代规则外，服务端内置以下保守默认值（零协议破坏，客户端无需改动）：
+
+- **Open registration (`ALLOW_OPEN_REGISTER`)**: defaults to `0` (`POST /auth/register` returns `403` with the standard `{"error":{"code":"unauthorized","message":"open registration is disabled"}}` envelope before body parsing or argon2 hashing). Set `ALLOW_OPEN_REGISTER=1` only when intentionally accepting new sign-ups.
+  开放注册默认关闭（`POST /auth/register` 在读 body 与 argon2 计算前返回 `403` 标准错误信封）；仅显式 `ALLOW_OPEN_REGISTER=1` 时放开。
+- **Non-default `JWT_SECRET`**: required on startup by default (empty, whitespace-only, or the legacy dev string are rejected). `REQUIRE_JWT_SECRET=1` (set in `server/Dockerfile`) always takes precedence; `ALLOW_INSECURE_DEV_SECRET=1` works only outside `REQUIRE_JWT_SECRET=1` for local dev.
+  默认强制非空且非默认 `JWT_SECRET`；`REQUIRE_JWT_SECRET=1`（Dockerfile 已固定）优先拒绝，`ALLOW_INSECURE_DEV_SECRET=1` 仅非 `REQUIRE_JWT_SECRET=1` 本地开发可用。
+- **In-memory sliding-window rate limits** (keyed by client IP — first segment of `X-Forwarded-For` when set by a trusted proxy, else connection remote IP, else `unknown`; over-limit returns `429`, `error.code = "rate_limited"`, and `Retry-After` seconds):
+
+  | Route | Env var | Default limit | Window |
+  | --- | --- | --- | --- |
+  | `POST /auth/register` | `RATE_LIMIT_REGISTER_PER_HOUR` | `5` | `1h` |
+  | `POST /auth/login` | `RATE_LIMIT_LOGIN_PER_MIN` | `10` | `1m` |
+  | `POST /auth/refresh` | `RATE_LIMIT_REFRESH_PER_MIN` | `30` | `1m` |
+  | `POST /oauth/register` | `RATE_LIMIT_OAUTH_REGISTER_PER_MIN` | `5` | `1m` |
+
+  Behind a reverse proxy, make sure the proxy overwrites/prepends `X-Forwarded-For` properly; direct internet exposure allows clients to spoof that header. Reverse-proxy rate limiting remains recommended as defense in depth.
+  经反代部署时确保反代正确覆写/前置 `X-Forwarded-For`；直接暴露公网时客户端可伪造该头，仍建议配合反代限流做纵深防御。
+- **SSE connection caps** on `GET /sync/stream` (over-limit returns `429`, `error.code = "rate_limited"`, `Retry-After: 5`, without attaching or leaking a stream):
+  - `SSE_MAX_CONNECTIONS` (default `100`): global concurrent stream cap.
+  - `SSE_MAX_CONNECTIONS_PER_USER` (default `5`): per-user concurrent stream cap.
 
 Put TLS in front (section 4's `tailscale serve`, or certbot + the block above).
 TLS 终止见第 4 节（`tailscale serve`）或 certbot + 上面的配置。

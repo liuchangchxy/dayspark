@@ -25,7 +25,12 @@ void main() {
 
   setUp(() {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
   });
 
@@ -74,7 +79,12 @@ void main() {
     () async {
       Future<Map<String, dynamic>> run(bool reverse) async {
         final target = AppServer(
-          const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+          const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
         );
         try {
           await apply(target, 'a0', {
@@ -260,7 +270,12 @@ void main() {
     () async {
       Future<Map<String, dynamic>> run(bool reverse) async {
         final target = AppServer(
-          const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+          const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
         );
         try {
           await apply(target, 'e0', {'summary': 'old', 'rrule': 'FREQ=DAILY'});

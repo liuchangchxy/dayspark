@@ -80,6 +80,7 @@ void main() {
         port: 0,
         jwtSecret: 'test-secret',
         attachmentDir: storage.path,
+        allowOpenRegister: true,
       ),
     );
     final account = await _register(app, 'a@example.com');

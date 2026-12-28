@@ -14,6 +14,13 @@ void registerAuthRoutes(
   required Auth auth,
 }) {
   router.post('/auth/register', (Request request) async {
+    if (!auth.config.allowOpenRegister) {
+      throw ApiException(
+        403,
+        errUnauthorized,
+        'open registration is disabled',
+      );
+    }
     final body = await _readJsonObject(request);
     final email = normalizeEmail(body['email']);
     final password = body['password'];

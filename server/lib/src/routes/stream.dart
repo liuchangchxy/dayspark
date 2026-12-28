@@ -1,13 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
 import '../auth.dart';
 import '../db.dart';
+import '../http.dart';
+import '../rate_limit.dart';
 
 class StreamHub {
+  StreamHub({
+    this.maxConnections = defaultSseMaxConnections,
+    this.maxConnectionsPerUser = defaultSseMaxConnectionsPerUser,
+  });
+
+  final int maxConnections;
+  final int maxConnectionsPerUser;
   final Map<String, List<_SseConnection>> _byUser = {};
 
   int get totalConnections =>
@@ -125,6 +135,20 @@ void registerStreamRoutes(
 }) {
   router.get('/sync/stream', auth.requireAuth((request, context) async {
     final userId = context.userId;
+    if (hub.totalConnections >= hub.maxConnections) {
+      return jsonError(
+        429,
+        errRateLimited,
+        'too many concurrent stream connections',
+      ).change(headers: {'retry-after': '5'});
+    }
+    if (hub.connectionsFor(userId) >= hub.maxConnectionsPerUser) {
+      return jsonError(
+        429,
+        errRateLimited,
+        'too many stream connections for this user',
+      ).change(headers: {'retry-after': '5'});
+    }
     final connection = _SseConnection(
       userId: userId,
       hub: hub,

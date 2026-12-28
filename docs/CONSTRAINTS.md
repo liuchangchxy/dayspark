@@ -754,9 +754,9 @@
 - **Date**: 2026-09-23
 
 ### Open DCR 必须落在反代限流 + body 上限之后
-- 规则：Open DCR must sit behind rate limiting (nginx `limit_req`) + body cap; in-app limiter = P4（模板见 `docs/DEPLOY.md` §3：`limit_req_zone … 5r/m` + `client_max_body_size 256k`，作用域 `/oauth/register`）
-- **Why**: `/oauth/register` 匿名可达且每次注册跑 argon2（CPU 密集），应用层限流 P3 未做——没有反代闸门就是匿名算力放大入口；body cap 另挡内存
-- **Date**: 2026-09-23
+- 规则：Open DCR must sit behind rate limiting + body cap（反代模板见 `docs/DEPLOY.md` §3：`limit_req_zone … 5r/m` + `client_max_body_size 256k`；应用层内存滑动窗口限流已于 2026-12-28 落地，`POST /oauth/register` 默认 `5/min/IP`）
+- **Why**: `/oauth/register` 匿名可达且每次注册跑 argon2（CPU 密集），没有限流就是匿名算力放大入口；body cap 另挡内存
+- **Date**: 2026-09-23（2026-12-28 补应用层限流）
 
 ## Toolchain / 工具链 (continued)
 
@@ -805,6 +805,14 @@
 - **Date**: 2026-10-01
 
 ## Server / 服务端
+
+### 公网暴露前安全默认（方案 A，2026-12-28）
+- `ALLOW_OPEN_REGISTER` 默认关闭（`POST /auth/register` 在读 body 与 argon2 之前返回 `403` `errUnauthorized` 标准信封）；仅显式 `ALLOW_OPEN_REGISTER=1` 放开。测试通过 `Config(allowOpenRegister: true)` 显式开启。
+- `JWT_SECRET` 默认拒绝空值、纯空白与硬编码开发值 `dayspark-dev-insecure-secret`；`REQUIRE_JWT_SECRET=1`（Dockerfile 固定）优先拒绝且覆盖 `ALLOW_INSECURE_DEV_SECRET=1`，该开关仅限非 `REQUIRE_JWT_SECRET=1` 本地开发。
+- `server/lib/src/rate_limit.dart` 的内存滑动窗口限流覆盖 `POST /auth/register`（5/h/IP）、`POST /auth/login`（10/m/IP）、`POST /auth/refresh`（30/m/IP）、`POST /oauth/register`（5/m/IP），按 `X-Forwarded-For` 首段 → `shelf.io.connection_info` → `unknown` 分桶，key 上限 `10000` 防止伪造 IP 撑爆内存；超限统一返回 `429` + `errRateLimited` 信封 + `Retry-After` 秒数（零协议破坏，客户端无需改动）。
+- `StreamHub` 默认限制全局 `100` / 单用户 `5` 条并发 SSE（`SSE_MAX_CONNECTIONS` / `SSE_MAX_CONNECTIONS_PER_USER`），超限在建连接/启心跳之前返回 `429` + `errRateLimited` + `Retry-After: 5`，避免连接或 Timer 泄漏。
+- **Why**: 匿名 argon2 端点（`/auth/register`、`/auth/login`、`/oauth/register`）、无限注册、固定开发密钥与无上限 SSE 是公网暴露前的高/中危入口；反代规则仅作纵深防御，服务端自身必须默认 fail-closed。
+- **Date**: 2026-12-28
 
 ### 服务端 schema 迁移此前完全没有测试覆盖（2026-10-01 补齐）
 - 现象：`server/lib/src/db.dart` 从 v2 起就有 `onUpgrade` 分支，但 `server/test/` 下**没有任何迁移测试**——客户端 `test/data/local/database/migration/migration_test.dart` 早就有了
