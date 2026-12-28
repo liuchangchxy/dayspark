@@ -35,6 +35,10 @@ void main() {
       r9RepeatLabel('FREQ=WEEKLY;BYDAY=MO,WE;COUNT=8'),
       '每周 · 周一、周三 · 共 8 次',
     );
+    expect(r9RepeatLabel('rrule:FREQ=WEEKLY;BYDAY=MO'), '每周 · 周一');
+    expect(r9RepeatLabel('FREQ=HOURLY'), '重复');
+    expect(r9RepeatLabel('X-CUSTOM=1'), '重复');
+    expect(r9RepeatLabel('   '), '');
     expect(r9PriorityLabel(3), '高');
 
     R9Locale.code = 'en';
@@ -49,6 +53,10 @@ void main() {
       r9RepeatLabel('FREQ=WEEKLY;BYDAY=MO,WE;COUNT=8'),
       'Weekly · Mon, Wed · 8 times',
     );
+    expect(r9RepeatLabel('rrule:FREQ=WEEKLY;BYDAY=MO'), 'Weekly · Mon');
+    expect(r9RepeatLabel('FREQ=HOURLY'), 'Repeats');
+    expect(r9RepeatLabel('X-CUSTOM=1'), 'Repeats');
+    expect(r9RepeatLabel('   '), '');
     expect(r9PriorityLabel(3), 'High');
   });
 

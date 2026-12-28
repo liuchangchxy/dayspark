@@ -31,5 +31,39 @@ void main() {
         raw,
       );
     });
+
+    test('unknown keys and invalid UNTIL stay read-only and preserve raw rule', () {
+      const unknown = 'RRULE:FREQ=WEEKLY;WKST=SU;X-CUSTOM=1';
+      final unknownDraft = R9RepeatDraft.fromRule(unknown);
+      expect(unknownDraft.isUnsupported, isTrue);
+      expect(unknownDraft.unsupportedRule, unknown);
+      expect(
+        unknownDraft.toRrule(
+          valueType: RecurrenceValueType.date,
+          anchor: DateTime(2026, 12, 7),
+        ),
+        unknown,
+      );
+
+      const badUntil = 'FREQ=DAILY;UNTIL=20260230';
+      final badUntilDraft = R9RepeatDraft.fromRule(badUntil);
+      expect(badUntilDraft.isUnsupported, isTrue);
+      expect(badUntilDraft.unsupportedRule, badUntil);
+      expect(
+        badUntilDraft.toRrule(
+          valueType: RecurrenceValueType.date,
+          anchor: DateTime(2026, 12, 7),
+        ),
+        badUntil,
+      );
+    });
+
+    test('case-insensitive RRULE prefix parses editable rules', () {
+      final draft = R9RepeatDraft.fromRule('rrule:freq=daily;until=20261231');
+      expect(draft.isUnsupported, isFalse);
+      expect(draft.frequency, R9RepeatFrequency.daily);
+      expect(draft.endMode, R9RepeatEndMode.onDate);
+      expect(draft.until, DateTime(2026, 12, 31));
+    });
   });
 }

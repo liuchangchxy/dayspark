@@ -188,7 +188,7 @@ class R9RepeatDraft {
   static const _weekdayCodes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
   static R9RepeatDraft fromRule(String? rrule, {DateTime? fallbackStart}) {
-    final parts = _ruleParts(rrule);
+    final parts = parseRawRRuleParts(rrule);
     if (parts == null) return const R9RepeatDraft();
     const supported = {
       'FREQ',
@@ -210,7 +210,11 @@ class R9RepeatDraft {
     final kind = parts['X-DS-KIND'];
     final skipRaw = parts['X-DS-SKIP'];
     final count = int.tryParse(parts['COUNT'] ?? '');
-    final until = _parseUntil(parts['UNTIL']);
+    final untilRaw = parts['UNTIL'];
+    final until = parseRRuleUntil(untilRaw);
+    if (untilRaw != null && until == null) {
+      return R9RepeatDraft(unsupportedRule: rrule);
+    }
     final endMode = until != null
         ? R9RepeatEndMode.onDate
         : (count != null ? R9RepeatEndMode.afterCount : R9RepeatEndMode.never);
@@ -454,44 +458,6 @@ class R9RepeatDraft {
     }
     return parts.join(';');
   }
-}
-
-Map<String, String>? _ruleParts(String? rrule) {
-  if (rrule == null || rrule.trim().isEmpty) return null;
-  final raw = rrule.trim().startsWith('RRULE:')
-      ? rrule.trim().substring(6)
-      : rrule.trim();
-  final result = <String, String>{};
-  for (final component in raw.split(';')) {
-    final index = component.indexOf('=');
-    if (index <= 0) continue;
-    result[component.substring(0, index).toUpperCase()] = component
-        .substring(index + 1)
-        .toUpperCase();
-  }
-  return result;
-}
-
-DateTime? _parseUntil(String? raw) {
-  if (raw == null || raw.isEmpty) return null;
-  if (RegExp(r'^\d{8}$').hasMatch(raw)) {
-    return DateTime(
-      int.parse(raw.substring(0, 4)),
-      int.parse(raw.substring(4, 6)),
-      int.parse(raw.substring(6, 8)),
-    );
-  }
-  if (RegExp(r'^\d{8}T\d{6}Z$').hasMatch(raw)) {
-    return DateTime.utc(
-      int.parse(raw.substring(0, 4)),
-      int.parse(raw.substring(4, 6)),
-      int.parse(raw.substring(6, 8)),
-      int.parse(raw.substring(9, 11)),
-      int.parse(raw.substring(11, 13)),
-      int.parse(raw.substring(13, 15)),
-    ).toLocal();
-  }
-  return DateTime.tryParse(raw);
 }
 
 class R9RepeatEditResult {
