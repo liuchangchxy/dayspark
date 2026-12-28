@@ -399,6 +399,9 @@ void main() {
         dbPath: '${tempDir.path}/server.db',
         port: 0,
         jwtSecret: 'e2e-secret',
+        // Tests register accounts against the in-process server; the
+        // hardened default closes open registration.
+        allowOpenRegister: true,
         // Without this the server writes blobs to ./data under the repo.
         attachmentDir: '${tempDir.path}/attachments',
       ),
