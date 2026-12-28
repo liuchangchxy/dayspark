@@ -878,23 +878,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
       ),
       child: Row(
         children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: ds.ink,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              'D',
-              style: R9Type.meta.copyWith(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: ds.bg,
-              ),
-            ),
-          ),
+          const R9BrandMark(size: 22),
           const SizedBox(width: 9),
           Text(
             'DaySpark',

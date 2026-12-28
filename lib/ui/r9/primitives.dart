@@ -1291,6 +1291,81 @@ class R9EmptyState extends StatelessWidget {
   }
 }
 
+/// The DaySpark brand mark: the star-burst app icon (same geometry and colours
+/// as `assets/icon/icon.svg` / `icon.png`), painted directly so it stays crisp
+/// at any size and renders deterministically in widget tests. Shared by the
+/// desktop top bar and the About settings card so the in-app brand matches the
+/// launcher icon on every platform.
+class R9BrandMark extends StatelessWidget {
+  const R9BrandMark({super.key, this.size = 22});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.22),
+        child: CustomPaint(painter: const _R9BrandMarkPainter()),
+      ),
+    );
+  }
+}
+
+class _R9BrandMarkPainter extends CustomPainter {
+  const _R9BrandMarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 1024;
+    canvas.scale(s);
+    final background = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+      ).createShader(const Rect.fromLTWH(0, 0, 1024, 1024));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 1024, 1024), background);
+    canvas.translate(512, 512);
+
+    final bright = Paint()..color = const Color(0xF2FFFFFF);
+    final dim = Paint()..color = const Color(0xCCFFFFFF);
+    // Four axis-aligned petals (up, down, left, right).
+    canvas.drawPath(_petal(0, -280, 20, -180, 30, -120, 0, -40), bright);
+    canvas.drawPath(_petal(0, 280, 20, 180, 30, 120, 0, 40), bright);
+    canvas.drawPath(_petal(-280, 0, -180, -20, -120, -30, -40, 0), bright);
+    canvas.drawPath(_petal(280, 0, 180, -20, 120, -30, 40, 0), bright);
+    // Four diagonal petals.
+    canvas.drawPath(_petal(-198, -198, -130, -150, -80, -100, -28, -28), dim);
+    canvas.drawPath(_petal(198, -198, 130, -150, 80, -100, 28, -28), dim);
+    canvas.drawPath(_petal(-198, 198, -130, 150, -80, 100, -28, 28), dim);
+    canvas.drawPath(_petal(198, 198, 130, 150, 80, 100, 28, 28), dim);
+    canvas.drawCircle(Offset.zero, 32, Paint()..color = const Color(0xFFFFFFFF));
+  }
+
+  Path _petal(
+    double x0,
+    double y0,
+    double c1x,
+    double c1y,
+    double c2x,
+    double c2y,
+    double x1,
+    double y1,
+  ) {
+    return Path()
+      ..moveTo(x0, y0)
+      ..cubicTo(c1x, c1y, c2x, c2y, x1, y1)
+      ..cubicTo(-c2x, -c2y, -c1x, -c1y, -x0, -y0)
+      ..close();
+  }
+
+  @override
+  bool shouldRepaint(covariant _R9BrandMarkPainter oldDelegate) => false;
+}
+
 /// Shared surface chrome: the prototype's 10px overlay with a 48px shadow.
 class R9Surface extends StatelessWidget {
   const R9Surface({super.key, required this.child, this.padding});
