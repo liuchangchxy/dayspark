@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
+import 'package:pointycastle/digests/sha256.dart';
+import 'package:pointycastle/key_derivators/api.dart' show Pbkdf2Parameters;
+import 'package:pointycastle/key_derivators/pbkdf2.dart';
+import 'package:pointycastle/macs/hmac.dart';
 
 /// Salted PIN hashing (PBKDF2-HMAC-SHA256). PIN plaintext is never stored.
 ///
@@ -47,7 +50,7 @@ String hashPin(
     throw ArgumentError.value(iterations, 'iterations', 'must be positive');
   }
   final actualSalt = salt ?? generatePinSalt();
-  final derived = _pbkdf2(
+  final derived = pbkdf2Sha256(
     utf8.encode(pin),
     actualSalt,
     iterations,
@@ -69,7 +72,7 @@ bool verifyPin(String pin, String stored) {
   final expected = _decodeBase64(parts[3]);
   if (salt == null || expected == null) return false;
   if (salt.isEmpty || expected.isEmpty) return false;
-  final actual = _pbkdf2(
+  final actual = pbkdf2Sha256(
     utf8.encode(pin),
     salt,
     iterations,
@@ -86,35 +89,22 @@ Uint8List? _decodeBase64(String input) {
   }
 }
 
-Uint8List _pbkdf2(
+/// Derives a [length]-byte key using PBKDF2-HMAC-SHA256 via `pointycastle`.
+Uint8List pbkdf2Sha256(
   List<int> password,
   List<int> salt,
   int iterations, {
   required int length,
 }) {
-  final hmac = Hmac(sha256, password);
-  final blockCount = (length + 31) ~/ 32;
-  final out = BytesBuilder(copy: false);
-  for (var block = 1; block <= blockCount; block++) {
-    final blockSalt = Uint8List(salt.length + 4);
-    blockSalt.setRange(0, salt.length, salt);
-    blockSalt[salt.length] = (block >> 24) & 0xff;
-    blockSalt[salt.length + 1] = (block >> 16) & 0xff;
-    blockSalt[salt.length + 2] = (block >> 8) & 0xff;
-    blockSalt[salt.length + 3] = block & 0xff;
-    var u = Uint8List.fromList(hmac.convert(blockSalt).bytes);
-    final t = Uint8List.fromList(u);
-    for (var i = 1; i < iterations; i++) {
-      u = Uint8List.fromList(hmac.convert(u).bytes);
-      for (var j = 0; j < t.length; j++) {
-        t[j] ^= u[j];
-      }
-    }
-    out.add(t);
-  }
-  final result = out.toBytes();
-  if (result.length == length) return result;
-  return Uint8List.sublistView(result, 0, length);
+  final derivator = PBKDF2KeyDerivator(HMac.withDigest(SHA256Digest()))
+    ..init(
+      Pbkdf2Parameters(
+        Uint8List.fromList(salt),
+        iterations,
+        length,
+      ),
+    );
+  return derivator.process(Uint8List.fromList(password));
 }
 
 bool _constantTimeEquals(List<int> a, List<int> b) {
