@@ -32,6 +32,7 @@ class R9Workspace {
     this.startView = R9View.today,
     required this.browseDate,
     this.todoMode = R9TodoMode.all,
+    this.includeSubtasks = true,
     this.overlay = R9Overlay.none,
     this.todoDetailId,
     this.todoOccurrence,
@@ -70,6 +71,10 @@ class R9Workspace {
   final R9View startView;
   final DateTime browseDate;
   final R9TodoMode todoMode;
+
+  /// Whether the Todo "All" view flattens subtasks at every level into the
+  /// list (true by default) or shows only top-level to-dos.
+  final bool includeSubtasks;
   final R9Overlay overlay;
   final int? todoDetailId;
   final String? todoOccurrence;
@@ -124,6 +129,7 @@ class R9Workspace {
     R9View? startView,
     DateTime? browseDate,
     R9TodoMode? todoMode,
+    bool? includeSubtasks,
     R9Overlay? overlay,
     Object? todoDetailId = _unset,
     Object? todoOccurrence = _unset,
@@ -146,6 +152,7 @@ class R9Workspace {
       startView: startView ?? this.startView,
       browseDate: browseDate ?? this.browseDate,
       todoMode: todoMode ?? this.todoMode,
+      includeSubtasks: includeSubtasks ?? this.includeSubtasks,
       overlay: overlay ?? this.overlay,
       todoDetailId: identical(todoDetailId, _unset)
           ? this.todoDetailId
@@ -193,6 +200,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsBrowse = 'r9_workspace_browse';
   static const _prefsRail = 'r9_workspace_rail';
   static const _prefsMode = 'r9_workspace_todo_mode';
+  static const _prefsIncludeSubtasks = 'r9_workspace_include_subtasks';
   static const _prefsCalendar = 'r9_workspace_calendar_filter';
   static const _prefsTag = 'r9_workspace_tag_filter';
   static const _prefsSpace = 'r9_workspace_space_filter';
@@ -247,6 +255,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final browse = prefs.getInt(_prefsBrowse);
       final rail = prefs.getInt(_prefsRail);
       final mode = prefs.getInt(_prefsMode);
+      final includeSubtasks = prefs.getBool(_prefsIncludeSubtasks);
       final calendarId = prefs.getInt(_prefsCalendar);
       final tagId = prefs.getInt(_prefsTag);
       final space = prefs.getString(_prefsSpace);
@@ -275,6 +284,9 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       }
       if (mode != null && mode >= 0 && mode < R9TodoMode.values.length) {
         next = next.copyWith(todoMode: R9TodoMode.values[mode]);
+      }
+      if (includeSubtasks != null) {
+        next = next.copyWith(includeSubtasks: includeSubtasks);
       }
       if (calendarId != null || tagId != null) {
         next = next.copyWith(calendarFilterId: calendarId, tagFilterId: tagId);
@@ -309,6 +321,10 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           await prefs.setInt(_prefsRail, rail.millisecondsSinceEpoch);
         }
         await prefs.setInt(_prefsMode, snapshot.todoMode.index);
+        await prefs.setBool(
+          _prefsIncludeSubtasks,
+          snapshot.includeSubtasks,
+        );
         final calendarId = snapshot.calendarFilterId;
         final tagId = snapshot.tagFilterId;
         if (calendarId == null) {
@@ -493,6 +509,12 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
 
   void setTodoMode(R9TodoMode mode) {
     state = state.copyWith(todoMode: mode, todoDetailId: null);
+    _persist();
+  }
+
+  void setIncludeSubtasks(bool value) {
+    if (state.includeSubtasks == value) return;
+    state = state.copyWith(includeSubtasks: value);
     _persist();
   }
 
