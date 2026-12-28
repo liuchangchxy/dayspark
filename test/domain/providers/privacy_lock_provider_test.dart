@@ -5,6 +5,8 @@ import 'package:dayspark/core/security/pin_hasher.dart';
 import 'package:dayspark/core/security/privacy_lock_store.dart';
 import 'package:dayspark/core/security/privacy_screen_security.dart';
 import 'package:dayspark/domain/providers/privacy_lock_provider.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -260,6 +262,8 @@ void main() {
     });
 
     test('paused during authentication does not false-lock or re-run surfaces', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       setUpState(
         prefs: enabledPrefs(biometricEnabled: true),
         secure: pinStorage(),
@@ -291,6 +295,13 @@ void main() {
   });
 
   group('lifecycle locking', () {
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    });
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     test('inactive shows the app switcher cover without locking; paused locks', () async {
       setUpState();
       await notifier().initialize();
@@ -320,6 +331,34 @@ void main() {
       final reconcilesWhileLocked = surfaces.reconciles;
       await notifier().onLifecycleChanged(AppLifecycleState.paused);
       expect(surfaces.reconciles, reconcilesWhileLocked);
+    });
+
+    test('disabled lock ignores focus loss and pause', () async {
+      setUpState();
+      await notifier().initialize();
+      await notifier().onLifecycleChanged(AppLifecycleState.inactive);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(state().locked, isFalse);
+      await notifier().onLifecycleChanged(AppLifecycleState.paused);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(state().locked, isFalse);
+    });
+
+    test('desktop focus loss never covers or locks; pause still locks', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      setUpState();
+      await notifier().initialize();
+      expect(await notifier().enable(pin: _pin), isTrue);
+
+      await notifier().onLifecycleChanged(AppLifecycleState.inactive);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(state().locked, isFalse);
+      await notifier().onLifecycleChanged(AppLifecycleState.hidden);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(state().locked, isFalse);
+
+      await notifier().onLifecycleChanged(AppLifecycleState.paused);
+      expect(state().locked, isTrue);
     });
   });
 

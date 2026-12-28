@@ -56,7 +56,7 @@ class _PickerShell extends StatelessWidget {
           color: ds.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(R9Size.r6),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
             side: BorderSide(color: ds.line),
           ),
           child: Column(
@@ -142,12 +142,32 @@ class _MonthGridState extends State<_MonthGrid> {
   static const int _yearOffset = 1900;
   static const int _yearPageCount = 6000;
   static const int _monthOffsetYear = 1900;
-  static const Duration _pageDuration = Duration(milliseconds: 220);
-  static const double _miniRowHeight = 18;
-  static const double _miniMonthHeight = 128;
-  static const double _miniRowGap = 6;
-  static const double _yearViewHeight =
-      _miniMonthHeight * 4 + _miniRowGap * 3 + 4;
+  /// A mini cell is ~13dp wide, so a two-digit date is fitted to the cell
+  /// instead of wrapping into a second, clipped line.
+  ///
+  /// The 12-month overview must stay inside the browse dialog
+  /// (0.9 * screen height) without scrolling on a 360x800 phone. Below the
+  /// dialog's title row the scroll view leaves 615/596/595dp at text scale
+  /// 1.0/1.12/1.25; the quick chips take 52dp above the grid, the year header
+  /// 48dp and the spacer 8dp, leaving 507/488/487dp for the pager (the year
+  /// page adds 2dp padding above and below, counted in the +4). Rows give way
+  /// as the scale rises (17dp down to the scaled digit line 11 * scale + 2dp
+  /// cell margin), keeping the pager at 506/488/488dp. Past 1.25 the grid
+  /// keeps its glyphs and the dialog scrolls instead.
+  static double _miniRowHeightFor(TextScaler scaler) {
+    final f = scaler.scale(1);
+    final fit = 17 - 7 * (f - 1);
+    final glyph = 11 * f + 2;
+    return (fit > glyph ? fit : glyph).clamp(0.0, 26.0);
+  }
+
+  static double _miniTitleHeightFor(TextScaler scaler) =>
+      (12.5 * scaler.scale(1) * 1.45).clamp(20.0, 32.0);
+  static double _miniMonthHeightFor(TextScaler scaler) =>
+      _miniTitleHeightFor(scaler) + 6 * _miniRowHeightFor(scaler);
+  static const double _miniRowGap = 5;
+  static double _yearViewHeightFor(TextScaler scaler) =>
+      _miniMonthHeightFor(scaler) * 4 + _miniRowGap * 3 + 4;
 
   late DateTime _month;
   late _MonthGridPanel _panel;
@@ -206,8 +226,7 @@ class _MonthGridState extends State<_MonthGrid> {
     super.dispose();
   }
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  bool get _reduceMotion => R9Motion.reduce(context);
 
   void _replaceMonthController(DateTime month) {
     final old = _monthController;
@@ -262,7 +281,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         target,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -282,7 +301,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         target,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -290,7 +309,9 @@ class _MonthGridState extends State<_MonthGrid> {
 
   void _stepYear(int delta) {
     final target = _visibleYear + delta;
-    if (target < _yearOffset || target > _yearOffset + _yearPageCount - 1) return;
+    if (target < _yearOffset || target > _yearOffset + _yearPageCount - 1) {
+      return;
+    }
     final controller = _yearController;
     if (controller == null || !controller.hasClients) {
       setState(() => _visibleYear = target);
@@ -302,7 +323,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         page,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -321,7 +342,7 @@ class _MonthGridState extends State<_MonthGrid> {
     } else {
       controller.animateToPage(
         page,
-        duration: _pageDuration,
+        duration: R9Motion.page,
         curve: Curves.easeOutCubic,
       );
     }
@@ -399,7 +420,7 @@ class _MonthGridState extends State<_MonthGrid> {
                   ? title
                   : InkWell(
                       onTap: onTitleTap,
-                      borderRadius: BorderRadius.circular(R9Size.r3),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -466,12 +487,8 @@ class _MonthGridState extends State<_MonthGrid> {
               setState(() => _month = month);
               widget.onMonthChanged?.call(month);
             },
-            itemBuilder: (context, page) => _buildMonthPage(
-              context,
-              ds,
-              _monthFromPage(page),
-              today,
-            ),
+            itemBuilder: (context, page) =>
+                _buildMonthPage(context, ds, _monthFromPage(page), today),
           ),
         ),
         const SizedBox(height: 8),
@@ -535,6 +552,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _buildYears(BuildContext context, DsColors ds) {
     final today = r9Day(DateTime.now());
     final controller = _yearController!;
+    final scaler = MediaQuery.textScalerOf(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -555,7 +573,7 @@ class _MonthGridState extends State<_MonthGrid> {
                 ),
         ),
         SizedBox(
-          height: _yearViewHeight,
+          height: _yearViewHeightFor(scaler),
           child: PageView.builder(
             key: const ValueKey('year-overview-pager'),
             controller: controller,
@@ -567,7 +585,7 @@ class _MonthGridState extends State<_MonthGrid> {
               setState(() => _visibleYear = year);
             },
             itemBuilder: (context, page) =>
-                _buildYearPage(context, ds, _yearFromPage(page), today),
+                _buildYearPage(context, ds, scaler, _yearFromPage(page), today),
           ),
         ),
         const SizedBox(height: 8),
@@ -578,6 +596,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _buildYearPage(
     BuildContext context,
     DsColors ds,
+    TextScaler scaler,
     int year,
     DateTime today,
   ) {
@@ -588,7 +607,9 @@ class _MonthGridState extends State<_MonthGrid> {
         children: [
           for (var row = 0; row < 4; row++)
             Padding(
-              padding: EdgeInsets.only(bottom: row == 3 ? 0 : _miniRowGap),
+              padding: EdgeInsets.only(
+                bottom: row == 3 ? 0 : _miniRowGap,
+              ),
               child: Row(
                 children: [
                   for (var col = 0; col < 3; col++)
@@ -598,6 +619,7 @@ class _MonthGridState extends State<_MonthGrid> {
                         child: _miniMonth(
                           context,
                           ds,
+                          scaler,
                           year,
                           row * 3 + col + 1,
                           today,
@@ -615,6 +637,7 @@ class _MonthGridState extends State<_MonthGrid> {
   Widget _miniMonth(
     BuildContext context,
     DsColors ds,
+    TextScaler scaler,
     int year,
     int month,
     DateTime today,
@@ -623,6 +646,7 @@ class _MonthGridState extends State<_MonthGrid> {
     final grid = r9MonthGrid(monthDate);
     final selectedDay = widget.selected ?? _month;
     final isCurrentMonth = _month.year == year && _month.month == month;
+    final rowHeight = _miniRowHeightFor(scaler);
     return Semantics(
       button: true,
       label: r9MonthLabel(monthDate),
@@ -630,12 +654,12 @@ class _MonthGridState extends State<_MonthGrid> {
         behavior: HitTestBehavior.opaque,
         onTap: () => _chooseMonth(year, month),
         child: SizedBox(
-          height: _miniMonthHeight,
+          height: _miniMonthHeightFor(scaler),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: 20,
+                height: _miniTitleHeightFor(scaler),
                 child: Center(
                   child: Text(
                     r9MonthShort(monthDate),
@@ -649,13 +673,14 @@ class _MonthGridState extends State<_MonthGrid> {
               ),
               for (var row = 0; row < 6; row++)
                 SizedBox(
-                  height: _miniRowHeight,
+                  height: rowHeight,
                   child: Row(
                     children: [
                       for (var col = 0; col < 7; col++)
                         Expanded(
                           child: _miniCell(
                             ds,
+                            rowHeight,
                             grid[row * 7 + col],
                             monthDate,
                             today,
@@ -674,6 +699,7 @@ class _MonthGridState extends State<_MonthGrid> {
 
   Widget _miniCell(
     DsColors ds,
+    double rowHeight,
     DateTime day,
     DateTime month,
     DateTime today,
@@ -690,7 +716,7 @@ class _MonthGridState extends State<_MonthGrid> {
         ? ds.primary
         : ds.ink2;
     return Container(
-      height: _miniRowHeight,
+      height: rowHeight,
       margin: const EdgeInsets.all(1),
       alignment: Alignment.center,
       decoration: BoxDecoration(
@@ -701,13 +727,22 @@ class _MonthGridState extends State<_MonthGrid> {
             : null,
         borderRadius: BorderRadius.circular(3),
       ),
-      child: Text(
-        '${day.day}',
-        style: R9Type.micro.copyWith(
-          fontSize: 11,
-          height: 1,
-          color: color,
-          fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          '${day.day}',
+          maxLines: 1,
+          softWrap: false,
+          style: R9Type.micro.copyWith(
+            fontSize: 11,
+            height: 1,
+            color: color,
+            fontWeight: selected || isToday ? FontWeight.w600 : FontWeight.w400,
+          ),
+          textHeightBehavior: const TextHeightBehavior(
+            applyHeightToFirstAscent: false,
+            applyHeightToLastDescent: false,
+          ),
         ),
       ),
     );
@@ -733,7 +768,7 @@ class _MonthGridState extends State<_MonthGrid> {
         margin: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           color: selected ? ds.ink : Colors.transparent,
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
           border: isToday && !selected
               ? Border.all(color: ds.primary.withValues(alpha: 0.6))
               : null,
@@ -794,6 +829,7 @@ Future<DateTime?> showR9BrowsePicker(
 }) {
   return showDialog<DateTime>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (dialogContext) => _PickerShell(
       title: r9s.jumpToDate,
@@ -854,6 +890,7 @@ Future<R9DueValue?> showR9DuePicker(
 }) {
   return showDialog<R9DueValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _DuePicker(initial: initial, base: base),
   );
@@ -1022,6 +1059,7 @@ Future<R9PlanValue?> showR9SchedulePicker(
 }) {
   return showDialog<R9PlanValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _SchedulePicker(
       initialDate: date,
@@ -1310,6 +1348,7 @@ Future<R9EventTimeValue?> showR9EventTimePicker(
 }) {
   return showDialog<R9EventTimeValue>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     barrierColor: context.r9.scrim,
     builder: (_) => _EventTimePicker(
       initialStart: start,

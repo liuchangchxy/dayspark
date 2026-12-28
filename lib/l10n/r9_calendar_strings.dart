@@ -49,15 +49,13 @@ class R9CalendarStrings {
   String get systemCalendarsGroup => _t('系统日历', 'System calendars');
   String get noSystemCalendars =>
       _t('没有可显示的系统日历', 'No system calendars available');
-  String get systemEventReadOnly =>
-      _t('系统日历事件', 'System calendar event');
+  String get systemEventReadOnly => _t('系统日历事件', 'System calendar event');
   String get readOnly => _t('只读', 'Read-only');
   String get untitledEvent => _t('未命名日程', 'Untitled event');
   String get detailCalendar => _t('所属日历', 'Calendar');
   String get detailLocation => _t('地点', 'Location');
   String get detailNotes => _t('备注', 'Notes');
-  String get openInSystemCalendar =>
-      _t('在系统日历中打开', 'Open in system calendar');
+  String get openInSystemCalendar => _t('在系统日历中打开', 'Open in system calendar');
   String get openSystemCalendarFailed =>
       _t('无法打开系统日历', 'Could not open the system calendar');
   String get close => _t('关闭', 'Close');
@@ -152,6 +150,11 @@ class R9CalendarStrings {
   // mobile.js `mobileDay`: blank hours are real actions on the phone too.
   String get blankSlots => _t('空白时段', 'Blank hours');
   String get blankSlotsHint => _t('点空白时段新建', 'Tap a blank hour to create');
+  String get newTimeBlock => _t('新建时段', 'New time block');
+  String get weekOverview => _t('周总览', 'Week overview');
+  String get weekOverviewHint =>
+      _t('点某天进入日视图', 'Tap a day to open its day view');
+  String get noPlan => _t('无安排', 'Nothing planned');
 
   // core.js `U.md` / `DS.monthLabel`: Chinese dates keep the spaces around the
   // units ("12 月 7 日", "2026 年 12 月"), exactly like the rest of R9.1.
@@ -161,6 +164,17 @@ class R9CalendarStrings {
 
   String monthDay(DateTime date) => zh
       ? '${date.month} 月 ${date.day} 日'
+      : DateFormat.MMMd(locale.toString()).format(date);
+
+  /// Compact phone header forms: the unit spaces and the weekday (already
+  /// printed by the agenda head below) are dropped so the title never
+  /// ellipsises on a narrow phone.
+  String monthYearCompact(DateTime date) => zh
+      ? '${date.year}年${date.month}月'
+      : DateFormat.yMMM(locale.toString()).format(date);
+
+  String dayTitleCompact(DateTime date) => zh
+      ? '${date.month}月${date.day}日'
       : DateFormat.MMMd(locale.toString()).format(date);
 
   String weekdayShort(DateTime date) =>

@@ -17,6 +17,23 @@ class AppDelegate: FlutterAppDelegate {
             .first
         {
             registerWidgetCommandsChannel(messenger: controller.engine.binaryMessenger)
+            registerAppSettingsChannel(messenger: controller.engine.binaryMessenger)
+        }
+    }
+
+    private func registerAppSettingsChannel(messenger: FlutterBinaryMessenger) {
+        let channel = FlutterMethodChannel(name: "com.dayspark.app/app_settings", binaryMessenger: messenger)
+        channel.setMethodCallHandler { call, result in
+            switch call.method {
+            case "openNotificationSettings":
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                    result(NSWorkspace.shared.open(url))
+                } else {
+                    result(false)
+                }
+            default:
+                result(FlutterMethodNotImplemented)
+            }
         }
     }
 

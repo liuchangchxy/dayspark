@@ -68,6 +68,13 @@ abstract class SyncCursorStore {
   Future<bool?> readCalendarEntityState();
   Future<void> writeCalendarEntityState(bool enabled);
 
+  /// Whether this device has already scanned its recurring events for a
+  /// missing `payload.timezone` and queued the backfill. Null on a build
+  /// that predates the field: its synced series carry no zone, so the server
+  /// expands them in UTC instead of the device wall clock until backfilled.
+  Future<bool?> readEventTimezoneBackfillState();
+  Future<void> writeEventTimezoneBackfillState(bool enabled);
+
   /// Identity/server switch: a watermark only means anything relative to
   /// the dataset it was raised against (account_provider resets it there).
   Future<void> clear();
@@ -86,6 +93,8 @@ class PrefsSyncCursorStore implements SyncCursorStore {
   static const _reminderTagAttachmentCapabilityKey =
       'sync_reminder_tag_attachment_capability_enabled';
   static const _calendarEntityKey = 'sync_calendar_entity_enabled';
+  static const _eventTimezoneBackfillKey =
+      'sync_event_timezone_backfill_enabled';
 
   final SharedPreferences _prefs;
 
@@ -136,6 +145,14 @@ class PrefsSyncCursorStore implements SyncCursorStore {
       _prefs.setBool(_calendarEntityKey, enabled);
 
   @override
+  Future<bool?> readEventTimezoneBackfillState() async =>
+      _prefs.getBool(_eventTimezoneBackfillKey);
+
+  @override
+  Future<void> writeEventTimezoneBackfillState(bool enabled) =>
+      _prefs.setBool(_eventTimezoneBackfillKey, enabled);
+
+  @override
   Future<void> clear() async {
     await _prefs.remove(_key);
     await _prefs.remove(_taskAllocationCapabilityKey);
@@ -143,6 +160,7 @@ class PrefsSyncCursorStore implements SyncCursorStore {
     await _prefs.remove(_taskInstanceStateCapabilityKey);
     await _prefs.remove(_reminderTagAttachmentCapabilityKey);
     await _prefs.remove(_calendarEntityKey);
+    await _prefs.remove(_eventTimezoneBackfillKey);
   }
 }
 

@@ -31,6 +31,8 @@ void registerSyncRoutes(
             SyncCapability.reminderTagAttachmentV1,
             SyncCapability.calendarV1,
             SyncCapability.todoEffortV1,
+            SyncCapability.spaceV1,
+            SyncCapability.todoAiAutonomyV1,
           ],
         ).toJson(),
       );
@@ -94,6 +96,21 @@ void registerSyncRoutes(
           );
           continue;
         }
+        final hasAutonomyUpdate =
+            op.type == RecordType.todo &&
+            (op.fields?.containsKey('aiAutonomy') == true ||
+                op.fields?.containsKey('aiAutonomyReason') == true);
+        if (hasAutonomyUpdate &&
+            !push.capabilities.contains(SyncCapability.todoAiAutonomyV1)) {
+          results.add(
+            OpResult(
+              opId: op.opId,
+              status: OpStatus.rejected,
+              code: errValidation,
+            ),
+          );
+          continue;
+        }
         if (op.type == RecordType.taskAllocation &&
             !push.capabilities.contains(SyncCapability.taskAllocationV1)) {
           results.add(
@@ -107,6 +124,17 @@ void registerSyncRoutes(
         }
         if (op.type == RecordType.taskInstanceState &&
             !push.capabilities.contains(SyncCapability.taskInstanceStateV1)) {
+          results.add(
+            OpResult(
+              opId: op.opId,
+              status: OpStatus.rejected,
+              code: errValidation,
+            ),
+          );
+          continue;
+        }
+        if (op.type == RecordType.space &&
+            !push.capabilities.contains(SyncCapability.spaceV1)) {
           results.add(
             OpResult(
               opId: op.opId,
@@ -224,6 +252,10 @@ List<RecordRow> _filterCapabilities(
     }
     if (row.type == RecordType.calendar.wireName &&
         !capabilities.contains(SyncCapability.calendarV1)) {
+      return false;
+    }
+    if (row.type == RecordType.space.wireName &&
+        !capabilities.contains(SyncCapability.spaceV1)) {
       return false;
     }
     return true;

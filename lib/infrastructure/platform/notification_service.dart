@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -71,20 +72,28 @@ class NotificationService implements NotificationGateway {
 
   static bool _tzReady = false;
 
+  static const String reminderChannelId = 'calendar_todo_reminders';
+
+  static const MethodChannel _androidNotificationsChannel = MethodChannel(
+    'com.dayspark.app/notifications',
+  );
+
   /// Re-reads the device timezone. The app pins `tz.local` once at startup, but
   /// a device that travels or changes its timezone must re-plan wall-clock
   /// reminders against the new zone; a permanently pinned zone silently keeps
   /// scheduling at the old offset (G08).
   static Future<void> refreshLocalTimeZone() async {
     if (kIsWeb) return;
-    tz.initializeTimeZones();
+    if (!tz.timeZoneDatabase.isInitialized) {
+      tz.initializeTimeZones();
+    }
     try {
       final info = await FlutterTimezone.getLocalTimezone();
       tz.setLocalLocation(tz.getLocation(info.identifier));
+      _tzReady = true;
     } catch (e) {
       debugPrint('notification: timezone resolve failed: $e');
     }
-    _tzReady = true;
   }
 
   /// Initializes the timezone database and pins tz.local to the device
@@ -196,11 +205,13 @@ class NotificationService implements NotificationGateway {
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >();
-      await android?.requestNotificationsPermission();
+      // Permission is requested only after the user sees the rationale in
+      // Settings (R11): a startup prompt without context gets denied once and
+      // cannot be asked again on Android 13+.
       // Create notification channel with action support
       await android?.createNotificationChannel(
         const AndroidNotificationChannel(
-          'calendar_todo_reminders',
+          reminderChannelId,
           'Reminders',
           description: 'Notifications for calendar events and todos',
           importance: Importance.high,
@@ -209,19 +220,8 @@ class NotificationService implements NotificationGateway {
     }
 
     _initialized = true;
-    // Keep the startup permission prompt on Apple platforms without letting
-    // an unanswered system dialog block the service.
-    if (isIOS || isMacOS) {
-      unawaited(_requestDarwinPermissionOnInit());
-    }
-  }
-
-  Future<void> _requestDarwinPermissionOnInit() async {
-    try {
-      await requestPermission();
-    } catch (error) {
-      debugPrint('notification: permission request failed: $error');
-    }
+    // Apple platforms also wait for the Settings rationale before prompting;
+    // init() never shows a permission dialog on its own.
   }
 
   NotificationResponse? _pendingLaunch;
@@ -308,6 +308,19 @@ class NotificationService implements NotificationGateway {
     final decoded = _decodeResponse(response);
     if (decoded == null) return;
     final actionId = decoded.actionId;
+    final isAction =
+        actionId == NotificationActions.markComplete ||
+        actionId == NotificationActions.snooze;
+    // The shell wires its handlers after the first frame. A cold-start tap
+    // (Windows COM activation, or a launch tap that arrives after init())
+    // can be delivered before that; keep it until a handler exists instead of
+    // dropping the tap that started the app.
+    if (isAction
+        ? _onNotificationAction == null
+        : _onNotificationTapped == null) {
+      _pendingLaunch = response;
+      return;
+    }
     final parsed = decoded.payload;
 
     if (actionId == NotificationActions.markComplete) {
@@ -465,6 +478,7 @@ class NotificationService implements NotificationGateway {
   }
 
   /// Whether exact alarms may currently be scheduled (Android 12+ gate).
+  @override
   Future<bool> canScheduleExactAlarms() async {
     if (!isAndroid) return true;
     final android = _plugin
@@ -474,8 +488,33 @@ class NotificationService implements NotificationGateway {
     return await android?.canScheduleExactNotifications() ?? false;
   }
 
+  /// Whether the Android reminder notification channel is enabled
+  /// (`importance != Importance.none`). Returns null on other platforms or
+  /// when the OS does not expose channel status.
+  Future<bool?> isReminderChannelEnabled() async {
+    if (!isAndroid) return null;
+    if (!_initialized) await init();
+    try {
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      final channels = await android?.getNotificationChannels();
+      if (channels == null) return null;
+      for (final channel in channels) {
+        if (channel.id == reminderChannelId) {
+          return channel.importance != Importance.none;
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Asks for notification permission. On macOS and iOS the ask is a single
   /// system prompt, and a user who dismissed it needs a way back to it.
+  @override
   Future<void> requestPermission() async {
     if (!_initialized) await init();
     if (isIOS) {
@@ -559,6 +598,7 @@ class NotificationService implements NotificationGateway {
   }
 
   /// Opens the system screen that grants the exact-alarm permission.
+  @override
   Future<void> requestExactAlarmsPermission() async {
     if (!isAndroid) return;
     final android = _plugin
@@ -622,12 +662,50 @@ class NotificationService implements NotificationGateway {
   int get notificationBudget =>
       supportsScheduling ? platformNotificationBudget() : 0;
 
+  /// Filters FLN's cached pending requests against Android's live
+  /// [PendingIntent] table. Returns null when the check is unavailable (e.g.
+  /// headless isolate or channel failure), in which case callers keep the
+  /// plugin's reported list.
+  @visibleForTesting
+  static Future<Set<int>?> queryAndroidLivePendingIds(
+    List<int> ids, {
+    MethodChannel? channel,
+  }) async {
+    if (ids.isEmpty) return const <int>{};
+    try {
+      final result = await (channel ?? _androidNotificationsChannel)
+          .invokeListMethod<int>('livePendingIds', <String, Object>{
+            'ids': ids,
+          });
+      if (result == null) return null;
+      return result.toSet();
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      debugPrint('notification: livePendingIds check failed: $error');
+      return null;
+    }
+  }
+
+  /// Intersects [pending] with [liveIds] when non-null.
+  @visibleForTesting
+  static List<PendingNotification> filterPendingByLiveIds(
+    List<PendingNotification> pending,
+    Set<int>? liveIds,
+  ) {
+    if (liveIds == null) return pending;
+    return <PendingNotification>[
+      for (final item in pending)
+        if (liveIds.contains(item.id)) item,
+    ];
+  }
+
   @override
   Future<List<PendingNotification>> pendingNotifications() async {
     if (!supportsScheduling) return const <PendingNotification>[];
     if (!_initialized) await init();
     final pending = await _plugin.pendingNotificationRequests();
-    return <PendingNotification>[
+    final mapped = <PendingNotification>[
       for (final request in pending)
         PendingNotification(
           id: request.id,
@@ -638,6 +716,11 @@ class NotificationService implements NotificationGateway {
               : NotificationPayload.tryParse(request.payload!),
         ),
     ];
+    if (!isAndroid || mapped.isEmpty) return mapped;
+    final liveIds = await queryAndroidLivePendingIds(<int>[
+      for (final item in mapped) item.id,
+    ]);
+    return filterPendingByLiveIds(mapped, liveIds);
   }
 
   @override

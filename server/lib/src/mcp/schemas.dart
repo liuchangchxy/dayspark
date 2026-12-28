@@ -28,6 +28,9 @@ const String mcpCodeTaskNotFound = 'TASK_NOT_FOUND';
 const String mcpCodeResourceNotFound = 'RESOURCE_NOT_FOUND';
 const String mcpCodeForbiddenScope = 'FORBIDDEN_SCOPE';
 const String mcpCodeUnknownTool = 'UNKNOWN_TOOL';
+const String mcpCodeSpaceScope = 'SPACE_SCOPE';
+const String mcpCodeSpaceNotFound = 'SPACE_NOT_FOUND';
+const String mcpCodeConfirmationRequired = 'CONFIRMATION_REQUIRED';
 const String mcpCodeWriteRejected = 'WRITE_REJECTED';
 const String mcpCodeWriteConflict = 'WRITE_CONFLICT';
 const String mcpCodeConflict = 'CONFLICT';
@@ -53,6 +56,12 @@ const String hintForbiddenScope =
     'Obtain an access token whose scope covers this operation (mcp:read / mcp:write) and retry.';
 const String hintUnknownTool =
     'Call tools/list to see the available tools and their schemas.';
+const String hintSpaceScope =
+    'Pass the task\'s space slug explicitly on this call, or set DAYSPARK_SPACE in the MCP client config / x-dayspark-space header. Project spaces are created by the user in the DaySpark app.';
+const String hintSpaceNotFound =
+    'Use a known space slug from list_spaces. Project spaces are created by the user in the DaySpark app; set DAYSPARK_SPACE to one of them or omit it to use the personal space.';
+const String hintConfirmationRequired =
+    'This is a high-impact change (destructive, human-owned, or outside your session space). Re-read the task, then retry with confirm: true and ideally expected_rev to state the exact revision you saw.';
 const String hintDatetime =
     'include timezone offset or Z — e.g. 2026-09-23T10:00:00+08:00 or 2026-09-23T02:00:00Z.';
 const String hintIana =
@@ -101,6 +110,9 @@ String defaultHint(String code) => switch (code) {
       mcpCodeAllocationNotFound => hintAllocationNotFound,
       mcpCodeForbiddenScope => hintForbiddenScope,
       mcpCodeUnknownTool => hintUnknownTool,
+      mcpCodeSpaceScope => hintSpaceScope,
+      mcpCodeSpaceNotFound => hintSpaceNotFound,
+      mcpCodeConfirmationRequired => hintConfirmationRequired,
       mcpCodeConflict => hintConflict,
       _ => hintValidation,
     };

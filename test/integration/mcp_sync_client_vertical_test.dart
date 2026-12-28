@@ -167,6 +167,9 @@ void main() {
         dbPath: '${tempDir.path}/server.db',
         port: 0,
         jwtSecret: 'mcp-vertical-secret',
+        // Tests register accounts against the in-process server; the
+        // hardened default closes open registration.
+        allowOpenRegister: true,
       ),
     );
     http = await app.serve();

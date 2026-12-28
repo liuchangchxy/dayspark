@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
@@ -17,6 +20,7 @@ import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../l10n/r9_calendar_strings.dart';
 import '../../../l10n/r9_strings.dart';
+import '../ai_entry.dart';
 import '../composer_draft.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -144,9 +148,15 @@ class CalendarPage extends ConsumerWidget {
     return body;
   }
 
-  /// Week / Day on desktop: the time grid with the 待安排 rail on the right
-  /// when it is open. The prototype only shows the rail at wide breakpoints
-  /// (`railWide || bp === 'wide'`), which matches desktop here.
+  /// Week / Day on desktop: the time grid, with the 待安排 rail on the right
+  /// when it is open.
+  ///
+  /// SPEC §10.3: 1180+ keeps Planning as a docked rail (252–280px below 1440,
+  /// ~400px at 1440+ where it shares the right rail with the Inspector). At
+  /// 1000–1179 the desktop is single-column, so Planning must not take a
+  /// column away from the grid: it opens as an overlay drawer on top of the
+  /// grid, closed by its own close button, a tap on the scrim, or Escape. A
+  /// phone (<1000) gets the sheet from `showR9PlanningSheet` instead.
   static Widget _withPlanning(
     BuildContext context,
     WidgetRef ref,
@@ -156,29 +166,30 @@ class CalendarPage extends ConsumerWidget {
     R9CalendarStrings strings,
     void Function(Todo todo, String? occurrence) openTodo,
   ) {
-    // Prototype `showPlan = calView !== 'month' && !detail && planOpen &&
-    // (railWide || bp === 'wide')`: the rail is desktop furniture, not phone.
-    final showPlan =
-        workspace.planOpen &&
-        !workspace.hasDetail &&
-        MediaQuery.sizeOf(context).width >= R9Size.narrowDesktop;
+    final width = MediaQuery.sizeOf(context).width;
+    final showPlan = workspace.planOpen && !workspace.hasDetail;
+    if (width < R9Size.desktopBreakpoint) return grid;
+    final panel = R9PlanningPanel(
+      today: today,
+      strings: strings,
+      // ≥1440: the prototype gives Planning the full ~400px rail it shares
+      // with the Inspector. 1180–1439 keeps the compact 252–280px rail.
+      width: width >= 1440 ? 400 : 272,
+      onClose: () => ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
+      onOpenTodo: (todo) => openTodo(todo, null),
+    );
+    if (width < R9Size.narrowDesktop) {
+      return _NarrowPlanningDrawer(
+        open: showPlan,
+        onDismiss: () =>
+            ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
+        panel: panel,
+        child: grid,
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(child: grid),
-        if (showPlan)
-          R9PlanningPanel(
-            today: today,
-            strings: strings,
-            // ≥1440: the prototype gives Planning the full ~400px rail it
-            // shares with the Inspector. Narrower desktops keep the compact
-            // 252–280px drawer.
-            width: MediaQuery.sizeOf(context).width >= 1440 ? 400 : 272,
-            onClose: () =>
-                ref.read(r9WorkspaceProvider.notifier).setPlanOpen(false),
-            onOpenTodo: (todo) => openTodo(todo, null),
-          ),
-      ],
+      children: [Expanded(child: grid), if (showPlan) panel],
     );
   }
 
@@ -246,7 +257,10 @@ class CalendarPage extends ConsumerWidget {
           children: [
             Text(label, style: R9Type.micro.copyWith(color: ds.muted)),
             const SizedBox(height: 2),
-            Text(value, style: R9Type.body.copyWith(fontSize: 13, color: ds.ink)),
+            Text(
+              value,
+              style: R9Type.body.copyWith(fontSize: 13, color: ds.ink),
+            ),
           ],
         ),
       );
@@ -306,14 +320,13 @@ class CalendarPage extends ConsumerWidget {
                         if (opened) {
                           Navigator.of(sheetContext).pop();
                         } else {
-                          ScaffoldMessenger.maybeOf(sheetContext)
-                              ?.showR9SnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    strings.openSystemCalendarFailed,
-                                  ),
-                                ),
-                              );
+                          ScaffoldMessenger.maybeOf(
+                            sheetContext,
+                          )?.showR9SnackBar(
+                            SnackBar(
+                              content: Text(strings.openSystemCalendarFailed),
+                            ),
+                          );
                         }
                       },
                     ),
@@ -564,7 +577,7 @@ class CalendarPage extends ConsumerWidget {
         }) {
           return InkWell(
             onTap: () => Navigator.of(sheetContext).pop(value),
-            borderRadius: BorderRadius.circular(R9Size.r4),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(
@@ -731,7 +744,7 @@ class CalendarPage extends ConsumerWidget {
                   for (final todo in visible)
                     InkWell(
                       onTap: () => Navigator.of(sheetContext).pop(todo),
-                      borderRadius: BorderRadius.circular(R9Size.r4),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 46),
                         padding: const EdgeInsets.symmetric(
@@ -1223,7 +1236,6 @@ class _CalendarMobilePager extends ConsumerStatefulWidget {
 class _CalendarMobilePagerState extends ConsumerState<_CalendarMobilePager> {
   static const int _centerPage = 10000;
   static const int _pageCount = 20001;
-  static const Duration _pageDuration = Duration(milliseconds: 240);
 
   late DateTime _anchor;
   late int _anchorPage;
@@ -1272,15 +1284,13 @@ class _CalendarMobilePagerState extends ConsumerState<_CalendarMobilePager> {
     }
     if (delta != null && _controller.hasClients) {
       final targetPage = _anchorPage + delta;
-      final reduceMotion =
-          MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-      if (reduceMotion) {
+      if (R9Motion.reduce(context)) {
         _controller.jumpToPage(targetPage);
       } else {
         _controller.animateToPage(
           targetPage,
-          duration: _pageDuration,
-          curve: Curves.easeOutCubic,
+          duration: R9Motion.page,
+          curve: R9Motion.enter,
         );
       }
       return;
@@ -1398,10 +1408,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
     );
     final systemOverlay = ref
         .watch(
-          systemCalendarOverlayProvider((
-            start: rangeStart,
-            end: rangeEnd,
-          )),
+          systemCalendarOverlayProvider((start: rangeStart, end: rangeEnd)),
         )
         .valueOrNull;
     final externalEvents = <CalendaEventAdapter>[];
@@ -1468,14 +1475,15 @@ class _CalendarPeriodContent extends ConsumerWidget {
 
     void openSlot(DateTime day, DateTime start, DateTime end) =>
         CalendarPage._showSlotActions(context, ref, day, start, end, strings);
-    Future<void> drop(Object data, DateTime day, int minute) => CalendarPage._handleDrop(
-      context: context,
-      ref: ref,
-      data: data,
-      day: day,
-      minute: minute,
-      strings: strings,
-    );
+    Future<void> drop(Object data, DateTime day, int minute) =>
+        CalendarPage._handleDrop(
+          context: context,
+          ref: ref,
+          data: data,
+          day: day,
+          minute: minute,
+          strings: strings,
+        );
     Future<void> resize(_GridSegment segment, DateTime day, int endMin) =>
         CalendarPage._handleResize(
           context: context,
@@ -1530,6 +1538,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
           );
         }
         return ListView(
+          key: PageStorageKey(
+            'calendar-month-${browse.millisecondsSinceEpoch}',
+          ),
           padding: EdgeInsets.zero,
           children: [
             board,
@@ -1550,8 +1561,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
             ),
             _MobilePlanningBar(
               strings: strings,
-              count:
-                  ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0,
+              count: ref.watch(unplannedTodosProvider).valueOrNull?.length ?? 0,
               onTap: () => showR9PlanningSheet(
                 context,
                 ref,
@@ -1564,6 +1574,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
       case CalendarViewMode.week:
         final grid = _TimeGrid(
           key: ValueKey('week-${days.first.millisecondsSinceEpoch}'),
+          storageKey: PageStorageKey(
+            'calendar-grid-week-${days.first.millisecondsSinceEpoch}',
+          ),
           days: days,
           browse: browse,
           today: today,
@@ -1600,23 +1613,17 @@ class _CalendarPeriodContent extends ConsumerWidget {
               onSelect: selectDay,
               onEnterDay: enterDay,
             ),
-            // mobile.js `mobileWeek`: a week context strip over the selected
-            // day's agenda. A compressed 24-hour grid left the phone with
-            // empty hours and no readable items. The strip already is the day
-            // picker, so Week carries no 日视图 link (only Month's agenda pane
-            // does).
+            // R13-7 / P2-3: Week is a 7-day overview rather than a single-day
+            // agenda. Each day shows its own date, weekday and entries; tapping
+            // a day selects it and switches to the day view.
             Expanded(
-              child: _AgendaPanel(
-                day: browse,
+              child: _MobileWeekOverview(
+                days: days,
                 today: today,
-                now: now,
-                digest: model.day(browse),
-                calendars: calendars,
+                browse: browse,
+                model: model,
                 strings: strings,
-                onDayView: () => enterDay(browse),
-                onOpenEvent: openEvent,
-                onOpenTodo: openTodo,
-                showDayViewLink: false,
+                onEnterDay: enterDay,
               ),
             ),
           ],
@@ -1624,6 +1631,9 @@ class _CalendarPeriodContent extends ConsumerWidget {
       case CalendarViewMode.day:
         final grid = _TimeGrid(
           key: ValueKey('day-${browse.millisecondsSinceEpoch}'),
+          storageKey: PageStorageKey(
+            'calendar-grid-day-${browse.millisecondsSinceEpoch}',
+          ),
           days: [browse],
           browse: browse,
           today: today,
@@ -1658,13 +1668,8 @@ class _CalendarPeriodContent extends ConsumerWidget {
           strings: strings,
           onOpenEvent: openEvent,
           onOpenTodo: openTodo,
-          onSlot: (hour) => openSlot(
-            browse,
-            DateTime(browse.year, browse.month, browse.day, hour),
-            hour + 1 >= 24
-                ? DateTime(browse.year, browse.month, browse.day + 1)
-                : DateTime(browse.year, browse.month, browse.day, hour + 1),
-          ),
+          onSlot: (DateTime start, DateTime end) =>
+              openSlot(browse, start, end),
         );
     }
   }
@@ -1721,42 +1726,98 @@ class _CalendarHeader extends StatelessWidget {
     CalendarViewMode.day => strings.dayTitle(browse),
   };
 
+  /// Narrow desktop header: the weekday and unit spaces drop so the date
+  /// still fits beside the view switch and filter.
+  String get _titleCompact => switch (mode) {
+    CalendarViewMode.month => strings.monthYearCompact(browse),
+    CalendarViewMode.week => _title,
+    CalendarViewMode.day => strings.dayTitleCompact(browse),
+  };
+
   /// mobile.js: `S.mobCalView === 'month' ? DS.monthLabel(browse)
   /// : U.md(browse) + ' 周' + U.wd(browse)`. Week and Day both name the
   /// selected day, not a range — the strip under the title already shows
   /// which seven days are on screen.
-  String get _mobileTitle => mode == CalendarViewMode.month
+  String get _mobileTitleFull => mode == CalendarViewMode.month
       ? strings.monthYear(browse)
       : strings.dayTitle(browse);
 
-  @override
-  Widget build(BuildContext context) {
+  /// Compact phone header forms used when the full title would ellipsise.
+  String get _mobileTitleCompact => mode == CalendarViewMode.month
+      ? strings.monthYearCompact(browse)
+      : strings.dayTitleCompact(browse);
+
+  static const double _titleChrome = 5 + 11; // gap + expand chevron
+
+  bool _titleFits(
+    BuildContext context,
+    String label,
+    TextStyle style,
+    double availableWidth,
+    double horizontalPadding,
+  ) {
+    final effective = DefaultTextStyle.of(context).style.merge(style);
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: effective),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    )..layout();
+    return painter.width + horizontalPadding + _titleChrome <=
+        availableWidth + 0.5;
+  }
+
+  Widget _titleButton(
+    BuildContext context,
+    String label,
+    TextStyle style, {
+    double horizontalPadding = 4,
+    double chevronSize = 13,
+    bool scaleDown = false,
+  }) {
     final ds = context.r9;
-    final title = InkWell(
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: scaleDown ? TextOverflow.visible : TextOverflow.ellipsis,
+      softWrap: false,
+      style: style,
+    );
+    return InkWell(
       onTap: onPickDate,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: 6,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(
-              child: Text(
-                _title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: R9Type.rowTitle.copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: ds.ink,
-                ),
-              ),
+              child: scaleDown
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: text,
+                    )
+                  : text,
             ),
             const SizedBox(width: 5),
-            Icon(Icons.expand_more, size: 13, color: ds.faint),
+            Icon(Icons.expand_more, size: chevronSize, color: ds.faint),
           ],
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final titleStyle = R9Type.rowTitle.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      color: ds.ink,
     );
     final previous = R9IconButton(
       icon: Icons.chevron_left,
@@ -1830,32 +1891,11 @@ class _CalendarHeader extends StatelessWidget {
       // mobile.js `.m-cal-title h1`: the phone title is 19px, tabular, with
       // the chevron; the header carries a clock (回到今天) and a filter, while
       // creating an event lives in the floating + (`.m-fab`).
-      final mobileTitle = InkWell(
-        onTap: onPickDate,
-        borderRadius: BorderRadius.circular(R9Size.r3),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  _mobileTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: R9Type.rowTitle.copyWith(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w600,
-                    color: ds.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Icon(Icons.expand_more, size: 11, color: ds.faint),
-            ],
-          ),
-        ),
+      final mobileStyle = R9Type.rowTitle.copyWith(
+        fontSize: 19,
+        fontWeight: FontWeight.w600,
+        color: ds.ink,
+        fontFeatures: const [FontFeature.tabularFigures()],
       );
       // mobile.js `.m-top` (56px) + `.m-calbar` (2px 10px 8px): the title,
       // clock and filter share one band; ‹ tabs › sit on the row beneath.
@@ -1877,7 +1917,32 @@ class _CalendarHeader extends StatelessWidget {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: mobileTitle,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            // Prefer the full spaced date while it fits; fall
+                            // back to the compact form so a narrow phone keeps
+                            // the whole date instead of “2026 年 …”.
+                            final full = _mobileTitleFull;
+                            final label =
+                                _titleFits(
+                                  context,
+                                  full,
+                                  mobileStyle,
+                                  constraints.maxWidth,
+                                  12,
+                                )
+                                ? full
+                                : _mobileTitleCompact;
+                            return _titleButton(
+                              context,
+                              label,
+                              mobileStyle,
+                              horizontalPadding: 6,
+                              chevronSize: 11,
+                              scaleDown: true,
+                            );
+                          },
+                        ),
                       ),
                     ),
                     R9Button(
@@ -1893,6 +1958,7 @@ class _CalendarHeader extends StatelessWidget {
                       tooltip: filterTooltip,
                       onPressed: onFilter,
                     ),
+                    const R9AiEntryButton(),
                     R9IconButton(
                       icon: Icons.search,
                       size: R9Size.touchTarget,
@@ -1946,44 +2012,77 @@ class _CalendarHeader extends StatelessWidget {
       );
     }
 
-    return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 26),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: ds.line)),
-      ),
-      child: Row(
-        children: [
-          // calendar.js `cal-nav` order: ‹ · title · › · 今天.
-          previous,
-          const SizedBox(width: 2),
-          SizedBox(width: 220, child: title),
-          const SizedBox(width: 2),
-          next,
-          const SizedBox(width: 4),
-          todayButton,
-          const Spacer(),
-          segmented,
-          const SizedBox(width: 8),
-          filter,
-          const SizedBox(width: 8),
-          Visibility(
-            visible: planToggle != null,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child:
-                planToggle ??
-                R9Button(
-                  label: '${strings.planning} $unscheduledCount',
-                  small: true,
-                  icon: R9Icons.plan,
-                  onPressed: onTogglePlan,
-                ),
+    // The desktop toolbar must survive the English labels beside the 400px
+    // detail pane and across the whole narrow-desktop band (1000–1179).
+    // Below the 1180 wide breakpoint it tightens: compact date, icon-only
+    // Today / calendar filter, smaller gutter — so the view switch and +
+    // never overflow.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < R9Size.narrowDesktop;
+        final titleLabel = compact ? _titleCompact : _title;
+        final titleWidth = compact ? 148.0 : 220.0;
+        final todayAction = compact
+            ? R9IconButton(
+                icon: Icons.today_outlined,
+                tooltip: strings.today,
+                size: 36,
+                iconSize: 16,
+                onPressed: atToday ? null : onToday,
+              )
+            : todayButton;
+        final filterAction = compact
+            ? R9IconButton(
+                icon: Icons.filter_alt_outlined,
+                tooltip: filterTooltip,
+                size: 36,
+                iconSize: 16,
+                onPressed: onFilter,
+              )
+            : filter;
+        return Container(
+          height: 58,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 26),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: ds.line)),
           ),
-          add,
-        ],
-      ),
+          child: Row(
+            children: [
+              // calendar.js `cal-nav` order: ‹ · title · › · 今天.
+              previous,
+              const SizedBox(width: 2),
+              SizedBox(
+                width: titleWidth,
+                child: _titleButton(context, titleLabel, titleStyle),
+              ),
+              const SizedBox(width: 2),
+              next,
+              const SizedBox(width: 4),
+              todayAction,
+              const Spacer(),
+              segmented,
+              SizedBox(width: compact ? 4 : 8),
+              filterAction,
+              SizedBox(width: compact ? 4 : 8),
+              Visibility(
+                visible: planToggle != null,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child:
+                    planToggle ??
+                    R9Button(
+                      label: '${strings.planning} $unscheduledCount',
+                      small: true,
+                      icon: R9Icons.plan,
+                      onPressed: onTogglePlan,
+                    ),
+              ),
+              add,
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -2460,6 +2559,7 @@ class _MonthCell extends StatelessWidget {
       '${day.day}',
       style: R9Type.meta.copyWith(
         fontSize: 12,
+        height: showText ? 1.2 : null,
         fontWeight: isToday ? FontWeight.w600 : FontWeight.w500,
         color: outside
             ? ds.faint
@@ -2472,31 +2572,65 @@ class _MonthCell extends StatelessWidget {
 
     final Widget content;
     if (showText) {
+      final textScaler = MediaQuery.textScalerOf(context);
+      final entryHeight = math.max(15.0, textScaler.scale(10.5) * 1.25 + 2);
+      final moreStyle = R9Type.micro.copyWith(
+        fontSize: 9.5,
+        height: 1.2,
+        color: ds.muted,
+      );
+      // Reserve extra line-height headroom so CJK fallback metrics do not
+      // trigger fractional subpixel overflows inside the cell.
+      final moreHeight = textScaler.scale(9.5) * 1.4 + 2;
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           number,
           const SizedBox(height: 2),
           Expanded(
-            child: ClipRect(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final entry in entries.take(3))
-                    _MonthTextEntry(entry: entry),
-                  if (entries.length > 3)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6, top: 1),
-                      child: Text(
-                        strings.moreCount(entries.length - 3),
-                        style: R9Type.micro.copyWith(
-                          fontSize: 9.5,
-                          color: ds.muted,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final available = constraints.maxHeight;
+                if (available <= 0 || entries.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                final maxRows = math.min(3, entries.length);
+                final fitsAll =
+                    entries.length <= 3 &&
+                    maxRows * entryHeight <= available + 0.01;
+                final visibleCount = fitsAll
+                    ? entries.length
+                    : available < moreHeight
+                    ? 0
+                    : ((available - moreHeight) / entryHeight).floor().clamp(
+                        0,
+                        3,
+                      );
+                final hiddenCount = entries.length - visibleCount;
+                if (visibleCount == 0 && available < moreHeight) {
+                  return const SizedBox.shrink();
+                }
+                return ClipRect(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final entry in entries.take(visibleCount))
+                        _MonthTextEntry(entry: entry, rowHeight: entryHeight),
+                      if (hiddenCount > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6, top: 1),
+                          child: Text(
+                            strings.moreCount(hiddenCount),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: moreStyle,
+                          ),
                         ),
-                      ),
-                    ),
-                ],
-              ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -2555,7 +2689,9 @@ class _MonthCell extends StatelessWidget {
           ),
           Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(5, 3, 5, 4),
+              padding: showText
+                  ? const EdgeInsets.fromLTRB(5, 2, 5, 2)
+                  : const EdgeInsets.fromLTRB(5, 3, 5, 4),
               child: content,
             ),
           ),
@@ -2742,9 +2878,10 @@ class _MonthEntry {
 }
 
 class _MonthTextEntry extends StatelessWidget {
-  const _MonthTextEntry({required this.entry});
+  const _MonthTextEntry({required this.entry, this.rowHeight = 15});
 
   final _MonthEntry entry;
+  final double rowHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -2768,7 +2905,7 @@ class _MonthTextEntry extends StatelessWidget {
     return InkWell(
       onTap: entry.onTap,
       child: SizedBox(
-        height: 15,
+        height: rowHeight,
         child: Row(
           children: [
             if (isDue)
@@ -2884,7 +3021,7 @@ class _WeekStrip extends StatelessWidget {
                     color: r9SameDay(day, browse)
                         ? ds.surface
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     border: Border.all(
                       color: r9SameDay(day, browse)
                           ? ds.line
@@ -2943,6 +3080,7 @@ class _WeekStrip extends StatelessWidget {
 class _TimeGrid extends StatefulWidget {
   const _TimeGrid({
     super.key,
+    required this.storageKey,
     required this.days,
     required this.browse,
     required this.today,
@@ -2957,6 +3095,12 @@ class _TimeGrid extends StatefulWidget {
     required this.onDrop,
     required this.onResize,
   });
+
+  /// Persists the time grid's vertical scroll offset across page switches
+  /// (leaving Calendar for another view and returning). It is scoped to the
+  /// shown period so a new week or day still starts at [_TimeGridState
+  /// ._initialOffset].
+  final PageStorageKey<String> storageKey;
 
   /// Mobile Week draws a 7-day strip that already names the selected day, so
   /// the single-day grid below it drops its own header (`mobile.js` prints one
@@ -2995,35 +3139,32 @@ class _TimeGridState extends State<_TimeGrid> {
     super.dispose();
   }
 
+  /// R13 P2-2: never decide the initial scroll by the wall clock. After
+  /// midnight `now.hour - 2` clamped to 0 leaves an empty 00:00–08:00 screen
+  /// even with a 09:00 event; instead scroll to one hour before the earliest
+  /// non-all-day event or planned execution on the shown days, or 08:00 when
+  /// there is none. The current-time line stays visible on the grid itself.
   double _initialOffset() {
-    var hour = 8;
-    final todayShown = widget.days.any((day) => r9SameDay(day, widget.today));
-    if (todayShown) {
-      hour = widget.now.hour - 2;
-    } else {
-      int? earliest;
-      for (final day in widget.days) {
-        final digest = widget.model.day(day);
-        for (final event in digest.events) {
-          if (event.isAllDay) continue;
-          final start = event.start.isBefore(day) ? day : event.start;
-          earliest = earliest == null
-              ? start.hour
-              : math.min(earliest, start.hour);
-        }
-        for (final item in digest.allocations) {
-          final rawStart = item.allocation.startAt.toLocal();
-          final start = rawStart.isBefore(day) ? day : rawStart;
-          earliest = earliest == null
-              ? start.hour
-              : math.min(earliest, start.hour);
-        }
+    int? earliest;
+    for (final day in widget.days) {
+      final digest = widget.model.day(day);
+      for (final event in digest.events) {
+        if (event.isAllDay) continue;
+        final start = event.start.isBefore(day) ? day : event.start;
+        earliest = earliest == null
+            ? start.hour
+            : math.min(earliest, start.hour);
       }
-      if (earliest != null) {
-        hour = math.min(8, math.max(0, earliest - 1));
+      for (final item in digest.allocations) {
+        final rawStart = item.allocation.startAt.toLocal();
+        final start = rawStart.isBefore(day) ? day : rawStart;
+        earliest = earliest == null
+            ? start.hour
+            : math.min(earliest, start.hour);
       }
     }
-    return math.max(0, hour) * _hourHeight;
+    final hour = earliest == null ? 8 : math.max(0, earliest - 1);
+    return hour * _hourHeight;
   }
 
   @override
@@ -3073,6 +3214,7 @@ class _TimeGridState extends State<_TimeGrid> {
           ),
         Expanded(
           child: SingleChildScrollView(
+            key: widget.storageKey,
             controller: _controller,
             child: SizedBox(
               height: 24 * _hourHeight,
@@ -3655,18 +3797,28 @@ class _TimeBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
+    final textScaler = MediaQuery.textScalerOf(context);
     final isPlan = segment.allocation != null;
     final compact = width < 64;
-    final showMeta = height >= 32;
+    final titleFontSize = compact ? 9.5 : 10.5;
+    final borderVertical = isPlan ? 2.0 : 0.0;
+    final innerHeight = math.max(0.0, height - borderVertical);
+    final topPad = innerHeight < 24 ? 0.0 : (innerHeight < 34 ? 2.0 : 3.0);
+    final bottomPad = innerHeight < 24 ? 0.0 : 2.0;
+    final availContentHeight = math.max(0.0, innerHeight - topPad - bottomPad);
+    final scaledTitleH = textScaler.scale(titleFontSize) * 1.3;
+    final scaledMetaH = textScaler.scale(9.5) * 1.3;
+    final showMeta =
+        height >= 32 && availContentHeight >= scaledTitleH + 1 + scaledMetaH;
     final showCalendar = width >= 140 && !compact;
     final time = strings.timeRangeMinutes(segment.startMin, segment.endMin);
     final meta = isPlan
         ? '${strings.plan} · ${showCalendar ? '$calendarName · ' : ''}$time'
         : '${showCalendar ? '$calendarName · ' : ''}$time';
     final titleStyle = R9Type.micro.copyWith(
-      fontSize: compact ? 9.5 : 10.5,
+      fontSize: titleFontSize,
       fontWeight: FontWeight.w600,
-      height: 1.25,
+      height: showMeta ? 1.25 : 1.15,
       color: ds.ink,
     );
     final metaStyle = R9Type.micro.copyWith(
@@ -3681,51 +3833,51 @@ class _TimeBlock extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: titleStyle,
     );
-    final content = Padding(
-      padding: EdgeInsets.fromLTRB(isPlan ? 4 : 6, 3, 4, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isPlan)
-            Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: segment.color, width: 1.2),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
+    final titleRow = isPlan
+        ? Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  border: Border.all(color: segment.color, width: 1.2),
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                const SizedBox(width: 4),
-                Expanded(child: title),
+              ),
+              const SizedBox(width: 4),
+              Expanded(child: title),
+            ],
+          )
+        : title;
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(isPlan ? 4 : 6, topPad, 4, bottomPad),
+      child: showMeta
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                titleRow,
+                const SizedBox(height: 1),
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: metaStyle,
+                ),
               ],
             )
-          else
-            title,
-          if (showMeta) ...[
-            const SizedBox(height: 1),
-            Text(
-              meta,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: metaStyle,
-            ),
-          ],
-        ],
-      ),
+          : Align(alignment: Alignment.centerLeft, child: titleRow),
     );
     final Widget body;
     if (isPlan) {
       body = R9DashedBorder(
         color: segment.color.withValues(alpha: 0.55),
-        radius: R9Size.r5,
+        radius: ds.r(R9Size.r5),
         child: Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: ds.surface,
-            borderRadius: BorderRadius.circular(R9Size.r5),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
             border: Border(left: BorderSide(color: segment.color, width: 2)),
           ),
           child: content,
@@ -3736,7 +3888,7 @@ class _TimeBlock extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: segment.color.withValues(alpha: context.r9Dark ? 0.24 : 0.10),
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           border: Border(left: BorderSide(color: segment.color, width: 3)),
         ),
         child: content,
@@ -3744,7 +3896,7 @@ class _TimeBlock extends StatelessWidget {
     }
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r5),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       child: body,
     );
   }
@@ -3827,18 +3979,26 @@ class _ResizeHandleState extends State<_ResizeHandle> {
           Positioned(
             left: 0,
             right: 0,
-            bottom: 14,
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: ds.surface,
-                  border: Border.all(color: ds.line),
-                  borderRadius: BorderRadius.circular(R9Size.r3),
-                ),
-                child: Text(
-                  widget.strings.timeRangeMinutes(widget.startMin, preview),
-                  style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.ink2),
+            // Place the preview capsule just below the block edge so it does
+            // not cover the time text inside short blocks; flip above near 24:00.
+            top: widget.endMin >= 23 * 60 + 30 ? null : 14,
+            bottom: widget.endMin >= 23 * 60 + 30 ? 14 : null,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ds.surface,
+                    border: Border.all(color: ds.line),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
+                  ),
+                  child: Text(
+                    widget.strings.timeRangeMinutes(widget.startMin, preview),
+                    style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.ink2),
+                  ),
                 ),
               ),
             ),
@@ -3848,7 +4008,7 @@ class _ResizeHandleState extends State<_ResizeHandle> {
   }
 }
 
-class _DragSource extends StatelessWidget {
+class _DragSource extends StatefulWidget {
   const _DragSource({
     required this.data,
     required this.feedback,
@@ -3860,29 +4020,100 @@ class _DragSource extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_DragSource> createState() => _DragSourceState();
+}
+
+class _DragSourceState extends State<_DragSource> {
+  int? _activePointer;
+  bool _dragging = false;
+  bool _listeningKey = false;
+
+  void _registerKeyHandler() {
+    if (_listeningKey) return;
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _listeningKey = true;
+  }
+
+  void _unregisterKeyHandler() {
+    if (!_listeningKey) return;
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _listeningKey = false;
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!_dragging) return false;
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _cancelDrag();
+      // Consume Escape so overlays like _DrawerDismissHost stay open.
+      return true;
+    }
+    return false;
+  }
+
+  void _onDragStarted() {
+    _dragging = true;
+    _registerKeyHandler();
+  }
+
+  void _onDragFinished() {
+    _dragging = false;
+    _unregisterKeyHandler();
+  }
+
+  void _cancelDrag() {
+    final pointer = _activePointer;
+    _activePointer = null;
+    _dragging = false;
+    _unregisterKeyHandler();
+    if (pointer != null) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+  }
+
+  @override
+  void dispose() {
+    _unregisterKeyHandler();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final feedbackWidget = Material(
       type: MaterialType.transparency,
       child: Transform.translate(
         offset: const Offset(-72, -18),
-        child: feedback,
+        child: widget.feedback,
       ),
     );
     if (context.r9Desktop) {
-      return Draggable<_CalendarDragData>(
-        data: data,
-        dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: feedbackWidget,
-        childWhenDragging: Opacity(opacity: 0.35, child: child),
-        child: child,
+      return Listener(
+        onPointerDown: (event) => _activePointer = event.pointer,
+        onPointerUp: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        onPointerCancel: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        child: Draggable<_CalendarDragData>(
+          data: widget.data,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: feedbackWidget,
+          childWhenDragging: Opacity(opacity: 0.35, child: widget.child),
+          onDragStarted: _onDragStarted,
+          onDragEnd: (_) => _onDragFinished(),
+          onDraggableCanceled: (_, _) => _onDragFinished(),
+          onDragCompleted: _onDragFinished,
+          child: widget.child,
+        ),
       );
     }
     return LongPressDraggable<_CalendarDragData>(
-      data: data,
+      data: widget.data,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: feedbackWidget,
-      childWhenDragging: Opacity(opacity: 0.35, child: child),
-      child: child,
+      childWhenDragging: Opacity(opacity: 0.35, child: widget.child),
+      child: widget.child,
     );
   }
 }
@@ -3907,9 +4138,9 @@ class _DragFeedback extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         border: Border.all(color: ds.line),
-        boxShadow: R9Shadows.one,
+        boxShadow: R9Shadows.one(context),
       ),
       child: Row(
         children: [
@@ -4082,13 +4313,13 @@ class _AllDayChip extends StatelessWidget {
     );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r2),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
       child: Container(
         height: 20,
         padding: const EdgeInsets.only(left: 5, right: 4),
         decoration: BoxDecoration(
           color: color.withValues(alpha: context.r9Dark ? 0.20 : 0.10),
-          borderRadius: BorderRadius.circular(R9Size.r2),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
           border: Border(left: BorderSide(color: color, width: 2)),
         ),
         child: Row(
@@ -4210,7 +4441,7 @@ class _AgendaPanel extends StatelessWidget {
                 if (showDayViewLink)
                   InkWell(
                     onTap: onDayView,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -4247,6 +4478,11 @@ class _AgendaPanel extends StatelessWidget {
           if (scrollable)
             Expanded(
               child: ListView(
+                // Desktop Month's agenda rail is rebuilt when the user leaves
+                // and returns to Calendar; keep its scroll offset per day.
+                key: PageStorageKey(
+                  'calendar-agenda-${day.millisecondsSinceEpoch}',
+                ),
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
                 children: [body],
               ),
@@ -4530,6 +4766,187 @@ String _eventCalendarName(
 
 int _snap(num minutes, int step) => (minutes / step).round() * step;
 
+/// R13-7 / P2-3: phone Week shows a 7-day grouped overview instead of the
+/// single-day agenda used by Day. Each day lists its events, planned work and
+/// deadlines (or a “无安排” placeholder); tapping a day selects it and enters
+/// the day view.
+class _MobileWeekOverview extends StatelessWidget {
+  const _MobileWeekOverview({
+    required this.days,
+    required this.today,
+    required this.browse,
+    required this.model,
+    required this.strings,
+    required this.onEnterDay,
+  });
+
+  final List<DateTime> days;
+  final DateTime today;
+  final DateTime browse;
+  final _CalendarModel model;
+  final R9CalendarStrings strings;
+  final ValueChanged<DateTime> onEnterDay;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return ListView(
+      key: PageStorageKey(
+        'calendar-week-overview-${browse.millisecondsSinceEpoch}',
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      children: [
+        Row(
+          children: [
+            Text(
+              strings.weekOverview,
+              style: R9Type.sectionTitle.copyWith(fontSize: 15, color: ds.ink),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                strings.weekOverviewHint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: R9Type.micro.copyWith(color: ds.muted),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        for (final day in days)
+          _MobileWeekDayGroup(
+            day: day,
+            today: today,
+            browse: browse,
+            digest: model.day(day),
+            strings: strings,
+            onTap: () => onEnterDay(day),
+          ),
+      ],
+    );
+  }
+}
+
+class _MobileWeekDayGroup extends StatelessWidget {
+  const _MobileWeekDayGroup({
+    required this.day,
+    required this.today,
+    required this.browse,
+    required this.digest,
+    required this.strings,
+    required this.onTap,
+  });
+
+  final DateTime day;
+  final DateTime today;
+  final DateTime browse;
+  final _DayDigest digest;
+  final R9CalendarStrings strings;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final isToday = r9SameDay(day, today);
+    final isSelected = r9SameDay(day, browse);
+    final titles = <String>[
+      for (final event in [...digest.allDayEvents, ...digest.timedEvents])
+        event.title.trim().isEmpty ? strings.untitledEvent : event.title,
+      for (final item in digest.allocations) item.todo.summary,
+      for (final due in digest.dues) due.todo.summary,
+    ];
+    return InkWell(
+      key: ValueKey('week-overview-day-${day.millisecondsSinceEpoch}'),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  strings.dayTitleCompact(day),
+                  style: R9Type.meta.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: isToday ? ds.primary : ds.ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  strings.weekdayShort(day),
+                  style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                ),
+                const Spacer(),
+                if (isSelected)
+                  Text(
+                    strings.dayView,
+                    style: R9Type.micro.copyWith(
+                      fontSize: 11,
+                      color: ds.primary,
+                    ),
+                  ),
+                if (isToday && !isSelected)
+                  Icon(Icons.today_outlined, size: 12, color: ds.primary),
+              ],
+            ),
+            const SizedBox(height: 4),
+            if (titles.isEmpty)
+              Text(
+                strings.noPlan,
+                style: R9Type.micro.copyWith(fontSize: 12, color: ds.muted),
+              )
+            else
+              for (final title in titles.take(4))
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 5,
+                        height: 5,
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: isToday ? ds.primary : ds.faint,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.meta.copyWith(
+                            fontSize: 12,
+                            color: ds.ink2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            if (titles.length > 4)
+              Padding(
+                padding: const EdgeInsets.only(top: 3, left: 11),
+                child: Text(
+                  strings.moreCount(titles.length - 4),
+                  style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// `mobile.js mobileDay`: one day head, the real timeline, then 24 blank-hour
 /// rows that each open the slot editor (E09). The phone never draws the
 /// desktop time grid — its hours would be too short to tap.
@@ -4554,7 +4971,19 @@ class _MobileDayView extends StatelessWidget {
   final R9CalendarStrings strings;
   final ValueChanged<CalendaEventAdapter> onOpenEvent;
   final void Function(Todo todo, String? occurrence) onOpenTodo;
-  final ValueChanged<int> onSlot;
+  final void Function(DateTime start, DateTime end) onSlot;
+
+  /// R13-7 / P2-3: the same default interval as opening the event composer —
+  /// next half hour from now to +1h on today, 09:00–10:00 on another day.
+  (DateTime, DateTime) _defaultSlot(DateTime now) {
+    final today = r9Day(now);
+    final start = r9SameDay(day, today)
+        ? DateTime(now.year, now.month, now.day).add(
+            Duration(minutes: ((now.hour * 60 + now.minute + 29) ~/ 30) * 30),
+          )
+        : DateTime(day.year, day.month, day.day, 9);
+    return (start, start.add(const Duration(hours: 1)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -4572,11 +5001,26 @@ class _MobileDayView extends StatelessWidget {
       showDayViewLink: false,
       scrollable: false,
     );
+    final (slotStart, slotEnd) = _defaultSlot(now);
     return Container(
       color: ds.surface,
       child: ListView(
+        key: PageStorageKey('calendar-day-${day.millisecondsSinceEpoch}'),
         padding: const EdgeInsets.only(bottom: 12),
         children: [
+          // Visible without scrolling: the primary “新建时段” entry.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: SizedBox(
+              height: 44,
+              child: FilledButton.icon(
+                key: const ValueKey('mobile-new-time-slot'),
+                onPressed: () => onSlot(slotStart, slotEnd),
+                icon: const Icon(Icons.add, size: 18),
+                label: Text(strings.newTimeBlock),
+              ),
+            ),
+          ),
           agenda,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -4596,10 +5040,15 @@ class _MobileDayView extends StatelessWidget {
                           color: ds.ink,
                         ),
                       ),
-                      const Spacer(),
-                      Text(
-                        strings.blankSlotsHint,
-                        style: R9Type.micro.copyWith(color: ds.muted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          strings.blankSlotsHint,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: R9Type.micro.copyWith(color: ds.muted),
+                        ),
                       ),
                     ],
                   ),
@@ -4608,7 +5057,12 @@ class _MobileDayView extends StatelessWidget {
                   _BlankHourRow(
                     label:
                         '${r9Two(hour)}:00–${hour + 1 >= 24 ? '24:00' : '${r9Two(hour + 1)}:00'}',
-                    onTap: () => onSlot(hour),
+                    onTap: () => onSlot(
+                      DateTime(day.year, day.month, day.day, hour),
+                      hour + 1 >= 24
+                          ? DateTime(day.year, day.month, day.day + 1)
+                          : DateTime(day.year, day.month, day.day, hour + 1),
+                    ),
                   ),
               ],
             ),
@@ -4619,7 +5073,7 @@ class _MobileDayView extends StatelessWidget {
   }
 }
 
-/// mobile.js `.m-slot`: a 48px tappable hour with a faint plus on the right.
+/// mobile.js `.m-slot`: a 48px tappable hour with a clearly visible plus.
 class _BlankHourRow extends StatelessWidget {
   const _BlankHourRow({required this.label, required this.onTap});
 
@@ -4630,6 +5084,7 @@ class _BlankHourRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ds = context.r9;
     return InkWell(
+      key: ValueKey('blank-hour-$label'),
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),
@@ -4648,7 +5103,15 @@ class _BlankHourRow extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Icon(Icons.add, size: 13, color: ds.faint),
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: ds.primarySoft,
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
+              ),
+              child: Icon(Icons.add, size: 17, color: ds.primary),
+            ),
           ],
         ),
       ),
@@ -4680,9 +5143,9 @@ class _MobilePlanningBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         child: R9DashedBorder(
-          radius: R9Size.r4,
+          radius: ds.r(R9Size.r4),
           child: Container(
             constraints: const BoxConstraints(minHeight: 46),
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -4711,6 +5174,113 @@ class _MobilePlanningBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// SPEC §10.3 (1000–1179): the Planning panel as a right-side overlay drawer
+/// on top of the time grid. It never takes a column from the grid: the grid
+/// keeps its full width, the drawer floats over its right edge with a scrim,
+/// and closing it (close button, scrim tap, Escape) returns to the untouched
+/// grid. When closed the grid stays in the same tree so its scroll position
+/// and drag targets are not rebuilt.
+class _NarrowPlanningDrawer extends StatelessWidget {
+  const _NarrowPlanningDrawer({
+    required this.open,
+    required this.onDismiss,
+    required this.child,
+    required this.panel,
+  });
+
+  final bool open;
+  final VoidCallback onDismiss;
+  final Widget child;
+  final Widget panel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Stack(
+      children: [
+        Positioned.fill(child: IgnorePointer(ignoring: open, child: child)),
+        if (open) ...[
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey('calendar-planning-drawer-scrim'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onDismiss,
+              child: ColoredBox(color: ds.scrim),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: _DrawerDismissHost(
+              onDismiss: onDismiss,
+              child: DecoratedBox(
+                key: const ValueKey('calendar-planning-drawer'),
+                decoration: BoxDecoration(
+                  color: ds.surface,
+                  border: Border(left: BorderSide(color: ds.line)),
+                  boxShadow: R9Shadows.two(context),
+                ),
+                child: panel,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Gives the overlay drawer keyboard focus so Escape closes it, the desktop
+/// counterpart of tapping the scrim. The focus scope is removed with the
+/// drawer, so Escape returns to the grid once it is closed.
+class _DrawerDismissHost extends StatefulWidget {
+  const _DrawerDismissHost({required this.onDismiss, required this.child});
+
+  final VoidCallback onDismiss;
+  final Widget child;
+
+  @override
+  State<_DrawerDismissHost> createState() => _DrawerDismissHostState();
+}
+
+class _DrawerDismissHostState extends State<_DrawerDismissHost> {
+  final _focus = FocusNode(debugLabel: 'calendar-planning-drawer');
+
+  @override
+  void initState() {
+    super.initState();
+    // Autofocus the drawer when it mounts so a keyboard user can press
+    // Escape immediately; the search field is one Tab away and typing there
+    // still closes the drawer with Escape (the scope sits above the field).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          widget.onDismiss();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: widget.child,
     );
   }
 }

@@ -43,6 +43,8 @@ void main() {
             serverRev: 0,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
+            createdBy: 'human',
+            lastModifiedBy: 'human',
           ),
           todo: Todo(
             id: 10,

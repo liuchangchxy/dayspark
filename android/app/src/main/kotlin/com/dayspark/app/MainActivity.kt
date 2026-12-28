@@ -1,6 +1,7 @@
 package com.dayspark.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -14,7 +15,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
+import android.provider.Settings
 import android.view.WindowManager
+import com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -28,6 +31,15 @@ class MainActivity : FlutterFragmentActivity() {
   private val CHANNEL = "com.dayspark.app/widget_commands"
   private val CALENDAR_CHANNEL = "com.dayspark.app/system_calendar"
   private val PRIVACY_CHANNEL = "com.dayspark.app/privacy"
+  private val APP_SETTINGS_CHANNEL = "com.dayspark.app/app_settings"
+  private val NOTIFICATIONS_CHANNEL = "com.dayspark.app/notifications"
+  private val SHARE_CHANNEL = "com.dayspark.app/share"
+  private val DEEP_LINK_CHANNEL = "com.dayspark.app/deep_link"
+  private var shareChannel: MethodChannel? = null
+  private var pendingSharedText: String? = null
+  private var deepLinkChannel: MethodChannel? = null
+  private var pendingDeepLinkUri: String? = null
+  private var deepLinkListenerReady = false
   private val CALENDAR_PERMISSION_REQUEST = 4701
   private val CALENDAR_PREFS = "system_calendar"
   private val CALENDAR_REQUESTED_KEY = "requested"
@@ -40,8 +52,43 @@ class MainActivity : FlutterFragmentActivity() {
   private val calendarExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
 
+  // Route all dayspark:// ACTION_VIEW intents through DEEP_LINK_CHANNEL so
+  // cold-kill relaunches (onCreate gets MAIN, onNewIntent gets VIEW before
+  // Dart mounts the router) cannot drop the link or deliver it twice.
+  override fun shouldHandleDeeplinking(): Boolean = false
+
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    pendingSharedText = extractSharedText(intent)
+    deepLinkListenerReady = false
+    extractDeepLinkUri(intent)?.let { pendingDeepLinkUri = it }
+
+    deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_CHANNEL).also { channel ->
+      channel.setMethodCallHandler { call, result ->
+        when (call.method) {
+          "consumeInitialDeepLink" -> {
+            deepLinkListenerReady = true
+            val uri = pendingDeepLinkUri
+            pendingDeepLinkUri = null
+            result.success(uri)
+          }
+          else -> result.notImplemented()
+        }
+      }
+    }
+
+    shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).also { channel ->
+      channel.setMethodCallHandler { call, result ->
+        when (call.method) {
+          "consumeSharedText" -> {
+            val text = pendingSharedText
+            pendingSharedText = null
+            result.success(text)
+          }
+          else -> result.notImplemented()
+        }
+      }
+    }
 
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
@@ -80,6 +127,24 @@ class MainActivity : FlutterFragmentActivity() {
       }
     }
 
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_SETTINGS_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "openNotificationSettings" -> result.success(openNotificationSettings())
+        else -> result.notImplemented()
+      }
+    }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "livePendingIds" -> {
+          val rawIds = call.argument<List<*>>("ids") ?: emptyList<Any>()
+          val ids = rawIds.mapNotNull { (it as? Number)?.toInt() }
+          result.success(livePendingIds(ids))
+        }
+        else -> result.notImplemented()
+      }
+    }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALENDAR_CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
         "status" -> result.success(calendarStatus())
@@ -97,11 +162,10 @@ class MainActivity : FlutterFragmentActivity() {
           }
         }
         "ensureDedicatedCalendar" -> {
-          val name = call.argument<String>("name") ?: DEDICATED_NAME
           val color = call.argument<Number>("color")?.toInt() ?: 0xFF3F6F8F.toInt()
           val existingId = call.argument<String>("existingId")
           runCalendarTask(result, securityFallback = null, errorCode = "CALENDAR_WRITE_FAILED") {
-            ensureDedicatedCalendar(name, color, existingId)
+            ensureDedicatedCalendar(color, existingId)
           }
         }
         "deleteDedicatedCalendar" -> {
@@ -162,6 +226,24 @@ class MainActivity : FlutterFragmentActivity() {
     }
   }
 
+  private fun livePendingIds(ids: List<Int>): List<Int> {
+    var flags = PendingIntent.FLAG_NO_CREATE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags = flags or PendingIntent.FLAG_IMMUTABLE
+    }
+    // Matches FlutterLocalNotificationsPlugin.getBroadcastPendingIntent
+    // (requestCode = notification id, component = ScheduledNotificationReceiver,
+    // FLAG_IMMUTABLE on API 23+). Extras are ignored by Intent.filterEquals.
+    val intent = Intent(applicationContext, ScheduledNotificationReceiver::class.java)
+    val live = ArrayList<Int>(ids.size)
+    for (id in ids) {
+      if (PendingIntent.getBroadcast(applicationContext, id, intent, flags) != null) {
+        live.add(id)
+      }
+    }
+    return live
+  }
+
   private fun hasReadPermission(): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
     return checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
@@ -185,6 +267,69 @@ class MainActivity : FlutterFragmentActivity() {
     val asked = prefs.getBoolean(CALENDAR_WRITE_REQUESTED_KEY, false) ||
       prefs.getBoolean(CALENDAR_REQUESTED_KEY, false)
     return if (asked) "denied" else "notDetermined"
+  }
+
+  private fun extractDeepLinkUri(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    val uri = intent.data ?: return null
+    if (uri.scheme != "dayspark") return null
+    return uri.toString()
+  }
+
+  private fun extractSharedText(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_SEND) return null
+    val type = intent.type ?: return null
+    if (!type.startsWith("text/plain")) return null
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+    return if (text.isNullOrEmpty()) null else text
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    extractDeepLinkUri(intent)?.let { uri ->
+      if (deepLinkListenerReady && deepLinkChannel != null) {
+        deepLinkChannel?.invokeMethod("onDeepLink", uri)
+      } else {
+        pendingDeepLinkUri = uri
+      }
+    }
+    val text = extractSharedText(intent) ?: return
+    if (shareChannel != null) {
+      shareChannel?.invokeMethod("onSharedText", text)
+    } else {
+      pendingSharedText = text
+    }
+  }
+
+  override fun onDestroy() {
+    deepLinkListenerReady = false
+    deepLinkChannel = null
+    super.onDestroy()
+  }
+
+  private fun openNotificationSettings(): Boolean {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+      }
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try {
+      startActivity(intent)
+      true
+    } catch (error: ActivityNotFoundException) {
+      try {
+        startActivity(
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+      } catch (fallback: ActivityNotFoundException) {
+        false
+      }
+    }
   }
 
   private fun requestCalendarAccess(result: MethodChannel.Result, write: Boolean) {
@@ -310,8 +455,14 @@ class MainActivity : FlutterFragmentActivity() {
       calendarProjection,
       "${CalendarContract.Calendars._ID} = ? AND " +
         "${CalendarContract.Calendars.ACCOUNT_TYPE} = ? AND " +
+        "${CalendarContract.Calendars.ACCOUNT_NAME} = ? AND " +
         "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} = ?",
-      arrayOf(id.toString(), CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_NAME),
+      arrayOf(
+        id.toString(),
+        CalendarContract.ACCOUNT_TYPE_LOCAL,
+        DEDICATED_ACCOUNT,
+        DEDICATED_NAME,
+      ),
       null,
     )?.use { cursor ->
       return cursor.moveToFirst()
@@ -333,7 +484,7 @@ class MainActivity : FlutterFragmentActivity() {
       .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
       .build()
 
-  private fun ensureDedicatedCalendar(name: String, color: Int, existingId: String?): Map<String, Any?>? {
+  private fun ensureDedicatedCalendar(color: Int, existingId: String?): Map<String, Any?>? {
     if (!hasWritePermission()) return null
     if (existingId != null) {
       val existing = readCalendarById(existingId)
@@ -346,17 +497,21 @@ class MainActivity : FlutterFragmentActivity() {
       CalendarContract.Calendars.CONTENT_URI,
       calendarProjection,
       "${CalendarContract.Calendars.ACCOUNT_TYPE} = ? AND " +
+        "${CalendarContract.Calendars.ACCOUNT_NAME} = ? AND " +
         "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} = ?",
-      arrayOf(CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_NAME),
+      arrayOf(CalendarContract.ACCOUNT_TYPE_LOCAL, DEDICATED_ACCOUNT, DEDICATED_NAME),
       "${CalendarContract.Calendars._ID} ASC",
     )?.use { cursor ->
       if (cursor.moveToFirst()) return calendarMapFromCursor(cursor)
     }
+    // The dedicated calendar name is fixed: callers cannot create a
+    // non-DaySpark local calendar through this channel.
+    val dedicatedName = DEDICATED_NAME
     val values = ContentValues().apply {
       put(CalendarContract.Calendars.ACCOUNT_NAME, DEDICATED_ACCOUNT)
       put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-      put(CalendarContract.Calendars.NAME, name)
-      put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, name)
+      put(CalendarContract.Calendars.NAME, dedicatedName)
+      put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, dedicatedName)
       put(CalendarContract.Calendars.CALENDAR_COLOR, color)
       put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
       put(CalendarContract.Calendars.OWNER_ACCOUNT, DEDICATED_ACCOUNT)
@@ -511,10 +666,14 @@ class MainActivity : FlutterFragmentActivity() {
     if (existing["calendarId"] != calendarId) return null
     if (!isDaySparkCalendarByNameAndAccount(calendarId)) return null
     val values = eventValues(draft) ?: return null
+    // Android 15's CalendarProvider2 rejects a selection on this single-row
+    // item URI (verifyTransactionAllowed throws "Selection not permitted");
+    // readEventById already proved the row is live and in the dedicated
+    // calendar, so no selection is needed.
     val updated = contentResolver.update(
       ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
       values,
-      "${CalendarContract.Events.DELETED} = 0",
+      null,
       null,
     )
     if (updated <= 0) return null
@@ -527,9 +686,12 @@ class MainActivity : FlutterFragmentActivity() {
     val existing = readEventById(eventId) ?: return true
     val calendarId = existing["calendarId"] as? String ?: return false
     if (!isDaySparkCalendarByNameAndAccount(calendarId)) return false
+    // Same CalendarProvider2 rule as updateCalendarEvent: a selection on the
+    // item URI is rejected on Android 15. The checks above already limit the
+    // delete to a live event inside the dedicated DaySpark calendar.
     val deleted = contentResolver.delete(
       ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
-      "${CalendarContract.Events.DELETED} = 0",
+      null,
       null,
     )
     return deleted > 0

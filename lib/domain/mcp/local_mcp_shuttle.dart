@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/sync/sync_applier.dart';
+import 'package:dayspark/domain/sync/sync_fold.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
 import 'package:dayspark/domain/sync/sync_payload.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
@@ -22,7 +23,7 @@ import 'package:shelf/shelf.dart' as shelf;
 ///
 /// 1. project the app rows into an in-memory server database (same payload
 ///    shapes the sync layer pushes to a cloud server),
-/// 2. call the real `McpEndpoint` with a local bearer token so all 24 tools
+/// 2. call the real `McpEndpoint` with a local bearer token so all 25 tools
 ///    and 3 resources behave exactly like the server,
 /// 3. diff the records the tool changed, apply them back to the app database
 ///    through `SyncApplier` inside `RecordScope`, and enqueue matching
@@ -39,7 +40,10 @@ class LocalMcpShuttle {
     List<int>.generate(32, (_) => Random.secure().nextInt(256)),
   );
 
-  Future<LocalMcpHttpResponse> handleJsonRpc(String body) async {
+  Future<LocalMcpHttpResponse> handleJsonRpc(
+    String body, {
+    String? space,
+  }) async {
     final serverDb = srv.AppDatabase(NativeDatabase.memory());
     final auth = srv.Auth(
       srv.Config(dbPath: ':memory:', port: 0, jwtSecret: _jwtSecret),
@@ -69,6 +73,8 @@ class LocalMcpShuttle {
         headers: <String, String>{
           'authorization': 'Bearer $token',
           'content-type': 'application/json',
+          if (space != null && space.isNotEmpty)
+            'x-dayspark-space': space,
         },
         body: body,
       );
@@ -130,6 +136,13 @@ class LocalMcpShuttle {
           );
         }
       }
+      for (final spaceRow in await appDb.select(appDb.spaces).get()) {
+        if (spaceRow.syncId == null &&
+            !isBuiltInSpaceSlug(spaceRow.slug) &&
+            spaceRow.deletedAt == null) {
+          await SyncOutbox.enqueueUpsert(appDb, RecordType.space, spaceRow.id);
+        }
+      }
       for (final event in await appDb.select(appDb.events).get()) {
         if (event.syncId == null && event.deletedAt == null) {
           await SyncOutbox.enqueueUpsert(appDb, RecordType.event, event.id);
@@ -179,6 +192,33 @@ class LocalMcpShuttle {
           );
         }
       }
+      // S-10: attachment metadata of rows that predate sync. The parent
+      // must be a live row with an identity (created above).
+      for (final row in await appDb.select(appDb.attachments).get()) {
+        if (row.syncId != null) continue;
+        if (row.parentType == 'event') {
+          final parent = await (appDb.select(
+            appDb.events,
+          )..where((t) => t.id.equals(row.parentId))).getSingleOrNull();
+          if (parent == null ||
+              parent.deletedAt != null ||
+              parent.syncId == null) {
+            continue;
+          }
+        } else if (row.parentType == 'todo') {
+          final parent = await (appDb.select(
+            appDb.todos,
+          )..where((t) => t.id.equals(row.parentId))).getSingleOrNull();
+          if (parent == null ||
+              parent.deletedAt != null ||
+              parent.syncId == null) {
+            continue;
+          }
+        } else {
+          continue;
+        }
+        await SyncOutbox.enqueueUpsert(appDb, RecordType.attachment, row.id);
+      }
     });
   }
 
@@ -211,6 +251,20 @@ class LocalMcpShuttle {
         ),
       );
       before[id] = _Snapshot(type: type, rev: rev, payloadJson: payloadJson);
+    }
+
+    for (final spaceRow in await appDb.select(appDb.spaces).get()) {
+      final syncId = spaceRow.syncId;
+      if (syncId == null || syncId.isEmpty) continue;
+      if (isBuiltInSpaceSlug(spaceRow.slug)) continue;
+      if (spaceRow.deletedAt != null) continue;
+      add(
+        syncId,
+        RecordType.space,
+        spaceToPayload(spaceRow),
+        rev: spaceRow.serverRev,
+        serverTs: spaceRow.updatedAt,
+      );
     }
 
     final calendars = await appDb.select(appDb.calendars).get();
@@ -395,6 +449,7 @@ class LocalMcpShuttle {
     await RecordScope.run(appDb, (tx) async {
       final applier = SyncApplier(appDb);
       final applied = <srv.RecordRow>[];
+      final obsoleteSyncIds = <String>{};
       for (final row in changed) {
         final type = _recordTypeFromWire(row.type);
         if (type == null) continue;
@@ -409,14 +464,32 @@ class LocalMcpShuttle {
             deleted: row.deleted,
             serverTs: row.serverTs.toUtc(),
           );
-          if (await applier.apply(record, tx)) {
+          final result = await applier.applyDetailed(record, tx);
+          if (result != null) {
             applied.add(row);
+            final duplicate = result.duplicate;
+            if (duplicate != null &&
+                !row.deleted &&
+                (type == RecordType.event || type == RecordType.todo)) {
+              // S-10: a server record matched a local row through icsUid;
+              // fold the duplicate's children onto the canonical identity.
+              obsoleteSyncIds.addAll(
+                (await completeDuplicateFold(
+                  appDb,
+                  tx,
+                  type: type,
+                  fold: duplicate,
+                  canonicalSyncId: row.id,
+                )).keys,
+              );
+            }
           }
         } on Object catch (error) {
           debugPrint('local mcp: skip apply ${row.id}: $error');
         }
       }
       for (final row in applied) {
+        if (obsoleteSyncIds.contains(row.id)) continue;
         final previous = projection.before[row.id];
         try {
           await _requeueOutbox(row, previous);
@@ -553,6 +626,31 @@ class LocalMcpShuttle {
               ..where((t) => t.id.equals(local.id)))
             .write(CalendarsCompanion(serverRev: Value(prevRev)));
         await SyncOutbox.enqueueUpsert(appDb, RecordType.calendar, local.id);
+      case RecordType.space:
+        final local =
+            await (appDb.select(appDb.spaces)
+                  ..where((t) => t.syncId.equals(row.id)))
+                .getSingleOrNull();
+        if (local == null) {
+          if (row.deleted) {
+            await SyncOutbox.enqueueDeletes(appDb, [
+              OutboxTarget(
+                type: RecordType.space,
+                recordId: row.id,
+                baseRev: prevRev,
+              ),
+            ]);
+          }
+          return;
+        }
+        await (appDb.update(appDb.spaces)
+              ..where((t) => t.id.equals(local.id)))
+            .write(SpacesCompanion(serverRev: Value(prevRev)));
+        if (local.deletedAt != null) {
+          await SyncOutbox.enqueueDelete(appDb, RecordType.space, local.id);
+        } else {
+          await SyncOutbox.enqueueUpsert(appDb, RecordType.space, local.id);
+        }
       case RecordType.taskInstanceState:
         final local =
             await (appDb.select(appDb.taskInstanceStates)
@@ -648,7 +746,26 @@ class LocalMcpShuttle {
       case RecordType.tagAssociation:
         await _requeueTagAssociation(row, prevRev);
       case RecordType.attachment:
-        return;
+        final local =
+            await (appDb.select(appDb.attachments)
+                  ..where((t) => t.syncId.equals(row.id)))
+                .getSingleOrNull();
+        if (local == null) {
+          if (row.deleted) {
+            await SyncOutbox.enqueueDeletes(appDb, [
+              OutboxTarget(
+                type: RecordType.attachment,
+                recordId: row.id,
+                baseRev: prevRev,
+              ),
+            ]);
+          }
+          return;
+        }
+        await (appDb.update(appDb.attachments)
+              ..where((t) => t.id.equals(local.id)))
+            .write(AttachmentsCompanion(serverRev: Value(prevRev)));
+        await SyncOutbox.enqueueUpsert(appDb, RecordType.attachment, local.id);
     }
   }
 
@@ -743,6 +860,7 @@ class LocalMcpShuttle {
   }
 
   int _applyRank(String wireType) => switch (wireType) {
+    'space' => 0,
     'calendar' => 0,
     'tag' => 1,
     'event' => 2,
@@ -750,8 +868,9 @@ class LocalMcpShuttle {
     'task_instance_state' => 4,
     'task_allocation' => 5,
     'reminder' => 6,
-    'tag_association' => 7,
-    _ => 8,
+    'attachment' => 7,
+    'tag_association' => 8,
+    _ => 9,
   };
 
   RecordType? _recordTypeFromWire(String value) => switch (value) {
@@ -764,6 +883,7 @@ class LocalMcpShuttle {
     'tag_association' => RecordType.tagAssociation,
     'attachment' => RecordType.attachment,
     'calendar' => RecordType.calendar,
+    'space' => RecordType.space,
     _ => null,
   };
 }

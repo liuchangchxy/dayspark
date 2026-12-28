@@ -22,6 +22,16 @@ final class R9EditorStrings {
   String get todo => zh ? '待办' : 'To-do';
   String get event => zh ? '日程' : 'Event';
   String get calendar => zh ? '日历' : 'Calendar';
+  String get space => zh ? '空间' : 'Space';
+  String get spacePickerTitle => zh ? '选择空间' : 'Choose space';
+  String get spacePersonal => zh ? '日常' : 'Personal';
+  String get spaceShared => zh ? '共享收件箱' : 'Shared inbox';
+  String get createdBy => zh ? '创建者' : 'Created by';
+  String get lastModifiedBy => zh ? '最近修改' : 'Last modified by';
+  String get actorHuman => zh ? '你' : 'You';
+  String get actorAgent => zh ? 'Agent' : 'Agent';
+  String actorLabel(String? raw) =>
+      raw == 'agent' ? actorAgent : actorHuman;
   String get close => zh ? '关闭' : 'Close';
   String get back => zh ? '返回' : 'Back';
   String get cancel => zh ? '取消' : 'Cancel';
@@ -559,12 +569,12 @@ final class R9EditorStrings {
   /// `.section-h .ct` over 计划执行 on an occurrence: `仅 12/6 这一次`.
   String planHeadOccurrence(String day) => zh ? '仅 $day 这一次' : 'Only $day';
 
-  /// `.sub-row .w3`: a subtask's meta — `子待办 · 继承「学习」`.
+  /// `.sub-row .w3`: a subtask's meta — `继承 · 学习`（R13-4 P2-5 缩短）.
   String subtaskMeta(String calendar) =>
-      zh ? '子待办 · 继承「$calendar」' : 'Subtask · inherits “$calendar”';
+      zh ? '继承 · $calendar' : 'Inherits · $calendar';
   String subtaskMetaRepeating(String rule, String calendar) => zh
-      ? '重复子待办 · $rule · 继承「$calendar」'
-      : 'Repeating subtask · $rule · inherits “$calendar”';
+      ? '继承 · $calendar · $rule'
+      : 'Inherits · $calendar · $rule';
 
   /// The `.ok-note` under the subtask list.
   String get subtaskInheritNote => zh
@@ -638,12 +648,36 @@ final class R9EditorStrings {
       zh ? '已添加子任务「$title」' : 'Added subtask “$title”';
   String subtaskRemoved(String title) =>
       zh ? '已删除子任务「$title」' : 'Deleted subtask “$title”';
+  String subtaskCompleted(String title) =>
+      zh ? '已完成子任务「$title」' : 'Completed subtask “$title”';
   String get subtaskEmptyTitle => zh ? '子任务需要标题' : 'A subtask needs a title';
+  String get carryOverSubtasks => zh ? '结转未完成' : 'Carry over unfinished';
+  String get carryOverTitle => zh ? '结转未完成子任务' : 'Carry over unfinished subtasks';
+  String get carryOverNote => zh
+      ? '未完成的子任务会移到新父待办，已完成的留在原待办；原待办状态不变。'
+      : 'Unfinished subtasks move to a new parent; finished ones stay here. The original parent keeps its status.';
+  String get carryOverNoUnfinished => zh
+      ? '没有未完成的子任务可以结转'
+      : 'No unfinished subtasks to carry over';
+  String carryOverDone(int count, String day) => zh
+      ? '已结转 $count 个未完成子任务到 $day'
+      : 'Carried over $count unfinished subtask(s) to $day';
   String subtaskCheck(String title) =>
       zh ? '完成子任务 $title' : 'Complete subtask $title';
   String get location => zh ? '地点' : 'Location';
   String get noLocation => zh ? '未设置地点' : 'No location';
   String get organizer => zh ? '整理' : 'Organize';
+
+  // ── AI autonomy judgement (R9.1 §53) ─────────────────────────────────────
+  String get autonomySection => zh ? 'AI 判定' : 'AI judgement';
+  String get autonomyAutonomous => zh ? 'AI 可自主' : 'AI can do it';
+  String get autonomyHumanRequired => zh ? '需人类参与' : 'Needs human';
+  String get autonomyUnset => zh ? '未判定' : 'Not judged';
+  String get autonomyReason => zh ? '判定理由' : 'Reason';
+  String autonomyReasonLine(String reason) =>
+      zh ? '判定理由：$reason' : 'Reason: $reason';
+  String get autonomyReasonHint =>
+      zh ? '用一句话说明为什么' : 'One line on why';
 
   // ── Effort estimate (R9.1 §13.8) ────────────────────────────────────────
   String get effort => zh ? '预计工作量' : 'Estimated effort';
@@ -684,6 +718,12 @@ final class R9EditorStrings {
   String get markIncomplete => zh ? '取消完成' : 'Mark incomplete';
   String get arrange => zh ? '安排' : 'Schedule';
   String get moveToTrash => zh ? '移到回收站' : 'Move to trash';
+  String get pinToTop => zh ? '置顶' : 'Pin to top';
+  String get pinToBottom => zh ? '置底' : 'Pin to bottom';
+  String get unpin => zh ? '取消置顶/置底' : 'Unpin';
+  String get pinnedToTop => zh ? '已置顶' : 'Pinned to top';
+  String get pinnedToBottom => zh ? '已置底' : 'Pinned to bottom';
+  String get unpinned => zh ? '已取消置顶/置底' : 'Unpinned';
   String get deleteSeries => zh ? '删除整个系列' : 'Delete whole series';
   String get deleteThisOccurrence => zh ? '删除本次' : 'Delete this occurrence';
   String get skipThisOccurrence => zh ? '跳过本次' : 'Skip this occurrence';

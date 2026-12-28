@@ -261,6 +261,54 @@ void main() {
     expect(row.serverRev, 4);
   });
 
+  test(
+    'tombstone for an already-trashed row adopts the server tombstone time',
+    () async {
+      // A local soft delete stamped its own wall clock (truncated to seconds
+      // by Drift). When the server echo arrives a second later, the row must
+      // converge on the server timestamp instead of keeping the local one.
+      final localStamp = DateTime.utc(2026, 9, 23, 9, 0, 31);
+      final serverTs = DateTime.utc(2026, 9, 23, 9, 0, 32);
+      final localId = await db
+          .into(db.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calendarId,
+              summary: 'Trashed locally',
+              startDt: DateTime(2026, 9, 24, 10),
+              endDt: DateTime(2026, 9, 24, 11),
+              syncId: const Value('rec-local-del'),
+              deletedAt: Value(localStamp),
+              updatedAt: Value(localStamp),
+            ),
+          );
+
+      final applied = await applyRecord(
+        SyncRecord(
+          id: 'rec-local-del',
+          type: RecordType.event,
+          payload: const {},
+          rev: 4,
+          deleted: true,
+          serverTs: serverTs,
+        ),
+      );
+      expect(applied, true);
+
+      final row = await (db.select(
+        db.events,
+      )..where((t) => t.id.equals(localId))).getSingle();
+      expect(row.deletedAt!.toUtc(), serverTs, reason: 'deletedAt');
+      expect(row.updatedAt.toUtc(), serverTs, reason: 'updatedAt');
+      expect(row.serverRev, 4);
+      expect(
+        batches,
+        isEmpty,
+        reason: 'already trashed locally: no second removed registration',
+      );
+    },
+  );
+
   test('tombstone for an unknown record is a no-op', () async {
     final applied = await applyRecord(
       SyncRecord(
@@ -353,6 +401,65 @@ void main() {
       db.todos,
     )..where((t) => t.syncId.equals('child-orphan'))).getSingle();
     expect(child.parentId, isNull);
+  });
+
+  test('todo hard-delete tombstone removes the local row and its children', () async {
+    final todoId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendarId,
+            summary: 'Purged remotely',
+            syncId: const Value('todo-hard'),
+            deletedAt: Value(DateTime.utc(2026, 9, 1)),
+          ),
+        );
+    await db
+        .into(db.reminders)
+        .insert(
+          RemindersCompanion.insert(
+            parentType: 'todo',
+            parentId: todoId,
+            triggerTime: DateTime(2026, 9, 2, 8),
+          ),
+        );
+    await db
+        .into(db.taskAllocations)
+        .insert(
+          TaskAllocationsCompanion.insert(
+            todoId: Value(todoId),
+            todoSyncId: const Value('todo-hard'),
+            startAt: DateTime.utc(2026, 9, 2, 9),
+            endAt: DateTime.utc(2026, 9, 2, 10),
+          ),
+        );
+    await db
+        .into(db.taskInstanceStates)
+        .insert(
+          TaskInstanceStatesCompanion.insert(
+            syncId: 'todo-hard-state',
+            todoSyncId: 'todo-hard',
+            todoId: Value(todoId),
+            occurrenceId: 'v2:DATE:2026-09-02',
+          ),
+        );
+
+    final applied = await applyRecord(
+      SyncRecord(
+        id: 'todo-hard',
+        type: RecordType.todo,
+        payload: const {'hardDelete': true},
+        rev: 3,
+        deleted: true,
+        serverTs: DateTime.utc(2026, 9, 25),
+      ),
+    );
+    expect(applied, true);
+    expect(await db.select(db.todos).get(), isEmpty);
+    expect(await db.select(db.reminders).get(), isEmpty);
+    expect(await db.select(db.taskAllocations).get(), isEmpty);
+    expect(await db.select(db.taskInstanceStates).get(), isEmpty);
+    expect(await db.select(db.syncOutbox).get(), isEmpty);
   });
 
   test('malformed payload is skipped, not thrown', () async {

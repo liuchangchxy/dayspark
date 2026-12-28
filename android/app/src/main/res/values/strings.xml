@@ -25,4 +25,9 @@
     <string name="widget_all_day">All day</string>
     <string name="widget_locked">Locked</string>
     <string name="widget_locked_hint">Open the app to unlock</string>
+    <string name="shortcut_today_short">Today</string>
+    <string name="shortcut_today_long">Open Today</string>
+    <string name="shortcut_new_event_short">New event</string>
+    <string name="shortcut_new_event_long">Add a new event</string>
+    <string name="shortcut_disabled">Locked</string>
 </resources>

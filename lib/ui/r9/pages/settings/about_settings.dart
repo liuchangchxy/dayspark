@@ -127,22 +127,7 @@ class _R9AboutSettingsState extends State<R9AboutSettings> {
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: ds.ink,
-                  borderRadius: BorderRadius.circular(R9Size.r5),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  'D',
-                  style: R9Type.sectionTitle.copyWith(
-                    fontSize: 21,
-                    color: ds.bg,
-                  ),
-                ),
-              ),
+              const R9BrandMark(size: 42),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -397,11 +382,11 @@ class _FeedbackEditorState extends State<_FeedbackEditor> {
             fillColor: ds.surface,
             contentPadding: const EdgeInsets.all(12),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.line),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.primary),
             ),
           ),

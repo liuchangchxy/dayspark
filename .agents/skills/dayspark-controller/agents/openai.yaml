@@ -1,0 +1,3 @@
+interface:
+  display_name: "DaySpark Controller"
+  short_description: "按用户操作确定目标、拆分任务并核实交付范围"

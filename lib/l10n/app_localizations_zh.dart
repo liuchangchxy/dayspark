@@ -874,5 +874,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get trayQuickCapture => '速记';
 
   @override
+  String get trayAddDesktopWidget => '添加桌面小组件';
+
+  @override
   String get trayQuit => '退出';
 }

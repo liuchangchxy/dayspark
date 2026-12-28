@@ -7,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dayspark/core/utils/color_utils.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/core/utils/platform_target.dart';
-import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/models/calendar_event_adapter.dart';
 import 'package:dayspark/domain/providers/action_projection_provider.dart';
@@ -235,6 +234,9 @@ class HomeWidgetService {
 
       final prefs = await SharedPreferences.getInstance();
       final sixThingsEnabled = prefs.getBool(sixThingsModePrefKey) ?? false;
+      final overdueLookbackDays = normalizeOverdueLookbackDays(
+        prefs.getInt(todoOverdueLookbackPrefKey),
+      );
 
       // Commands and legacy taps above are drained unconditionally: a tap
       // queued by a widget that has since been removed is still a user action.
@@ -245,8 +247,7 @@ class HomeWidgetService {
       // instance it has no recipient, and each one re-parses the blob and
       // rebuilds RemoteViews on the launcher's main thread.
       final installed = await hasInstalledWidgets();
-      final isLocked =
-          locked ?? await const PrivacyLockStore().isLocked();
+      final isLocked = locked ?? await const PrivacyLockStore().isLocked();
 
       if (isLocked) {
         final ui = await loadWidgetUiStrings();
@@ -273,6 +274,7 @@ class HomeWidgetService {
       final projection = await ActionProjectionQuery.fetch(
         db,
         date: effectiveNow,
+        overdueLookbackDays: overdueLookbackDays,
       );
       final action = buildActionBlock(
         projection,
@@ -287,6 +289,7 @@ class HomeWidgetService {
         now: effectiveNow,
         sixThingsEnabled: sixThingsEnabled,
         completedCount: completedCount,
+        overdueLookbackDays: overdueLookbackDays,
         // Kept in the snapshot so the widget can show a checked row the user
         // can tap again to undo the completion. Without it the row vanishes on
         // the first refresh and "undo" has nothing to act on.
@@ -379,11 +382,7 @@ class HomeWidgetService {
     'dueToday': const <Object?>[],
     'overdue': const <Object?>[],
     'completed': const <Object?>[],
-    'counts': const {
-      'dueToday': 0,
-      'overdue': 0,
-      'completedToday': 0,
-    },
+    'counts': const {'dueToday': 0, 'overdue': 0, 'completedToday': 0},
   };
 
   static Map<String, Object?> _emptyTodosBlock() => {
@@ -511,7 +510,9 @@ class HomeWidgetService {
       // An occurrence already drawn on the timeline (its block was running when
       // it was completed) must not appear a second time here; the timeline row
       // carries the same undo.
-      if (completedInTimeline.contains('${instance.todo.id}:${instance.occurrenceId}')) {
+      if (completedInTimeline.contains(
+        '${instance.todo.id}:${instance.occurrenceId}',
+      )) {
         continue;
       }
       completed.add(_instanceRow(instance, completed: true));
@@ -611,8 +612,17 @@ class HomeWidgetService {
     required bool sixThingsEnabled,
     required int completedCount,
     List<Todo> completedToday = const [],
+    int overdueLookbackDays = kDefaultOverdueLookbackDays,
   }) async {
     final today = DateTime(now.year, now.month, now.day);
+    final lookbackDays = overdueLookbackDays < 1
+        ? kDefaultOverdueLookbackDays
+        : overdueLookbackDays;
+    final earliestOverdue = DateTime(
+      today.year,
+      today.month,
+      today.day - lookbackDays,
+    );
     final rows =
         await (db.select(db.todos)
               ..where(
@@ -653,10 +663,14 @@ class HomeWidgetService {
         inboxItems.add(todo);
         continue;
       }
-      final civil = DateTime(due.toLocal().year, due.toLocal().month, due.toLocal().day);
+      final civil = DateTime(
+        due.toLocal().year,
+        due.toLocal().month,
+        due.toLocal().day,
+      );
       if (civil == today) {
         todayItems.add(todo);
-      } else if (civil.isBefore(today)) {
+      } else if (civil.isBefore(today) && !civil.isBefore(earliestOverdue)) {
         overdueItems.add(todo);
       }
     }
@@ -785,7 +799,8 @@ class HomeWidgetService {
           )
           .toList();
 
-      final items = <({int rank, int sortMs, int tie, Map<String, dynamic> row})>[];
+      final items =
+          <({int rank, int sortMs, int tie, Map<String, dynamic> row})>[];
       var tie = 0;
       for (final e in dayEvents) {
         final localStart = e.start.toLocal();
@@ -871,10 +886,7 @@ class HomeWidgetService {
         'hasAllocation': dayAllocations.isNotEmpty,
         'colors': colors,
         'itemCount': items.length,
-        'items': items
-            .take(_monthItemsCap)
-            .map((entry) => entry.row)
-            .toList(),
+        'items': items.take(_monthItemsCap).map((entry) => entry.row).toList(),
       });
     }
 
@@ -989,7 +1001,11 @@ class HomeWidgetService {
         Brightness.dark;
     final dark =
         mode == ThemeMode.dark || (mode == ThemeMode.system && platformDark);
-    return buildThemeBlock(dark: dark, accent: readStoredAccent(prefs));
+    return buildThemeBlock(
+      dark: dark,
+      accent: readStoredAccent(prefs),
+      style: AppThemeStyle.fromId(prefs.getString('theme_style')),
+    );
   }
 
   /// The widget's palette. [accent] is the one the user picked in settings:
@@ -998,24 +1014,21 @@ class HomeWidgetService {
   static Map<String, Object?> buildThemeBlock({
     required bool dark,
     AppAccent accent = AppAccent.terracotta,
+    AppThemeStyle style = AppThemeStyle.paper,
   }) {
+    final brightness = dark ? Brightness.dark : Brightness.light;
+    final palette = style.palette(brightness);
     return {
       'dark': dark,
       'colors': {
-        'background': _hex(
-          dark ? AppColors.darkBackground : AppColors.lightBackground,
-        ),
-        'surface': _hex(dark ? AppColors.darkSurface : AppColors.lightSurface),
-        'textPrimary': _hex(
-          dark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-        ),
-        'textSecondary': _hex(
-          dark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-        ),
-        'accent': _hex(accent.resolve(dark ? Brightness.dark : Brightness.light)),
-        'border': _hex(dark ? AppColors.darkBorder : AppColors.lightBorder),
-        'error': _hex(dark ? AppColors.darkError : AppColors.lightError),
-        'warning': _hex(dark ? AppColors.darkWarning : AppColors.lightWarning),
+        'background': _hex(palette.bg),
+        'surface': _hex(palette.surface),
+        'textPrimary': _hex(palette.ink),
+        'textSecondary': _hex(palette.ink2),
+        'accent': _hex(accent.resolve(brightness)),
+        'border': _hex(palette.line),
+        'error': _hex(palette.danger),
+        'warning': _hex(palette.warn),
       },
     };
   }

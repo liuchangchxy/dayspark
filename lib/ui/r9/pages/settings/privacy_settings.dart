@@ -65,9 +65,7 @@ class _R9PrivacySettingsState extends ConsumerState<R9PrivacySettings> {
     if (pin == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final ok = await ref
-          .read(privacyLockProvider.notifier)
-          .disable(pin: pin);
+      final ok = await ref.read(privacyLockProvider.notifier).disable(pin: pin);
       if (!mounted) return;
       if (!ok) {
         _showError(s);
@@ -275,6 +273,7 @@ class _PinChange {
 Future<String?> _askSetPin(BuildContext context) {
   return showDialog<String>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (_) => const _PinDialog(mode: _PinDialogMode.setPin),
   );
 }
@@ -282,6 +281,7 @@ Future<String?> _askSetPin(BuildContext context) {
 Future<String?> _askVerifyPin(BuildContext context) {
   return showDialog<String>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (_) => const _PinDialog(mode: _PinDialogMode.verify),
   );
 }
@@ -289,6 +289,7 @@ Future<String?> _askVerifyPin(BuildContext context) {
 Future<_PinChange?> _askChangePin(BuildContext context) {
   return showDialog<_PinChange>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (_) => const _PinDialog(mode: _PinDialogMode.changePin),
   );
 }
@@ -376,7 +377,8 @@ class _PinDialogState extends State<_PinDialog> {
             controller: controller,
             obscureText: true,
             keyboardType: TextInputType.number,
-            autofocus: key == const ValueKey('privacy:pin-new') ||
+            autofocus:
+                key == const ValueKey('privacy:pin-new') ||
                 key == const ValueKey('privacy:pin-old') ||
                 key == const ValueKey('privacy:pin-current'),
             inputFormatters: [
@@ -387,7 +389,8 @@ class _PinDialogState extends State<_PinDialog> {
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
-            onSubmitted: (_) => _submit(R9PrivacyStrings(Localizations.localeOf(context))),
+            onSubmitted: (_) =>
+                _submit(R9PrivacyStrings(Localizations.localeOf(context))),
             decoration: InputDecoration(
               filled: true,
               fillColor: ds.surface,
@@ -397,11 +400,11 @@ class _PinDialogState extends State<_PinDialog> {
                 vertical: 12,
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 borderSide: BorderSide(color: ds.line),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 borderSide: BorderSide(color: ds.primary, width: 1.4),
               ),
             ),
@@ -429,7 +432,7 @@ class _PinDialogState extends State<_PinDialog> {
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(24),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(R9Size.r6),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),

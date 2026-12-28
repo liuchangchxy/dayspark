@@ -41,6 +41,33 @@ List<String> dates(
 void main() {
   setUpAll(tzdata.initializeTimeZones);
 
+  group('lenient raw RRULE parsing', () {
+    test('strips RRULE prefix case-insensitively and preserves unknown keys', () {
+      expect(parseRawRRuleParts(null), isNull);
+      expect(parseRawRRuleParts('   '), isNull);
+      expect(
+        parseRawRRuleParts('rrule:freq=weekly;byday=mo,we;x-custom=abc'),
+        {'FREQ': 'WEEKLY', 'BYDAY': 'MO,WE', 'X-CUSTOM': 'ABC'},
+      );
+      expect(
+        parseRawRRuleParts('FREQ=DAILY;BADCHUNK;=NOVAL;INTERVAL=2'),
+        {'FREQ': 'DAILY', 'INTERVAL': '2'},
+      );
+    });
+
+    test('parses valid UNTIL dates and rejects rolled-over invalid dates', () {
+      expect(parseRRuleUntil('20261231'), DateTime(2026, 12, 31));
+      expect(parseRRuleUntil('20260230'), isNull);
+      expect(
+        parseRRuleUntil('20261231T123045Z'),
+        DateTime.utc(2026, 12, 31, 12, 30, 45).toLocal(),
+      );
+      expect(parseRRuleUntil('20261301T250000Z'), isNull);
+      expect(parseRRuleUntil('not-a-date'), isNull);
+      expect(parseRRuleUntil(null), isNull);
+    });
+  });
+
   group('localized rule validation', () {
     test('parses and canonicalizes X-DS components', () {
       final kind = ValidatedRRule.parse(

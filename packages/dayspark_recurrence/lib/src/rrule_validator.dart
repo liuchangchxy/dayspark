@@ -25,6 +25,65 @@ final class RecurrenceRuleException implements Exception {
   String toString() => '${kind.name}: $message';
 }
 
+/// Lenient RRULE key/value parser for display and read-only fallback.
+///
+/// Strips an optional leading `RRULE:` (case-insensitive), upper-cases keys
+/// and values, and preserves unknown or extension components without throwing.
+/// Use [ValidatedRRule.parse] whenever a rule must be validated or expanded.
+Map<String, String>? parseRawRRuleParts(String? rrule) {
+  if (rrule == null) return null;
+  final trimmed = rrule.trim();
+  if (trimmed.isEmpty) return null;
+  final raw = trimmed.toUpperCase().startsWith('RRULE:')
+      ? trimmed.substring(6)
+      : trimmed;
+  final result = <String, String>{};
+  for (final component in raw.split(';')) {
+    final index = component.indexOf('=');
+    if (index <= 0) continue;
+    final name = component.substring(0, index).trim().toUpperCase();
+    final value = component.substring(index + 1).trim().toUpperCase();
+    if (name.isEmpty) continue;
+    result[name] = value;
+  }
+  return result;
+}
+
+/// Parses an RRULE `UNTIL` value (`YYYYMMDD`, `YYYYMMDDTHHMMSSZ`, or ISO-8601)
+/// into a local [DateTime], returning `null` when missing or invalid.
+DateTime? parseRRuleUntil(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  if (RegExp(r'^\d{8}$').hasMatch(raw)) {
+    final year = int.parse(raw.substring(0, 4));
+    final month = int.parse(raw.substring(4, 6));
+    final day = int.parse(raw.substring(6, 8));
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
+    return date;
+  }
+  if (RegExp(r'^\d{8}T\d{6}Z$').hasMatch(raw)) {
+    final year = int.parse(raw.substring(0, 4));
+    final month = int.parse(raw.substring(4, 6));
+    final day = int.parse(raw.substring(6, 8));
+    final hour = int.parse(raw.substring(9, 11));
+    final minute = int.parse(raw.substring(11, 13));
+    final second = int.parse(raw.substring(13, 15));
+    final utc = DateTime.utc(year, month, day, hour, minute, second);
+    if (utc.year != year ||
+        utc.month != month ||
+        utc.day != day ||
+        utc.hour != hour ||
+        utc.minute != minute ||
+        utc.second != second) {
+      return null;
+    }
+    return utc.toLocal();
+  }
+  return DateTime.tryParse(raw);
+}
+
 final class ValidatedRRule {
   const ValidatedRRule._(
     this.valueType,

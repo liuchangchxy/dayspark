@@ -1221,4 +1221,57 @@ class WidgetRowIntentTest {
     WidgetActionReceiver().onReceive(context, completeIntent(42))
     assertEquals(0, pendingCount())
   }
+
+  @Test
+  fun `today widget steps date down at 2-column width without clipping actions`() {
+    writeActionSnapshot(due = 1, completed = 0)
+    val narrow = apply(
+      TodayWidgetProvider.build(context, 1, WidgetSize.LARGE, 344, widthDp = 261),
+      widthDp = 261,
+      heightDp = 344,
+    )
+    val narrowDate = narrow.findViewById<android.widget.TextView>(R.id.action_date)
+    val expectedNarrowPx = android.util.TypedValue.applyDimension(
+      android.util.TypedValue.COMPLEX_UNIT_SP,
+      18f,
+      context.resources.displayMetrics,
+    )
+    assertEquals(expectedNarrowPx, narrowDate.textSize, 0.5f)
+    val narrowLayout = narrowDate.layout
+    assertTrue(
+      "narrow date must not be truncated by old 78dp cap: width=${narrowDate.width}",
+      narrowLayout == null || narrowLayout.getEllipsisCount(0) == 0,
+    )
+    assertTrue(
+      "add event button must remain inside narrow card",
+      narrow.findViewById<View>(R.id.action_add_event).right <= narrow.width,
+    )
+
+    val wide = apply(
+      TodayWidgetProvider.build(context, 1, WidgetSize.LARGE, 344, widthDp = 360),
+      widthDp = 360,
+      heightDp = 344,
+    )
+    val wideDate = wide.findViewById<android.widget.TextView>(R.id.action_date)
+    val expectedWidePx = android.util.TypedValue.applyDimension(
+      android.util.TypedValue.COMPLEX_UNIT_SP,
+      24f,
+      context.resources.displayMetrics,
+    )
+    assertEquals(expectedWidePx, wideDate.textSize, 0.5f)
+
+    val small = apply(
+      TodayWidgetProvider.build(context, 1, WidgetSize.SMALL, 180, widthDp = 120),
+      widthDp = 120,
+      heightDp = 180,
+    )
+    val smallDate = small.findViewById<android.widget.TextView>(R.id.action_date)
+    val expectedSmallPx = android.util.TypedValue.applyDimension(
+      android.util.TypedValue.COMPLEX_UNIT_SP,
+      17f,
+      context.resources.displayMetrics,
+    )
+    assertEquals(expectedSmallPx, smallDate.textSize, 0.5f)
+    assertEquals(View.GONE, small.findViewById<View>(R.id.action_weekday).visibility)
+  }
 }

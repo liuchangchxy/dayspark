@@ -4,6 +4,8 @@
 /// helpers, so `lib/ui/r9/format.dart` contains no product words of its own.
 library;
 
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
+
 import 'r9_locale.dart';
 
 const List<String> _weekdaysNarrowZh = ['日', '一', '二', '三', '四', '五', '六'];
@@ -123,14 +125,9 @@ String r9DateRelativeDay(DateTime date, DateTime today) {
 /// finite count. A weekly rule that names its days prints them (`每周 · 周一`),
 /// which is what the Today / Todo row meta relies on to explain a series.
 String r9DateRepeatLabel(String? rrule) {
-  if (rrule == null || rrule.isEmpty) return '';
-  final rule = rrule.toUpperCase();
+  final parts = parseRawRRuleParts(rrule);
+  if (parts == null) return '';
   final zh = R9Locale.isZh;
-  final parts = <String, String>{};
-  for (final chunk in rule.split(';')) {
-    final eq = chunk.indexOf('=');
-    if (eq > 0) parts[chunk.substring(0, eq)] = chunk.substring(eq + 1);
-  }
   final interval = int.tryParse(parts['INTERVAL'] ?? '') ?? 1;
   final freq = parts['FREQ'] ?? '';
   String? base;

@@ -1,6 +1,7 @@
 import 'package:alarm/alarm.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,7 +14,7 @@ import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/infrastructure/platform/alarm_service.dart';
-import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
+import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -45,8 +46,23 @@ final class _FakeOs implements NotificationGateway {
   Future<R9NotificationPermission> notificationPermission() async => permission;
 
   @override
+  Future<void> requestPermission() async {}
+
+  bool exactAlarms = true;
+
+  @override
+  Future<bool> canScheduleExactAlarms() async => exactAlarms;
+
+  @override
+  Future<void> requestExactAlarmsPermission() async {}
+
+  /// When non-null, simulates Android's live PendingIntent table intersecting
+  /// FLN's cached `pendingNotificationRequests()` list.
+  Set<int>? liveOsIds;
+
+  @override
   Future<List<PendingNotification>> pendingNotifications() async {
-    return <PendingNotification>[
+    final mapped = <PendingNotification>[
       for (final entry in held.values)
         PendingNotification(
           id: entry.id,
@@ -55,6 +71,7 @@ final class _FakeOs implements NotificationGateway {
           payload: entry.payload,
         ),
     ];
+    return NotificationService.filterPendingByLiveIds(mapped, liveOsIds);
   }
 
   @override
@@ -133,6 +150,7 @@ final class _FakeOs implements NotificationGateway {
 final class _FakeAlarmBackend implements AlarmBackend {
   final List<AlarmSettings> stored = <AlarmSettings>[];
   final List<int> setCalls = <int>[];
+  bool acceptSet = true;
 
   @override
   Future<void> init() async {}
@@ -143,6 +161,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   @override
   Future<bool> set(AlarmSettings settings) async {
     setCalls.add(settings.id);
+    if (!acceptSet) return false;
     stored
       ..removeWhere((alarm) => alarm.id == settings.id)
       ..add(settings);
@@ -377,6 +396,76 @@ void main() {
       expect(alarms.stored, isEmpty);
       expect(os.held, hasLength(1));
       expect(os.scheduleCalls, 1);
+    },
+  );
+
+  test(
+    'exact alarm denied falls back to ordinary notifications without double loss',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+      final slot = seriesSlotId(reminderId, 0);
+      alarms.stored.add(
+        AlarmSettings(
+          id: slot,
+          dateTime: DateTime(2099, 6, 10, 8),
+          assetAudioPath: null,
+          loopAudio: true,
+          vibrate: true,
+          volumeSettings: VolumeSettings.fixed(),
+          notificationSettings: const NotificationSettings(
+            title: 'Stale',
+            body: 'Stale',
+            stopButton: 'Stop',
+          ),
+        ),
+      );
+      os.exactAlarms = false;
+
+      await reconciler.reconcileAll();
+
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, isEmpty);
+      expect(alarms.stored, isEmpty);
+      expect(os.held.keys, contains(slot));
+      expect(os.scheduleCalls, 1);
+
+      // I6: restart with no change performs zero additional schedules.
+      os.scheduleCalls = 0;
+      final restarted = ReminderReconciler(
+        db: db,
+        notifications: os,
+        clock: () => now,
+      );
+      await restarted.reconcileAll();
+      expect(restarted.lastReport?.alarmsActive, isFalse);
+      expect(os.scheduleCalls, 0);
+    },
+  );
+
+  test(
+    'alarm backend seam denied or plugin rejecting set keeps ordinary notifications',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+      final slot = seriesSlotId(reminderId, 0);
+
+      // Case 1: gateway says true, AlarmService exact seam says false.
+      AlarmService.canScheduleExactAlarms = () async => false;
+      await reconciler.reconcileAll();
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, isEmpty);
+      expect(os.held.keys, contains(slot));
+
+      // Case 2: permission available, plugin rejects set().
+      AlarmService.canScheduleExactAlarms = () async => true;
+      alarms.acceptSet = false;
+      await reconciler.reconcileAll();
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, <int>[slot]);
+      expect(os.held.keys, contains(slot));
     },
   );
 
@@ -707,6 +796,23 @@ void main() {
         .toSet();
     expect(occurrenceIds, contains('v2:DATE:2026-06-08'));
     expect(occurrenceIds, contains('v2:DATE:2026-06-15'));
+  });
+
+  test('a daily series plan reports the horizon it reaches', () async {
+    final todoId = await createSeries(rrule: 'FREQ=DAILY');
+    await addReminder(todoId, DateTime(2026, 6, 8, 8));
+
+    await reconciler.reconcileAll();
+
+    expect(os.held, hasLength(kMaxSeriesSlotsPerReminder));
+    expect(
+      reconciler.lastReport?.horizonAt,
+      DateTime(2026, 6, 8 + kMaxSeriesSlotsPerReminder - 1, 8),
+    );
+    expect(
+      reconciler.lastReport?.horizonAt,
+      os.fireAts.last,
+    );
   });
 
   test(
@@ -1128,4 +1234,90 @@ void main() {
       reason: 'expanding an old daily series must not scan its history',
     );
   });
+
+  test(
+    'cold start reschedules when cached pending outlives cancelled OS alarms',
+    () async {
+      final todoId = await insertTodo(dueDate: due);
+      final reminderId = await addReminder(todoId, trigger);
+      await reconciler.reconcileAll();
+      final seriesId = seriesSlotId(reminderId, 0);
+      expect(os.held.containsKey(seriesId), isTrue);
+      expect(os.scheduleCalls, 1);
+
+      // Simulate `am force-stop`: FLN XML cache (`held`) still has the entry,
+      // but Android cancelled all PendingIntents (`liveOsIds` is empty).
+      os.liveOsIds = <int>{};
+      os.scheduleCalls = 0;
+
+      final coldStarted = ReminderReconciler(
+        db: db,
+        notifications: os,
+        clock: () => now,
+      );
+      await coldStarted.reconcileAll();
+
+      expect(
+        os.scheduleCalls,
+        1,
+        reason: 'dropped OS alarms must be rescheduled despite stale cache',
+      );
+
+      // Once re-armed in OS, a warm reconcile must not reschedule again.
+      os.liveOsIds = <int>{seriesId};
+      os.scheduleCalls = 0;
+      await coldStarted.reconcileAll();
+      expect(os.scheduleCalls, 0);
+    },
+  );
+
+  test(
+    'queryAndroidLivePendingIds keeps live series and snooze slots and falls back when unavailable',
+    () async {
+      const channel = MethodChannel('com.dayspark.app/notifications_test');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final seriesId = seriesSlotId(1, 0);
+      final snoozeId = snoozeSlotId(1);
+      final deadId = seriesSlotId(2, 0);
+      final pending = <PendingNotification>[
+        PendingNotification(id: seriesId, title: 'S1', body: '', payload: null),
+        PendingNotification(id: snoozeId, title: 'SN', body: '', payload: null),
+        PendingNotification(id: deadId, title: 'S2', body: '', payload: null),
+      ];
+
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'livePendingIds');
+        final args = call.arguments as Map<dynamic, dynamic>;
+        expect(args['ids'], <int>[seriesId, snoozeId, deadId]);
+        return <int>[seriesId, snoozeId];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final liveIds = await NotificationService.queryAndroidLivePendingIds(
+        <int>[seriesId, snoozeId, deadId],
+        channel: channel,
+      );
+      final filtered = NotificationService.filterPendingByLiveIds(
+        pending,
+        liveIds,
+      );
+      expect(filtered.map((item) => item.id).toList(), <int>[
+        seriesId,
+        snoozeId,
+      ]);
+
+      // Unavailable channel (e.g. headless isolate) falls back cleanly.
+      messenger.setMockMethodCallHandler(channel, null);
+      final fallback = await NotificationService.queryAndroidLivePendingIds(
+        <int>[seriesId, deadId],
+        channel: channel,
+      );
+      expect(fallback, isNull);
+      expect(
+        NotificationService.filterPendingByLiveIds(pending, fallback).length,
+        pending.length,
+      );
+    },
+  );
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'composer_draft.dart';
+import 'draft_conflict.dart';
 import 'format.dart';
 
 /// R12 §6.8 clause 11: any field beyond `due` marks a quick-add link as an
@@ -76,17 +77,31 @@ R9ComposerSeed r9ComposerSeedFromQuery(
   );
 }
 
-void r9OpenComposerFromQuery(
+Future<void> r9OpenComposerFromQuery(
   WidgetRef ref,
   Map<String, String> query, {
   required bool first,
-}) {
+}) async {
   final seed = r9ComposerSeedFromQuery(query, first: first);
   if (seed.capture) {
+    // R12 §6.8 clause 9: L0 never replaces a live draft; it resumes it.
     openR9Capture(ref, seed);
-  } else {
-    openR9Composer(ref, seed);
+    return;
   }
+  final draft = ref.read(r9ComposerProvider);
+  if (draft != null && draft.hasContent) {
+    // R9.1 §6.7: an explicit L1/L2 entry must not swallow a non-empty draft.
+    final choice = await confirmR9DraftReplacement(ref.context);
+    if (!ref.context.mounted) return;
+    if (choice == null) return;
+    if (choice == R9DraftChoice.keep) {
+      keepR9Draft(ref);
+      return;
+    }
+    openR9Composer(ref, seed.confirmReplace());
+    return;
+  }
+  openR9Composer(ref, seed);
 }
 
 DateTime? _parseInstant(String? raw) {

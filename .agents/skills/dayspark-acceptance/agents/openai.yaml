@@ -1,0 +1,3 @@
+interface:
+  display_name: "DaySpark Acceptance"
+  short_description: "从真实入口独立复核交付证据并判断能否关闭任务"

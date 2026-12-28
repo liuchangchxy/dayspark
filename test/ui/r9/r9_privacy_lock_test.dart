@@ -287,6 +287,7 @@ void main() {
     r9TestWidgets('inactive shows app switcher cover; paused locks again', (
       tester,
     ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
       final biometric = _FakeBiometric();
       final screen = _FakeScreenSecurity();
       final counters = _SurfaceCounters();
@@ -354,6 +355,34 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    r9TestWidgets('desktop keeps content visible when the window loses focus', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpR9App(
+          tester,
+          desktop: true,
+          locale: const Locale('en'),
+        );
+        expect(find.byKey(const ValueKey('privacy:app-switcher-cover')), findsNothing);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('privacy:app-switcher-cover')), findsNothing);
+        expect(find.text('Today'), findsWidgets);
+        expect(find.text('To-dos'), findsWidgets);
+      } finally {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        debugDefaultTargetPlatformOverride = null;
       }
     });
   });

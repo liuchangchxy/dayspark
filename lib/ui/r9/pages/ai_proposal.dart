@@ -2,9 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/account_provider.dart';
@@ -15,6 +17,7 @@ import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
+import '../../../domain/records/todo_recurrence.dart';
 import '../../../domain/utils/default_calendar.dart';
 import '../../../domain/utils/r9_nlp.dart';
 import '../../../l10n/r9_ai_strings.dart';
@@ -50,6 +53,7 @@ class R9ProposalItem {
     this.eventAllDay = false,
     this.location = '',
     this.remindMinutes,
+    this.repeatRule,
     this.todoId,
     this.occurrenceDate,
     this.allocStart,
@@ -70,6 +74,10 @@ class R9ProposalItem {
   bool eventAllDay;
   String location;
   int? remindMinutes;
+
+  /// A bare RRULE the sentence asked for ("每天" → `FREQ=DAILY`). For a to-do
+  /// the applier builds the full [RecurrenceSpec] from it and the due anchor.
+  String? repeatRule;
 
   /// For an allocation / reminder card: the existing to-do it acts on.
   int? todoId;
@@ -101,6 +109,7 @@ class R9ProposalItem {
     eventAllDay: eventAllDay,
     location: location,
     remindMinutes: remindMinutes,
+    repeatRule: repeatRule,
     todoId: todoId,
     occurrenceDate: occurrenceDate,
     allocStart: allocStart,
@@ -122,6 +131,7 @@ class R9ProposalItem {
     'eventAllDay': eventAllDay,
     'location': location,
     'remindMinutes': remindMinutes,
+    'repeatRule': repeatRule,
     'todoId': todoId,
     'occurrenceDate': occurrenceDate?.microsecondsSinceEpoch,
     'allocStart': allocStart?.microsecondsSinceEpoch,
@@ -143,6 +153,7 @@ class R9ProposalItem {
     eventAllDay: json['eventAllDay'] as bool? ?? false,
     location: json['location'] as String? ?? '',
     remindMinutes: json['remindMinutes'] as int?,
+    repeatRule: json['repeatRule'] as String?,
     todoId: json['todoId'] as int?,
     occurrenceDate: _dateAt(json['occurrenceDate']),
     allocStart: _dateAt(json['allocStart']),
@@ -368,6 +379,8 @@ class R9ProposalEngine {
 
     var title = text
         .replaceFirst(r9TypePrefixPhrase, '')
+        .replaceAll(r9RepeatPhrase, ' ')
+        .replaceAll(r9RepeatPhraseEn, ' ')
         .replaceAll(r9DatePhrase, '')
         .replaceAll(r9ClockPhrase, '')
         .replaceAll(r9ReminderTailPhrase, '')
@@ -397,6 +410,15 @@ class R9ProposalEngine {
     final items = <R9ProposalItem>[];
     final hasTime = parsed?.hasTime ?? false;
     final date = parsed?.date;
+    // A localized kind (statutory workdays) is a to-do series only; event
+    // series expand standard RRULEs through the rrule package.
+    final repeatRule = parsed?.repeatRule;
+    final repeatForEvent =
+        repeatRule != null && !repeatRule.contains('X-DS-KIND');
+    final todoRepeat = repeatRule;
+    final repeatLabel = todoRepeat == null
+        ? null
+        : r9RepeatLabel(todoRepeat);
     final startClock = hasTime
         ? DateTime(
             (date ?? today).year,
@@ -419,6 +441,7 @@ class R9ProposalEngine {
             eventEnd: end,
             location: location ?? '',
             remindMinutes: parsed?.remindMinutes,
+            repeatRule: repeatForEvent ? repeatRule : null,
           )
           ..text = _describeEvent(
             s,
@@ -427,6 +450,7 @@ class R9ProposalEngine {
             end,
             location,
             defaultCal.name,
+            repeat: repeatForEvent ? r9RepeatLabel(repeatRule) : null,
           ),
       );
     } else if (startClock != null) {
@@ -439,7 +463,15 @@ class R9ProposalEngine {
           due: startClock,
           dueHasTime: true,
           remindMinutes: parsed?.remindMinutes,
-        )..text = _describeTodo(s, title, startClock, true, defaultCal.name),
+          repeatRule: todoRepeat,
+        )..text = _describeTodo(
+          s,
+          title,
+          startClock,
+          true,
+          defaultCal.name,
+          repeat: repeatLabel,
+        ),
       );
     } else if (date != null) {
       items.add(
@@ -451,7 +483,15 @@ class R9ProposalEngine {
           due: date,
           dueHasTime: false,
           remindMinutes: parsed?.remindMinutes,
-        )..text = _describeTodo(s, title, date, false, defaultCal.name),
+          repeatRule: todoRepeat,
+        )..text = _describeTodo(
+          s,
+          title,
+          date,
+          false,
+          defaultCal.name,
+          repeat: repeatLabel,
+        ),
       );
     }
 
@@ -572,8 +612,9 @@ class R9ProposalEngine {
     DateTime start,
     DateTime end,
     String? location,
-    String calendar,
-  ) {
+    String calendar, {
+    String? repeat,
+  }) {
     final loc = (location ?? '').trim();
     return s.aiDescribeEvent(
       title,
@@ -581,6 +622,7 @@ class R9ProposalEngine {
       r9Clock(start),
       r9Clock(end),
       loc.isEmpty ? calendar : '$loc · $calendar',
+      repeat: repeat,
     );
   }
 
@@ -589,11 +631,13 @@ class R9ProposalEngine {
     String title,
     DateTime due,
     bool hasTime,
-    String calendar,
-  ) => s.aiDescribeTodo(
+    String calendar, {
+    String? repeat,
+  }) => s.aiDescribeTodo(
     title,
     r9DeadlineText(due, hasTime, r9Day(DateTime.now())),
     calendar,
+    repeat: repeat,
   );
 }
 
@@ -762,6 +806,30 @@ class R9ProposalApplier {
         switch (item.kind) {
           case R9ProposalKind.todo:
             final due = item.due;
+            final repeatRule = item.repeatRule;
+            RecurrenceSpec? spec;
+            if (repeatRule != null) {
+              ensureTodoRecurrenceTimeZonesInitialized();
+              final local = (due ?? r9Day(DateTime.now())).toLocal();
+              final dateOnly = due == null || !item.dueHasTime;
+              spec = RecurrenceSpec.parse(
+                anchor: RecurrenceAnchor(
+                  source: RecurrenceAnchorSource.due,
+                  value: dateOnly
+                      ? LocalDate(local.year, local.month, local.day)
+                      : LocalDateTime(
+                          local.year,
+                          local.month,
+                          local.day,
+                          local.hour,
+                          local.minute,
+                          0,
+                        ),
+                ),
+                timeZone: tz.local.name,
+                rrule: repeatRule,
+              );
+            }
             final id = await createTodo(
               calendarId: calendarId,
               summary: item.title.trim().isEmpty
@@ -773,6 +841,8 @@ class R9ProposalApplier {
                   ? null
                   : dueValueForAi(due, withTime: item.dueHasTime),
               dueHasTime: due == null ? null : item.dueHasTime,
+              rrule: repeatRule,
+              recurrenceSpec: spec,
             );
             item.status = R9ProposalStatus.applied;
             changes.add(
@@ -826,6 +896,7 @@ class R9ProposalApplier {
               location: item.location.trim().isEmpty
                   ? null
                   : item.location.trim(),
+              rrule: item.repeatRule,
             );
             item.status = R9ProposalStatus.applied;
             changes.add(

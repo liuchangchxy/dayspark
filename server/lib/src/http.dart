@@ -56,6 +56,11 @@ const int maxRequestBodyBytes = 256 * 1024;
 /// single request cannot fill the disk.
 const int maxAttachmentBytes = 25 * 1024 * 1024;
 
+/// Default total attachment storage quota per account (1 GiB). Can be
+/// overridden via `MAX_USER_ATTACHMENT_BYTES`; unset, empty, 0, negative or
+/// non-numeric values fall back to this default.
+const int defaultMaxUserAttachmentBytes = 1024 * 1024 * 1024;
+
 Future<List<int>> readBodyBytes(Request request, {int? maxBytes}) async {
   final limit = maxBytes ?? maxRequestBodyBytes;
   final declared = int.tryParse(request.headers['content-length'] ?? '');

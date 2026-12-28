@@ -49,8 +49,33 @@ final class FakeNotificationOs implements NotificationGateway {
 
   R9NotificationPermission permission = R9NotificationPermission.granted;
 
+  /// How many times the runtime permission prompt was requested.
+  int requestPermissionCalls = 0;
+
+  /// What the OS answers after [requestPermission] runs; null keeps
+  /// [permission] unchanged.
+  R9NotificationPermission? permissionAfterRequest;
+
+  bool exactAlarms = true;
+  int requestExactAlarmsCalls = 0;
+
   @override
   Future<R9NotificationPermission> notificationPermission() async => permission;
+
+  @override
+  Future<void> requestPermission() async {
+    requestPermissionCalls++;
+    final next = permissionAfterRequest;
+    if (next != null) permission = next;
+  }
+
+  @override
+  Future<bool> canScheduleExactAlarms() async => exactAlarms;
+
+  @override
+  Future<void> requestExactAlarmsPermission() async {
+    requestExactAlarmsCalls++;
+  }
 
   final Map<int, FakeOsEntry> _entries = <int, FakeOsEntry>{};
 

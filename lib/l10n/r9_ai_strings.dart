@@ -19,8 +19,8 @@ extension R9AiStrings on R9Strings {
       ? '清空后本轮对话不可恢复。'
       : 'This conversation cannot be recovered after clearing.';
   String get aiChatNeedEnable => zh
-      ? 'AI 助手当前未启用。到设置里打开开关并填写模型配置后即可对话。'
-      : 'The AI assistant is off. Enable it in Settings and add a model configuration to chat.';
+      ? '在线对话当前已关闭。到 AI 配置里打开「启用 AI 助手」开关（控制范围：在线生成与在线对话）并填写模型配置后即可对话；本地规则提案不受影响，始终可用。'
+      : 'Online chat is off. Turn on the “Enable AI assistant” switch in AI configuration (scope: online generation and online chat) and add a model configuration to chat; local rule proposals always work regardless.';
   String get aiChatNeedConfig => zh
       ? '还没有模型配置。填写 Base URL、API Key 与模型后即可对话。'
       : 'No model configured yet. Add a base URL, API key and model to start chatting.';
@@ -42,6 +42,19 @@ extension R9AiStrings on R9Strings {
   String get aiGenerate => zh ? '生成提案' : 'Generate proposal';
   String get aiConfig => zh ? '配置' : 'Configure';
   String get aiConfigTitle => zh ? '模型配置' : 'Model settings';
+  String get aiStatusLocal => zh ? '本地规则可用' : 'Local rules available';
+  String get aiStatusOnlineConnected => zh ? '在线已连接' : 'Online connected';
+  String get aiStatusOnlineNeedConfig => zh ? '在线待配置' : 'Online needs setup';
+  String get aiStatusOnlineOff => zh ? '在线已关闭' : 'Online off';
+
+  /// One status line naming both layers: local rules always work; the online
+  /// layer follows the feature switch and endpoint configuration.
+  String aiStatusLine({required bool enabled, required bool configured}) {
+    final online = !enabled
+        ? aiStatusOnlineOff
+        : (configured ? aiStatusOnlineConnected : aiStatusOnlineNeedConfig);
+    return '$aiStatusLocal · $online';
+  }
   String get aiHistory => zh ? '提案记录' : 'Proposal history';
   String get aiNoProposals => zh ? '还没有提案' : 'No proposals yet';
   String get aiNoProposalsBody => zh
@@ -66,6 +79,8 @@ extension R9AiStrings on R9Strings {
   String get aiFieldPlace => zh ? '地点' : 'Place';
   String get aiFieldCalendar => zh ? '日历' : 'Calendar';
   String get aiFieldReminder => zh ? '提醒' : 'Reminder';
+  String get aiFieldRepeat => zh ? '重复' : 'Repeat';
+  String get aiRepeatNone => zh ? '不重复' : 'Does not repeat';
   String get aiFieldTime => zh ? '时间' : 'Time';
   String get aiFieldTarget => zh ? '目标' : 'Target';
   String get aiReminderNone => zh ? '无' : 'None';
@@ -144,13 +159,29 @@ extension R9AiStrings on R9Strings {
     String date,
     String start,
     String end,
-    String tail,
-  ) => zh
-      ? '创建日程「$title」 $date $start–$end · $tail'
-      : 'Create event “$title” $date $start–$end · $tail';
-  String aiDescribeTodo(String title, String due, String calendar) => zh
-      ? '创建待办「$title」 截止 $due · $calendar'
-      : 'Create to-do “$title” due $due · $calendar';
+    String tail, {
+    String? repeat,
+  }) {
+    final cadence = repeat == null
+        ? ''
+        : (zh ? ' · 重复 $repeat' : ' · repeats $repeat');
+    return zh
+        ? '创建日程「$title」 $date $start–$end$cadence · $tail'
+        : 'Create event “$title” $date $start–$end$cadence · $tail';
+  }
+  String aiDescribeTodo(
+    String title,
+    String due,
+    String calendar, {
+    String? repeat,
+  }) {
+    if (zh) {
+      final tail = repeat == null ? '' : ' · 重复 $repeat';
+      return '创建待办「$title」 截止 $due$tail · $calendar';
+    }
+    final tail = repeat == null ? '' : ' · repeats $repeat';
+    return 'Create to-do “$title” due $due$tail · $calendar';
+  }
   String get aiNoCalendar =>
       zh ? '还没有日历，无法写入。' : 'No calendar to write into yet.';
   String aiReminderNeedsTime(String title) => zh

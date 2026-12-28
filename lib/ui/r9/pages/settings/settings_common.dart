@@ -3,56 +3,70 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../data/local/database/app_database.dart';
 import '../../../../domain/providers/database_provider.dart';
+import '../../../../l10n/r9_me_strings.dart';
 import '../../../../l10n/r9_settings_strings.dart';
 import '../../feedback.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 
-/// The settings surface's addressable sections. The first eight are the
-/// prototype's fixed left column; AI is its own sub-page reached from the
-/// assistant page, exactly as the prototype keeps it out of the eight.
+/// The settings surface's addressable sections. Desktop shows every section
+/// in the left column including AI assistant: the AI overlay hides its global
+/// entry while the feature switch is off, so Settings must stay a direct way
+/// to the enable switch and model form on desktop.
 enum R9SettingsSection {
+  general,
   appearance,
   todo,
   calendar,
   tags,
+  spaces,
   templates,
   data,
   notifications,
   privacy,
   trash,
   about,
+  stats,
+  systemCalendar,
   ai,
 }
 
 extension R9SettingsSectionNav on R9SettingsSection {
-  bool get inPrimaryNav => this != R9SettingsSection.ai;
+  bool get inPrimaryNav => true;
 
   String label(R9SettingsStrings s) => switch (this) {
+    R9SettingsSection.general => s.sectionGeneral,
     R9SettingsSection.appearance => s.sectionAppearance,
     R9SettingsSection.todo => s.sectionTodo,
     R9SettingsSection.calendar => s.sectionCalendar,
     R9SettingsSection.tags => s.sectionTags,
+    R9SettingsSection.spaces => s.sectionSpaces,
     R9SettingsSection.templates => s.sectionTemplates,
     R9SettingsSection.data => s.sectionData,
-    R9SettingsSection.notifications => s.sectionNotifications,
+    R9SettingsSection.notifications => s.sectionNotificationsNav,
     R9SettingsSection.privacy => s.sectionPrivacy,
     R9SettingsSection.trash => s.sectionTrash,
     R9SettingsSection.about => s.sectionAbout,
+    R9SettingsSection.stats => s.meEntryStats,
+    R9SettingsSection.systemCalendar => s.meEntrySystemCalendar,
     R9SettingsSection.ai => s.sectionAi,
   };
 
   IconData get icon => switch (this) {
+    R9SettingsSection.general => Icons.tune_outlined,
     R9SettingsSection.appearance => Icons.palette_outlined,
     R9SettingsSection.todo => R9Icons.todo,
     R9SettingsSection.calendar => Icons.calendar_today_outlined,
     R9SettingsSection.tags => Icons.sell_outlined,
+    R9SettingsSection.spaces => Icons.workspaces_outline,
     R9SettingsSection.templates => Icons.bookmarks_outlined,
     R9SettingsSection.data => Icons.inventory_2_outlined,
     R9SettingsSection.notifications => R9Icons.reminder,
     R9SettingsSection.privacy => Icons.lock_outline,
     R9SettingsSection.trash => Icons.delete_outline,
     R9SettingsSection.about => Icons.info_outline,
+    R9SettingsSection.stats => Icons.insights_outlined,
+    R9SettingsSection.systemCalendar => Icons.event_available_outlined,
     R9SettingsSection.ai => Icons.auto_awesome_outlined,
   };
 }
@@ -76,7 +90,7 @@ const List<String> r9SettingsColors = [
 ];
 
 /// A scrollable settings body, capped at a readable measure on wide windows.
-class R9SettingsScroll extends StatelessWidget {
+class R9SettingsScroll extends StatefulWidget {
   const R9SettingsScroll({
     super.key,
     required this.children,
@@ -87,6 +101,22 @@ class R9SettingsScroll extends StatelessWidget {
   final double maxWidth;
 
   @override
+  State<R9SettingsScroll> createState() => _R9SettingsScrollState();
+}
+
+class _R9SettingsScrollState extends State<R9SettingsScroll> {
+  // A desktop ListView is not attached to the PrimaryScrollController, so a
+  // controller-less Scrollbar would throw while scrolling. Own the controller
+  // and share it between the Scrollbar and the ListView.
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final desktop = context.r9Desktop;
     // `.set-body` is `padding:24px 30px 28px`; the phone's `.set-inner-m` is
@@ -94,17 +124,19 @@ class R9SettingsScroll extends StatelessWidget {
     // measures instead of a tighter custom gutter.
     final gutter = desktop ? 30.0 : 16.0;
     return Scrollbar(
+      controller: _controller,
       child: ListView(
+        controller: _controller,
         padding: EdgeInsets.fromLTRB(gutter, desktop ? 18 : 14, gutter, 36),
         children: [
           Align(
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
+              constraints: BoxConstraints(maxWidth: widget.maxWidth),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
+                children: widget.children,
               ),
             ),
           ),
@@ -166,7 +198,7 @@ class R9SettingsCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       clipBehavior: Clip.antiAlias,
@@ -327,11 +359,11 @@ class R9SettingsTextField extends StatelessWidget {
               vertical: 12,
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.line),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               borderSide: BorderSide(color: ds.primary),
             ),
           ),
@@ -357,7 +389,7 @@ class R9SettingsForm extends StatelessWidget {
       decoration: BoxDecoration(
         color: ds.surface,
         border: Border.all(color: ds.line),
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -554,7 +586,7 @@ class R9SettingsStatStrip extends StatelessWidget {
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       clipBehavior: Clip.antiAlias,
@@ -637,15 +669,15 @@ class R9SettingsTaskCard extends StatelessWidget {
       opacity: enabled ? 1 : 0.5,
       child: Material(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         child: InkWell(
           onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           child: Container(
             constraints: const BoxConstraints(minHeight: 64),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(R9Size.r5),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
               border: Border.all(color: ds.line),
             ),
             child: Row(
@@ -655,7 +687,7 @@ class R9SettingsTaskCard extends StatelessWidget {
                   height: 28,
                   decoration: BoxDecoration(
                     color: ds.surface3,
-                    borderRadius: BorderRadius.circular(R9Size.r3),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                   ),
                   alignment: Alignment.center,
                   child: Icon(icon, size: 15, color: ds.ink2),
@@ -783,6 +815,7 @@ Future<bool> r9Confirm(
 }) async {
   final result = await showDialog<bool>(
     context: context,
+    animationStyle: R9Motion.dialogStyle(context),
     builder: (ctx) {
       final ds = ctx.r9;
       final strings = ctx.r9s;
@@ -791,7 +824,7 @@ Future<bool> r9Confirm(
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(24),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(R9Size.r6),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
@@ -1122,4 +1155,72 @@ Map<int, int> r9CalendarContentCounts({
     counts.update(event.calendarId, (value) => value + 1, ifAbsent: () => 1);
   }
   return counts;
+}
+
+/// base.css `.quick`: a wrapped row of bordered pills; the selected pill fills
+/// with ink. Shared by the Appearance and General pages.
+class R9QuickRow<T> extends StatelessWidget {
+  const R9QuickRow({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.options,
+  });
+
+  final T value;
+  final ValueChanged<T> onChanged;
+  final List<(T, String)> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: [
+          for (final (option, label) in options)
+            Material(
+              color: option == value ? ds.ink : ds.surface,
+              borderRadius: BorderRadius.circular(5),
+              child: InkWell(
+                onTap: () => onChanged(option),
+                borderRadius: BorderRadius.circular(5),
+                child: Container(
+                  // base.css `.quick button` is 27px on desktop; the ≤999px
+                  // `.m-scroll .quick button` override makes it 40px / 12.5px
+                  // with 13px side padding.
+                  height: context.r9Desktop ? 27 : 40,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.r9Desktop ? 9 : 13,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: option == value ? ds.ink : ds.line,
+                    ),
+                  ),
+                  // A bare Container with `alignment` would stretch to the
+                  // Wrap's full width; widthFactor 1 shrink-wraps the pill.
+                  child: Center(
+                    widthFactor: 1,
+                    child: Text(
+                      label,
+                      style: R9Type.meta.copyWith(
+                        fontSize: context.r9Desktop ? 11.5 : 12.5,
+                        color: option == value ? ds.bg : ds.ink2,
+                        fontWeight: option == value
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

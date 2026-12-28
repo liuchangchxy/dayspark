@@ -6,24 +6,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/router/app_router.dart';
 import '../../core/security/notification_masking.dart';
 import '../../data/local/database/app_database.dart';
 import '../../domain/providers/account_provider.dart';
 import '../../domain/providers/calendar_view_provider.dart';
 import '../../domain/providers/database_provider.dart';
-import '../../domain/providers/default_tab_provider.dart';
-import '../../domain/providers/feature_flags_provider.dart';
+import '../../domain/navigation/start_view.dart';
 import '../../domain/providers/locale_provider.dart';
+import '../../domain/providers/onboarding_provider.dart';
 import '../../domain/providers/privacy_lock_provider.dart';
 import '../../domain/providers/record_bus_provider.dart';
-import '../../domain/providers/sync_client_provider.dart';
+import '../../domain/providers/cloud_sync_provider.dart';
+import '../../domain/providers/shortcuts_provider.dart';
 import '../../domain/providers/system_calendar_provider.dart';
 import '../../domain/providers/theme_provider.dart';
 import '../../domain/providers/todos_provider.dart';
 import '../../domain/records/todo_occurrence.dart';
+import '../../infrastructure/platform/deep_link_intake.dart';
+import '../../infrastructure/platform/home_widget_interactivity.dart';
 import '../../infrastructure/platform/notification_service.dart';
+import '../../infrastructure/platform/shared_text_intake.dart';
 import '../../l10n/r9_locale.dart';
 import '../../l10n/r9_strings.dart';
+import 'ai_entry.dart';
 import 'composer_draft.dart';
 import 'data.dart';
 import 'desktop_capture.dart';
@@ -38,6 +44,8 @@ import 'pages/capture.dart';
 import 'pages/composer.dart';
 import 'pages/detail_page.dart';
 import 'pages/me_page.dart';
+import 'pages/onboarding.dart';
+import 'pages/recurring_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings/settings_common.dart';
 import 'pages/settings_page.dart';
@@ -57,9 +65,14 @@ class R9AppShell extends ConsumerStatefulWidget {
   ConsumerState<R9AppShell> createState() => _R9AppShellState();
 }
 
-class _R9AppShellState extends ConsumerState<R9AppShell> {
+class _R9AppShellState extends ConsumerState<R9AppShell>
+    with WidgetsBindingObserver {
   Timer? _ticker;
   bool _applied = false;
+  SharedTextIntake? _sharedIntake;
+  DeepLinkIntake? _deepLinkIntake;
+  Object? _deepLinkToken;
+  static Object? _activeDeepLinkOwner;
 
   /// One-shot values carried by a deep link. The search query is cleared after
   /// the overlay has consumed it, so a later manual search does not resurrect
@@ -72,13 +85,26 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     super.initState();
     _launchSearchQuery = widget.initialQuery['q'];
     _aiStartInChat = widget.initialQuery['aimode'] == 'chat';
-    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+    void refreshClock() {
       if (!mounted) return;
-      ref.read(r9ClockProvider.notifier).state = DateTime.now();
-    });
+      final now = DateTime.now();
+      final current = ref.read(r9ClockProvider);
+      // A test may pin the clock to a future instant; never move it backwards.
+      if (now.isAfter(current)) {
+        ref.read(r9ClockProvider.notifier).state = now;
+      }
+    }
+
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) => refreshClock());
+    // WidgetsBindingObserver instead of AppLifecycleListener: the latter
+    // asserts on shortened lifecycle sequences (inactive → paused) that tests
+    // and some platforms emit without the intermediate hidden state.
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _wireDeepLinkIntake();
       _applyInitial();
       _wireNativeEntryPoints();
+      _wireSharedTextIntake();
     });
   }
 
@@ -101,19 +127,86 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final now = DateTime.now();
+      final current = ref.read(r9ClockProvider);
+      if (now.isAfter(current)) {
+        ref.read(r9ClockProvider.notifier).state = now;
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _ticker?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     // Only clear the singleton if this shell is still its owner; a newer
     // shell may already have replaced the callbacks.
     final service = NotificationService();
     service.onNotificationTapped = null;
     service.onNotificationAction = null;
+    _sharedIntake?.setListener(null);
+    if (_deepLinkToken != null &&
+        identical(_activeDeepLinkOwner, _deepLinkToken)) {
+      _deepLinkIntake?.setListener(null);
+      _activeDeepLinkOwner = null;
+    }
     super.dispose();
+  }
+
+  void _wireDeepLinkIntake() {
+    if (!mounted) return;
+    final intake = ref.read(deepLinkIntakeProvider);
+    _deepLinkIntake = intake;
+    final token = _deepLinkToken = Object();
+    _activeDeepLinkOwner = token;
+    intake.setListener((raw) {
+      if (!mounted || !identical(_activeDeepLinkOwner, token)) return;
+      _navigateDeepLink(raw, isLive: true);
+    });
+  }
+
+  bool _navigateDeepLink(String raw, {bool isLive = false}) {
+    final location = widgetDeepLinkLocation(Uri.tryParse(raw));
+    if (location == null) return false;
+    final resolved = appRouterInitialLocation(raw);
+    if (resolved == '/') {
+      if (isLive) {
+        AppRouter.router.go('/');
+        unawaited(_applyQuery(const {}, first: false));
+        return true;
+      }
+      return false;
+    }
+    final targetUri = Uri.parse(resolved);
+    final currentUri = AppRouter.router.routerDelegate.currentConfiguration.uri;
+    if (isLive &&
+        targetUri.path == currentUri.path &&
+        mapEquals(targetUri.queryParameters, currentUri.queryParameters)) {
+      final query = targetUri.path == '/quick-add'
+          ? quickAddInitialQuery(targetUri.queryParameters)
+          : targetUri.queryParameters;
+      unawaited(_applyQuery(query, first: false));
+      return true;
+    }
+    AppRouter.router.go(resolved);
+    return true;
   }
 
   void _applyInitial() {
     if (_applied || !mounted) return;
     _applied = true;
+    unawaited(_consumeInitialOrApply());
+  }
+
+  Future<void> _consumeInitialOrApply() async {
+    final intake = _deepLinkIntake;
+    final pending = intake == null
+        ? await ref.read(deepLinkIntakeProvider).consumeInitial()
+        : await intake.consumeInitial();
+    if (!mounted) return;
+    if (pending != null && _navigateDeepLink(pending)) return;
     unawaited(_applyQuery(widget.initialQuery, first: true));
   }
 
@@ -126,6 +219,13 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     // park here and apply automatically right after unlock or disable.
     await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
     if (!mounted) return;
+    // A target deep link (detail/overlay) hides the composer surface without
+    // discarding the live draft, so it cannot cover the linked destination.
+    if (query['composer'] == null &&
+        ref.read(r9ComposerProvider) != null &&
+        ref.read(r9ComposerOpenProvider)) {
+      ref.read(r9ComposerOpenProvider.notifier).state = false;
+    }
     final workspace = ref.read(r9WorkspaceProvider.notifier);
 
     final tab = query['tab'];
@@ -142,9 +242,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         tab == null &&
         query['open'] == null &&
         query['composer'] == null) {
-      // The saved start page is read straight from preferences: the provider
-      // that owns it loads asynchronously and would otherwise arrive after
-      // this one-shot deep-link application.
+      // The start page is one workspace view persisted under `default_tab`
+      // (legacy three-tab values are mapped by parseStartView). The workspace
+      // notifier restores it in the background; read the same preference here
+      // so the one-shot launch lands on it before the async restore settles.
       SharedPreferences.getInstance().then((prefs) {
         if (!mounted) return;
         final current = ref.read(r9WorkspaceProvider);
@@ -153,12 +254,8 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             ref.read(r9ComposerProvider) != null) {
           return;
         }
-        final saved = prefs.getString(defaultTabPrefKey);
-        final preferred = switch (saved) {
-          'calendar' => R9View.calendar,
-          'todos' => R9View.todo,
-          _ => R9View.today,
-        };
+        final preferred = parseStartView(prefs.getString(defaultTabPrefKey));
+        workspace.setStartView(preferred);
         if (preferred != R9View.today) workspace.setView(preferred);
       });
     }
@@ -211,6 +308,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
         'account' => R9Overlay.account,
         'search' => R9Overlay.search,
         'ai' => R9Overlay.ai,
+        'recurring' => R9Overlay.recurring,
         _ => null,
       };
       if (overlay != null) {
@@ -219,8 +317,31 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     }
 
     if (query['composer'] != null) {
-      r9OpenComposerFromQuery(ref, query, first: first);
+      await r9OpenComposerFromQuery(ref, query, first: first);
     }
+  }
+
+  /// Text shared from another app opens the quick capture prefilled. The
+  /// intake lives for the shell's lifetime; the initial text is consumed once
+  /// so a restart does not reopen the same draft.
+  void _wireSharedTextIntake() {
+    if (!mounted) return;
+    final intake = ref.read(sharedTextIntakeProvider);
+    _sharedIntake = intake;
+    intake.setListener((text) => unawaited(_openSharedText(text)));
+    unawaited(
+      intake.consumeInitial().then((text) {
+        if (text != null) unawaited(_openSharedText(text));
+      }),
+    );
+  }
+
+  Future<void> _openSharedText(String text) async {
+    final query = sharedTextComposerQuery(text);
+    if (query == null) return;
+    await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
+    if (!mounted) return;
+    await r9OpenComposerFromQuery(ref, query, first: false);
   }
 
   /// Notification taps and actions are native entry points like deep links.
@@ -228,21 +349,22 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
   /// them for its whole lifetime.
   void _wireNativeEntryPoints() {
     final service = NotificationService();
-    service.onNotificationTapped = (parentId, parentType, {occurrenceId}) async {
-      await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
-      if (!mounted) return;
-      final workspace = ref.read(r9WorkspaceProvider.notifier);
-      if (parentType == 'event') {
-        workspace.setView(R9View.calendar);
-        workspace.openEvent(
-          parentId,
-          occurrenceStart: _r9ParseInstant(occurrenceId),
-        );
-      } else if (parentType == 'todo') {
-        workspace.setView(R9View.todo);
-        workspace.openTodo(parentId, occurrence: occurrenceId);
-      }
-    };
+    service.onNotificationTapped =
+        (parentId, parentType, {occurrenceId}) async {
+          await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
+          if (!mounted) return;
+          final workspace = ref.read(r9WorkspaceProvider.notifier);
+          if (parentType == 'event') {
+            workspace.setView(R9View.calendar);
+            workspace.openEvent(
+              parentId,
+              occurrenceStart: _r9ParseInstant(occurrenceId),
+            );
+          } else if (parentType == 'todo') {
+            workspace.setView(R9View.todo);
+            workspace.openTodo(parentId, occurrence: occurrenceId);
+          }
+        };
     service.onNotificationAction =
         (actionId, parentId, parentType, reminderId, {occurrenceId}) async {
           if (!mounted) return;
@@ -430,6 +552,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final captureVisible = composerVisible && draft.capture;
     final fullComposerVisible = composerVisible && !draft.capture;
     final desktopCapture = ref.watch(r9DesktopCaptureModeProvider);
+    final onboardingSeen = ref.watch(onboardingSeenProvider);
+    // First-run guide (R12 B3.5): shown once over the shell, never over an
+    // open composer, detail, overlay or compact capture window.
+    final showOnboarding =
+        onboardingSeen == false &&
+        !desktopCapture &&
+        !composerVisible &&
+        workspace.overlay == R9Overlay.none &&
+        !workspace.hasDetail;
 
     if (desktopCapture) {
       // Compact always-on-top L0 window: hide the main top bar and mobile dock
@@ -447,7 +578,9 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
               onKeyEvent: _onKey,
               child: const Stack(
                 children: [
-                  Positioned.fill(child: R9CaptureSurface(mobile: false)),
+                  Positioned.fill(
+                    child: R9CaptureSurface(mobile: false, compact: true),
+                  ),
                 ],
               ),
             ),
@@ -465,6 +598,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       R9Overlay.ai => R9AiPage(startInChat: _aiStartInChat),
       R9Overlay.stats => const R9StatsPage(),
       R9Overlay.systemCalendar => const R9SystemCalendarPage(),
+      R9Overlay.recurring => const R9RecurringPage(),
       R9Overlay.none => switch (workspace.view) {
         R9View.today => const TodayPage(),
         R9View.todo => const TodoPage(),
@@ -512,15 +646,13 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       key: ValueKey(bodyKey),
       child: desktop ? desktopBody : mobileBody,
     );
-    final reduceMotion =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final animatedBody = reduceMotion
+    final animatedBody = R9Motion.reduce(context)
         ? bodyChild
         : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            reverseDuration: const Duration(milliseconds: 160),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
+            duration: R9Motion.page,
+            reverseDuration: R9Motion.pageOut,
+            switchInCurve: R9Motion.enter,
+            switchOutCurve: R9Motion.exit,
             layoutBuilder: (currentChild, previousChildren) => Stack(
               fit: StackFit.expand,
               children: [
@@ -575,9 +707,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
                   ],
                 ),
                 if (captureVisible)
-                  Positioned.fill(
-                    child: R9CaptureSurface(mobile: !desktop),
-                  ),
+                  Positioned.fill(child: R9CaptureSurface(mobile: !desktop)),
                 if (!desktop && fullComposerVisible)
                   const Positioned.fill(child: R9ComposerSurface(mobile: true)),
                 // `.search-ov{position:fixed;inset:0}` covers the top bar as
@@ -591,6 +721,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
                       initialQuery: _launchSearchQuery,
                     ),
                   ),
+                if (showOnboarding) const R9OnboardingOverlay(),
               ],
             ),
           ),
@@ -698,17 +829,17 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final ds = context.r9;
     final workspace = ref.watch(r9WorkspaceProvider);
     final now = ref.watch(r9ClockProvider);
-    final flags = ref.watch(featureFlagsProvider).valueOrNull;
     final account = ref.watch(accountAuthProvider).valueOrNull;
-    final sync = ref.watch(syncStatusProvider);
+    final sync = ref.watch(activeSyncStatusProvider);
+    final syncConfigured = ref.watch(syncConfiguredProvider);
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final loggedIn = account?.email != null;
-    // Prototype rule: the dot is green only when logged in AND the last round
-    // actually finished cleanly *and* nothing is still queued. One shared
-    // state keeps the top bar, Me and Account from describing the same
-    // situation differently.
+    // Prototype rule: the dot is green only when the active transport is
+    // configured AND the last round actually finished cleanly *and* nothing
+    // is still queued. One shared state keeps the top bar, Me and Account
+    // from describing the same situation differently.
     final syncState = r9SyncStateOf(
-      loggedIn: loggedIn,
+      configured: syncConfigured,
       status: sync,
       pending: pendingSync,
     );
@@ -747,23 +878,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
       ),
       child: Row(
         children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: ds.ink,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              'D',
-              style: R9Type.meta.copyWith(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: ds.bg,
-              ),
-            ),
-          ),
+          const R9BrandMark(size: 22),
           const SizedBox(width: 9),
           Text(
             'DaySpark',
@@ -775,18 +890,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             ),
           ),
           const SizedBox(width: 26),
-          for (final entry in [
-            (R9View.today, r9s.today),
-            (R9View.todo, r9s.todo),
-            (R9View.calendar, r9s.calendar),
-          ])
-            _NavButton(
-              label: entry.$2,
-              active: activeWorkspace && workspace.view == entry.$1,
-              onTap: () =>
-                  ref.read(r9WorkspaceProvider.notifier).setView(entry.$1),
+          // Same persisted order as the mobile dock; `me` is omitted because
+          // desktop reaches Me, account and settings from the avatar menu in
+          // the top-bar tools.
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _TopBarTabs(activeWorkspace: activeWorkspace),
             ),
-          const Spacer(),
+          ),
           _SearchButton(
             onTap: () {
               final notifier = ref.read(r9WorkspaceProvider.notifier);
@@ -798,15 +910,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
               }
             },
           ),
-          if (flags?.isEnabled(FeatureFlag.aiAssistant) == true) ...[
-            const SizedBox(width: 8),
-            _AiButton(
-              onTap: () => ref
-                  .read(r9WorkspaceProvider.notifier)
-                  .openOverlay(R9Overlay.ai),
-            ),
-          ],
-          const SizedBox(width: 10),
+          const R9AiEntryButton(desktop: true),
           Text(r9Clock(now), style: R9Type.meta.copyWith(color: ds.ink2)),
           const SizedBox(width: 10),
           InkWell(
@@ -839,10 +943,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
             initial: loggedIn && account!.email!.isNotEmpty
                 ? (account.email!.substring(0, 1).toUpperCase())
                 : null,
-            active: workspace.overlay == R9Overlay.account,
-            onTap: () => ref
-                .read(r9WorkspaceProvider.notifier)
-                .openOverlay(R9Overlay.account),
+            active:
+                workspace.overlay == R9Overlay.account ||
+                (workspace.overlay == R9Overlay.none &&
+                    workspace.view == R9View.me),
           ),
           const SizedBox(width: 4),
           R9IconButton(
@@ -940,9 +1044,6 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final workspace = ref.read(r9WorkspaceProvider);
     final notifier = ref.read(r9WorkspaceProvider.notifier);
     final hardware = HardwareKeyboard.instance;
-    final meta = hardware.isMetaPressed || hardware.isControlPressed;
-    final typing =
-        FocusManager.instance.primaryFocus?.context?.widget is EditableText;
     final desktop =
         MediaQuery.sizeOf(context).width >= R9Size.desktopBreakpoint;
     // An auxiliary surface (Settings / Account / AI / Search) is not a
@@ -950,80 +1051,80 @@ class _R9AppShellState extends ConsumerState<R9AppShell> {
     final auxSurface = workspace.overlay != R9Overlay.none;
     final draft = ref.read(r9ComposerProvider);
     final composerOpen = draft != null && ref.read(r9ComposerOpenProvider);
-
-    if (meta && event.logicalKey == LogicalKeyboardKey.keyK) {
-      // An open composer or auxiliary surface owns the keyboard; opening Search
-      // underneath it would create a hidden interactive layer.
-      if (composerOpen) return KeyEventResult.handled;
-      if (workspace.overlay == R9Overlay.search) {
-        notifier.closeOverlay();
-      } else if (!auxSurface) {
-        ref.read(r9SearchProvider.notifier).open(workspace.view);
-        notifier.openOverlay(R9Overlay.search);
-      }
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      // Prototype precedence: overlay → search → mobile page stack → detail →
-      // auxiliary surface → composer.
-      if (workspace.overlay != R9Overlay.none) {
-        if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
-      } else if (workspace.hasDetail) {
-        notifier.closeDetail();
-      } else if (workspace.hasViewHistory) {
-        notifier.popView();
-      } else if (composerOpen) {
-        if (draft.capture) {
-          cancelR9Capture(ref);
-        } else {
-          ref.read(r9ComposerOpenProvider.notifier).state = false;
+    final action = matchShellShortcut(
+      ref.read(shortcutBindingsProvider),
+      event,
+      hardware,
+      desktop: desktop,
+      typing: isEditingFocusActive(),
+      composerOpen: composerOpen,
+      auxSurface: auxSurface,
+      hasDetail: workspace.hasDetail,
+      onMe: workspace.view == R9View.me,
+    );
+    switch (action) {
+      case ShortcutAction.search:
+        // An open composer or auxiliary surface owns the keyboard; opening
+        // Search underneath it would create a hidden interactive layer.
+        if (composerOpen) return KeyEventResult.handled;
+        if (workspace.overlay == R9Overlay.search) {
+          notifier.closeOverlay();
+        } else if (!auxSurface) {
+          ref.read(r9SearchProvider.notifier).open(workspace.view);
+          notifier.openOverlay(R9Overlay.search);
         }
-      }
-      return KeyEventResult.handled;
+        return KeyEventResult.handled;
+      case ShortcutAction.close:
+        // Prototype precedence: overlay → search → mobile page stack → detail
+        // → auxiliary surface → composer.
+        if (workspace.overlay != R9Overlay.none) {
+          if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
+        } else if (workspace.hasDetail) {
+          notifier.closeDetail();
+        } else if (workspace.hasViewHistory) {
+          notifier.popView();
+        } else if (composerOpen) {
+          if (draft.capture) {
+            cancelR9Capture(ref);
+          } else {
+            ref.read(r9ComposerOpenProvider.notifier).state = false;
+          }
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.newTodo:
+        // N creates what the visible workspace creates: an event on Calendar,
+        // a to-do everywhere else.
+        final origin = workspace.view;
+        openR9Composer(
+          ref,
+          R9ComposerSeed(
+            kind: origin == R9View.calendar
+                ? R9ComposerKind.event
+                : R9ComposerKind.todo,
+            origin: r9ComposerOriginFor(origin),
+            date: origin == R9View.calendar
+                ? workspace.browseDate
+                : r9Day(ref.read(r9ClockProvider)),
+            fresh: true,
+          ),
+        );
+        return KeyEventResult.handled;
+      case ShortcutAction.newEvent:
+        // E is a desktop-only event shortcut (the prototype returns early on
+        // mobile, where the composer is a sheet the user opens deliberately).
+        openR9Composer(
+          ref,
+          R9ComposerSeed(
+            kind: R9ComposerKind.event,
+            origin: R9ComposerOrigin.calendar,
+            date: workspace.browseDate,
+            fresh: true,
+          ),
+        );
+        return KeyEventResult.handled;
+      case null:
+        return KeyEventResult.ignored;
     }
-    if (typing || composerOpen || auxSurface) {
-      return KeyEventResult.ignored;
-    }
-    // Shortcuts act only inside a real workspace. A deep page (detail) and the
-    // Me hub have nowhere to create — on any platform. Me shows no composer,
-    // so N there would open a draft the user cannot see.
-    if (workspace.hasDetail) return KeyEventResult.ignored;
-    if (workspace.view == R9View.me) return KeyEventResult.ignored;
-    final origin = workspace.view;
-    if (desktop && event.logicalKey == LogicalKeyboardKey.keyN) {
-      // N creates what the visible workspace creates: an event on Calendar,
-      // a to-do everywhere else.
-      openR9Composer(
-        ref,
-        R9ComposerSeed(
-          kind: origin == R9View.calendar
-              ? R9ComposerKind.event
-              : R9ComposerKind.todo,
-          origin: r9ComposerOriginFor(origin),
-          date: origin == R9View.calendar
-              ? workspace.browseDate
-              : r9Day(DateTime.now()),
-          fresh: true,
-        ),
-      );
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.keyE) {
-      // E is a desktop-only event shortcut (the prototype returns early on
-      // mobile, where the composer is a sheet the user opens deliberately).
-      if (!desktop) return KeyEventResult.ignored;
-      openR9Composer(
-        ref,
-        R9ComposerSeed(
-          kind: R9ComposerKind.event,
-          origin: R9ComposerOrigin.calendar,
-          date: workspace.browseDate,
-          fresh: true,
-        ),
-      );
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
   }
 }
 
@@ -1071,24 +1172,29 @@ class _NavButton extends StatelessWidget {
   }
 }
 
-class _SearchButton extends StatelessWidget {
+class _SearchButton extends ConsumerWidget {
   const _SearchButton({required this.onTap});
 
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
+    final binding = ref.watch(
+      shortcutBindingsProvider.select(
+        (bindings) => bindings[ShortcutAction.search]!,
+      ),
+    );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       child: Container(
         height: 32,
         padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(
           color: ds.surface,
           border: Border.all(color: ds.line),
-          borderRadius: BorderRadius.circular(R9Size.r4),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         ),
         child: Row(
           children: [
@@ -1103,7 +1209,7 @@ class _SearchButton extends StatelessWidget {
                 borderRadius: BorderRadius.circular(3),
               ),
               child: Text(
-                '⌘K',
+                shortcutBadgeLabel(binding),
                 style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.faint),
               ),
             ),
@@ -1114,54 +1220,112 @@ class _SearchButton extends StatelessWidget {
   }
 }
 
-class _AiButton extends StatelessWidget {
-  const _AiButton({required this.onTap});
+class _TopBarTabs extends ConsumerWidget {
+  const _TopBarTabs({required this.activeWorkspace});
 
-  final VoidCallback onTap;
+  final bool activeWorkspace;
+
+  static const List<R9View> _visible = [
+    R9View.today,
+    R9View.todo,
+    R9View.calendar,
+  ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r4),
-      child: Container(
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: ds.surface,
-          border: Border.all(color: ds.line),
-          borderRadius: BorderRadius.circular(R9Size.r4),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.auto_awesome_outlined, size: 12, color: ds.primary),
-            const SizedBox(width: 5),
-            Text('AI', style: R9Type.meta.copyWith(color: ds.ink2)),
-          ],
-        ),
-      ),
+    final workspace = ref.watch(r9WorkspaceProvider);
+    final order = [
+      for (final view in workspace.dockOrder)
+        if (view != R9View.me) view,
+    ];
+    String label(R9View view) => switch (view) {
+      R9View.today => r9s.today,
+      R9View.todo => r9s.todo,
+      R9View.calendar => r9s.calendar,
+      R9View.me => r9s.me,
+    };
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      scrollDirection: Axis.horizontal,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      buildDefaultDragHandles: false,
+      itemCount: order.length,
+      onReorderItem: (oldIndex, newIndex) => ref
+          .read(r9WorkspaceProvider.notifier)
+          .reorderTabs(_visible, oldIndex, newIndex),
+      proxyDecorator: (child, index, animation) =>
+          Material(color: ds.bg, child: child),
+      itemBuilder: (context, index) {
+        final target = order[index];
+        return ReorderableDragStartListener(
+          key: ValueKey('r9-top-tab-${target.name}'),
+          index: index,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: _NavButton(
+              label: label(target),
+              active: activeWorkspace && workspace.view == target,
+              onTap: () =>
+                  ref.read(r9WorkspaceProvider.notifier).setView(target),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-class _AvatarButton extends StatelessWidget {
-  const _AvatarButton({
-    required this.initial,
-    required this.active,
-    required this.onTap,
-  });
+enum _AvatarMenuAction { account, me, settings }
+
+class _AvatarButton extends ConsumerWidget {
+  const _AvatarButton({required this.initial, required this.active});
 
   final String? initial;
   final bool active;
-  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
-    return InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
+    return PopupMenuButton<_AvatarMenuAction>(
+      key: const ValueKey('r9-avatar-menu'),
+      tooltip: r9s.accountMenu,
+      position: PopupMenuPosition.under,
+      borderRadius: BorderRadius.circular(15),
+      padding: EdgeInsets.zero,
+      color: ds.surface,
+      onSelected: (action) {
+        final notifier = ref.read(r9WorkspaceProvider.notifier);
+        switch (action) {
+          case _AvatarMenuAction.account:
+            notifier.openOverlay(R9Overlay.account);
+          case _AvatarMenuAction.me:
+            notifier.setView(R9View.me);
+          case _AvatarMenuAction.settings:
+            notifier.openOverlay(R9Overlay.settings);
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:account'),
+          value: _AvatarMenuAction.account,
+          height: 40,
+          child: Text(r9s.accountAndSync),
+        ),
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:me'),
+          value: _AvatarMenuAction.me,
+          height: 40,
+          child: Text(r9s.me),
+        ),
+        PopupMenuItem(
+          key: const ValueKey('r9-avatar-menu:settings'),
+          value: _AvatarMenuAction.settings,
+          height: 40,
+          child: Text(r9s.settings),
+        ),
+      ],
       child: Container(
         width: 30,
         height: 30,

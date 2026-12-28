@@ -163,7 +163,7 @@ class _Notice extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       child: Column(
@@ -171,10 +171,7 @@ class _Notice extends StatelessWidget {
         children: [
           Text(title, style: R9Type.rowTitle.copyWith(color: ds.ink)),
           const SizedBox(height: 6),
-          Text(
-            text,
-            style: R9Type.meta.copyWith(color: ds.muted, height: 1.5),
-          ),
+          Text(text, style: R9Type.meta.copyWith(color: ds.muted, height: 1.5)),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: 10),
             R9Button(
@@ -198,7 +195,12 @@ String _clockText(DateTime value) =>
 String _dayText(DateTime value) =>
     '${value.year}-${_two(value.month)}-${_two(value.day)}';
 
-String _rangeText(DateTime start, DateTime end, bool allDay, String allDayLabel) {
+String _rangeText(
+  DateTime start,
+  DateTime end,
+  bool allDay,
+  String allDayLabel,
+) {
   if (allDay) return '${_dayText(start)} · $allDayLabel';
   return '${_dayText(start)} ${_clockText(start)}–${_clockText(end)}';
 }
@@ -213,15 +215,18 @@ class _SyncSection extends ConsumerWidget {
     final ds = context.r9;
     final prefs = ref.watch(systemCalendarSyncPrefsProvider);
     final status = ref.watch(systemCalendarSyncStatusProvider);
-    final writeAccess =
-        ref.watch(systemCalendarWriteAccessProvider).valueOrNull;
+    final writeAccess = ref
+        .watch(systemCalendarWriteAccessProvider)
+        .valueOrNull;
 
     Future<void> requestWrite() async {
       final service = ref.read(systemCalendarServiceProvider);
       await service.requestWriteAccess();
       ref.invalidate(systemCalendarWriteAccessProvider);
       if (prefs.enabled) {
-        ref.read(systemCalendarSyncRuntimeProvider).requestSync(immediate: true);
+        ref
+            .read(systemCalendarSyncRuntimeProvider)
+            .requestSync(immediate: true);
       }
     }
 
@@ -251,6 +256,7 @@ class _SyncSection extends ConsumerWidget {
     Future<void> confirmCleanup() async {
       final confirmed = await showDialog<bool>(
         context: context,
+        animationStyle: R9Motion.dialogStyle(context),
         builder: (dialogContext) => AlertDialog(
           title: Text(s.cleanupConfirmTitle),
           content: Text(s.cleanupConfirmBody),
@@ -271,9 +277,9 @@ class _SyncSection extends ConsumerWidget {
       final ok = await engine.cleanupDedicatedCalendar();
       if (!context.mounted) return;
       if (ok) {
-        await ref.read(systemCalendarSyncPrefsProvider.notifier).setEnabled(
-          false,
-        );
+        await ref
+            .read(systemCalendarSyncPrefsProvider.notifier)
+            .setEnabled(false);
         ref.invalidate(systemCalendarSnapshotProvider);
         ref.invalidate(systemCalendarCalendarsProvider);
         if (context.mounted) {
@@ -291,14 +297,15 @@ class _SyncSection extends ConsumerWidget {
     Future<void> setMode(SystemCalendarSyncMode mode) async {
       await ref.read(systemCalendarSyncPrefsProvider.notifier).setMode(mode);
       if (ref.read(systemCalendarSyncPrefsProvider).enabled) {
-        ref.read(systemCalendarSyncRuntimeProvider).requestSync(immediate: true);
+        ref
+            .read(systemCalendarSyncRuntimeProvider)
+            .requestSync(immediate: true);
       }
     }
 
     Future<void> retrySync() async {
       final service = ref.read(systemCalendarServiceProvider);
-      if (status.needsWritePermission ||
-          status.error == 'permission') {
+      if (status.needsWritePermission || status.error == 'permission') {
         await service.requestWriteAccess();
         ref.invalidate(systemCalendarWriteAccessProvider);
       }
@@ -520,7 +527,7 @@ class _SyncSection extends ConsumerWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       child: Column(
@@ -546,11 +553,7 @@ class _SyncSection extends ConsumerWidget {
       children: [
         Text(text, style: R9Type.micro.copyWith(color: ds.warn)),
         const SizedBox(height: 6),
-        R9Button(
-          label: actionLabel,
-          small: true,
-          onPressed: () => onAction(),
-        ),
+        R9Button(label: actionLabel, small: true, onPressed: () => onAction()),
       ],
     );
   }
@@ -567,7 +570,7 @@ class _SyncSection extends ConsumerWidget {
     return InkWell(
       key: key,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
@@ -585,10 +588,7 @@ class _SyncSection extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    style: R9Type.fieldValue.copyWith(color: ds.ink),
-                  ),
+                  Text(title, style: R9Type.fieldValue.copyWith(color: ds.ink)),
                   const SizedBox(height: 1),
                   Text(
                     desc,
@@ -633,7 +633,7 @@ class _ConflictsCard extends StatelessWidget {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: ds.bg,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         border: Border.all(color: ds.line),
       ),
       child: Column(
@@ -680,10 +680,15 @@ class _Granted extends ConsumerWidget {
       for (final calendar in snapshot.calendars)
         calendar.id: Color(calendar.colorValue),
     };
-    final enabled = ref.watch(systemCalendarEnabledProvider) ?? const <String>{};
+    final enabled =
+        ref.watch(systemCalendarEnabledProvider) ?? const <String>{};
     final byDay = <DateTime, List<ExternalCalendarEvent>>{};
     for (final event in snapshot.events) {
-      final day = DateTime(event.start.year, event.start.month, event.start.day);
+      final day = DateTime(
+        event.start.year,
+        event.start.month,
+        event.start.day,
+      );
       byDay.putIfAbsent(day, () => []).add(event);
     }
     final days = byDay.keys.toList()..sort();
@@ -761,7 +766,7 @@ class _Granted extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 decoration: BoxDecoration(
                   color: ds.surface,
-                  borderRadius: BorderRadius.circular(R9Size.r4),
+                  borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
                   border: Border.all(color: ds.line),
                 ),
                 child: Row(

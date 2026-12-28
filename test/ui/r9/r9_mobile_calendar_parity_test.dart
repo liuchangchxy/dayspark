@@ -71,6 +71,62 @@ void main() {
     expect(find.text('写季度复盘'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  r9TestWidgets('returning from a day event restores the agenda scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(tester, locale: const Locale('zh'));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final calendar = (await db.select(db.calendars).get()).first.id;
+    for (var hour = 0; hour < 20; hour++) {
+      await db
+          .into(db.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calendar,
+              summary: '议程 $hour',
+              startDt: DateTime(today.year, today.month, today.day, hour, 10),
+              endDt: DateTime(today.year, today.month, today.day, hour, 50),
+            ),
+          );
+    }
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('日历').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日').first);
+    await tester.pumpAndSettle();
+
+    // The pager itself scrolls horizontally; the agenda is the vertical list.
+    final vertical = find.byWidgetPredicate(
+      (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    );
+    await tester.scrollUntilVisible(
+      find.text('议程 12'),
+      160,
+      scrollable: vertical.first,
+    );
+    await tester.pumpAndSettle();
+    final offset = tester.state<ScrollableState>(vertical.first).position.pixels;
+    expect(offset, greaterThan(0));
+
+    await tester.tap(find.text('议程 12'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarPage), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarPage), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(vertical.first).position.pixels,
+      closeTo(offset, 1),
+    );
+  });
 }
 
 void eventDetailParity() {

@@ -1,22 +1,35 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:dayspark_contracts/dayspark_contracts.dart';
+import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/navigation/r9_view.dart';
+import '../../domain/navigation/start_view.dart';
 import 'format.dart';
 
-enum R9View { today, todo, calendar, me }
+export '../../domain/navigation/r9_view.dart';
 
 enum R9TodoMode { unscheduled, all, due }
 
-enum R9Overlay { none, settings, account, search, ai, stats, systemCalendar }
+enum R9Overlay {
+  none,
+  settings,
+  account,
+  search,
+  ai,
+  stats,
+  systemCalendar,
+  recurring,
+}
 
 class R9Workspace {
   const R9Workspace({
     this.view = R9View.today,
     this.viewStack = const [],
     this.dockOrder = defaultDockOrder,
+    this.startView = R9View.today,
     required this.browseDate,
     this.todoMode = R9TodoMode.all,
     this.overlay = R9Overlay.none,
@@ -27,6 +40,8 @@ class R9Workspace {
     this.lastEventOccurrence = const {},
     this.calendarFilterId,
     this.tagFilterId,
+    this.spaceFilter,
+    this.autonomyFilter,
     this.settingsSection,
     this.planOpen = true,
     this.expandedGroups = const {},
@@ -48,6 +63,11 @@ class R9Workspace {
     R9View.calendar,
     R9View.me,
   ];
+
+  /// The page the app opens on. Stored under `default_tab` (the same key the
+  /// retired three-tab `AppTab` model used) so an existing choice survives.
+  /// Every workspace view can be chosen, including Me.
+  final R9View startView;
   final DateTime browseDate;
   final R9TodoMode todoMode;
   final R9Overlay overlay;
@@ -61,6 +81,16 @@ class R9Workspace {
   final Map<int, DateTime> lastEventOccurrence;
   final int? calendarFilterId;
   final int? tagFilterId;
+
+  /// Space slug the to-do list is narrowed to (null = all spaces). It lives
+  /// here rather than in the page's State so opening a detail or switching
+  /// tabs never silently resets the user's filter.
+  final String? spaceFilter;
+
+  /// AI autonomy judgement the to-do list is narrowed to (R9.1 §53):
+  /// `autonomous`, `human_required` or null (any). Together with the calendar,
+  /// tag and space filters it narrows the current view only.
+  final String? autonomyFilter;
 
   /// Which settings section the overlay opens on. External entries (Me → About)
   /// set this; the settings page itself keeps its own live section after that.
@@ -91,6 +121,7 @@ class R9Workspace {
     R9View? view,
     List<R9View>? viewStack,
     List<R9View>? dockOrder,
+    R9View? startView,
     DateTime? browseDate,
     R9TodoMode? todoMode,
     R9Overlay? overlay,
@@ -101,6 +132,8 @@ class R9Workspace {
     Map<int, DateTime>? lastEventOccurrence,
     Object? calendarFilterId = _unset,
     Object? tagFilterId = _unset,
+    Object? spaceFilter = _unset,
+    Object? autonomyFilter = _unset,
     Object? settingsSection = _unset,
     bool? planOpen,
     Map<String, bool>? expandedGroups,
@@ -110,6 +143,7 @@ class R9Workspace {
       view: view ?? this.view,
       viewStack: viewStack ?? this.viewStack,
       dockOrder: dockOrder ?? this.dockOrder,
+      startView: startView ?? this.startView,
       browseDate: browseDate ?? this.browseDate,
       todoMode: todoMode ?? this.todoMode,
       overlay: overlay ?? this.overlay,
@@ -132,6 +166,12 @@ class R9Workspace {
       tagFilterId: identical(tagFilterId, _unset)
           ? this.tagFilterId
           : tagFilterId as int?,
+      spaceFilter: identical(spaceFilter, _unset)
+          ? this.spaceFilter
+          : spaceFilter as String?,
+      autonomyFilter: identical(autonomyFilter, _unset)
+          ? this.autonomyFilter
+          : autonomyFilter as String?,
       settingsSection: identical(settingsSection, _unset)
           ? this.settingsSection
           : settingsSection as String?,
@@ -155,30 +195,77 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsMode = 'r9_workspace_todo_mode';
   static const _prefsCalendar = 'r9_workspace_calendar_filter';
   static const _prefsTag = 'r9_workspace_tag_filter';
+  static const _prefsSpace = 'r9_workspace_space_filter';
+  static const _prefsAutonomy = 'r9_workspace_autonomy_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
+  bool _disposed = false;
+  DateTime? _lastToday;
+  bool _browsedThisSession = false;
+  bool _restored = false;
 
   @override
   R9Workspace build() {
-    final now = DateTime.now();
-    _restore();
-    return R9Workspace(browseDate: r9Day(now));
+    ref.onDispose(() => _disposed = true);
+    // Keep this listener alive for the notifier's lifetime; the clock update
+    // itself does not change workspace state, only the rollover reaction does.
+    ref.listen<DateTime>(r9ClockProvider, (_, now) => _onClockChanged(now));
+    final today = r9Day(ref.read(r9ClockProvider));
+    _lastToday = today;
+    _browsedThisSession = false;
+    _restored = false;
+    final initial = R9Workspace(browseDate: today);
+    Future.microtask(_restore);
+    return initial;
+  }
+
+  /// Advances the remembered browse date when a real day boundary passes and
+  /// the user was still on the previous "today". An explicitly browsed date
+  /// (or one restored from a different day) stays untouched.
+  void _onClockChanged(DateTime now) {
+    final today = r9Day(now);
+    final previous = _lastToday;
+    _lastToday = today;
+    if (previous == null || !today.isAfter(previous) || !_restored) return;
+    if (!r9SameDay(state.browseDate, previous) && _browsedThisSession) return;
+    final current = state;
+    if (!r9SameDay(current.browseDate, previous)) return;
+    final rail = current.railStart;
+    final nextRail = rail != null && r9SameDay(rail, r9AddDays(previous, -1))
+        ? r9AddDays(today, -1)
+        : rail;
+    state = current.copyWith(browseDate: today, railStart: nextRail);
+    _persist();
   }
 
   Future<void> _restore() async {
     try {
+      if (_disposed) return;
       final prefs = await SharedPreferences.getInstance();
+      if (_disposed) return;
+      final today = r9Day(ref.read(r9ClockProvider));
       final browse = prefs.getInt(_prefsBrowse);
       final rail = prefs.getInt(_prefsRail);
       final mode = prefs.getInt(_prefsMode);
       final calendarId = prefs.getInt(_prefsCalendar);
       final tagId = prefs.getInt(_prefsTag);
+      final space = prefs.getString(_prefsSpace);
+      final autonomy = prefs.getString(_prefsAutonomy);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
-      var next = state.copyWith(dockOrder: dockOrder);
+      final startView = parseStartView(prefs.getString(defaultTabPrefKey));
+      _browsedThisSession =
+          browse != null &&
+          r9Day(DateTime.fromMillisecondsSinceEpoch(browse)) != today;
+      var next = state.copyWith(dockOrder: dockOrder, startView: startView);
       if (browse != null) {
+        final restored = r9Day(DateTime.fromMillisecondsSinceEpoch(browse));
+        // Only a browse date saved on the previous civil day is a stale
+        // "today"; an older saved date was an explicit past-day choice.
         next = next.copyWith(
-          browseDate: r9Day(DateTime.fromMillisecondsSinceEpoch(browse)),
+          browseDate: restored.isBefore(r9AddDays(today, -1))
+              ? restored
+              : (restored.isBefore(today) ? today : restored),
         );
       }
       if (rail != null) {
@@ -192,7 +279,16 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       if (calendarId != null || tagId != null) {
         next = next.copyWith(calendarFilterId: calendarId, tagFilterId: tagId);
       }
+      if (space != null && space.isNotEmpty) {
+        next = next.copyWith(spaceFilter: space);
+      }
+      // An unknown saved token is ignored rather than guessed (§53).
+      if (autonomy == aiAutonomyAutonomous ||
+          autonomy == aiAutonomyHumanRequired) {
+        next = next.copyWith(autonomyFilter: autonomy);
+      }
       if (planOpen != null) next = next.copyWith(planOpen: planOpen);
+      _restored = true;
       state = next;
     } catch (error) {
       debugPrint('workspace: restore failed: $error');
@@ -225,11 +321,24 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
         } else {
           await prefs.setInt(_prefsTag, tagId);
         }
+        final space = snapshot.spaceFilter;
+        if (space == null || space.isEmpty) {
+          await prefs.remove(_prefsSpace);
+        } else {
+          await prefs.setString(_prefsSpace, space);
+        }
+        final autonomy = snapshot.autonomyFilter;
+        if (autonomy == null || autonomy.isEmpty) {
+          await prefs.remove(_prefsAutonomy);
+        } else {
+          await prefs.setString(_prefsAutonomy, autonomy);
+        }
         await prefs.setBool(_prefsPlanOpen, snapshot.planOpen);
         await prefs.setString(
           _prefsDockOrder,
           snapshot.dockOrder.map((view) => view.name).join(','),
         );
+        await prefs.setString(defaultTabPrefKey, snapshot.startView.name);
       } catch (error) {
         debugPrint('workspace: save failed: $error');
       }
@@ -251,18 +360,50 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     return parsed;
   }
 
-  /// Moves a bottom-navigation tab after a long-press drag and persists it.
+  /// Sets the page the app opens on next launch and persists it immediately.
+  void setStartView(R9View view) {
+    if (state.startView == view) return;
+    state = state.copyWith(startView: view);
+    _persist();
+  }
+
+  /// Restores the default dock/top-bar order after a user reorder.
+  void resetDockOrder() {
+    if (listEquals(state.dockOrder, R9Workspace.defaultDockOrder)) return;
+    state = state.copyWith(dockOrder: R9Workspace.defaultDockOrder);
+    _persist();
+  }
+
+  /// Moves a bottom-navigation tab after a long-press drag or a desktop
+  /// top-bar tab after a mouse drag, then persists the shared order.
   void reorderDock(int oldIndex, int newIndex) {
-    final order = [...state.dockOrder];
-    if (oldIndex < 0 ||
-        oldIndex >= order.length ||
+    reorderTabs(state.dockOrder, oldIndex, newIndex);
+  }
+
+  /// Moves a tab inside [visible] while every hidden view (for example `me`
+  /// on the desktop top bar) keeps its slot. Desktop top-bar tabs and the
+  /// mobile dock therefore share one persisted relative order.
+  void reorderTabs(List<R9View> visible, int oldIndex, int newIndex) {
+    final allowed = visible.toSet();
+    final visibleOrder = [
+      for (final view in state.dockOrder)
+        if (allowed.contains(view)) view,
+    ];
+    if (visibleOrder.length != visible.length ||
+        oldIndex < 0 ||
+        oldIndex >= visibleOrder.length ||
         newIndex < 0 ||
-        newIndex >= order.length ||
+        newIndex >= visibleOrder.length ||
         oldIndex == newIndex) {
       return;
     }
-    final moved = order.removeAt(oldIndex);
-    order.insert(newIndex, moved);
+    final moved = visibleOrder.removeAt(oldIndex);
+    visibleOrder.insert(newIndex, moved);
+    var next = 0;
+    final order = [
+      for (final view in state.dockOrder)
+        if (allowed.contains(view)) visibleOrder[next++] else view,
+    ];
     state = state.copyWith(dockOrder: order);
     _persist();
   }
@@ -324,6 +465,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   }
 
   void setBrowseDate(DateTime date) {
+    _browsedThisSession = true;
     final day = r9Day(date);
     final start = state.railStart;
     // Keep the remembered week when the new day is still inside it; only
@@ -340,9 +482,11 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   }
 
   void resetRailToToday() {
+    _browsedThisSession = false;
+    final today = r9Day(ref.read(r9ClockProvider));
     state = state.copyWith(
-      browseDate: r9Day(DateTime.now()),
-      railStart: r9AddDays(r9Day(DateTime.now()), -1),
+      browseDate: today,
+      railStart: r9AddDays(today, -1),
     );
     _persist();
   }
@@ -465,13 +609,43 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     );
   }
 
-  void setFilter({int? calendarId, int? tagId}) {
-    state = state.copyWith(calendarFilterId: calendarId, tagFilterId: tagId);
+  /// Applies the filter sheet's selection. Omitted arguments clear the
+  /// calendar/tag/autonomy filters; callers that remove one chip pass the
+  /// filters that should stay.
+  void setFilter({int? calendarId, int? tagId, String? autonomy}) {
+    state = state.copyWith(
+      calendarFilterId: calendarId,
+      tagFilterId: tagId,
+      autonomyFilter:
+          autonomy == aiAutonomyAutonomous ||
+              autonomy == aiAutonomyHumanRequired
+          ? autonomy
+          : null,
+    );
+    _persist();
+  }
+
+  /// Clears only the AI autonomy judgement filter; other filters stay.
+  void clearAutonomyFilter() {
+    if (state.autonomyFilter == null) return;
+    state = state.copyWith(autonomyFilter: null);
+    _persist();
+  }
+
+  void setSpaceFilter(String? slug) {
+    final next = (slug == null || slug.isEmpty) ? null : slug;
+    if (state.spaceFilter == next) return;
+    state = state.copyWith(spaceFilter: next);
     _persist();
   }
 
   void clearFilter() {
-    state = state.copyWith(calendarFilterId: null, tagFilterId: null);
+    state = state.copyWith(
+      calendarFilterId: null,
+      tagFilterId: null,
+      spaceFilter: null,
+      autonomyFilter: null,
+    );
     _persist();
   }
 
@@ -557,5 +731,8 @@ final r9SearchProvider = NotifierProvider<R9SearchNotifier, R9SearchState>(
   R9SearchNotifier.new,
 );
 
-/// Minute clock shared by Now cards, the top-bar clock and timeline now-lines.
+/// Single source of "now" for the R9 workspace: Now cards, the top-bar clock,
+/// timeline now-lines, today's Action projection and the browse-date rollover.
+/// The shell's 30s ticker and resume hook write this provider; nothing else
+/// reads `DateTime.now()` directly for today's date.
 final r9ClockProvider = StateProvider<DateTime>((ref) => DateTime.now());

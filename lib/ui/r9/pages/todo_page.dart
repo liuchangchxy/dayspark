@@ -6,12 +6,17 @@ import '../../../domain/providers/action_projection_provider.dart';
 import '../../../domain/providers/calendar_view_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todo_batch_provider.dart';
+import '../../../domain/providers/todo_pin.dart';
+import '../../../domain/providers/todo_pin_provider.dart';
+import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/records/writers/todo_batch_writer.dart';
 import '../../../l10n/r9_calendar_strings.dart';
 import '../../../l10n/r9_strings.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart';
+import '../ai_entry.dart';
 import '../composer_draft.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -44,8 +49,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   int _lockedInstanceCount = 0;
 
   bool get _allSelected =>
-      _selectableIds.isNotEmpty &&
-      _selectableIds.every(_selected.contains);
+      _selectableIds.isNotEmpty && _selectableIds.every(_selected.contains);
 
   void _enterSelection([int? initialId]) {
     setState(() {
@@ -190,6 +194,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     final count = _selected.length;
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(r9s.batchDeleteTitle(count)),
         content: Text(r9s.batchDeleteBody),
@@ -232,6 +237,35 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       ),
       successMessage: (result) => r9s.batchDueChanged(result.changedCount),
     );
+  }
+
+  Future<void> _batchPin(
+    BuildContext context,
+    TodoPinPosition? position,
+  ) async {
+    if (_selected.isEmpty) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final ids = _selected.toList();
+    try {
+      await container.read(setTodosPinProvider)(ids, position);
+      if (!mounted) return;
+      _exitSelection();
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(
+            switch (position) {
+              TodoPinPosition.top => r9s.batchPinnedTop(ids.length),
+              TodoPinPosition.bottom => r9s.batchPinnedBottom(ids.length),
+              null => r9s.batchUnpinned(ids.length),
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 todo batch pin: action failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+    }
   }
 
   Future<void> _batchSetCalendar(BuildContext context) async {
@@ -308,6 +342,12 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       allocationMap.putIfAbsent(item.todo.id, () => []).add(item);
     }
 
+    // The desktop head and the phone 待安排 door count the same rows the
+    // planning sheet lists: unscheduled todos visible under the workspace
+    // filters and not hidden from the calendar.
+    final unscheduledCount = (unplanned.valueOrNull ?? const [])
+        .where((todo) => _passFilter(todo, workspace, tagMap))
+        .length;
     final allPending = [
       ...pending.valueOrNull ?? const <Todo>[],
       ...unplanned.valueOrNull ?? const <Todo>[],
@@ -407,7 +447,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             margin: const EdgeInsets.only(bottom: 6),
             decoration: BoxDecoration(
               color: context.r9.warnSoft,
-              borderRadius: BorderRadius.circular(R9Size.r3),
+              borderRadius: BorderRadius.circular(context.r9.r(R9Size.r3)),
             ),
             child: Row(
               children: [
@@ -444,9 +484,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             today,
             workspace,
             uniqueActive,
-            unscheduledCount: (unplanned.valueOrNull ?? const [])
-                .where((todo) => _passFilter(todo, workspace, tagMap))
-                .length,
+            unscheduledCount: unscheduledCount,
           ),
         // todo.js `todoDesktop` puts the rail under the head in All and Due;
         // mobile.js keeps it for the Due tab only (`.m-rail`), so a phone's
@@ -463,7 +501,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             stateMap,
             todos: uniqueActive,
           ),
-        if (workspace.calendarFilterId != null || workspace.tagFilterId != null)
+        _spaceFilterBar(context, ref, workspace),
+        if (workspace.calendarFilterId != null ||
+            workspace.tagFilterId != null ||
+            workspace.spaceFilter != null ||
+            workspace.autonomyFilter != null)
           _filterLine(context, ref, workspace, calendars),
         body,
       ],
@@ -488,6 +530,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                   tooltip: r9s.select,
                   onPressed: _selectableIds.isEmpty ? null : _enterSelection,
                 ),
+                const R9AiEntryButton(),
                 R9IconButton(
                   icon: Icons.search,
                   size: R9Size.touchTarget,
@@ -502,7 +545,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 ),
               ],
             ),
-          if (!_selectionMode) _mobileFilters(context, ref, workspace),
+          if (!_selectionMode)
+            _mobileFilters(context, ref, workspace, unscheduledCount),
           if (workspace.todoMode == R9TodoMode.due)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -525,7 +569,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
             ),
           ),
-          R9ComposerSlot(origin: R9ComposerOrigin.todo, fallbackDate: browse),
+          R9ComposerSlot(
+            origin: R9ComposerOrigin.todo,
+            fallbackDate: browse.isBefore(today) ? today : browse,
+          ),
         ],
       );
     }
@@ -640,6 +687,31 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                     ? () => _batchSetCalendar(context)
                     : null,
               ),
+              R9Button(
+                key: const ValueKey('todo-batch:pin-top'),
+                label: r9s.batchPinTop,
+                small: true,
+                icon: Icons.push_pin_outlined,
+                onPressed: hasSelection
+                    ? () => _batchPin(context, TodoPinPosition.top)
+                    : null,
+              ),
+              R9Button(
+                key: const ValueKey('todo-batch:pin-bottom'),
+                label: r9s.batchPinBottom,
+                small: true,
+                icon: Icons.push_pin_outlined,
+                onPressed: hasSelection
+                    ? () => _batchPin(context, TodoPinPosition.bottom)
+                    : null,
+              ),
+              R9Button(
+                key: const ValueKey('todo-batch:unpin'),
+                label: r9s.batchUnpin,
+                small: true,
+                variant: R9ButtonVariant.ghost,
+                onPressed: hasSelection ? () => _batchPin(context, null) : null,
+              ),
             ],
           ),
         ],
@@ -681,6 +753,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           tabs,
           const SizedBox(width: 14),
           Expanded(
+            flex: 2,
             child: Text(
               count,
               maxLines: 1,
@@ -698,14 +771,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           ),
           const SizedBox(width: 8),
           R9Button(
-            label: r9s.filter,
-            small: true,
-            icon: Icons.filter_alt_outlined,
-            onPressed: () => showFilterSheet(context, ref),
-          ),
-          const SizedBox(width: 8),
-          R9Button(
-            label: '${r9s.toSchedule} $unscheduledCount',
+            label: r9s.unplannedCount(unscheduledCount),
             small: true,
             icon: R9Icons.plan,
             onPressed: () => _openPlanning(context, ref),
@@ -715,6 +781,13 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     );
   }
 
+  /// One source of truth for whether a filter is active on the todo page.
+  bool _hasActiveFilter(R9Workspace workspace) =>
+      workspace.calendarFilterId != null ||
+      workspace.tagFilterId != null ||
+      workspace.spaceFilter != null ||
+      workspace.autonomyFilter != null;
+
   /// mobile.js `.m-filters`: the three modes stretched across the width with a
   /// single 44px filter button on the right, hairline below. Unlike desktop,
   /// there is no count line — each group header carries its own count.
@@ -722,6 +795,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     BuildContext context,
     WidgetRef ref,
     R9Workspace workspace,
+    int unscheduledCount,
   ) {
     final ds = context.r9;
     final tabs = R9Segmented<R9TodoMode>(
@@ -737,20 +811,44 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       ],
     );
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: tabs),
-          const SizedBox(width: 8),
-          R9IconButton(
-            icon: Icons.filter_alt_outlined,
-            size: R9Size.touchTarget,
-            iconSize: 17,
-            tooltip: r9s.filter,
-            onPressed: () => showFilterSheet(context, ref),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            child: Row(
+              children: [
+                Expanded(child: tabs),
+                const SizedBox(width: 8),
+                R9IconButton(
+                  icon: Icons.filter_alt_outlined,
+                  size: R9Size.touchTarget,
+                  iconSize: 17,
+                  tooltip: _hasActiveFilter(workspace)
+                      ? r9s.filtered
+                      : r9s.filter,
+                  onPressed: () => showFilterSheet(context, ref),
+                ),
+              ],
+            ),
+          ),
+          // R9.1 §54: the phone Todo page opens the same planning sheet as the
+          // Calendar footer; this is what _openPlanning's mobile branch serves.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: R9Button(
+              key: const ValueKey('todo:planning-entry'),
+              label: r9s.planningEntry(unscheduledCount),
+              icon: R9Icons.plan,
+              variant: R9ButtonVariant.ghost,
+              small: true,
+              stretch: true,
+              onPressed: () => _openPlanning(context, ref),
+            ),
           ),
         ],
       ),
@@ -811,9 +909,6 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       return count;
     }
 
-    final filtered =
-        workspace.calendarFilterId != null || workspace.tagFilterId != null;
-
     if (!context.r9Desktop) {
       // mobile.js `.m-rail`: date title (no chevron), the five-day strip, and
       // 回今天 under the strip. `.mrail-today`'s `align-self:flex-end` never
@@ -829,7 +924,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               children: [
                 InkWell(
                   onTap: () => _pickDate(context, ref, workspace.browseDate),
-                  borderRadius: BorderRadius.circular(R9Size.r3),
+                  borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 4,
@@ -887,7 +982,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               child: InkWell(
                 onTap: () =>
                     ref.read(r9WorkspaceProvider.notifier).resetRailToToday(),
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 // mobile.js `.mrail-today`: a bare 32px text button under the
                 // strip — not a boxed ghost button.
                 child: Container(
@@ -923,7 +1018,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             children: [
               InkWell(
                 onTap: () => _pickDate(context, ref, workspace.browseDate),
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 4,
@@ -970,7 +1065,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
               const SizedBox(width: 4),
               R9Button(
-                label: filtered ? r9s.filtered : r9s.filter,
+                label: _hasActiveFilter(workspace) ? r9s.filtered : r9s.filter,
                 small: true,
                 variant: R9ButtonVariant.ghost,
                 icon: Icons.filter_alt_outlined,
@@ -1033,6 +1128,52 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     );
   }
 
+  String _spaceLabel(SpaceRecord space) {
+    final r9s = R9Strings();
+    if (space.slug == personalSpaceSlug) return r9s.spacePersonal;
+    if (space.slug == sharedSpaceSlug) return r9s.spaceShared;
+    return space.name;
+  }
+
+  Widget _spaceFilterBar(
+    BuildContext context,
+    WidgetRef ref,
+    R9Workspace workspace,
+  ) {
+    final r9s = R9Strings();
+    final spaces =
+        ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    if (spaces.isEmpty) return const SizedBox.shrink();
+    final ds = context.r9;
+    final gutter = context.r9Desktop ? 30.0 : 16.0;
+    return Container(
+      height: 40,
+      alignment: Alignment.centerLeft,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: gutter),
+        children: [
+          _SpaceFilterChip(
+            label: r9s.allSpaces,
+            selected: workspace.spaceFilter == null,
+            color: ds.muted,
+            onTap: () =>
+                ref.read(r9WorkspaceProvider.notifier).setSpaceFilter(null),
+          ),
+          for (final space in spaces)
+            _SpaceFilterChip(
+              label: _spaceLabel(space),
+              selected: workspace.spaceFilter == space.slug,
+              color: r9ColorFromHex(space.color),
+              onTap: () => ref
+                  .read(r9WorkspaceProvider.notifier)
+                  .setSpaceFilter(space.slug),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _filterLine(
     BuildContext context,
     WidgetRef ref,
@@ -1048,12 +1189,31 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     for (final candidate in tags) {
       if (candidate.id == workspace.tagFilterId) tag = candidate;
     }
+    SpaceRecord? space;
+    final spaces = ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    if (workspace.spaceFilter != null) {
+      for (final candidate in spaces) {
+        if (candidate.slug == workspace.spaceFilter) space = candidate;
+      }
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
           Text(r9s.filter, style: R9Type.meta.copyWith(color: ds.muted)),
           const SizedBox(width: 8),
+          if (workspace.spaceFilter != null)
+            R9Chip(
+              label: space != null ? _spaceLabel(space) : workspace.spaceFilter!,
+              leading: R9Dot(
+                color: space != null
+                    ? r9ColorFromHex(space.color)
+                    : ds.muted,
+                size: 6,
+              ),
+              onRemove: () =>
+                  ref.read(r9WorkspaceProvider.notifier).setSpaceFilter(null),
+            ),
           if (calendar != null)
             R9Chip(
               label: calendar.name,
@@ -1063,7 +1223,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
               onRemove: () => ref
                   .read(r9WorkspaceProvider.notifier)
-                  .setFilter(tagId: workspace.tagFilterId),
+                  .setFilter(
+                    tagId: workspace.tagFilterId,
+                    autonomy: workspace.autonomyFilter,
+                  ),
             ),
           if (tag != null) ...[
             const SizedBox(width: 6),
@@ -1072,7 +1235,24 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               leading: R9Dot(color: r9ColorFromHex(tag.color), size: 6),
               onRemove: () => ref
                   .read(r9WorkspaceProvider.notifier)
-                  .setFilter(calendarId: workspace.calendarFilterId),
+                  .setFilter(
+                    calendarId: workspace.calendarFilterId,
+                    autonomy: workspace.autonomyFilter,
+                  ),
+            ),
+          ],
+          if (workspace.autonomyFilter != null) ...[
+            const SizedBox(width: 6),
+            R9Chip(
+              label: r9s.autonomyLabel(workspace.autonomyFilter),
+              leading: R9Dot(
+                color: workspace.autonomyFilter == aiAutonomyHumanRequired
+                    ? ds.warn
+                    : ds.primary,
+                size: 6,
+              ),
+              onRemove: () =>
+                  ref.read(r9WorkspaceProvider.notifier).clearAutonomyFilter(),
             ),
           ],
           const SizedBox(width: 8),
@@ -1110,8 +1290,14 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       });
     var noDue = todos.where((todo) => todo.dueDate == null).toList()
       ..sort((a, b) => b.priority.compareTo(a.priority));
-    withDue = applyTodoSortMode(withDue, sortMode, (todo) => todo);
-    noDue = applyTodoSortMode(noDue, sortMode, (todo) => todo);
+    withDue = applyTodoPins(
+      applyTodoSortMode(withDue, sortMode, (todo) => todo),
+      (todo) => todo,
+    );
+    noDue = applyTodoPins(
+      applyTodoSortMode(noDue, sortMode, (todo) => todo),
+      (todo) => todo,
+    );
 
     if (withDue.isEmpty && noDue.isEmpty) {
       return R9EmptyState(
@@ -1135,28 +1321,28 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       children: [
         if (withDue.isNotEmpty) ...[
           _subHead(context, r9s.dueUnplanned, withDue.length),
-          ...withDue.map(
-            (todo) => _row(
-              context,
-              ref,
-              todo,
-              today,
-              calendars,
-              allocationMap: allocationMap,
-            ),
+          ..._unscheduledRows(
+            context,
+            ref,
+            withDue,
+            today,
+            calendars,
+            allocationMap: allocationMap,
+            reorderKey: 'todo-reorder-unscheduled-due',
+            sortMode: sortMode,
           ),
         ],
         if (noDue.isNotEmpty) ...[
           _subHead(context, r9s.noDueUnplanned, noDue.length),
-          ...noDue.map(
-            (todo) => _row(
-              context,
-              ref,
-              todo,
-              today,
-              calendars,
-              allocationMap: allocationMap,
-            ),
+          ..._unscheduledRows(
+            context,
+            ref,
+            noDue,
+            today,
+            calendars,
+            allocationMap: allocationMap,
+            reorderKey: 'todo-reorder-unscheduled-none',
+            sortMode: sortMode,
           ),
         ],
       ],
@@ -1199,6 +1385,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   }) {
     final showDone = !(ref.watch(hideCompletedProvider).valueOrNull ?? false);
     final sixThings = ref.watch(sixThingsModeProvider);
+    final lookbackDays = ref.watch(todoOverdueLookbackProvider);
+    final overdueSince = r9AddDays(today, -lookbackDays);
 
     // §8.4: a row completed from any surface keeps its place for ~5s. A series
     // is never "done" as an object, so only its finished instance is pinned.
@@ -1233,7 +1421,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       } else if (isToday) {
         dueToday.add(todo);
       } else if (isOverdue) {
-        overdue.add(todo);
+        // §43: the overdue lookback bounds how far back the Overdue group
+        // reaches. Older rows stay stored and searchable, just hidden here.
+        if (!r9Day(due).isBefore(overdueSince)) overdue.add(todo);
       } else if (r9Day(due).isAfter(today)) {
         later.add(todo);
       } else {
@@ -1246,11 +1436,15 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     none.sort((a, b) => b.priority.compareTo(a.priority));
     series.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
     final sortMode = ref.watch(todoSortModeProvider);
-    overdue = applyTodoSortMode(overdue, sortMode, (todo) => todo);
-    dueToday = applyTodoSortMode(dueToday, sortMode, (todo) => todo);
-    later = applyTodoSortMode(later, sortMode, (todo) => todo);
-    none = applyTodoSortMode(none, sortMode, (todo) => todo);
-    series = applyTodoSortMode(series, sortMode, (todo) => todo);
+    List<Todo> orderedGroup(List<Todo> group) => applyTodoPins(
+      applyTodoSortMode(group, sortMode, (todo) => todo),
+      (todo) => todo,
+    );
+    overdue = orderedGroup(overdue);
+    dueToday = orderedGroup(dueToday);
+    later = orderedGroup(later);
+    none = orderedGroup(none);
+    series = orderedGroup(series);
 
     // Pinned records merge into the group they came from, exactly once.
     final present = <int>{
@@ -1304,7 +1498,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       );
     }
 
-    Widget liveRow(Todo todo, String group) {
+    Widget liveRow(Todo todo, String group, {int? reorderIndex}) {
       final occurrence = r9TodoRecurring(todo)
           ? r9OccurrenceOn(todo, today)
           : null;
@@ -1383,6 +1577,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         deleteLabel: rowOccurrenceId == null
             ? r9s.deleteWholeSeries
             : r9s.skipThisOccurrence,
+        onPinTop: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onPinTop,
+        onPinBottom: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onPinBottom,
+        onUnpin: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onUnpin,
+        reorderIndex: reorderIndex,
       );
     }
 
@@ -1396,7 +1594,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todos: overdue,
         count: overdue.length + pinnedIn('overdue').length,
         workspace: workspace,
-        render: (todo) => liveRow(todo, 'overdue'),
+        sortMode: sortMode,
+        render: (todo, reorderIndex) =>
+            liveRow(todo, 'overdue', reorderIndex: reorderIndex),
       ),
       ..._groupSection(
         context,
@@ -1404,10 +1604,14 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         key: 'todo:today',
         label: r9s.dueToday,
         pinned: pinnedIn('today').map(pinnedRow).toList(),
-        todos: sixThings ? _sixThingsOrder(dueToday) : dueToday,
+        todos: sixThings
+            ? applyTodoPins(_sixThingsOrder(dueToday), (todo) => todo)
+            : dueToday,
         count: dueToday.length + pinnedIn('today').length,
         workspace: workspace,
-        render: (todo) => liveRow(todo, 'today'),
+        sortMode: sortMode,
+        render: (todo, reorderIndex) =>
+            liveRow(todo, 'today', reorderIndex: reorderIndex),
         slotCap: sixThings ? 6 : null,
       ),
       ..._groupSection(
@@ -1419,7 +1623,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todos: series,
         count: series.length + pinnedIn('series').length,
         workspace: workspace,
-        render: (todo) => liveRow(todo, 'series'),
+        sortMode: sortMode,
+        render: (todo, reorderIndex) =>
+            liveRow(todo, 'series', reorderIndex: reorderIndex),
       ),
       ..._groupSection(
         context,
@@ -1430,7 +1636,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todos: later,
         count: later.length + pinnedIn('later').length,
         workspace: workspace,
-        render: (todo) => liveRow(todo, 'later'),
+        sortMode: sortMode,
+        render: (todo, reorderIndex) =>
+            liveRow(todo, 'later', reorderIndex: reorderIndex),
       ),
       ..._groupSection(
         context,
@@ -1441,7 +1649,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todos: none,
         count: none.length + pinnedIn('none').length,
         workspace: workspace,
-        render: (todo) => liveRow(todo, 'none'),
+        sortMode: sortMode,
+        render: (todo, reorderIndex) =>
+            liveRow(todo, 'none', reorderIndex: reorderIndex),
       ),
       if (showDone && done.isNotEmpty)
         ..._groupSection(
@@ -1454,7 +1664,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           count: done.length,
           workspace: workspace,
           fallbackOpen: false,
-          render: (todo) {
+          reorderable: false,
+          render: (todo, reorderIndex) {
             final selectable = _noteRow(todo, null, done: true);
             return R9TodoRow(
               todo: todo,
@@ -1469,9 +1680,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               selected: _selected.contains(todo.id),
               selectable: selectable,
               onSelect: selectable ? () => _toggleSelected(todo.id) : null,
-              onLongPress: selectable
-                  ? () => _enterSelection(todo.id)
-                  : null,
+              onLongPress: selectable ? () => _enterSelection(todo.id) : null,
               onToggle: () => _toggle(context, ref, todo, null, done: true),
               onOpen: () =>
                   ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),
@@ -1554,6 +1763,14 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         ..clear()
         ..addAll(ordered);
     }
+    // Pins keep their edge inside the due list too; the row builder below
+    // receives the index only when the group can be dragged.
+    final pinnedRows = applyTodoPins(rows, (row) => row.$1);
+    if (!identical(pinnedRows, rows)) {
+      rows
+        ..clear()
+        ..addAll(pinnedRows);
+    }
 
     final pinned = [
       for (final record in recent)
@@ -1620,7 +1837,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
 
     final groupOpen = workspace.groupOpen('todo:due:done', fallback: false);
 
-    Widget dueRow(Todo todo, String? occurrenceId) {
+    Widget dueRow(Todo todo, String? occurrenceId, {int? reorderIndex}) {
       final selectable = _noteRow(todo, occurrenceId);
       return R9TodoRow(
         todo: todo,
@@ -1673,6 +1890,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         deleteLabel: occurrenceId == null
             ? r9s.deleteWholeSeries
             : r9s.skipThisOccurrence,
+        onPinTop: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinTop,
+        onPinBottom: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinBottom,
+        onUnpin: _pinActions(context, ref, todo, enabled: occurrenceId == null).onUnpin,
       );
     }
 
@@ -1742,8 +1962,23 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (todo, occurrenceId, _) in rows)
-          dueRow(todo, occurrenceId),
+        if (sortMode == TodoSortMode.custom && rows.isNotEmpty)
+          R9ReorderableRows(
+            key: const ValueKey('todo-reorder-due'),
+            ids: [for (final row in rows) row.$1.id],
+            rowBuilder: (context, index) =>
+                dueRow(rows[index].$1, rows[index].$2, reorderIndex: index),
+            onReorder: (oldIndex, newIndex) => _reorder(
+              context,
+              ref,
+              [for (final row in rows) row.$1],
+              oldIndex,
+              newIndex,
+            ),
+          )
+        else
+          for (final (todo, occurrenceId, _) in rows)
+            dueRow(todo, occurrenceId),
         for (final record in pinned) pinnedRow(record),
         if (done.isNotEmpty) ...[
           const SizedBox(height: 2),
@@ -1772,7 +2007,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required List<Todo> todos,
     required int count,
     required R9Workspace workspace,
-    required Widget Function(Todo todo) render,
+    required Widget Function(Todo todo, int? reorderIndex) render,
+    TodoSortMode sortMode = TodoSortMode.defaultOrder,
+    bool reorderable = true,
     bool fallbackOpen = true,
     int? slotCap,
   }) {
@@ -1784,6 +2021,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     final visible = open
         ? (slotCap == null ? todos : todos.take(cap).toList())
         : const <Todo>[];
+    // Custom order: rows in an open, uncapped group can be dragged by their
+    // handle. Six Things caps the group at six slots, so it stays fixed.
+    final canReorder =
+        reorderable && sortMode == TodoSortMode.custom && slotCap == null;
     return [
       R9GroupHeader(
         label: label,
@@ -1799,7 +2040,59 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             .toggleGroup(key, fallback: fallbackOpen),
       ),
       ...pinned,
-      ...visible.map(render),
+      if (open && canReorder && visible.isNotEmpty)
+        R9ReorderableRows(
+          key: ValueKey('todo-reorder-$key'),
+          ids: [for (final todo in visible) todo.id],
+          rowBuilder: (context, index) =>
+              render(visible[index], canReorder ? index : null),
+          onReorder: (oldIndex, newIndex) =>
+              _reorder(context, ref, visible, oldIndex, newIndex),
+        )
+      else
+        ...visible.map((todo) => render(todo, null)),
+    ];
+  }
+
+  List<Widget> _unscheduledRows(
+    BuildContext context,
+    WidgetRef ref,
+    List<Todo> todos,
+    DateTime today,
+    Map<int, Calendar> calendars, {
+    required Map<int, List<TaskAllocationCalendarItem>> allocationMap,
+    required String reorderKey,
+    required TodoSortMode sortMode,
+  }) {
+    if (sortMode != TodoSortMode.custom || todos.isEmpty) {
+      return [
+        for (final todo in todos)
+          _row(
+            context,
+            ref,
+            todo,
+            today,
+            calendars,
+            allocationMap: allocationMap,
+          ),
+      ];
+    }
+    return [
+      R9ReorderableRows(
+        key: ValueKey(reorderKey),
+        ids: [for (final todo in todos) todo.id],
+        rowBuilder: (context, index) => _row(
+          context,
+          ref,
+          todos[index],
+          today,
+          calendars,
+          allocationMap: allocationMap,
+          reorderIndex: index,
+        ),
+        onReorder: (oldIndex, newIndex) =>
+            _reorder(context, ref, todos, oldIndex, newIndex),
+      ),
     ];
   }
 
@@ -1810,6 +2103,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     DateTime today,
     Map<int, Calendar> calendars, {
     Map<int, List<TaskAllocationCalendarItem>> allocationMap = const {},
+    int? reorderIndex,
   }) {
     final occurrence = r9TodoRecurring(todo)
         ? r9OccurrenceOn(todo, today)
@@ -1855,6 +2149,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       deleteLabel: occurrenceId == null
           ? r9s.deleteWholeSeries
           : r9s.skipThisOccurrence,
+      onPinTop: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinTop,
+      onPinBottom: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinBottom,
+      onUnpin: _pinActions(context, ref, todo, enabled: occurrenceId == null).onUnpin,
+      reorderIndex: reorderIndex,
     );
   }
 
@@ -1876,12 +2174,20 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     R9Workspace workspace,
     Map<int, Set<int>> tagMap,
   ) {
+    if (workspace.spaceFilter != null &&
+        (todo.spaceId ?? personalSpaceSlug) != workspace.spaceFilter) {
+      return false;
+    }
     if (workspace.calendarFilterId != null &&
         todo.calendarId != workspace.calendarFilterId) {
       return false;
     }
     if (workspace.tagFilterId != null &&
         !(tagMap[todo.id] ?? const <int>{}).contains(workspace.tagFilterId)) {
+      return false;
+    }
+    if (workspace.autonomyFilter != null &&
+        normalizeAiAutonomyRead(todo.aiAutonomy) != workspace.autonomyFilter) {
       return false;
     }
     return true;
@@ -2126,6 +2432,87 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     Map<String, TaskInstanceState> stateMap,
   ) => stateMap[r9TodoOccurrenceKey(todo, occurrence.occurrenceId)];
 
+  /// Pin actions for one row's menu. A pinned row offers only the actions
+  /// that change its state: a top pin can move to bottom or unpin; a bottom
+  /// pin can move to top or unpin. Recurring instance rows pass
+  /// `enabled: false` — a pin is stored on the series row, not one instance.
+  ({
+    VoidCallback? onPinTop,
+    VoidCallback? onPinBottom,
+    VoidCallback? onUnpin,
+  })
+  _pinActions(
+    BuildContext context,
+    WidgetRef ref,
+    Todo todo, {
+    required bool enabled,
+  }) {
+    if (!enabled) {
+      return (onPinTop: null, onPinBottom: null, onUnpin: null);
+    }
+    final pinnedTop = r9TodoPinnedTop(todo);
+    final pinnedBottom = r9TodoPinnedBottom(todo);
+    return (
+      onPinTop: pinnedTop
+          ? null
+          : () => _setPin(context, ref, todo, TodoPinPosition.top),
+      onPinBottom: pinnedBottom
+          ? null
+          : () => _setPin(context, ref, todo, TodoPinPosition.bottom),
+      onUnpin: (pinnedTop || pinnedBottom)
+          ? () => _setPin(context, ref, todo, null)
+          : null,
+    );
+  }
+
+  Future<void> _setPin(
+    BuildContext context,
+    WidgetRef ref,
+    Todo todo,
+    TodoPinPosition? position,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await ref.read(setTodoPinProvider)(todo.id, position);
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(
+            switch (position) {
+              TodoPinPosition.top => r9s.pinnedToTop,
+              TodoPinPosition.bottom => r9s.pinnedToBottom,
+              null => r9s.unpinned,
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 todo pin: write failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+    }
+  }
+
+  Future<void> _reorder(
+    BuildContext context,
+    WidgetRef ref,
+    List<Todo> visible,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    final ordered = reorderTodoIds(
+      visible,
+      oldIndex: oldIndex,
+      newIndex: newIndex,
+    );
+    if (ordered.isEmpty) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await ref.read(reorderTodosProvider)(ordered);
+    } catch (error) {
+      debugPrint('r9 todo reorder: write failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.reorderFailed)));
+    }
+  }
+
   int _sortDue(Todo a, Todo b, DateTime today) {
     // A series' stored anchor is historical; its row is ordered by the
     // instance on the surface date, exactly like the deadline it prints.
@@ -2193,7 +2580,7 @@ class _RailNavButton extends StatelessWidget {
     final glyph = icon == null ? null : Icon(icon, size: 12, color: ds.muted);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Row(
@@ -2236,15 +2623,15 @@ class _RailDay extends StatelessWidget {
     final isToday = r9SameDay(day, today);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r4),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       child: AnimatedContainer(
         duration: R9Motion.of(context, R9Motion.fast),
         height: 58,
         decoration: BoxDecoration(
           color: selected ? ds.surface : Colors.transparent,
           border: Border.all(color: selected ? ds.line : Colors.transparent),
-          borderRadius: BorderRadius.circular(R9Size.r4),
-          boxShadow: selected ? R9Shadows.one : null,
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+          boxShadow: selected ? R9Shadows.one(context) : null,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -2275,6 +2662,54 @@ class _RailDay extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpaceFilterChip extends StatelessWidget {
+  const _SpaceFilterChip({
+    required this.label,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? color.withValues(alpha: 0.16) : ds.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? color : ds.line),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              R9Dot(color: color, size: 7),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: R9Type.micro.copyWith(
+                  fontSize: 11.5,
+                  color: selected ? ds.ink : ds.muted,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

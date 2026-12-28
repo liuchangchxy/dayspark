@@ -27,9 +27,7 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
     final desktop = context.r9Desktop;
     final s = R9StatsStrings(Localizations.localeOf(context));
     final today = r9Day(ref.watch(r9ClockProvider));
-    final async = ref.watch(
-      todoStatsProvider((period: _period, day: today)),
-    );
+    final async = ref.watch(todoStatsProvider((period: _period, day: today)));
     final report = async.valueOrNull;
 
     final back = R9IconButton(
@@ -79,12 +77,18 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
         if (async.hasError && report == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(s.loadFailed, style: R9Type.meta.copyWith(color: ds.danger)),
+            child: Text(
+              s.loadFailed,
+              style: R9Type.meta.copyWith(color: ds.danger),
+            ),
           )
         else if (report == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(s.loading, style: R9Type.meta.copyWith(color: ds.muted)),
+            child: Text(
+              s.loading,
+              style: R9Type.meta.copyWith(color: ds.muted),
+            ),
           )
         else ...[
           _SummaryGrid(report: report, s: s),
@@ -197,10 +201,9 @@ class _SummaryGrid extends StatelessWidget {
         key: const ValueKey('stats:rate'),
         title: s.rateTitle,
         value: rate == null ? '—' : '${(rate * 100).round()}%',
-        detail: rate == null ? s.noDue : s.dueDetail(
-          report.dueCompleted,
-          report.dueTotal,
-        ),
+        detail: rate == null
+            ? s.noDue
+            : s.dueDetail(report.dueCompleted, report.dueTotal),
       ),
       _StatCard(
         key: const ValueKey('stats:effort'),
@@ -210,10 +213,7 @@ class _SummaryGrid extends StatelessWidget {
             : s.effortValue(report.completedEffortMinutes),
         detail: report.estimatedCompletions == 0
             ? s.effortNoEstimate
-            : s.effortDetail(
-                report.estimatedCompletions,
-                report.completed,
-              ),
+            : s.effortDetail(report.estimatedCompletions, report.completed),
       ),
       _StatCard(
         key: const ValueKey('stats:overdue'),
@@ -236,8 +236,7 @@ class _SummaryGrid extends StatelessWidget {
           spacing: gap,
           runSpacing: gap,
           children: [
-            for (final card in cards)
-              SizedBox(width: cardWidth, child: card),
+            for (final card in cards) SizedBox(width: cardWidth, child: card),
           ],
         );
       },
@@ -264,7 +263,7 @@ class _StatCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
         border: Border.all(color: ds.line),
       ),
       child: Column(
@@ -320,7 +319,7 @@ class _TrendSection extends StatelessWidget {
                 ),
                 Expanded(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(R9Size.r1),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r1)),
                     child: Container(
                       height: 8,
                       color: ds.surface2,
@@ -437,10 +436,7 @@ class _OverdueSection extends StatelessWidget {
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
       const SizedBox(width: 4),
-      Text(
-        label,
-        style: R9Type.micro.copyWith(color: context.r9.muted),
-      ),
+      Text(label, style: R9Type.micro.copyWith(color: context.r9.muted)),
     ],
   );
 }

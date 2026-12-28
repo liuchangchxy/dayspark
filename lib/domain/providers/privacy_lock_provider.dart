@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugPrint, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -195,22 +196,39 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
 
   Future<void> onLifecycleChanged(AppLifecycleState lifecycle) async {
     if (!state.initialized) return;
+    if (lifecycle == AppLifecycleState.resumed) {
+      _pausedDuringAuthentication = false;
+      state = state.copyWith(showAppSwitcherCover: false);
+      return;
+    }
+    // With the lock disabled there is nothing to hide. Desktop windows lose
+    // focus constantly (alt-tab, clicking another window); covering the app on
+    // `inactive` there makes the window look blank for no privacy benefit.
+    if (!state.enabled) return;
+    final coverInAppSwitcher =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     switch (lifecycle) {
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
-        state = state.copyWith(showAppSwitcherCover: true);
+        if (coverInAppSwitcher) {
+          state = state.copyWith(showAppSwitcherCover: true);
+        }
       case AppLifecycleState.paused:
-        state = state.copyWith(showAppSwitcherCover: true);
+        if (coverInAppSwitcher) {
+          state = state.copyWith(showAppSwitcherCover: true);
+        }
         if (state.authenticating) {
           _pausedDuringAuthentication = true;
         } else if (state.enabled && !state.locked) {
           await _lock();
         }
       case AppLifecycleState.resumed:
-        _pausedDuringAuthentication = false;
-        state = state.copyWith(showAppSwitcherCover: false);
+        break;
       case AppLifecycleState.detached:
-        state = state.copyWith(showAppSwitcherCover: true);
+        if (coverInAppSwitcher) {
+          state = state.copyWith(showAppSwitcherCover: true);
+        }
         if (state.authenticating) {
           _pausedDuringAuthentication = true;
         } else if (state.enabled && !state.locked) {

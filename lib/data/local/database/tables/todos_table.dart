@@ -49,4 +49,22 @@ class Todos extends Table {
   TextColumn get syncId => text().nullable()();
   TextColumn get icsUid => text().nullable()();
   IntColumn get serverRev => integer().withDefault(const Constant(0))();
+
+  /// Explicit space slug: built-in personal/shared or a project space.
+  TextColumn get spaceId =>
+      text().nullable().withDefault(const Constant('personal'))();
+
+  /// Provenance: human | agent.
+  TextColumn get createdBy =>
+      text().nullable().withDefault(const Constant('human'))();
+  TextColumn get lastModifiedBy =>
+      text().nullable().withDefault(const Constant('human'))();
+
+  /// R9.1 §53: whether an AI agent can finish this task on its own
+  /// (`autonomous` | `human_required`); null means not judged.
+  TextColumn get aiAutonomy => text().nullable()();
+
+  /// R9.1 §53: optional one-line reason beside the judgement (1–500 chars
+  /// after trim). Forced to null whenever [aiAutonomy] is null.
+  TextColumn get aiAutonomyReason => text().nullable()();
 }

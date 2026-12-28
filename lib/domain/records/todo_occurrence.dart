@@ -1,8 +1,25 @@
+import 'dart:math' as math;
+
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
+
+/// Default civil days back that count as "recently missed" (R9.1 §43).
+const kDefaultOverdueLookbackDays = 30;
+
+/// Default civil days ahead the occurrence picker previews (R9.1 §43).
+const kDefaultUpcomingDays = 90;
+
+/// Bounds that keep a hand-edited or corrupt window value harmless.
+const kMaxWindowDays = 3650;
+
+int _clampLookback(int days) =>
+    days < 1 ? kDefaultOverdueLookbackDays : (days > kMaxWindowDays ? kMaxWindowDays : days);
+
+int _clampUpcoming(int days) =>
+    days < 0 ? 0 : (days > kMaxWindowDays ? kMaxWindowDays : days);
 
 enum TodoOccurrenceExpansionStatus {
   expanded,
@@ -102,8 +119,13 @@ final class ProjectedTaskInstance {
         instant.isBefore(endOfDayInstant);
   }
 
-  /// Ruling E & A: strictly before Action-day boundary and within recent 30 civil days.
-  bool isMissedWithin30Days(DateTime actionDate) {
+  /// Ruling E & A: strictly before Action-day boundary and within the recent
+  /// lookback window (default 30 civil days; R9.1 §43 makes it configurable).
+  bool isMissedWithin30Days(
+    DateTime actionDate, {
+    int lookbackDays = kDefaultOverdueLookbackDays,
+  }) {
+    final lookback = _clampLookback(lookbackDays);
     if (occurrence.nominalAnchor.valueType == RecurrenceValueType.date) {
       final date = occurrence.nominalAnchor as LocalDate;
       final occDate = actionDate.isUtc
@@ -112,72 +134,82 @@ final class ProjectedTaskInstance {
       final startOfDay = actionDate.isUtc
           ? DateTime.utc(actionDate.year, actionDate.month, actionDate.day)
           : DateTime(actionDate.year, actionDate.month, actionDate.day);
-      final thirtyDaysAgo = civilDateAddDays(startOfDay, -30);
-      return occDate.isBefore(startOfDay) && !occDate.isBefore(thirtyDaysAgo);
+      final lookbackStart = civilDateAddDays(startOfDay, -lookback);
+      return occDate.isBefore(startOfDay) && !occDate.isBefore(lookbackStart);
     }
     final instant = occurrence.resolvedStartInstant;
     if (instant == null) return false;
     final DateTime startOfDayInstant;
-    final DateTime thirtyDaysAgoInstant;
+    final DateTime lookbackStartInstant;
     if (actionDate.isUtc) {
       startOfDayInstant = DateTime.utc(actionDate.year, actionDate.month, actionDate.day);
-      thirtyDaysAgoInstant = DateTime.utc(actionDate.year, actionDate.month, actionDate.day - 30);
+      lookbackStartInstant = DateTime.utc(actionDate.year, actionDate.month, actionDate.day - lookback);
     } else {
       final startOfDay = DateTime(actionDate.year, actionDate.month, actionDate.day);
       startOfDayInstant = startOfDay.toUtc();
-      thirtyDaysAgoInstant = civilDateAddDays(startOfDay, -30).toUtc();
+      lookbackStartInstant = civilDateAddDays(startOfDay, -lookback).toUtc();
     }
     return instant.isBefore(startOfDayInstant) &&
-        !instant.isBefore(thirtyDaysAgoInstant);
+        !instant.isBefore(lookbackStartInstant);
   }
 
-  /// Strictly before recent 30 civil-day boundary.
-  bool isEarlierMissed(DateTime actionDate) {
+  /// Strictly before the recent lookback window (default 30 civil days).
+  bool isEarlierMissed(
+    DateTime actionDate, {
+    int lookbackDays = kDefaultOverdueLookbackDays,
+  }) {
+    final lookback = _clampLookback(lookbackDays);
     if (occurrence.nominalAnchor.valueType == RecurrenceValueType.date) {
       final date = occurrence.nominalAnchor as LocalDate;
       final occDate = actionDate.isUtc
           ? DateTime.utc(date.year, date.month, date.day)
           : DateTime(date.year, date.month, date.day);
-      final thirtyDaysAgo = civilDateAddDays(
+      final lookbackStart = civilDateAddDays(
         actionDate.isUtc
             ? DateTime.utc(actionDate.year, actionDate.month, actionDate.day)
             : DateTime(actionDate.year, actionDate.month, actionDate.day),
-        -30,
+        -lookback,
       );
-      return occDate.isBefore(thirtyDaysAgo);
+      return occDate.isBefore(lookbackStart);
     }
     final instant = occurrence.resolvedStartInstant;
     if (instant == null) return false;
-    final DateTime thirtyDaysAgoInstant;
+    final DateTime lookbackStartInstant;
     if (actionDate.isUtc) {
-      thirtyDaysAgoInstant = DateTime.utc(actionDate.year, actionDate.month, actionDate.day - 30);
+      lookbackStartInstant = DateTime.utc(actionDate.year, actionDate.month, actionDate.day - lookback);
     } else {
       final startOfDay = DateTime(actionDate.year, actionDate.month, actionDate.day);
-      thirtyDaysAgoInstant = civilDateAddDays(startOfDay, -30).toUtc();
+      lookbackStartInstant = civilDateAddDays(startOfDay, -lookback).toUtc();
     }
-    return instant.isBefore(thirtyDaysAgoInstant);
+    return instant.isBefore(lookbackStartInstant);
   }
 }
 
 /// Loads one paged window of occurrence projections for [todo].
-/// page = 1: recent 30 civil-day history + future 90 days.
-/// page > 1: [30 * page, 30 * (page - 1)] civil days in the past.
+/// page = 1: recent [lookbackDays] civil-day history + future [upcomingDays]
+/// days (defaults 30 and 90; R9.1 §43).
+/// page > 1: [lookbackDays * page, lookbackDays * (page - 1)] civil days in
+/// the past.
 Future<List<ProjectedTaskInstance>> loadOccurrencePage(
   AppDatabase db,
   Todo todo, {
   required int historyPage,
   required DateTime anchorDate,
+  int lookbackDays = kDefaultOverdueLookbackDays,
+  int upcomingDays = kDefaultUpcomingDays,
 }) async {
+  final pageDays = _clampLookback(lookbackDays);
+  final futureDays = _clampUpcoming(upcomingDays);
   final today = anchorDate.isUtc
       ? DateTime.utc(anchorDate.year, anchorDate.month, anchorDate.day)
       : DateTime(anchorDate.year, anchorDate.month, anchorDate.day);
-  final pastStart = civilDateAddDays(today, -30 * historyPage);
-  final pastEnd = civilDateAddDays(today, -30 * (historyPage - 1));
+  final pastStart = civilDateAddDays(today, -pageDays * historyPage);
+  final pastEnd = civilDateAddDays(today, -pageDays * (historyPage - 1));
   final pastExpansion = expandTodoOccurrences(
     todo,
     startInclusive: pastStart,
     endExclusive: pastEnd,
-    maxOccurrences: 100,
+    maxOccurrences: _occurrenceWindowLimit(pageDays),
   );
   if (pastExpansion.status != TodoOccurrenceExpansionStatus.expanded) {
     return const [];
@@ -187,8 +219,8 @@ Future<List<ProjectedTaskInstance>> loadOccurrencePage(
     final futureExpansion = expandTodoOccurrences(
       todo,
       startInclusive: today,
-      endExclusive: civilDateAddDays(today, 91),
-      maxOccurrences: 100,
+      endExclusive: civilDateAddDays(today, futureDays + 1),
+      maxOccurrences: _occurrenceWindowLimit(futureDays + 1),
     );
     combinedOccurrences = [
       ...pastExpansion.occurrences,
@@ -227,6 +259,12 @@ Future<List<ProjectedTaskInstance>> loadOccurrencePage(
   );
   return items;
 }
+
+/// Expansion limit for a civil-day window. Supported rules produce at most
+/// one occurrence per day, so a window of [days] days never needs more than
+/// [days] + a small margin; the old 100 floor keeps the previous behaviour
+/// for the default windows.
+int _occurrenceWindowLimit(int days) => math.max(100, days + 2);
 
 /// Loads only sparse states whose canonical IDs occur in [expansion].
 /// Call once for each bounded page; never infer state from a recent-N query.

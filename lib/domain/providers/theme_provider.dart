@@ -24,7 +24,13 @@ AppAccent readStoredAccent(SharedPreferences prefs) {
 /// off the token table. [terracotta] is the app's own accent, so it is first
 /// and it is what an install with no stored choice gets.
 enum AppAccent {
-  terracotta('terracotta', '陶土', 'Terracotta', Color(0xFFC2410C), Color(0xFFE0703C)),
+  terracotta(
+    'terracotta',
+    '陶土',
+    'Terracotta',
+    Color(0xFFC2410C),
+    Color(0xFFE0703C),
+  ),
   blue('blue', '蓝', 'Blue', Color(0xFF2D4F7C), Color(0xFF8FB0D9)),
   teal('teal', '青', 'Teal', Color(0xFF3F6B68), Color(0xFF8FB8B2)),
   green('green', '绿', 'Green', Color(0xFF4C6B55), Color(0xFFA3C4A8)),
@@ -127,14 +133,22 @@ class ThemeStyleNotifier extends StateNotifier<AppThemeStyle> {
   }
 
   Future<void> setStyle(AppThemeStyle style) async {
+    final previous = state;
     state = style;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyThemeStyle, style.id);
-    // A new style should read as a new look immediately, not keep the previous
-    // accent until the user changes it separately.
-    await _ref
-        .read(themeColorProvider.notifier)
-        .setAccent(style.suggestedAccent);
+    // Theme style and accent are independent choices. A style only carries its
+    // suggested accent while the user has never picked one, or while the
+    // accent is still the previous style's suggestion; an accent the user
+    // chose themselves survives every style change.
+    final savedAccent = prefs.getString(_keyThemeColor);
+    final followingSuggestion =
+        savedAccent == null || savedAccent == previous.suggestedAccent.id;
+    if (followingSuggestion) {
+      await _ref
+          .read(themeColorProvider.notifier)
+          .setAccent(style.suggestedAccent);
+    }
   }
 }
 
@@ -202,7 +216,6 @@ class ThemeColorNotifier extends StateNotifier<AppAccent> {
   }
 }
 
-
 /// Global text-size preference. Multiplies the platform text scale inside
 /// `MaterialApp.builder`, so every surface (including compact calendar labels)
 /// follows one user choice.
@@ -221,8 +234,10 @@ enum TextScaleOption {
   String nameFor(Locale locale) =>
       locale.languageCode == 'zh' ? zhName : enName;
 
-  static TextScaleOption fromId(String? id) =>
-      values.firstWhere((o) => o.id == id, orElse: () => TextScaleOption.standard);
+  static TextScaleOption fromId(String? id) => values.firstWhere(
+    (o) => o.id == id,
+    orElse: () => TextScaleOption.standard,
+  );
 }
 
 final textScaleOptionProvider =

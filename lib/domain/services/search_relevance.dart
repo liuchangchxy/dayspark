@@ -13,13 +13,33 @@ abstract final class SearchTier {
   static const int exactTitle = 6;
 }
 
+/// Lower-cases ASCII `A-Z` only, matching SQLite's built-in `lower()`.
+///
+/// The DAOs compare `lower(column) LIKE pattern`, and SQLite's `lower()` maps
+/// only ASCII upper-case letters. Dart's `toLowerCase()` folds all Unicode
+/// letters, so a fullwidth query `ＰＤＦ` became `ｐｄｆ` here while the column
+/// stayed `ＰＤＦ` in SQL: searching for text that is in the row verbatim then
+/// matched nothing. Keep both sides on the same ASCII-only rule.
+String asciiLowerCase(String value) {
+  final codes = value.codeUnits;
+  List<int>? out;
+  for (var i = 0; i < codes.length; i++) {
+    final c = codes[i];
+    if (c >= 0x41 && c <= 0x5A) {
+      out ??= List<int>.of(codes);
+      out[i] = c + 0x20;
+    }
+  }
+  return out == null ? value : String.fromCharCodes(out);
+}
+
 /// The LIKE patterns a query produces, with SQL wildcards escaped so a title
 /// containing `%` or `_` is searched for literally.
 class SearchPattern {
   SearchPattern(String query)
-    : needle = query.trim().toLowerCase(),
-      contains = '%${_escape(query.trim().toLowerCase())}%',
-      prefix = '${_escape(query.trim().toLowerCase())}%';
+    : needle = asciiLowerCase(query.trim()),
+      contains = '%${_escape(asciiLowerCase(query.trim()))}%',
+      prefix = '${_escape(asciiLowerCase(query.trim()))}%';
 
   final String needle;
 
@@ -48,17 +68,17 @@ int searchTierOf({
   required bool tagOrCalendarHit,
   required String query,
 }) {
-  final needle = query.trim().toLowerCase();
+  final needle = asciiLowerCase(query.trim());
   if (needle.isEmpty) return SearchTier.none;
-  final lowerTitle = title.toLowerCase();
+  final lowerTitle = asciiLowerCase(title);
   if (lowerTitle == needle) return SearchTier.exactTitle;
   if (lowerTitle.startsWith(needle)) return SearchTier.titlePrefix;
   if (lowerTitle.contains(needle)) return SearchTier.titleContains;
   if (tagOrCalendarHit) return SearchTier.tagOrCalendar;
-  if (location != null && location.toLowerCase().contains(needle)) {
+  if (location != null && asciiLowerCase(location).contains(needle)) {
     return SearchTier.location;
   }
-  if (notes != null && notes.toLowerCase().contains(needle)) {
+  if (notes != null && asciiLowerCase(notes).contains(needle)) {
     return SearchTier.notes;
   }
   return SearchTier.none;

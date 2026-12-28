@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/utils/platform_target.dart';
+import 'notification_service.dart';
 
 /// One alarm the current desired set requires. Alarms are a delivery backend
 /// over the same reminder plan as notifications — never a second truth.
@@ -151,6 +152,43 @@ class AlarmService {
     _known.clear();
   }
 
+  static Future<bool> _defaultCanScheduleExactAlarms() async {
+    if (!isAndroid) return true;
+    return NotificationService().canScheduleExactAlarms();
+  }
+
+  @visibleForTesting
+  static Future<bool> Function() canScheduleExactAlarms =
+      _defaultCanScheduleExactAlarms;
+
+  static Future<bool> _canScheduleExact() async {
+    try {
+      return await canScheduleExactAlarms();
+    } catch (error) {
+      debugPrint('alarm: exact alarm check failed: $error');
+      return false;
+    }
+  }
+
+  static Future<void> _clearManagedAlarms() async {
+    // The transient test ring is independent of the reminder switch; a
+    // foreground resume reconcile must not cut it short while it plays.
+    final existing = await backend.alarms();
+    final managed = existing
+        .where((alarm) => alarm.id != testAlarmId)
+        .toList();
+    if (managed.isEmpty) return;
+    if (managed.length == existing.length) {
+      await backend.stopAll();
+      _known.clear();
+    } else {
+      for (final alarm in managed) {
+        await backend.stop(alarm.id);
+        _known.remove(alarm.id);
+      }
+    }
+  }
+
   static Future<void> scheduleAlarm({
     required int id,
     required String type,
@@ -169,6 +207,7 @@ class AlarmService {
     // A pending OFF wins over work that was queued before it.
     await _toggleTail;
     if (!await isEnabled()) return;
+    if (!await _canScheduleExact()) return;
 
     final alarmId = type == 'event' ? id + 500000 : id + 600000;
     final known = _known[alarmId];
@@ -203,13 +242,19 @@ class AlarmService {
   /// This is the only scheduling path used by the reconciler. It also clears
   /// alarms created by the previous `+500000/+600000` id scheme: they are not
   /// in the desired set, so they become extras and are stopped.
-  static Future<bool> reconcile(List<AlarmRequest> desired) async {
+  static Future<bool> reconcile(
+    List<AlarmRequest> desired, {
+    bool? exactAlarmAllowed,
+  }) async {
     if (!_supported) return false;
     await init();
     if (!_initialized) return false;
     var active = false;
     final operation = _toggleTail.then((_) async {
-      active = await _applyReconcile(desired);
+      active = await _applyReconcile(
+        desired,
+        exactAlarmAllowed: exactAlarmAllowed,
+      );
     });
     _toggleTail = operation.catchError((Object error) {
       debugPrint('alarm: reconcile failed: $error');
@@ -218,26 +263,22 @@ class AlarmService {
     return active;
   }
 
-  static Future<bool> _applyReconcile(List<AlarmRequest> desired) async {
+  static Future<bool> _applyReconcile(
+    List<AlarmRequest> desired, {
+    bool? exactAlarmAllowed,
+  }) async {
     if (!_initialized) return false;
     if (!await isEnabled()) {
-      // The transient test ring is independent of the reminder switch; a
-      // foreground resume reconcile must not cut it short while it plays.
-      final existing = await backend.alarms();
-      final managed = existing
-          .where((alarm) => alarm.id != testAlarmId)
-          .toList();
-      if (managed.isNotEmpty) {
-        if (managed.length == existing.length) {
-          await backend.stopAll();
-          _known.clear();
-        } else {
-          for (final alarm in managed) {
-            await backend.stop(alarm.id);
-            _known.remove(alarm.id);
-          }
-        }
-      }
+      await _clearManagedAlarms();
+      return false;
+    }
+    // alarm 5.2.1 hardcodes setExactAndAllowWhileIdle and swallows
+    // SecurityException while still saving into AlarmStorage and returning
+    // success. Refuse to schedule and clear stale managed entries whenever
+    // exact alarms are unavailable so ordinary notifications take over.
+    final canExact = (exactAlarmAllowed ?? true) && await _canScheduleExact();
+    if (!canExact) {
+      await _clearManagedAlarms();
       return false;
     }
 
@@ -258,6 +299,7 @@ class AlarmService {
       _known.remove(alarm.id);
     }
 
+    var allAccepted = true;
     for (final request in desiredById.values) {
       final current = existing[request.id];
       if (current != null &&
@@ -284,9 +326,11 @@ class AlarmService {
       );
       if (await backend.set(settings)) {
         _known[request.id] = request.dateTime;
+      } else {
+        allAccepted = false;
       }
     }
-    return true;
+    return allAccepted;
   }
 
   /// Future alarms currently owned by the plugin, excluding the transient
@@ -294,6 +338,7 @@ class AlarmService {
   /// actually has anything to ring and when the next one fires.
   static Future<AlarmStatus> status() async {
     if (!_supported) return AlarmStatus.none;
+    if (!await _canScheduleExact()) return AlarmStatus.none;
     await init();
     if (!_initialized) return AlarmStatus.none;
     try {
@@ -327,6 +372,7 @@ class AlarmService {
     DateTime? at,
   }) async {
     if (!_supported) return false;
+    if (!await _canScheduleExact()) return false;
     await init();
     if (!_initialized) return false;
     final when = at ?? DateTime.now().add(const Duration(seconds: 3));
@@ -362,6 +408,7 @@ class AlarmService {
   static void debugReset() {
     backend = const PluginAlarmBackend();
     debugForceNative = false;
+    canScheduleExactAlarms = _defaultCanScheduleExactAlarms;
     _initialized = false;
     _initFuture = null;
     _known.clear();

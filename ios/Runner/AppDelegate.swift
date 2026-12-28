@@ -2,6 +2,7 @@ import EventKit
 import Flutter
 import UIKit
 import flutter_local_notifications
+import workmanager_apple
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -11,6 +12,21 @@ import flutter_local_notifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // BGAppRefreshTask handlers must be registered before launch completes.
+    // The identifier matches kBackgroundSyncUniqueName in
+    // lib/domain/sync/background_sync.dart and Info.plist's
+    // BGTaskSchedulerPermittedIdentifiers; the Dart side only submits the
+    // request once a logged-in, sync-enabled self-hosted account exists.
+    WorkmanagerPlugin.registerPeriodicTask(
+      withIdentifier: "com.dayspark.app.backgroundSync",
+      earliestBeginInSeconds: NSNumber(value: 15 * 60)
+    )
+    // The background isolate boots a headless Flutter engine of its own, so
+    // it needs the generated registrant before secure storage / path_provider
+    // / drift can open the same database and credentials as the UI isolate.
+    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
+      GeneratedPluginRegistrant.register(with: registry)
+    }
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().delegate = self as? UNUserNotificationCenterDelegate
     }
@@ -36,6 +52,30 @@ import flutter_local_notifications
       let messenger = registrar.messenger()
       registerWidgetCommandsChannel(messenger: messenger)
       registerSystemCalendarChannel(messenger: messenger)
+      registerAppSettingsChannel(messenger: messenger)
+    }
+  }
+
+  // Opens this app's page in the system Settings app, where a user who denied
+  // notifications can turn them back on. There is no public deep link into the
+  // per-app notification pane, so the app settings page is the honest target.
+  private func registerAppSettingsChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "com.dayspark.app/app_settings", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "openNotificationSettings":
+        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+          result(false)
+          return
+        }
+        DispatchQueue.main.async {
+          UIApplication.shared.open(url, options: [:]) { opened in
+            result(opened)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
   }
 
@@ -249,7 +289,9 @@ import flutter_local_notifications
       return calendarToMap(existing)
     }
     let calendar = EKCalendar(for: .event, eventStore: store)
-    calendar.title = name
+    // The dedicated calendar title is fixed so callers cannot create a
+    // non-DaySpark local calendar through this channel.
+    calendar.title = dedicatedCalendarName
     // Only a local source is allowed: the dedicated calendar must never be
     // created inside the user's iCloud/Exchange/Google account.
     guard let localSource = store.sources.first(where: { $0.sourceType == .local }) else {

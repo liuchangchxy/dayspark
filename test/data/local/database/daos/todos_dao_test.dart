@@ -85,5 +85,101 @@ void main() {
       expect(todos.length, 1);
       expect(todos.first.summary, 'Due today');
     });
+
+    test(
+      'watchAllIncludingSubtasks returns all non-deleted levels while legacy queries stay top-level',
+      () async {
+        final rootPendingId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Root pending',
+                sortOrder: const Value(1),
+                priority: const Value(2),
+                status: const Value('NEEDS-ACTION'),
+              ),
+            );
+        final rootDoneId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Root done',
+                sortOrder: const Value(2),
+                priority: const Value(1),
+                status: const Value('COMPLETED'),
+              ),
+            );
+        final phaseId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Phase child',
+                sortOrder: const Value(3),
+                priority: const Value(1),
+                status: const Value('NEEDS-ACTION'),
+                parentId: Value(rootDoneId),
+              ),
+            );
+        final leafCancelledId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Leaf cancelled',
+                sortOrder: const Value(4),
+                priority: const Value(1),
+                status: const Value('CANCELLED'),
+                parentId: Value(phaseId),
+              ),
+            );
+        final deletedChildId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Deleted child',
+                sortOrder: const Value(5),
+                status: const Value('NEEDS-ACTION'),
+                parentId: Value(rootPendingId),
+                deletedAt: Value(DateTime(2026, 12, 29)),
+              ),
+            );
+        final orphanId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Orphan child',
+                sortOrder: const Value(6),
+                status: const Value('NEEDS-ACTION'),
+                parentId: Value(deletedChildId),
+              ),
+            );
+
+        final allIncluding = await db.todosDao
+            .watchAllIncludingSubtasks()
+            .first;
+        expect(
+          allIncluding.map((t) => t.id),
+          [rootPendingId, rootDoneId, phaseId, leafCancelledId, orphanId],
+        );
+
+        // Existing top-level queries keep parentId.isNull() unchanged.
+        final pending = await db.todosDao.watchPending().first;
+        expect(pending.map((t) => t.id), [rootPendingId]);
+
+        final completed = await db.todosDao.watchCompleted().first;
+        expect(completed.map((t) => t.id), [rootDoneId]);
+
+        final topLevelAll = await db.todosDao.watchAllNotDeleted().first;
+        expect(
+          topLevelAll.map((t) => t.id),
+          unorderedEquals([rootPendingId, rootDoneId]),
+        );
+      },
+    );
   });
 }

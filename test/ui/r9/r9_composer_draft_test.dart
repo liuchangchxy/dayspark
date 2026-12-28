@@ -255,4 +255,46 @@ void main() {
     expect(draft()!.appliedTemplateId, isNull);
     expect(draft()!.appliedTemplateTitle, isNull);
   });
+
+  test('closing a draft clears NLP suggestions and prevents stale reopen', () {
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo, capture: true),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    notifier.setTitle('明天写周报');
+    expect(draft()!.suggestions, isNotEmpty);
+
+    notifier.close();
+    expect(draft(), isNull);
+
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo, capture: true),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    expect(draft()!.suggestions, isEmpty);
+  });
+
+  test('reopening/switching drops suggestions whose source does not match title', () {
+    final notifier = container.read(r9ComposerProvider.notifier);
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    notifier.setTitle('明天写周报');
+    final stale = draft()!.suggestions;
+    expect(stale, isNotEmpty);
+
+    // Simulate a live draft with notes whose title changed without clearing
+    // stale suggestions (e.g. restored/switched draft state).
+    notifier.update((d) => d.copyWith(title: '', notes: 'keep'));
+    expect(draft()!.suggestions, stale);
+
+    notifier.open(
+      const R9ComposerSeed(kind: R9ComposerKind.todo, title: '普通待办'),
+      now: DateTime(2026, 12, 8, 9),
+    );
+    expect(draft()!.title, '普通待办');
+    expect(draft()!.suggestions, isEmpty);
+  });
 }

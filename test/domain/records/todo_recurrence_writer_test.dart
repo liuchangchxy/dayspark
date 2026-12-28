@@ -2,11 +2,16 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
+import 'package:dayspark/infrastructure/platform/notification_service.dart';
+import 'package:dayspark/ui/r9/composer_draft.dart';
+import 'package:dayspark/ui/r9/composer_submit.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 RecurrenceSpec _spec({
   String timezone = 'Asia/Shanghai',
@@ -24,6 +29,7 @@ void main() {
   late AppDatabase db;
   late int calendarId;
 
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(tzdata.initializeTimeZones);
 
   setUp(() async {
@@ -234,4 +240,64 @@ void main() {
       throwsA(isA<ArgumentError>()),
     );
   });
+
+  test(
+    'ensureTodoRecurrenceTimeZonesInitialized keeps pinned tz.local and composer repeat zone',
+    () {
+      tz.setLocalLocation(tz.getLocation('America/Los_Angeles'));
+
+      ensureTodoRecurrenceTimeZonesInitialized();
+      expect(tz.local.name, 'America/Los_Angeles');
+
+      final draft = R9ComposerDraft(
+        kind: R9ComposerKind.todo,
+        origin: R9ComposerOrigin.todo,
+        dueHasTime: true,
+        repeatRule: 'FREQ=DAILY',
+        calendarId: calendarId,
+      );
+      final spec = buildTodoRecurrenceSpec(draft, DateTime(2026, 12, 28, 17));
+      expect(spec, isNotNull);
+      expect(spec!.timeZone, 'America/Los_Angeles');
+      expect(spec.anchor.value.canonical, '2026-12-28T17:00:00');
+      final occurrences = const RecurrenceEngine().expand(
+        spec,
+        window: InstantWindow(
+          startInclusive: DateTime.utc(2026, 12, 28, 0),
+          endExclusive: DateTime.utc(2026, 12, 30, 0),
+        ),
+        limit: 1,
+      );
+      expect(occurrences, hasLength(1));
+      // 2026-12-28 17:00 PST (UTC-8) resolves to 2026-12-29T01:00:00Z,
+      // not 2026-12-28T17:00:00Z (which would happen if tz.local reset to UTC).
+      expect(
+        occurrences.single.resolvedInstant,
+        DateTime.utc(2026, 12, 29, 1, 0),
+      );
+      expect(
+        occurrences.single.occurrenceId.value,
+        'v1:DT:2026-12-28T17:00:00@America/Los_Angeles',
+      );
+      expect(tz.local.name, 'America/Los_Angeles');
+    },
+  );
+
+  test(
+    'refreshLocalTimeZone keeps pinned tz.local when platform lookup fails',
+    () async {
+      tz.setLocalLocation(tz.getLocation('America/Los_Angeles'));
+      const channel = MethodChannel('flutter_timezone');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'UNAVAILABLE', message: 'tz failed');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await NotificationService.refreshLocalTimeZone();
+
+      expect(tz.local.name, 'America/Los_Angeles');
+    },
+  );
 }

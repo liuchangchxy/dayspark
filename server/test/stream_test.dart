@@ -157,6 +157,7 @@ void main() {
         port: 0,
         jwtSecret: 'test-secret',
         sseHeartbeat: const Duration(milliseconds: 40),
+        allowOpenRegister: true,
       ),
     );
   });
@@ -284,5 +285,102 @@ void main() {
     expect((await _json(garbage))['error'], isNotNull);
 
     expect(app.streamHub.totalConnections, 0);
+  });
+
+  test('per-user connection cap returns 429 without leaking connections',
+      () async {
+    final capped = AppServer(
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+        sseMaxConnections: 10,
+        sseMaxConnectionsPerUser: 2,
+      ),
+    );
+    addTearDown(capped.close);
+
+    final alice = await _register(capped, 'cap-alice@example.com');
+    final bob = await _register(capped, 'cap-bob@example.com');
+
+    final f1 = _SseFeed(await _openStream(capped, alice['token']!));
+    final f2 = _SseFeed(await _openStream(capped, alice['token']!));
+    await f1.waitForData('{"cursor":0}');
+    await f2.waitForData('{"cursor":0}');
+    expect(capped.streamHub.connectionsFor(alice['userId']!), 2);
+
+    final rejected = await _request(
+      capped.handler,
+      'GET',
+      '/sync/stream',
+      token: alice['token']!,
+    );
+    expect(rejected.statusCode, 429);
+    expect(rejected.headers['retry-after'], isNotEmpty);
+    final errBody = await _json(rejected);
+    expect((errBody['error'] as Map<String, dynamic>)['code'], errRateLimited);
+    expect(capped.streamHub.connectionsFor(alice['userId']!), 2);
+    expect(capped.streamHub.totalConnections, 2);
+
+    // Another user is unaffected while global capacity remains.
+    final bobFeed = _SseFeed(await _openStream(capped, bob['token']!));
+    await bobFeed.waitForData('{"cursor":0}');
+    expect(capped.streamHub.totalConnections, 3);
+
+    // Disconnecting frees a slot for Alice.
+    await f1.cancel();
+    await _waitUntil(
+      () => capped.streamHub.connectionsFor(alice['userId']!) == 1,
+      description: 'alice slot freed after cancel',
+    );
+    final f3 = _SseFeed(await _openStream(capped, alice['token']!));
+    await f3.waitForData('{"cursor":0}');
+    expect(capped.streamHub.connectionsFor(alice['userId']!), 2);
+
+    await f2.cancel();
+    await f3.cancel();
+    await bobFeed.cancel();
+  });
+
+  test('global connection cap returns 429 across users without leaking',
+      () async {
+    final capped = AppServer(
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+        sseMaxConnections: 2,
+        sseMaxConnectionsPerUser: 5,
+      ),
+    );
+    addTearDown(capped.close);
+
+    final alice = await _register(capped, 'global-alice@example.com');
+    final bob = await _register(capped, 'global-bob@example.com');
+    final carol = await _register(capped, 'global-carol@example.com');
+
+    final f1 = _SseFeed(await _openStream(capped, alice['token']!));
+    final f2 = _SseFeed(await _openStream(capped, bob['token']!));
+    await f1.waitForData('{"cursor":0}');
+    await f2.waitForData('{"cursor":0}');
+    expect(capped.streamHub.totalConnections, 2);
+
+    final rejected = await _request(
+      capped.handler,
+      'GET',
+      '/sync/stream',
+      token: carol['token']!,
+    );
+    expect(rejected.statusCode, 429);
+    expect(rejected.headers['retry-after'], isNotEmpty);
+    final errBody = await _json(rejected);
+    expect((errBody['error'] as Map<String, dynamic>)['code'], errRateLimited);
+    expect(capped.streamHub.totalConnections, 2);
+    expect(capped.streamHub.connectionsFor(carol['userId']!), 0);
+
+    await f1.cancel();
+    await f2.cancel();
   });
 }

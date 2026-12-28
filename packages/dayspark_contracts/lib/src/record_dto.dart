@@ -18,6 +18,7 @@ enum RecordType {
   tagAssociation,
   attachment,
   calendar,
+  space,
 }
 
 extension RecordTypeWireName on RecordType {
@@ -31,6 +32,7 @@ extension RecordTypeWireName on RecordType {
     RecordType.tagAssociation => 'tag_association',
     RecordType.attachment => 'attachment',
     RecordType.calendar => 'calendar',
+    RecordType.space => 'space',
   };
 }
 
@@ -44,6 +46,7 @@ RecordType recordTypeFromJson(Object value, String field) => switch (value) {
   'tag_association' => RecordType.tagAssociation,
   'attachment' => RecordType.attachment,
   'calendar' => RecordType.calendar,
+  'space' => RecordType.space,
   _ => throw FormatException('invalid $field value: $value'),
 };
 
@@ -129,6 +132,8 @@ class TaskAllocationPayload {
     required this.state,
     required this.createdAt,
     required this.updatedAt,
+    this.createdBy,
+    this.lastModifiedBy,
   });
 
   factory TaskAllocationPayload.fromJson(Map<String, dynamic> json) {
@@ -140,9 +145,19 @@ class TaskAllocationPayload {
       'state',
       'createdAt',
       'updatedAt',
+      'createdBy',
+      'lastModifiedBy',
     };
     if (json.keys.any((key) => !allowedFields.contains(key))) {
       throw const FormatException('unknown TaskAllocation payload field');
+    }
+    String? optionalString(String field) {
+      final value = json[field];
+      if (value == null) return null;
+      if (value is! String || value.isEmpty) {
+        throw FormatException('invalid field: $field');
+      }
+      return value;
     }
 
     String requiredString(String field) {
@@ -182,6 +197,8 @@ class TaskAllocationPayload {
       state: state,
       createdAt: requiredDateTime('createdAt'),
       updatedAt: requiredDateTime('updatedAt'),
+      createdBy: optionalString('createdBy'),
+      lastModifiedBy: optionalString('lastModifiedBy'),
     );
   }
 
@@ -192,6 +209,8 @@ class TaskAllocationPayload {
   final TaskAllocationState state;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final String? createdBy;
+  final String? lastModifiedBy;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'todoSyncId': todoSyncId,
@@ -201,6 +220,8 @@ class TaskAllocationPayload {
     'state': state.wireName,
     'createdAt': _millisecondUtc(createdAt),
     'updatedAt': _millisecondUtc(updatedAt),
+    if (createdBy != null) 'createdBy': createdBy,
+    if (lastModifiedBy != null) 'lastModifiedBy': lastModifiedBy,
   };
 }
 

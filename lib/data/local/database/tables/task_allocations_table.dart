@@ -35,6 +35,8 @@ class TaskAllocations extends Table {
   TextColumn get state => text().withDefault(const Constant('active'))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  TextColumn get createdBy => text().withDefault(const Constant('human'))();
+  TextColumn get lastModifiedBy => text().withDefault(const Constant('human'))();
   TextColumn get syncId => text().nullable()();
   IntColumn get serverRev => integer().withDefault(const Constant(0))();
 }

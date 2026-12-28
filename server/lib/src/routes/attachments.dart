@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dayspark_contracts/dayspark_contracts.dart';
@@ -15,11 +16,13 @@ void registerAttachmentRoutes(
   required AppDatabase db,
   required Auth auth,
   String storageDir = './data/attachments',
+  int maxUserBytes = defaultMaxUserAttachmentBytes,
 }) {
   final dir = Directory(storageDir);
   if (!dir.existsSync()) {
     dir.createSync(recursive: true);
   }
+  final quotaLocks = _PerUserMutex();
 
   // Upload attachment file: POST /attachments/upload
   router.post(
@@ -29,11 +32,31 @@ void registerAttachmentRoutes(
       if (bytes.isEmpty) {
         throw ApiException(400, errValidation, 'attachment body cannot be empty');
       }
-      final fileRef = newOpId();
       final userDir = _userDir(dir, context.userId);
-      await userDir.create(recursive: true);
-      final file = File(p.join(userDir.path, fileRef));
-      await file.writeAsBytes(bytes, flush: true);
+      final fileRef = await quotaLocks.run(context.userId, () async {
+        final usedBytes = _userStorageBytes(userDir);
+        if (usedBytes + bytes.length > maxUserBytes) {
+          throw ApiException(
+            413,
+            errValidation,
+            'attachment storage quota exceeded ($usedBytes/$maxUserBytes bytes used)',
+          );
+        }
+        await userDir.create(recursive: true);
+        final ref = newOpId();
+        final tempFile = File(p.join(userDir.path, '$ref.tmp'));
+        final file = File(p.join(userDir.path, ref));
+        try {
+          await tempFile.writeAsBytes(bytes, flush: true);
+          await tempFile.rename(file.path);
+        } catch (_) {
+          if (tempFile.existsSync()) {
+            await tempFile.delete();
+          }
+          rethrow;
+        }
+        return ref;
+      });
       return jsonResponse(200, {'serverFileRef': fileRef, 'fileSize': bytes.length});
     }),
   );
@@ -64,10 +87,47 @@ void registerAttachmentRoutes(
     '/attachments/<ref>',
     auth.requireAuth((request, context) async {
       final file = _attachmentFile(dir, context.userId, request.params['ref']);
-      if (file.existsSync()) await file.delete();
+      await quotaLocks.run(context.userId, () async {
+        if (file.existsSync()) await file.delete();
+      });
       return jsonResponse(200, {'deleted': true});
     }),
   );
+}
+
+/// Serializes quota check + write and delete operations per user so two
+/// concurrent uploads for the same account cannot both pass the quota gate.
+class _PerUserMutex {
+  final Map<String, Future<void>> _tails = {};
+
+  Future<T> run<T>(String userId, Future<T> Function() action) async {
+    final previous = _tails[userId];
+    final completer = Completer<void>();
+    final current = completer.future;
+    _tails[userId] = current;
+    try {
+      if (previous != null) {
+        await previous;
+      }
+      return await action();
+    } finally {
+      if (identical(_tails[userId], current)) {
+        _tails.remove(userId);
+      }
+      completer.complete();
+    }
+  }
+}
+
+int _userStorageBytes(Directory userDir) {
+  if (!userDir.existsSync()) return 0;
+  var total = 0;
+  for (final entity in userDir.listSync(followLinks: false)) {
+    if (entity is File) {
+      total += entity.lengthSync();
+    }
+  }
+  return total;
 }
 
 /// Blobs live under their owner's directory, so a ref only resolves inside

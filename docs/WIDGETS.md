@@ -1,4 +1,4 @@
-> 本文是旧 Widget 设计及实施资料，不是现行产品规格或快照权威。现行交互见 [R9.1](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，数据与命令约束见 [DATA_CONTRACTS](DATA_CONTRACTS.md)。
+> 本文是旧 Widget 设计及实施资料，不是现行产品规格或快照权威。Windows 桌面悬浮窗（独立 Win32 窗口 + 第二 Flutter 引擎）见 [R9.1_SPEC §52](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，不属于本文的宿主 Widget。现行交互见 [R9.1](../design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md)，数据与命令约束见 [DATA_CONTRACTS](DATA_CONTRACTS.md)。
 
 # DaySpark Widgets / 桌面小组件产品规格
 
@@ -23,7 +23,7 @@
 | R7 | `+ 待办` 不复用完整表单，走一个极简 Quick Add surface：输入 → 保存 → 自动关闭 → Widget 刷新。 |
 | R8 | Calendar 第一版**不做 Widget 内切月**。只显示当前自然月。 |
 | R9 | Calendar 只提供 `+ 日程`，不提供 `+ 待办`。待办创建是 Todos 的职责。 |
-| R10 | 快照升级到 v5；原生端仍然只读，单写入者与 `widget_command_<id>` 命令队列不变。 |
+| R10 | 快照当前为 v6（§9.6 新增隐私锁；原生端按 `version >= 5` 兼容 v5/v6）；原生端仍然只读，单写入者与 `widget_command_<id>` 命令队列不变。 |
 | R11 | Action 复用现有 `TodayWidgetProvider` / `CalendarTodoWidget` 组件与 kind（保住在桌面的实例），Calendar 复用 `CalendarWidgetProvider` / `CalendarMonthWidget`；新增 Todo；删除其余两个。 |
 | R12 | Android 每次动态渲染前必须先 `removeAllViews()`；星期标题重复是最小复现，所有动态容器同罪。 |
 | R13 | macOS 已有可用的宿主数据通路：`macos/Runner/MainFlutterWindow.swift` 内实现了 `home_widget` MethodChannel shim，App Group entitlement 也已就位。保留并验收，不再作为开发前置任务。 |
@@ -207,7 +207,7 @@ Action 页实际分区：
 - 今天模式在 `date == 今天` 时显示逾期分组，与 App 日视图一致。
 - Six Things 打开时：今天列表最多显示 6 项；超出显示“还有 N 项”，点击进入 App 的 Todo 今天视图。Six Things 关闭时按空间预算显示。此项只影响今天模式。
 - hide completed 偏好对 Widget 不产生可见变化：Widget 本来就不显示完成项。
-- 完成项永远不进入 Todos 列表；今天完成了多少只在 Action 的页脚出现。
+- 完成项规则（实现差异备注，2026-12-28 核对）：原规格不显示完成项；实际 `home_widget_service.dart` 会输出 `todos.today.completed` 并在 Android `TodoWidgetProvider.kt` 底部绘制可点击撤销的已完成行（iOS `CalendarTodoWidget.swift` 当前未解码 `completed` 字段）。
 
 ### 5.3 尺寸规格
 
@@ -287,7 +287,7 @@ Action 页实际分区：
 
 | 尺寸 | 展示 | 最多行数 | 增加的信息/操作 |
 |---|---|---|---|
-| Small（2×2 / systemSmall） | 日期 + 星期 + 逾期计数 chip + `+`（Android）；1 行“下一件事” | 1 | 只能看一件事；无分区标题；Android 提供 `+ 待办`；iOS/macOS Small 无独立 `+`，非勾选区域打开 Action |
+| Small（2×2 / systemSmall） | 日期 + 星期 + `+`（Android；`action_overdue_chip` 实际固定 `View.GONE` 以防小尺寸头部裁切）；1 行“下一件事” | 1 | 只能看一件事；无分区标题；Android 提供 `+ 待办`；iOS/macOS Small 无独立 `+`，非勾选区域打开 Action |
 | Medium（4×2 名义 / systemMedium） | 日期；Now / Later / Due today 各 1–2 行；逾期摘要 1 行；`+ 待办` / `+ 日程` | 6 | 出现分区、两个创建入口 |
 | Large（4×4+ / systemLarge） | Now ≤2、Later ≤3、Due today ≤3、Overdue ≤2、完成页脚 | 14 | 出现完整分区、更多逾期、完成计数、两个创建入口 |
 
@@ -351,7 +351,7 @@ Small 的“下一件事”选择顺序：正在进行的 Event/Allocation → �
 
 ### 7.3 尺寸规格
 
-Calendar 不支持 Small（Android 最小 4×4；iOS 不提供 systemSmall）。
+Calendar 已实现 Small 布局（2026-12-28 核对）：Android `CalendarWidgetProvider.kt` + `calendar_widget_info.xml` 最小 `110dp` / `2×2`，iOS `CalendarMonthWidget` 支持 `.systemSmall`。
 
 | 尺寸 | 布局 | 选中日内容 | 增加的信息/操作 |
 |---|---|---|---|
@@ -458,9 +458,11 @@ App 的 Calendar 确实支持“在此时间槽新建 Todo”，但它需要**�
 - 快照一次重建，三个 Widget 共用；不按 Widget 分片写多份。
 - 所有列表有上限与总数（见 §9.3），防止快照无界增长。
 
-### 9.2 快照 v5 结构
+### 9.2 快照 v5/v6 结构
 
-`widget_snapshot`，`version: 5`：
+`widget_snapshot`，当前写入 `version: 6`（`HomeWidgetService.snapshotVersion = 6`，原生端按 `version >= 5` 兼容 v5/v6；隐私锁字段见 §9.6）。
+
+> 实现补充字段（2026-12-28 核对）：Dart 实际额外输出 `action.completed`、`action.dueToday[]`/`overdue[]` 的 `completed`/`target`/`priority`/`dueDate`/`dueEpochMs`/`startEpochMs`、`action.timeline[]` 的 `completed`/`occurrenceStart`、`todos.today.completed`/`total`、`todos.*.items[].completed`、`month.days[].items[]` 的 `calendarId`/`occurrenceStart`/`taskAllocation`、`ui.locked`/`ui.lockedHint`。Android `WidgetSnapshot.kt` 已解码上述字段并支持 `uncomplete`；iOS `CalendarTodoWidget.swift` 当前未解码完成态字段，`appendCommand` 仅写入 `"action": "complete"`。
 
 ```json
 {
@@ -744,8 +746,10 @@ Event 是复杂对象，Widget 不做内联创建。
 | `dayspark://open/todo?id=<localId>` | Todo 详情 |
 | `dayspark://open/event?id=<localId>` | Event 详情 |
 | `dayspark://open/calendar?date=YYYY-MM-DD` | Calendar 页并定位到该日期 |
-| `dayspark://open/new-event?date=YYYY-MM-DD` | Event 新建，预填日期 |
+| `dayspark://open/new-event?date=YYYY-MM-DD` | 统一映射到 `/quick-add?date=YYYY-MM-DD&type=event`（原生新建日程按钮直接发出 `dayspark://quick-add?date=<iso>&type=event`） |
 | `dayspark://quick-add?date=YYYY-MM-DD` | 极简 Quick Add；无 `date` 即收件箱 |
+
+额外已支持路由/参数（`home_widget_interactivity.dart`）：`dayspark://open/home` → `/`、`dayspark://open/new-todo` → `/quick-add?type=todo`、`open/todo?id=<id>&occurrence=<encoded>`、`open/event?id=<id>&occurrenceStart=<ms>` 及无 scheme 路径兜底。
 
 ---
 
@@ -913,7 +917,7 @@ Small 的勾选 Button 是 iOS 17 交互式 Widget 的标准能力。v1 不依�
 - 点日期 → `SelectDateIntent` 写共享键 + `WidgetCenter.reloadTimelines(ofKind:)`；
 - 多个 Calendar 实例会显示同一个选中日（§14.2）；若未来 Apple 提供实例身份，再改为 per-instance；
 - “今” → 写回今天并重绘；
-- `+ 日程` → `dayspark://open/new-event?date=<selectedDate>`；
+- `+ 日程` → `dayspark://quick-add?date=<selectedDate>&type=event`（兼容旧 `dayspark://open/new-event?date=<selectedDate>`）；
 - 月份始终是当前自然月；不切月。
 
 ### 14.5 macOS 数据通路（已成立，转为验收项）

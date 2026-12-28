@@ -315,7 +315,10 @@ class _TagEditorState extends ConsumerState<_TagEditor> {
     try {
       int? createdId;
       if (widget.tagId == null) {
-        createdId = await ref.read(createTagProvider)(name: name, color: _color);
+        createdId = await ref.read(createTagProvider)(
+          name: name,
+          color: _color,
+        );
       } else {
         await ref.read(updateTagProvider)(
           id: widget.tagId!,

@@ -3,6 +3,7 @@ import '../app_database.dart';
 import '../tables/todos_table.dart';
 import '../tables/tags_table.dart';
 import '../tables/calendars_table.dart';
+import '../../../../domain/services/search_filter.dart';
 import '../../../../domain/services/search_relevance.dart';
 import '../tables/todo_tags_table.dart';
 import '../tables/attachments_table.dart';
@@ -37,6 +38,7 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         completedAt: Value(DateTime.now()),
         percentComplete: const Value(100),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
   }
@@ -48,6 +50,7 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         completedAt: const Value(null),
         percentComplete: const Value(0),
         updatedAt: Value(DateTime.now()),
+        lastModifiedBy: const Value('human'),
       ),
     );
   }
@@ -110,7 +113,10 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
-  Stream<List<Todo>> watchOrdinaryOverdue(DateTime startOfDay) {
+  Stream<List<Todo>> watchOrdinaryOverdue(
+    DateTime startOfDay, {
+    DateTime? earliest,
+  }) {
     return (select(todos)
           ..where(
             (t) =>
@@ -119,7 +125,10 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
                 t.rrule.isNull() &
                 t.recurrenceRule.isNull() &
                 t.dueDate.isNotNull() &
-                t.dueDate.isSmallerThanValue(startOfDay),
+                (earliest == null
+                    ? t.dueDate.isSmallerThanValue(startOfDay)
+                    : t.dueDate.isBiggerOrEqualValue(earliest) &
+                          t.dueDate.isSmallerThanValue(startOfDay)),
           )
           ..orderBy([
             (t) => OrderingTerm.asc(t.dueDate),
@@ -143,6 +152,8 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
+  static const int _searchInlineIdLimit = 200;
+
   /// §14.2/§14.3: title, notes, tag name and calendar name all match, and
   /// the order is relevance first — exact title, title prefix, title
   /// contains, tag/calendar, then notes. Within a tier unfinished work comes
@@ -151,61 +162,112 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
     String query, {
     int limit = 100,
     int offset = 0,
-  }) {
+    SearchFilter filter = const SearchFilter(),
+    DateTime? now,
+  }) async {
     final pattern = SearchPattern(query);
-    if (pattern.needle.isEmpty) return Future.value(const <Todo>[]);
-    final summary = todos.summary.lower();
-    final notes = todos.description.lower();
-    final tagHit = existsQuery(
-      select(todoTags).join([
-        innerJoin(tags, tags.id.equalsExp(todoTags.tagId)),
-      ])..where(
-        todoTags.todoId.equalsExp(todos.id) &
-            tags.name.lower().like(pattern.contains, escapeChar: kSearchLikeEscape),
-      ),
+    if (pattern.needle.isEmpty) return const <Todo>[];
+    final range = filter.resolveRange(now ?? DateTime.now());
+
+    // Pre-resolve the small calendars/tags tables instead of running
+    // correlated EXISTS subqueries twice per todo row (WHERE + ORDER BY).
+    final calQuery = selectOnly(calendars)
+      ..addColumns([calendars.id])
+      ..where(
+        calendars.name.like(pattern.contains, escapeChar: kSearchLikeEscape) &
+            (filter.calendarId == null
+                ? const Constant(true)
+                : calendars.id.equals(filter.calendarId!)),
+      );
+    final matchedCalendarIds = await calQuery
+        .map((row) => row.read(calendars.id)!)
+        .get();
+    final matchedTagIds = await (selectOnly(tags)
+          ..addColumns([tags.id])
+          ..where(
+            tags.name.like(pattern.contains, escapeChar: kSearchLikeEscape),
+          ))
+        .map((row) => row.read(tags.id)!)
+        .get();
+
+    final calendarHit = matchedCalendarIds.isEmpty
+        ? null
+        : matchedCalendarIds.length == 1
+        ? todos.calendarId.equals(matchedCalendarIds.single)
+        : matchedCalendarIds.length <= _searchInlineIdLimit
+        ? todos.calendarId.isIn(matchedCalendarIds)
+        : todos.calendarId.isInQuery(calQuery);
+    final tagHit = matchedTagIds.isEmpty
+        ? null
+        : todos.id.isInQuery(
+            selectOnly(todoTags)
+              ..addColumns([todoTags.todoId])
+              ..where(
+                matchedTagIds.length <= _searchInlineIdLimit
+                    ? todoTags.tagId.isIn(matchedTagIds)
+                    : todoTags.tagId.isInQuery(
+                        selectOnly(tags)
+                          ..addColumns([tags.id])
+                          ..where(
+                            tags.name.like(
+                              pattern.contains,
+                              escapeChar: kSearchLikeEscape,
+                            ),
+                          ),
+                      ),
+              ),
+          );
+    final tagOrCalHit = tagHit == null
+        ? calendarHit
+        : calendarHit == null
+        ? tagHit
+        : (calendarHit | tagHit);
+
+    // SQLite's built-in LIKE and COLLATE NOCASE fold ASCII A-Z only, matching
+    // asciiLowerCase() and SQLite's built-in lower() without allocating a
+    // lowercased copy of every column value during full scans.
+    final summary = todos.summary;
+    final notes = todos.description;
+    final summaryContains = summary.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    final calendarHit = existsQuery(
-      select(calendars)..where(
-        (c) =>
-            todos.calendarId.equalsExp(c.id) &
-            c.name.lower().like(
-              pattern.contains,
-              escapeChar: kSearchLikeEscape,
-            ),
-      ),
+    final notesContains = notes.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    // Strongest match wins, so the strongest test is applied last: each
-    // statement overwrites the rank set by the weaker ones below it.
-    var rank = const Variable(SearchTier.notes).iif(
-      notes.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      const Variable(SearchTier.none),
-    );
-    rank = const Variable(SearchTier.tagOrCalendar).iif(
-      tagHit | calendarHit,
-      rank,
-    );
-    rank = const Variable(SearchTier.titleContains).iif(
-      summary.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      rank,
-    );
+
+    // WHERE guarantees at least one field matched, so the fallback tier is
+    // notes (1). Strongest match wins, so the strongest test is applied last.
+    Expression<int> rank = const Variable(SearchTier.notes);
+    if (tagOrCalHit != null) {
+      rank = const Variable(SearchTier.tagOrCalendar).iif(tagOrCalHit, rank);
+    }
+    rank = const Variable(SearchTier.titleContains).iif(summaryContains, rank);
     rank = const Variable(SearchTier.titlePrefix).iif(
       summary.like(pattern.prefix, escapeChar: kSearchLikeEscape),
       rank,
     );
     rank = const Variable(SearchTier.exactTitle).iif(
-      summary.equals(pattern.needle),
+      summary.collate(Collate.noCase).equals(pattern.needle),
       rank,
     );
+
+    // Evaluate cheap integer predicates before full-text LIKE scans so high-hit
+    // calendar/tag queries short-circuit immediately.
+    var matchCondition = summaryContains | notesContains;
+    if (tagOrCalHit != null) {
+      matchCondition = tagOrCalHit | matchCondition;
+    }
+
     final unfinished = todos.status.isNotIn(const ['COMPLETED', 'CANCELLED']);
     final hasDue = todos.dueDate.isNotNull();
     return (select(todos)
           ..where(
             (t) =>
                 t.deletedAt.isNull() &
-                (summary.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    notes.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    tagHit |
-                    calendarHit),
+                matchCondition &
+                _searchFilterCondition(t, filter, range),
           )
           ..orderBy([
             (t) => OrderingTerm.desc(rank),
@@ -213,9 +275,47 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
             (t) => OrderingTerm.desc(hasDue),
             (t) => OrderingTerm.asc(t.dueDate),
             (t) => OrderingTerm.desc(t.updatedAt),
+            // Stable tiebreak: rows inserted in the same second share the
+            // default updatedAt, so relevance ties must still be repeatable.
+            (t) => OrderingTerm.asc(t.id),
           ])
           ..limit(limit, offset: offset))
         .get();
+  }
+
+  Expression<bool> _searchFilterCondition(
+    $TodosTable t,
+    SearchFilter filter,
+    ({DateTime? from, DateTime? to}) range,
+  ) {
+    Expression<bool> condition = const Constant(true);
+    switch (filter.status) {
+      case SearchStatusFilter.any:
+        break;
+      case SearchStatusFilter.open:
+        condition = condition & t.status.isNotIn(const ['COMPLETED', 'CANCELLED']);
+      case SearchStatusFilter.completed:
+        condition = condition & t.status.equals('COMPLETED');
+    }
+    if (range.from != null) {
+      condition = condition & t.dueDate.isBiggerOrEqualValue(range.from!);
+    }
+    if (range.to != null) {
+      condition = condition & t.dueDate.isSmallerThanValue(range.to!);
+    }
+    if (filter.calendarId != null) {
+      condition = condition & t.calendarId.equals(filter.calendarId!);
+    }
+    if (filter.tagId != null) {
+      condition =
+          condition &
+          t.id.isInQuery(
+            selectOnly(todoTags)
+              ..addColumns([todoTags.todoId])
+              ..where(todoTags.tagId.equals(filter.tagId!)),
+          );
+    }
+    return condition;
   }
 
   Stream<List<Todo>> watchDeleted() {
@@ -238,8 +338,31 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
-  Future<void> emptyTrash() async {
-    final deleted = await (select(todos)..where((t) => t.deletedAt.isNotNull())).get();
+  /// Watches every non-deleted todo across all hierarchy levels (roots and
+  /// nested subtasks). Existing top-level queries ([watchPending],
+  /// [watchCompleted], [watchAllNotDeleted]) keep their `parentId.isNull()`
+  /// semantics unchanged.
+  Stream<List<Todo>> watchAllIncludingSubtasks() {
+    return (select(todos)
+          ..where((t) => t.deletedAt.isNull())
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.sortOrder),
+            (t) => OrderingTerm.asc(t.priority),
+            (t) => OrderingTerm.asc(t.dueDate),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
+        .watch();
+  }
+
+  /// Removes soft-deleted to-dos and their child rows. With [before], only
+  /// rows whose `deletedAt` is strictly earlier than [before] are removed;
+  /// rows deleted at exactly [before] stay.
+  Future<void> emptyTrash({DateTime? before}) async {
+    final query = select(todos)..where((t) => t.deletedAt.isNotNull());
+    if (before != null) {
+      query.where((t) => t.deletedAt.isSmallerThanValue(before));
+    }
+    final deleted = await query.get();
     final ids = deleted.map((t) => t.id).toList();
     if (ids.isEmpty) return;
     await transaction(() async {

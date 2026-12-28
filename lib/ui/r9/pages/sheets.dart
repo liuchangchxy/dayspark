@@ -1,8 +1,11 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/search_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
+import '../../../domain/services/search_filter.dart';
 import '../../../l10n/r9_strings.dart';
 import '../data.dart';
 import '../feedback.dart';
@@ -19,6 +22,7 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
   final tags = ref.read(r9TagsProvider);
   var calendarId = workspace.calendarFilterId;
   var tagId = workspace.tagFilterId;
+  var autonomy = workspace.autonomyFilter;
 
   await showR9Sheet<void>(
     context,
@@ -88,6 +92,32 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                           ),
                       ],
                     ),
+                    const SizedBox(height: 4),
+                    R9SectionHead(label: r9s.autonomySection),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        R9Chip(
+                          label: r9s.all,
+                          selected: autonomy == null,
+                          onTap: () => setState(() => autonomy = null),
+                        ),
+                        R9Chip(
+                          label: r9s.autonomyAutonomous,
+                          selected: autonomy == aiAutonomyAutonomous,
+                          onTap: () =>
+                              setState(() => autonomy = aiAutonomyAutonomous),
+                        ),
+                        R9Chip(
+                          label: r9s.autonomyHumanRequired,
+                          selected: autonomy == aiAutonomyHumanRequired,
+                          onTap: () => setState(
+                            () => autonomy = aiAutonomyHumanRequired,
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 14),
                     Text(
                       r9s.filterNote,
@@ -114,7 +144,11 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                   onPressed: () {
                     ref
                         .read(r9WorkspaceProvider.notifier)
-                        .setFilter(calendarId: calendarId, tagId: tagId);
+                        .setFilter(
+                          calendarId: calendarId,
+                          tagId: tagId,
+                          autonomy: autonomy,
+                        );
                     Navigator.of(sheetContext).pop();
                   },
                 ),
@@ -202,8 +236,7 @@ DateTime _defaultPlanStart(DateTime date) {
   if (!r9SameDay(day, now)) {
     return DateTime(day.year, day.month, day.day, 9);
   }
-  final minutes =
-      ((now.hour * 60 + now.minute + 29) ~/ 30) * 30 % (24 * 60);
+  final minutes = ((now.hour * 60 + now.minute + 29) ~/ 30) * 30 % (24 * 60);
   return DateTime(day.year, day.month, day.day, minutes ~/ 60, minutes % 60);
 }
 
@@ -241,6 +274,231 @@ Widget _sheetFoot(BuildContext context, {required List<Widget> actions}) {
           actions[i],
         ],
       ],
+    ),
+  );
+}
+
+/// Search filter sheet (R12 B3.4): completion status, date range, calendar and
+/// tag. Applies on close via the Apply button; Clear removes every filter.
+Future<void> showSearchFilterSheet(BuildContext context, WidgetRef ref) async {
+  final calendars = ref.read(r9CalendarsProvider);
+  final tags = ref.read(r9TagsProvider);
+  var filter = ref.read(searchFilterProvider);
+  final now = DateTime.now();
+
+  await showR9Sheet<void>(
+    context,
+    desktopDialog: true,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext, setState) {
+        Future<void> pickDate({required bool from}) async {
+          final initial = from
+              ? (filter.dateFrom ?? now)
+              : (filter.dateTo ?? filter.dateFrom ?? now);
+          final picked = await showR9BrowsePicker(
+            sheetContext,
+            initial: initial,
+          );
+          if (picked == null) return;
+          setState(() {
+            filter = filter.copyWith(
+              datePreset: SearchDatePreset.custom,
+              dateFrom: from ? picked : filter.dateFrom,
+              dateTo: from ? filter.dateTo : picked,
+            );
+          });
+        }
+
+        String dateLabel(DateTime? value) => value == null
+            ? r9s.searchFilterPickDate
+            : '${value.year}-${value.month.toString().padLeft(2, '0')}-'
+                  '${value.day.toString().padLeft(2, '0')}';
+
+        return Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _sheetHead(sheetContext, r9s.searchFilterTitle),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      R9SectionHead(label: r9s.searchFilterStatus),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final option in SearchStatusFilter.values)
+                            R9Chip(
+                              key: ValueKey('search-filter:status:${option.name}'),
+                              label: switch (option) {
+                                SearchStatusFilter.any => r9s.searchFilterAll,
+                                SearchStatusFilter.open => r9s.searchFilterOpen,
+                                SearchStatusFilter.completed =>
+                                  r9s.searchFilterCompleted,
+                              },
+                              selected: filter.status == option,
+                              onTap: () =>
+                                  setState(() => filter = filter.copyWith(status: option)),
+                            ),
+                        ],
+                      ),
+                      R9SectionHead(label: r9s.searchFilterDate),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final option in SearchDatePreset.values)
+                            R9Chip(
+                              key: ValueKey('search-filter:date:${option.name}'),
+                              label: switch (option) {
+                                SearchDatePreset.any => r9s.searchFilterAll,
+                                SearchDatePreset.today => r9s.searchFilterToday,
+                                SearchDatePreset.next7Days => r9s.searchFilterNext7,
+                                SearchDatePreset.thisMonth => r9s.searchFilterThisMonth,
+                                SearchDatePreset.custom => r9s.searchFilterCustom,
+                              },
+                              selected: filter.datePreset == option,
+                              onTap: () => setState(() {
+                                filter = filter.copyWith(
+                                  datePreset: option,
+                                  dateFrom: option == SearchDatePreset.custom
+                                      ? filter.dateFrom
+                                      : null,
+                                  dateTo: option == SearchDatePreset.custom
+                                      ? filter.dateTo
+                                      : null,
+                                );
+                              }),
+                            ),
+                        ],
+                      ),
+                      if (filter.datePreset == SearchDatePreset.custom) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: R9Chip(
+                                key: const ValueKey('search-filter:date-from'),
+                                icon: Icons.event_outlined,
+                                label:
+                                    '${r9s.searchFilterFrom} ${dateLabel(filter.dateFrom)}',
+                                onTap: () => pickDate(from: true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: R9Chip(
+                                key: const ValueKey('search-filter:date-to'),
+                                icon: Icons.event_outlined,
+                                label:
+                                    '${r9s.searchFilterTo} ${dateLabel(filter.dateTo)}',
+                                onTap: () => pickDate(from: false),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      R9SectionHead(label: r9s.searchFilterCalendar),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          R9Chip(
+                            label: r9s.searchFilterAll,
+                            selected: filter.calendarId == null,
+                            onTap: () => setState(
+                              () => filter = filter.copyWith(calendarId: null),
+                            ),
+                          ),
+                          for (final calendar in calendars.values)
+                            R9Chip(
+                              label: calendar.name,
+                              selected: filter.calendarId == calendar.id,
+                              leading: R9Dot(
+                                color: r9CalendarColor(
+                                  calendars,
+                                  calendar.id,
+                                  sheetContext,
+                                ),
+                                size: 6,
+                              ),
+                              onTap: () => setState(
+                                () => filter = filter.copyWith(
+                                  calendarId: calendar.id,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      R9SectionHead(label: r9s.searchFilterTag),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          R9Chip(
+                            label: r9s.searchFilterAll,
+                            selected: filter.tagId == null,
+                            onTap: () => setState(
+                              () => filter = filter.copyWith(tagId: null),
+                            ),
+                          ),
+                          for (final tag in tags)
+                            R9Chip(
+                              label: tag.name,
+                              selected: filter.tagId == tag.id,
+                              leading: R9Dot(
+                                color: r9ColorFromHex(tag.color),
+                                size: 6,
+                              ),
+                              onTap: () => setState(
+                                () => filter = filter.copyWith(tagId: tag.id),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        r9s.searchFilterNote,
+                        style: R9Type.meta.copyWith(color: sheetContext.r9.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              _sheetFoot(
+                sheetContext,
+                actions: [
+                  R9Button(
+                    key: const ValueKey('search-filter:clear'),
+                    label: r9s.searchFilterClear,
+                    variant: R9ButtonVariant.ghost,
+                    onPressed: () {
+                      ref.read(searchFilterProvider.notifier).clear();
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                  R9Button(
+                    key: const ValueKey('search-filter:apply'),
+                    label: r9s.apply,
+                    variant: R9ButtonVariant.primary,
+                    onPressed: () {
+                      ref.read(searchFilterProvider.notifier).set(filter);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     ),
   );
 }

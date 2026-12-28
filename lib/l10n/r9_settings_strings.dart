@@ -1,5 +1,7 @@
 import 'dart:ui' show Locale;
 
+import '../domain/services/tabular_import/tabular_import_model.dart';
+
 /// R9.1 settings & management copy, in Simplified Chinese and English.
 ///
 /// The settings subtree is fully localized: every user-visible string in
@@ -36,13 +38,18 @@ class R9SettingsStrings {
   String get notSet => _t('未设置', 'Not set');
   String get defaultBadge => _t('默认', 'Default');
 
+  String get sectionGeneral => _t('通用', 'General');
   String get sectionAppearance => _t('外观', 'Appearance');
   String get sectionTodo => _t('待办', 'Todos');
   String get sectionCalendar => _t('日历', 'Calendars');
   String get sectionTags => _t('标签', 'Tags');
+  String get sectionSpaces => _t('空间', 'Spaces');
   String get sectionTemplates => _t('待办模板', 'Todo templates');
   String get sectionData => _t('数据', 'Data');
   String get sectionNotifications => _t('通知与响铃', 'Notifications & ringing');
+  /// Short label for the desktop settings left column, where the full English
+  /// name crowds the 212px rail. The section heading keeps the full name.
+  String get sectionNotificationsNav => _t('通知与响铃', 'Notifications');
   String get sectionPrivacy => _t('隐私与安全', 'Privacy & security');
   String get sectionTrash => _t('回收站', 'Trash');
   String get sectionAbout => _t('关于', 'About');
@@ -61,13 +68,23 @@ class R9SettingsStrings {
   // -------------------------------------------------------------- appearance
 
   String get appearanceIntro => _t(
-    '深浅模式、主题风格、强调色、字号、语言与启动页面。主题风格会同时改变浅色与深色的整套配色。',
-    'Light/dark mode, theme style, accent, text size, language and start page. A theme style changes the full light and dark palette together.',
+    '深浅模式、主题风格、强调色与字号。主题风格会同时改变浅色与深色的整套配色。',
+    'Light/dark mode, theme style, accent and text size. A theme style changes the full light and dark palette together.',
+  );
+  String get generalIntro => _t(
+    '界面语言、启动页面与导航顺序。启动页面的选项顺序跟随底部导航与桌面顶栏的拖拽顺序。',
+    'Interface language, start page and navigation order. Start-page choices follow the order you drag the bottom navigation or desktop top bar into.',
   );
   String get themeSystem => _t('跟随系统', 'System');
   String get themeLight => _t('浅色', 'Light');
   String get themeDark => _t('深色', 'Dark');
   String get styleSection => _t('主题风格', 'Theme style');
+  String get themePreviewTitle => _t('预览', 'Preview');
+  String get themePreviewBody => _t(
+    '这套主题的实际纸面、正文、强调色与状态色。',
+    'Live paper, text, accent and status colours of this theme.',
+  );
+  String get themePreviewAction => _t('主按钮', 'Action');
   String styleName(String zhName, String enName) => _t(zhName, enName);
   String get accentSection => _t('强调色', 'Accent');
   String get languageSystem => _t('跟随系统', 'System');
@@ -76,6 +93,7 @@ class R9SettingsStrings {
   String get startupToday => _t('今天', 'Today');
   String get startupTodo => _t('待办', 'Todos');
   String get startupCalendar => _t('日历', 'Calendars');
+  String get startupMe => _t('我的', 'Me');
   String get languageNote => _t(
     // The prototype freezes its UI to Chinese; the shipped app really switches
     // languages, so it keeps the honest copy instead of the prototype note.
@@ -85,9 +103,18 @@ class R9SettingsStrings {
   String get startupNote =>
       _t('下次打开应用时落在该页面。', 'The app opens on this page next time.');
   String get startupDragNote => _t(
-    '底部导航栏可长按拖拽调整顺序。',
-    'Long-press and drag the bottom navigation to change its order.',
+    '底部导航栏可长按拖拽调整顺序，桌面顶栏标签可用鼠标直接拖拽；两端共享同一顺序。',
+    'Long-press and drag the bottom navigation, or drag the desktop top-bar tabs with a mouse; both share one order.',
   );
+  String get navOrderSection => _t('导航顺序', 'Navigation order');
+  String get onboardingSection => _t('新手引导', 'Getting started');
+  String get onboardingNote => _t(
+    '首次打开时显示三页简短引导，不会索取任何权限。可以随时在这里重新查看。',
+    'A three-page guide appears on first launch and never asks for permissions. You can replay it here at any time.',
+  );
+  String get replayOnboarding => _t('重新查看新手引导', 'Replay the guide');
+  String get resetNavOrder => _t('恢复默认顺序', 'Reset order');
+  String get navOrderReset => _t('已恢复默认顺序。', 'Navigation order reset.');
   String get themeSection => _t('主题', 'Theme');
   String get fontSizeSection => _t('字号', 'Text size');
   String get fontSizeNote => _t(
@@ -130,14 +157,46 @@ class R9SettingsStrings {
     'How many missed occurrences of one series a list shows; the rest fold into “N more”. Display only.',
   );
   String get seriesCapAll => _t('全部', 'All');
+  String get overdueLookback => _t('逾期回看', 'Overdue lookback');
+  String get overdueLookbackDesc => _t(
+    '逾期待办和遗漏的重复发生最多回看几天；更早的仍保留在数据里，只是不在列表显示。',
+    'How many days back overdue to-dos and missed occurrences are shown; older ones stay stored, just hidden from lists.',
+  );
+  String daysChoice(int days) => _t('$days 天', '$days d');
+  String get upcomingWindow => _t('未来预览', 'Upcoming preview');
+  String get upcomingWindowDesc => _t(
+    '打开重复系列的“选择发生”时，向前展开未来多少天。',
+    'How many days ahead a series expands when choosing an occurrence.',
+  );
+  String get upcomingYear => _t('1 年', '1y');
   String get todoSort => _t('待办排序', 'To-do order');
   String get todoSortDesc => _t(
-    '按预计工作量从少到多或从多到少排序；未估算的条目排在最后。',
-    'Sort by estimated effort, low to high or high to low; unestimated items stay last.',
+    '选择分组内的排列方式：默认、按预计工作量、按创建时间，或自定义拖动；置顶与置底的条目始终排在最前和最后。',
+    'How rows are ordered inside each group: default, estimated effort, creation time, or your own drag order; pinned rows always stay first or last.',
   );
   String get todoSortDefault => _t('默认', 'Default');
   String get todoSortAsc => _t('少 → 多', 'Low → High');
   String get todoSortDescLabel => _t('多 → 少', 'High → Low');
+  String get todoSortCreated => _t('最新创建', 'Newest');
+  String get todoSortCustom => _t('自定义', 'Custom');
+  String get todoSortCustomHint => _t(
+    '自定义排序下，拖动每行右侧的手柄调整顺序；拖动已置顶的条目会取消置顶。',
+    'In custom order, drag the handle on each row to reorder; dragging a pinned row unpins it.',
+  );
+  String get newTodoDefaultsSection => _t('新建默认', 'New item defaults');
+  String get autoCompleteParent =>
+      _t('子任务全部完成后自动完成父任务', 'Complete the parent when all subtasks are done');
+  String get autoCompleteParentDesc => _t(
+    '打开后，最后一个子任务完成时父待办会一并完成；重新打开任一子任务时父待办自动恢复。',
+    'When on, finishing the last subtask completes the parent to-do; reopening a subtask reopens the parent.',
+  );
+  String get defaultReminder => _t('新建默认提醒时间', 'Default reminder time');
+  String get defaultReminderDesc => _t(
+    '新建待办或日程未设置提醒时，在截止日或日程当天按此时间提醒；只对之后新建的事项生效。',
+    'When a new to-do or event has no reminder, remind at this clock time on its due or event day; applies to new items only.',
+  );
+  String get defaultReminderOff => _t('未设置', 'Off');
+  String get defaultReminderClear => _t('清除', 'Clear');
 
   // ---------------------------------------------------------------- calendar
 
@@ -257,10 +316,20 @@ class R9SettingsStrings {
 
   String get dataTitle => _t('数据', 'Data');
   String get dataIntro => _t(
-    '导入、导出与恢复是四个独立工作流；都会先预览，再确认。',
-    'Import, export and restore are four independent workflows, each previewed before anything is written.',
+    '导入、导出与恢复是六个独立工作流；都会先预览，再确认。',
+    'Import, export and restore are six independent workflows, each previewed before anything is written.',
   );
   String get importIcs => _t('导入 ICS', 'Import ICS');
+  String get importTabular => _t('导入 Excel / CSV', 'Import Excel / CSV');
+  String get importTabularDesc => _t(
+    '批量导入待办清单，可中断续传',
+    'Bulk-import a to-do list; resumes where it stopped',
+  );
+  String get exportTabular => _t('导出 Excel', 'Export Excel');
+  String get exportTabularDesc => _t(
+    '导出待办为 .xlsx 表格',
+    'Export your to-dos as an .xlsx sheet',
+  );
   String get exportIcs => _t('导出 ICS', 'Export ICS');
   String get exportBackup => _t('导出 DaySpark 备份', 'Export DaySpark backup');
   String get restoreBackup => _t('从备份恢复', 'Restore from backup');
@@ -323,6 +392,52 @@ class R9SettingsStrings {
   String get importFailureNote =>
       _t('以下内容无法读取：', 'These rows could not be read:');
 
+  // --------------------------------------------------------- tabular import
+
+  String get tabularTotalRows => _t('有效行', 'Valid rows');
+  String get tabularAlreadyImported =>
+      _t('上次已导入', 'Committed earlier');
+  String get tabularPending => _t('本次将导入', 'To import now');
+  String get tabularSubtasksCreated => _t('子任务', 'Subtasks');
+  String get tabularCompleted => _t('这个文件已全部导入', 'This file is fully imported');
+  String get tabularFileLabel => _t('文件', 'File');
+  String get tabularFormatLabel => _t('格式', 'Format');
+  String get tabularResumeNote => _t(
+    '上次导入已提交前面的行，本次会从断点继续，不会重复创建。',
+    'A previous run committed the rows before the breakpoint; this run continues from there without duplicates.',
+  );
+  String get tabularImportNote => _t(
+    '支持 .xlsx、.xls 与 .csv（UTF-8 或 GBK）。第一行表头需包含「标题」列；可选列：日期、时间、提醒、描述、优先级、状态/是否完成、工作量、标签、子任务。每行写入待办、子任务、提醒与标签，并进入同步队列；导入进度保存在本机，重复导入不会产生重复行。',
+    'Accepts .xlsx, .xls and .csv (UTF-8 or GBK). The first header row needs a Title column; optional columns: Date, Time, Reminder, Description, Priority, Status/Done, Effort, Tags, Subtasks. Each row is written as a to-do with its subtasks, reminders and tags and enters the sync queue; progress is stored locally, so re-importing never duplicates rows.',
+  );
+  String get tabularInvalidFile => _t(
+    '无法读取这个表格：请确认文件是有效的 .xlsx、.xls 或 .csv，且表头包含「标题」列。',
+    'Could not read this spreadsheet. Check that it is a valid .xlsx, .xls or .csv whose header includes a Title column.',
+  );
+  String tabularFailure(int row, String summary, TabularImportFailureReason reason) {
+    final label = summary.isEmpty ? _t('第 $row 行', 'Row $row') : summary;
+    final why = switch (reason) {
+      TabularImportFailureReason.emptyTitle => _t('标题为空', 'Title is empty'),
+      TabularImportFailureReason.badDate => _t('日期格式无法识别', 'Unrecognized date'),
+      TabularImportFailureReason.badTime => _t('时间格式无法识别', 'Unrecognized time'),
+      TabularImportFailureReason.timeWithoutDate =>
+        _t('有具体时间但没有日期', 'Time given without a date'),
+      TabularImportFailureReason.timeConflict =>
+        _t('日期里的时刻与时间列冲突', 'Date time conflicts with the Time column'),
+      TabularImportFailureReason.badPriority =>
+        _t('优先级应为 0–3 或 低/中/高', 'Priority must be 0–3 or Low/Medium/High'),
+      TabularImportFailureReason.badStatus =>
+        _t('状态无法识别', 'Unrecognized status'),
+      TabularImportFailureReason.badEffort =>
+        _t('工作量应为正整数分钟数', 'Effort must be a positive number of minutes'),
+      TabularImportFailureReason.badReminder =>
+        _t('提醒应为 HH:mm 或提前量（如 15m、1h）', 'Reminder must be HH:mm or a lead time such as 15m or 1h'),
+      TabularImportFailureReason.reminderWithoutDate =>
+        _t('有提醒但没有日期', 'Reminder given without a date'),
+    };
+    return _t('第 $row 行 · $label：$why', 'Row $row · $label: $why');
+  }
+
   // ----------------------------------------------------------- notifications
 
   String get notificationsTitle => _t('通知与响铃', 'Notifications & ringing');
@@ -347,6 +462,98 @@ class R9SettingsStrings {
       _t('请求通知权限', 'Request notification permission');
   String get permissionAsked =>
       _t('已向系统请求通知权限。', 'The system permission prompt was requested.');
+  String get permissionRationaleTitle =>
+      _t('开启通知，提醒才会到达', 'Turn on notifications so reminders arrive');
+  String get permissionRationaleBody => _t(
+    '提醒到点时，DaySpark 通过系统通知告诉你哪件事要处理。只有允许通知后提醒才会送达，你也可以随时在系统设置里关闭。',
+    'When a reminder is due, DaySpark uses a system notification to tell you what needs attention. Reminders are only delivered once notifications are allowed, and you can turn them off in system settings at any time.',
+  );
+  String get permissionRationaleAllow => _t('允许通知', 'Allow notifications');
+  String get permissionDeniedGuide => _t(
+    '通知权限已被拒绝，提醒不会送达。请在系统设置里为 DaySpark 打开通知；返回本页后权限状态会自动刷新。',
+    'Notifications are denied, so reminders will not arrive. Turn on notifications for DaySpark in system settings; this page refreshes the permission state when you come back.',
+  );
+  String get openSystemSettings => _t('打开系统设置', 'Open system settings');
+  String get openSystemSettingsUnsupported => _t(
+    '当前平台无法直接打开系统设置，请手动在系统设置中开启通知。',
+    'This platform cannot open system settings directly; turn on notifications manually in system settings.',
+  );
+  String get nextRingSection => _t('下一次响铃', 'Next ring');
+  String get nextRingLabel => _t('下一次响铃', 'Next ring');
+  String nextRingSummary(String nextAt, int count) => _t(
+    '下一次 $nextAt，共 $count 个提醒',
+    'Next $nextAt · $count reminder${count == 1 ? '' : 's'}',
+  );
+  String get nextRingHorizonLabel => _t('已排到', 'Scheduled through');
+  String get nextRingNone => _t(
+    '还没有排程的提醒：在待办或日程里添加一个未来的提醒。',
+    'Nothing scheduled yet — add a future reminder to a to-do or event.',
+  );
+  String get nextRingUnsupported =>
+      _t('当前环境不支持本地提醒。', 'Local reminders are not available here.');
+  String get nextRingError =>
+      _t('暂时无法读取提醒排程。', 'Could not read the reminder schedule.');
+  String get reminderDiagnostics => _t('提醒诊断', 'Reminder diagnostics');
+  String get diagnosticsTitle => _t('提醒诊断', 'Reminder diagnostics');
+  String get diagnosticsIntro => _t(
+    '对照提醒计划与系统实际持有的排程，用于排查提醒不响的问题。',
+    'Compare what the reminder plan expects with what the system actually holds, to troubleshoot reminders that do not fire.',
+  );
+  String get diagnosticsRefresh => _t('刷新', 'Refresh');
+  String get diagnosticsPermission => _t('通知权限', 'Notification permission');
+  String get diagnosticsDelivery => _t('实际可送达', 'Deliverable');
+  String get diagnosticsDeliveryOk => _t('可送达', 'Deliverable');
+  String get diagnosticsDeliveryInexact => _t(
+    '降级可送达（精确闹钟关闭，可能延迟）',
+    'Degraded (exact alarms off, may be delayed)',
+  );
+  String get diagnosticsDeliveryBlockedPermission => _t(
+    '不可送达（通知权限未允许）',
+    'Not deliverable (permission denied)',
+  );
+  String get diagnosticsDeliveryBlockedChannel => _t(
+    '不可送达（通知渠道已关闭）',
+    'Not deliverable (channel disabled)',
+  );
+  String get diagnosticsDeliveryUnsupported =>
+      _t('当前平台不支持', 'Unsupported on this platform');
+  String get diagnosticsTimezone => _t('时区', 'Time zone');
+  String diagnosticsTimezoneValue(String name, String offset) =>
+      _t('$name（UTC$offset）', '$name (UTC$offset)');
+  String get diagnosticsPlanner => _t('计划（planner）', 'Planned (planner)');
+  String diagnosticsPlannerValue(int planned, String next) =>
+      _t('计划 $planned 个提醒，下一次 $next', '$planned planned · next $next');
+  String diagnosticsPlannerValueNone(int planned) =>
+      _t('计划 $planned 个提醒，没有未来提醒', '$planned planned · none upcoming');
+  String get diagnosticsHorizon => _t('已排到', 'Scheduled through');
+  String get diagnosticsPending => _t('平台待触发（pending）', 'Platform pending');
+  String diagnosticsPendingValue(int pending, int snoozes) =>
+      _t('平台持有 $pending 条，其中贪睡 $snoozes 条', '$pending held · $snoozes snoozed');
+  String get diagnosticsLastReconcile => _t('最近一次对账', 'Last reconcile');
+  String get diagnosticsLastNone =>
+      _t('本次进程尚未完成对账。', 'No reconcile has completed in this process yet.');
+  String diagnosticsLastValue(
+    String at,
+    int planned,
+    int pending,
+    String mode,
+  ) => _t(
+    '$at · 计划 $planned / 待触发 $pending · $mode',
+    '$at · planned $planned / pending $pending · $mode',
+  );
+  String get diagnosticsModeDenied =>
+      _t('权限被拒，普通通知已清空', 'denied — ordinary notifications cleared');
+  String get diagnosticsModeAlarm =>
+      _t('提醒响铃接管', 'reminder ringing takes over');
+  String get diagnosticsModeNormal => _t('普通通知', 'ordinary notifications');
+  String get diagnosticsLastError =>
+      _t('最近一次对账失败。', 'The last reconcile failed.');
+  String get diagnosticsUnsupported => _t(
+    '当前环境不支持本地提醒，没有可供对账的计划。',
+    'Local reminders are not supported here, so there is no schedule to compare.',
+  );
+  String get diagnosticsError =>
+      _t('暂时无法读取诊断信息。', 'Could not read diagnostics.');
   String get systemAlarm => _t('提醒响铃', 'Reminder ringing');
   String get systemAlarmDesc => _t(
     '在提醒时刻用系统闹钟铃声响铃（不是独立闹钟）；关闭后只保留普通通知。',
@@ -369,28 +576,20 @@ class R9SettingsStrings {
     '还没有排程：先在待办或日程里添加一个未来的提醒。',
     'Nothing scheduled yet — add a future reminder to a to-do or event first.',
   );
-  String alarmScheduled(int count, String nextAt) => _t(
-    '已排程 $count 个，下一次 $nextAt',
-    '$count scheduled, next $nextAt',
-  );
+  String alarmScheduled(int count, String nextAt) =>
+      _t('已排程 $count 个，下一次 $nextAt', '$count scheduled, next $nextAt');
   String get alarmTestRing => _t('测试响铃（3 秒后）', 'Test ringing (in 3 seconds)');
   String get alarmTestRingTitle => _t('测试响铃', 'Test ringing');
-  String get alarmTestRingBody => _t(
-    'DaySpark 提醒响铃测试',
-    'DaySpark reminder ringing test',
-  );
+  String get alarmTestRingBody =>
+      _t('DaySpark 提醒响铃测试', 'DaySpark reminder ringing test');
   String get alarmTestRingScheduled => _t(
     '3 秒后响铃；可锁屏或切到后台验证。',
     'Will ring in 3 seconds — lock the screen or move to the background to verify.',
   );
-  String get alarmTestRingUnsupported => _t(
-    '当前环境无法测试响铃。',
-    'Ringing cannot be tested in this environment.',
-  );
-  String get alarmTestRingFailed => _t(
-    '测试响铃排程失败。',
-    'Could not schedule the test ringing.',
-  );
+  String get alarmTestRingUnsupported =>
+      _t('当前环境无法测试响铃。', 'Ringing cannot be tested in this environment.');
+  String get alarmTestRingFailed =>
+      _t('测试响铃排程失败。', 'Could not schedule the test ringing.');
   String get alarmStopButton => _t('停止', 'Stop');
   String get exactAlarmTitle => _t('精确闹钟权限', 'Exact alarm permission');
   String get exactAlarmDesc => _t(
@@ -417,6 +616,17 @@ class R9SettingsStrings {
   String get trashIntro => _t(
     '分待办与日程；恢复时若原日历已不存在，必须先选择有效日历。',
     'Todos and events are listed separately. If the original calendar is gone, pick a live one before restoring.',
+  );
+  String get trashRetention => _t('自动清理', 'Auto-clean');
+  String get trashRetentionDesc => _t(
+    '超过保留期的回收站条目会在启动或每日首次回到前台时永久删除。',
+    'Items older than the retention period are permanently deleted at launch or on the first return to foreground each day.',
+  );
+  String trashRetentionDays(int days) => _t('$days 天', '${days}d');
+  String get trashRetentionNever => _t('永不', 'Never');
+  String get trashRetentionNote => _t(
+    '自动清理与永久删除走同一条路径：会同步删除其他设备上的对应记录。',
+    'Auto-clean uses the same path as permanent delete: matching records on other devices are removed too.',
   );
   String get trashEmptyTitle => _t('回收站是空的', 'Trash is empty');
   String get trashEmptyHint => _t(
@@ -542,8 +752,166 @@ class R9SettingsStrings {
 
   String get accountTitle => _t('账号与同步', 'Account & sync');
   String get accountIntro => _t(
-    '本地优先：不登录也能完整使用所有功能。登录后，数据会同步到你自己搭建的 DaySpark 服务器。同步目前在前台运行，也可以随时手动触发；离线改动会自动排队，联网后上传。',
-    'Local first: every feature works without an account. Sign in to sync your data to a DaySpark server you host yourself. Syncing runs in the foreground and can also be triggered manually; offline changes queue automatically and upload once you are back online.',
+    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器、WebDAV 目录或 S3 兼容对象存储（均支持端到端加密）。',
+    'Local first: every feature works without sync. Choose a self-hosted DaySpark server, a WebDAV folder or S3-compatible object storage (with optional end-to-end encryption).',
+  );
+
+  // ----------------------------------------------------------------- sources
+
+  String get syncSourceTitle => _t('同步源', 'Sync source');
+  String get syncSourceNote => _t(
+    '一次只有一个同步源在运行。切换后会清理旧游标/快照/ETag 并在新位置重新登记本机数据，本机内容不会删除。',
+    'One source runs at a time. Switching clears the old cursor, snapshots and ETag, then re-registers local data at the new destination without deleting local content.',
+  );
+  String get sourceServerTitle => _t('自托管 Server', 'Self-hosted Server');
+  String get sourceServerSubtitle => _t(
+    '登录你运行的 DaySpark 服务端',
+    'Sign in to the DaySpark server you run',
+  );
+  String get sourceWebDavTitle => _t('WebDAV', 'WebDAV');
+  String get sourceWebDavSubtitle => _t(
+    '在你自己拥有的网盘或目录里同步一个文件',
+    'Sync one document on a drive or folder you own',
+  );
+  String get sourceS3Title => _t('S3 兼容存储', 'S3-compatible');
+  String get sourceS3Subtitle => _t(
+    '使用 AWS S3、Cloudflare R2、MinIO 等兼容存储桶',
+    'Sync one object in AWS S3, Cloudflare R2, MinIO or compatible storage',
+  );
+
+  String get webDavAddress => _t('WebDAV 地址', 'WebDAV address');
+  String get webDavAddressHint =>
+      _t('https://dav.example.com', 'https://dav.example.com');
+  String get webDavPath => _t('文档路径', 'Document path');
+  String get webDavPathHint => '/dayspark/state.json';
+  String get webDavUsername => _t('用户名', 'Username');
+  String get webDavUsernameHint => _t('可留空', 'Optional');
+  String get webDavPassword => _t('密码', 'Password');
+  String get webDavPasswordHint => _t('可留空', 'Optional');
+  String get webDavPassphrase => _t('加密口令', 'Encryption passphrase');
+  String get webDavPassphraseHint => _t(
+    '可选：口令或 base64:/hex: 32 字节密钥',
+    'Optional: passphrase or base64:/hex: 32-byte key',
+  );
+  String get webDavEncryptionLabel => _t('端到端加密', 'End-to-end encryption');
+  String get webDavEncryptionOn => _t('已启用（AES-256-GCM）', 'On (AES-256-GCM)');
+  String get webDavEncryptionOff => _t('未启用', 'Off');
+  String get webDavTestConnection => _t('测试连接', 'Test connection');
+  String get webDavTestOkEmpty => _t(
+    '连接成功，远端尚无同步文件（首次同步时创建）。',
+    'Connected. No remote sync document yet; it will be created on first sync.',
+  );
+  String get webDavTestOkPlain => _t(
+    '连接成功，已找到明文同步文件。',
+    'Connected. Found an unencrypted sync document.',
+  );
+  String get webDavTestOkEncrypted => _t(
+    '连接成功，已找到加密同步文件。',
+    'Connected. Found an encrypted sync document.',
+  );
+  String get webDavClear => _t('清除 WebDAV 配置', 'Clear WebDAV settings');
+  String get webDavClearTitle =>
+      _t('清除 WebDAV 配置？', 'Clear WebDAV settings?');
+  String get webDavClearBody => _t(
+    '仅清除本机保存的 WebDAV 地址、凭据、加密口令与同步状态，本地数据与远端文件均保留。',
+    'Clears the saved WebDAV address, credentials, passphrase and sync state on this device. Local data and the remote document are kept.',
+  );
+  String get webDavCleared => _t('WebDAV 配置已清除', 'WebDAV settings cleared');
+  String get webDavSaved => _t('WebDAV 设置已保存', 'WebDAV settings saved');
+  String get webDavInvalidAddress => _t(
+    '地址需要是完整的 http(s) URL。',
+    'The address must be a complete http(s) URL.',
+  );
+  String get webDavInvalidPath =>
+      _t('文档路径需要以 / 开头。', 'The document path must start with /.');
+  String get webDavTarget => _t('同步文件', 'Sync document');
+  String get webDavNoEtag => _t(
+    '这个服务端没有提供 ETag，无法安全地条件写入。请换一个支持 ETag 的 WebDAV 服务。',
+    'This server exposes no ETag, so conditional writes cannot be safe. Use a WebDAV server that provides ETags.',
+  );
+  String get webDavFolderFailed => _t(
+    '无法创建同步目录，请检查地址与权限。',
+    'Could not create the sync folder. Check the address and permissions.',
+  );
+  String get webDavUnauthorized => _t(
+    'WebDAV 拒绝了这个用户名或密码。',
+    'WebDAV rejected that username or password.',
+  );
+  String get webDavDecryptFailed => _t(
+    '无法解密远端文档，请核对加密口令或 32 字节密钥；远端文件未被覆盖。',
+    'Could not decrypt the remote document. Check your passphrase or 32-byte key; the remote file was not overwritten.',
+  );
+  String get webDavEncryptedNeedsSecret => _t(
+    '远端文档已加密，请先输入加密口令或 32 字节密钥；远端文件未被覆盖。',
+    'The remote document is encrypted. Enter your passphrase or 32-byte key first; the remote file was not overwritten.',
+  );
+  String get webDavSyncFailed => _t(
+    '同步失败，请检查地址、网络与服务端。',
+    'Sync failed. Check the address, network and server.',
+  );
+  String get webDavSecurityNote => _t(
+    '用户名、密码与加密口令仅保存在系统安全存储中，不写入业务数据、云端文档、日志或仓库。',
+    'Credentials and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
+  );
+  String get webDavScopeNote => _t(
+    '当前已接入自托管 Server、WebDAV 与 S3 兼容对象存储；托管云盘 OAuth 不在本次范围。',
+    'The self-hosted server, WebDAV and S3-compatible storage are wired today; hosted-drive OAuth is out of scope.',
+  );
+
+  String get s3Endpoint => _t('Endpoint 地址', 'Endpoint');
+  String get s3EndpointHint =>
+      _t('https://s3.example.com', 'https://s3.example.com');
+  String get s3Region => _t('区域（Region）', 'Region');
+  String get s3RegionHint => 'us-east-1';
+  String get s3Bucket => _t('存储桶（Bucket）', 'Bucket');
+  String get s3BucketHint => _t('my-dayspark-bucket', 'my-dayspark-bucket');
+  String get s3PathPrefix => _t('路径前缀', 'Path prefix');
+  String get s3PathPrefixHint => _t('可选，如 apps/notes', 'Optional, e.g. apps/notes');
+  String get s3ForcePathStyle =>
+      _t('使用路径样式访问（高级）', 'Path-style addressing (advanced)');
+  String get s3ForcePathStyleDesc => _t(
+    '开启：endpoint/bucket/key（兼容 MinIO 与多数自建网关）；关闭：bucket.endpoint/key（虚拟主机样式）。',
+    'On: endpoint/bucket/key (MinIO and most custom gateways). Off: bucket.endpoint/key (virtual-hosted style).',
+  );
+  String get s3AccessKey => _t('Access Key', 'Access key');
+  String get s3AccessKeyHint => _t('必填', 'Required');
+  String get s3SecretKey => _t('Secret Key', 'Secret key');
+  String get s3SecretKeyHint => _t('必填', 'Required');
+  String get s3Clear => _t('清除 S3 配置', 'Clear S3 settings');
+  String get s3ClearTitle => _t('清除 S3 配置？', 'Clear S3 settings?');
+  String get s3ClearBody => _t(
+    '仅清除本机保存的 S3 配置、密钥、加密口令与同步状态，本地数据与远端对象均保留。',
+    'Clears the saved S3 endpoint, credentials, passphrase and sync state on this device. Local data and the remote object are kept.',
+  );
+  String get s3Cleared => _t('S3 配置已清除', 'S3 settings cleared');
+  String get s3Saved => _t('S3 设置已保存', 'S3 settings saved');
+  String get s3InvalidEndpoint => _t(
+    'Endpoint 需要是完整的 http(s) URL。',
+    'The endpoint must be a complete http(s) URL.',
+  );
+  String get s3MissingRequired => _t(
+    '请填写 Bucket、Access Key 与 Secret Key。',
+    'Enter a bucket, access key and secret key.',
+  );
+  String get s3BucketNotFound => _t(
+    '找不到这个 Bucket，请检查名称、Endpoint 与区域。',
+    'Bucket not found. Check the bucket name, endpoint and region.',
+  );
+  String get s3Unauthorized => _t(
+    'S3 拒绝了访问凭据或权限不足。',
+    'S3 rejected the credentials or denied access.',
+  );
+  String get s3NoEtag => _t(
+    '这个 S3 服务端没有提供 ETag，无法安全地条件写入。',
+    'This S3 server exposes no ETag, so conditional writes cannot be safe.',
+  );
+  String get s3SecurityNote => _t(
+    'Access Key、Secret Key 与加密口令仅保存在系统安全存储中，不写入业务数据、云端对象、日志或仓库。',
+    'Access keys, secret keys and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud object, logs or the repository.',
+  );
+  String get s3ConditionalNote => _t(
+    '默认使用路径样式访问并发送 If-Match / If-None-Match；部分兼容网关忽略条件头时会先通过 HEAD 比对 ETag 兜底。',
+    'Uses path-style addressing with If-Match / If-None-Match; a pre-write HEAD ETag check narrows races on gateways that ignore conditional headers.',
   );
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>
@@ -589,8 +957,8 @@ class R9SettingsStrings {
     'Local first: every feature works without an account; nothing is synced to other devices until you sign in.',
   );
   String get accountSignInNote => _t(
-    '登录会把本机已有数据作为首次同步的基准。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
-    'Signing in treats existing local data as the starting point for the first sync. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
+    '首次登录的基线扫描仅覆盖本地新建、尚未绑定账号的记录；已带同步标识且无待传队列的历史记录不会自动或手动重扫上传，以免跨账号数据混入。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
+    'The initial sign-in scan only covers locally created records not yet bound to an account. Historical records that already carry a sync ID with no pending outbox entry are never re-scanned or re-uploaded (automatically or manually), to prevent cross-account data leaks. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
   );
   String get invalidUrl => _t(
     '服务器地址需要是完整的 http(s) 地址。',
@@ -627,6 +995,10 @@ class R9SettingsStrings {
     'Connect an OpenAI-compatible Chat Completions endpoint. The key stays in this device’s secure storage.',
   );
   String get enableAi => _t('启用 AI 助手', 'Enable AI assistant');
+  String get aiToggleScope => _t(
+    '控制范围：在线生成与在线对话（云端模型）',
+    'Scope: online generation & online chat (cloud model)',
+  );
   String get aiConfigTitle => _t('接口与模型', 'Endpoint & model');
   String get providerLabel => _t('提供方', 'Provider');
   String get customProvider => _t('自定义接口', 'Custom endpoint');
@@ -661,9 +1033,71 @@ class R9SettingsStrings {
     'The saved key never leaves this device. Clearing the configuration removes the key, endpoint and model together.',
   );
   String get aiToggleNote => _t(
-    '关闭后顶栏 AI 入口会隐藏，但配置保留，可随时重新启用。',
-    'Turning it off hides the top-bar AI entry. The configuration is kept and can be re-enabled at any time.',
+    '本地规则提案始终可用，离线也能生成；关闭只停用云端生成与在线对话，桌面顶栏和手机页头的全局 AI 入口仍保留，可随时打开配置。保存配置会自动开启。',
+    'Local rule proposals always work, even offline; turning it off only stops cloud generation and online chat, and the global AI entry stays in the desktop top bar and mobile page headers so configuration is always reachable. Saving a configuration turns it on automatically.',
   );
+
+  // ------------------------------------------------------------------ spaces
+
+  String get spacesTitle => _t('空间', 'Spaces');
+  String get spacesIntro => _t(
+    '空间决定任务和 Agent 对话的归属。日常与共享收件箱是内置空间；项目空间可以在这里创建、改名和删除。',
+    'Spaces decide where tasks and agent sessions belong. Personal and the shared inbox are built in; create, rename and delete project spaces here.',
+  );
+  String get mySpaces => _t('我的空间', 'My spaces');
+  String get newSpace => _t('新建项目空间', 'New project space');
+  String get editSpace => _t('编辑项目空间', 'Edit project space');
+  String get spaceName => _t('名称', 'Name');
+  String get spaceNameHint => _t('例如 DaySpark', 'e.g. DaySpark');
+  String get spaceSlug => _t('标识', 'Slug');
+  String get spaceSlugHint => _t(
+    'Agent 使用的英文标识，例如 dayspark；留空自动生成',
+    'ASCII id agents use, e.g. dayspark; leave blank to generate',
+  );
+  String get spaceDescription => _t('说明（可选）', 'Description (optional)');
+  String get spaceDescriptionHint =>
+      _t('这个空间放什么任务？', 'What tasks belong here?');
+  String get spaceBuiltIn => _t('内置', 'Built in');
+  String get spaceBuiltInNote => _t(
+    '内置空间不能改名或删除。日常是未指定时的默认空间，共享收件箱对所有空间可见。',
+    'Built-in spaces cannot be renamed or deleted. Personal is the default when nothing is specified; the shared inbox is visible to every space.',
+  );
+  String get spaceAgentsNote => _t(
+    'Agent 只能在已有空间中读写任务，不能创建、改名、删除空间，也不能把任务移动到其他空间；这些只能在应用里完成。',
+    'Agents can read and write tasks in existing spaces, but cannot create, rename or delete spaces or move tasks between them; do that here in the app.',
+  );
+  String get spaceNameRequired => _t('请输入空间名称。', 'Enter a space name.');
+  String get spaceNameTooLong =>
+      _t('名称最长 50 个字符。', 'Names are at most 50 characters.');
+  String get spaceSlugInvalid => _t(
+    '标识只能包含字母、数字、点、下划线和连字符。',
+    'Slug may only contain letters, digits, dot, underscore and hyphen.',
+  );
+  String get spaceSlugReserved => _t(
+    'personal 和 shared 是内置标识，不能使用。',
+    'personal and shared are reserved built-in slugs.',
+  );
+  String get spaceSlugTaken => _t('这个标识已被使用。', 'That slug is already in use.');
+  String get duplicateSpaceName =>
+      _t('已有同名空间。', 'A space with that name already exists.');
+  String spaceCreated(String name) =>
+      _t('已创建空间「$name」', 'Created space “$name”');
+  String spaceUpdated(String name) =>
+      _t('已更新空间「$name」', 'Updated space “$name”');
+  String spaceDeleted(String name) =>
+      _t('已删除空间「$name」', 'Deleted space “$name”');
+  String spaceDeleteBody(String name) => _t(
+    '删除「$name」后，里面的任务会移回日常空间。',
+    'Deleting “$name” moves its tasks back to the personal space.',
+  );
+  String get spaceSlugLabel => _t('标识', 'Slug');
+  String spaceTaskCount(int count) =>
+      _t('$count 个开放任务', '$count open task${count == 1 ? '' : 's'}');
+  String get spacePersonalName => _t('日常', 'Personal');
+  String get spaceSharedName => _t('共享收件箱', 'Shared inbox');
+  String get spacePersonalDesc => _t('个人和日常任务', 'Personal and daily tasks');
+  String get spaceSharedDesc =>
+      _t('所有空间都能看到的共享收件箱', 'Shared inbox visible to every space');
 
   // ---------------------------------------------------------------- helpers
 

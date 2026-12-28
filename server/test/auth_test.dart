@@ -33,12 +33,38 @@ void main() {
 
   setUp(() {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
   });
 
   tearDown(() async {
     await app.close();
+  });
+
+  test('register is disabled (403 envelope) by default', () async {
+    final closedApp = AppServer(
+      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+    );
+    addTearDown(closedApp.close);
+
+    expect(closedApp.config.allowOpenRegister, isFalse);
+    final res = await _postJson(closedApp.handler, '/auth/register', {
+      'email': 'blocked@example.com',
+      'password': 'password123',
+    });
+    expect(res.statusCode, 403);
+    final body = jsonDecode(await res.readAsString()) as Map<String, dynamic>;
+    final error = body['error'] as Map<String, dynamic>;
+    expect(error['code'], errRegistrationDisabled);
+    expect(error['message'], contains('disabled'));
+
+    final users = await closedApp.db.select(closedApp.db.users).get();
+    expect(users, isEmpty);
   });
 
   test('register -> login -> refresh rotates, old refresh rejected', () async {

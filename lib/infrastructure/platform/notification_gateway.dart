@@ -213,6 +213,16 @@ abstract interface class NotificationGateway {
   /// must not claim to have scheduled reminders while delivery is denied.
   Future<R9NotificationPermission> notificationPermission();
 
+  /// Asks the OS for notification permission (the runtime prompt on Android
+  /// 13+ and Apple platforms). Callers show an explanation before asking.
+  Future<void> requestPermission();
+
+  /// Whether exact alarms may currently be scheduled (Android 12+ gate).
+  Future<bool> canScheduleExactAlarms();
+
+  /// Opens the OS screen that grants the exact-alarm permission (Android).
+  Future<void> requestExactAlarmsPermission();
+
   /// The notifications the OS still holds for this app. The source of truth
   /// for reconciliation; never derived from in-memory bookkeeping.
   Future<List<PendingNotification>> pendingNotifications();

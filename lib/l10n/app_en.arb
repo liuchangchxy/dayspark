@@ -427,5 +427,6 @@
   "nextDay": "Next day",
   "trayShowWindow": "Show DaySpark",
   "trayQuickCapture": "Quick capture",
+  "trayAddDesktopWidget": "Add desktop widget",
   "trayQuit": "Quit"
 }

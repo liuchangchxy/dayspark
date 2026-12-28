@@ -1,64 +1,93 @@
+import 'package:dayspark/domain/navigation/start_view.dart';
+import 'package:dayspark/ui/r9/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:dayspark/domain/providers/default_tab_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('defaultTabProvider', () {
-    test('defaults to AppTab.action when no preference is saved', () async {
-      SharedPreferences.setMockInitialValues({});
+  group('start page (unified with workspace views)', () {
+    test('maps retired AppTab values and current view names to R9View', () {
+      expect(parseStartView(null), R9View.today);
+      expect(parseStartView('action'), R9View.today);
+      expect(parseStartView('today'), R9View.today);
+      expect(parseStartView('todos'), R9View.todo);
+      expect(parseStartView('todo'), R9View.todo);
+      expect(parseStartView('calendar'), R9View.calendar);
+      expect(parseStartView('me'), R9View.me);
+      expect(parseStartView('unknown'), R9View.today);
+    });
+
+    test('workspace restores the start view, including Me', () async {
+      SharedPreferences.setMockInitialValues({'default_tab': 'me'});
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      // Initial state before load finishes
-      expect(container.read(defaultTabProvider), AppTab.action);
-
-      // Let SharedPreferences load complete
+      expect(container.read(r9WorkspaceProvider).startView, R9View.today);
       await pumpEventQueue();
-      expect(container.read(defaultTabProvider), AppTab.action);
+      expect(container.read(r9WorkspaceProvider).startView, R9View.me);
     });
 
-    test('preserves existing calendar preference', () async {
-      SharedPreferences.setMockInitialValues({'default_tab': 'calendar'});
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      // Trigger notifier creation
-      container.read(defaultTabProvider.notifier);
-      await pumpEventQueue();
-      expect(container.read(defaultTabProvider), AppTab.calendar);
-    });
-
-    test('preserves existing todos preference', () async {
+    test('workspace migrates the legacy todos preference', () async {
       SharedPreferences.setMockInitialValues({'default_tab': 'todos'});
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      // Trigger notifier creation
-      container.read(defaultTabProvider.notifier);
+      container.read(r9WorkspaceProvider.notifier);
       await pumpEventQueue();
-      expect(container.read(defaultTabProvider), AppTab.todos);
+      expect(container.read(r9WorkspaceProvider).startView, R9View.todo);
     });
 
-    test('setDefaultTab updates state and persists to SharedPreferences', () async {
+    test('setStartView persists an R9View name', () async {
       SharedPreferences.setMockInitialValues({});
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       await pumpEventQueue();
-      expect(container.read(defaultTabProvider), AppTab.action);
-
-      await container.read(defaultTabProvider.notifier).setDefaultTab(AppTab.calendar);
-      expect(container.read(defaultTabProvider), AppTab.calendar);
-
+      container.read(r9WorkspaceProvider.notifier).setStartView(R9View.calendar);
+      expect(container.read(r9WorkspaceProvider).startView, R9View.calendar);
+      await pumpEventQueue();
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('default_tab'), 'calendar');
+      expect(prefs.getString(defaultTabPrefKey), 'calendar');
 
-      await container.read(defaultTabProvider.notifier).setDefaultTab(AppTab.action);
-      expect(container.read(defaultTabProvider), AppTab.action);
-      expect(prefs.getString('default_tab'), 'action');
+      container.read(r9WorkspaceProvider.notifier).setStartView(R9View.me);
+      expect(container.read(r9WorkspaceProvider).startView, R9View.me);
+      await pumpEventQueue();
+      expect(prefs.getString(defaultTabPrefKey), 'me');
+    });
+
+    test('dock order is shared and reset restores the default', () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(r9WorkspaceProvider.notifier);
+      await pumpEventQueue();
+
+      notifier.reorderDock(0, 2);
+      await pumpEventQueue();
+      expect(container.read(r9WorkspaceProvider).dockOrder, [
+        R9View.todo,
+        R9View.calendar,
+        R9View.today,
+        R9View.me,
+      ]);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString('r9_workspace_dock_order'),
+        'todo,calendar,today,me',
+      );
+
+      notifier.resetDockOrder();
+      await pumpEventQueue();
+      expect(
+        container.read(r9WorkspaceProvider).dockOrder,
+        R9Workspace.defaultDockOrder,
+      );
+      expect(
+        prefs.getString('r9_workspace_dock_order'),
+        'today,todo,calendar,me',
+      );
     });
   });
 }

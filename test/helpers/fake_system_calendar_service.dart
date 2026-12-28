@@ -27,6 +27,10 @@ class FakeSystemCalendarService extends SystemCalendarService {
   bool failCreate = false;
   bool failUpdate = false;
   bool failDelete = false;
+  final Set<String> failCreateTitles = {};
+  final List<int> getEventsByIdsBatchSizes = [];
+  final List<String> targetedWriteCalendarIds = [];
+  final List<String> targetedDeleteEventIds = [];
 
   int _nextCalendarId = 1;
   int _nextEventId = 1;
@@ -181,7 +185,12 @@ class FakeSystemCalendarService extends SystemCalendarService {
     SystemCalendarEventDraft draft,
   ) async {
     createCalls++;
-    if (failCreate || writeAccess != SystemCalendarAccess.granted) return null;
+    targetedWriteCalendarIds.add(calendarId);
+    if (failCreate ||
+        failCreateTitles.contains(draft.title) ||
+        writeAccess != SystemCalendarAccess.granted) {
+      return null;
+    }
     final target = calendars.where((calendar) => calendar.id == calendarId);
     if (target.isEmpty || !target.first.isLocal) return null;
     return addEvent(
@@ -202,6 +211,7 @@ class FakeSystemCalendarService extends SystemCalendarService {
     SystemCalendarEventDraft draft,
   ) async {
     updateCalls++;
+    targetedWriteCalendarIds.add(calendarId);
     if (failUpdate || writeAccess != SystemCalendarAccess.granted) return null;
     final current = events[eventId];
     if (current == null || current.calendarId != calendarId) return null;
@@ -221,6 +231,7 @@ class FakeSystemCalendarService extends SystemCalendarService {
   @override
   Future<bool> deleteEvent(String eventId) async {
     deleteCalls++;
+    targetedDeleteEventIds.add(eventId);
     if (failDelete || writeAccess != SystemCalendarAccess.granted) return false;
     events.remove(eventId);
     return true;
@@ -229,10 +240,14 @@ class FakeSystemCalendarService extends SystemCalendarService {
   @override
   Future<List<ExternalCalendarEvent>> getEventsByIds(
     Iterable<String> eventIds,
-  ) async => [
-    for (final id in eventIds)
-      if (events[id] != null) events[id]!,
-  ];
+  ) async {
+    final ids = eventIds.toList();
+    getEventsByIdsBatchSizes.add(ids.length);
+    return [
+      for (final id in ids)
+        if (events[id] != null) events[id]!,
+    ];
+  }
 
   @override
   Future<bool> openInSystemCalendar({

@@ -16,10 +16,12 @@ import 'core/utils/platform_scroll_behavior.dart';
 import 'domain/mcp/local_mcp_service.dart';
 import 'domain/providers/home_widget_provider.dart';
 import 'domain/providers/database_provider.dart';
+import 'domain/providers/background_sync_provider.dart';
 import 'domain/providers/record_bus_provider.dart';
 import 'domain/providers/system_calendar_provider.dart';
 import 'domain/providers/sync_client_provider.dart'
     show deviceRegistrationProvider, syncRuntimeProvider;
+import 'domain/providers/trash_retention_provider.dart';
 import 'domain/providers/theme_provider.dart'
     show
         themeModeProvider,
@@ -33,7 +35,18 @@ import 'infrastructure/platform/desktop_shell_service.dart';
 import 'infrastructure/platform/home_widget_interactivity.dart';
 import 'infrastructure/platform/notification_service.dart';
 import 'ui/r9/desktop_capture.dart';
+import 'ui/r9/desktop_widget/desktop_widget_entry.dart'
+    show runDesktopWidgetEntry;
+import 'ui/r9/desktop_widget/desktop_widget_runtime.dart'
+    show desktopWidgetRuntimeProvider;
 import 'ui/r9/privacy/privacy_lock_gate.dart';
+
+/// Entrypoint for the Windows floating desktop widget's own Flutter engine
+/// (see windows/runner/desktop_widget_window.cpp). It must live in the same
+/// Dart library as [main] and carry `@pragma('vm:entry-point')` so AOT keeps
+/// it.
+@pragma('vm:entry-point')
+Future<void> desktopWidgetMain(List<String> args) => runDesktopWidgetEntry(args);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -128,6 +141,15 @@ void main() async {
               .requestCapture(),
         );
       },
+      onCaptureDismissed: () {
+        container.read(r9DesktopCaptureModeProvider.notifier).dismissByBlur();
+      },
+      onAddDesktopWidget: () {
+        // P3-1: the tray's "Add desktop widget" adds one floating panel (or
+        // re-shows the next free slot) and turns the widget switch on.
+        final runtime = container.read(desktopWidgetRuntimeProvider);
+        unawaited(runtime.addInstance());
+      },
       onQuit: shutdownCore,
     ),
   );
@@ -160,6 +182,15 @@ class DaySparkApp extends ConsumerWidget {
     // Sync engine (outbox drain + SSE + connectivity triggers); no-op
     // until a server base URL and tokens are configured.
     ref.read(syncRuntimeProvider);
+    // OS background sync registration (WorkManager / BGAppRefreshTask);
+    // arms only while signed in to the self-hosted server with sync enabled,
+    // and cancels on logout or when a cloud-drive source (WebDAV) is active.
+    // Watched, not read: a non-disposed provider only recomputes on gate
+    // changes while it has a listener.
+    ref.watch(backgroundSyncRuntimeProvider);
+    // Trash retention: cold-start sweep plus a once-per-day sweep on resume,
+    // both through the writers' hard-delete paths (outbox delete facts).
+    ref.read(trashRetentionRuntimeProvider);
     // Device registration rides the same lifetime: reports this install once
     // it is logged in, so the account's device list is populated even for
     // installs that signed in before this feature existed.

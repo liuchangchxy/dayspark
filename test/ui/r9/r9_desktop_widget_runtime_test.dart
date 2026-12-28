@@ -1,0 +1,360 @@
+import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/providers/desktop_widget_provider.dart';
+import 'package:dayspark/domain/providers/reminders_provider.dart';
+import 'package:dayspark/infrastructure/platform/desktop_shell_service_contract.dart';
+import 'package:dayspark/infrastructure/platform/desktop_widget_service.dart';
+import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_runtime.dart';
+import 'package:flutter/material.dart' show Locale, Rect, Size;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/test_database.dart';
+import '../../support/fake_notification_os.dart';
+
+/// Records host calls so runtime reconcilation can be asserted without a
+/// native window.
+class _FakeDesktopWidgetHost implements DesktopWidgetHostService {
+  @override
+  bool get isSupported => true;
+
+  DesktopWidgetHostCallbacks? callbacks;
+  final List<({String id, Rect bounds, bool alwaysOnTop, bool locked})> shown = [];
+  final List<String?> hidden = [];
+  final List<bool> lockedCalls = [];
+  int refreshCalls = 0;
+  int disposeCalls = 0;
+
+  @override
+  void setCallbacks(DesktopWidgetHostCallbacks? callbacks) {
+    this.callbacks = callbacks;
+  }
+
+  @override
+  Future<void> show({
+    required String id,
+    required Rect bounds,
+    required bool alwaysOnTop,
+    required bool locked,
+  }) async {
+    shown.add((id: id, bounds: bounds, alwaysOnTop: alwaysOnTop, locked: locked));
+  }
+
+  @override
+  Future<void> hide({String? id}) async {
+    hidden.add(id);
+  }
+
+  @override
+  Future<bool> isVisible() async => shown.isNotEmpty;
+
+  @override
+  Future<void> setLocked(bool locked) async {
+    lockedCalls.add(locked);
+  }
+
+  @override
+  Future<void> refresh() async {
+    refreshCalls++;
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposeCalls++;
+  }
+}
+
+/// One work area big enough for three 320-wide panels to step left.
+const Rect _workArea = Rect.fromLTWH(0, 0, 1920, 1040);
+
+void main() {
+  late _FakeDesktopWidgetHost host;
+  late ProviderContainer container;
+
+  Future<DesktopWidgetRuntime> boot({Map<String, Object> prefs = const {}}) async {
+    SharedPreferences.setMockInitialValues({'desktop_widget_enabled': false, ...prefs});
+    final db = createTestDatabase();
+    addTearDown(db.close);
+    host = _FakeDesktopWidgetHost();
+    container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+        desktopWidgetSupportedProvider.overrideWithValue(true),
+        desktopWidgetHostServiceProvider.overrideWithValue(host),
+        desktopWidgetWorkAreaProvider.overrideWithValue(() async => _workArea),
+      ],
+    );
+    addTearDown(container.dispose);
+    final runtime = container.read(desktopWidgetRuntimeProvider);
+    await runtime.settled;
+    return runtime;
+  }
+
+  group('desktop widget runtime (P3-1)', () {
+    test('turning the switch on shows primary at the bottom-right default', () async {
+      final runtime = await boot();
+
+      expect(host.shown, isEmpty);
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+
+      expect(host.shown, hasLength(1));
+      final call = host.shown.single;
+      expect(call.id, kPrimaryDesktopWidgetId);
+      expect(call.bounds, const Rect.fromLTWH(1584, 604, 320, 420));
+      expect(call.alwaysOnTop, isTrue);
+      expect(call.locked, isFalse);
+      expect(container.read(desktopWidgetStateProvider).instances, hasLength(1));
+    });
+
+    test('addInstance creates the next slot, steps left and stops at three', () async {
+      final runtime = await boot();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+
+      final first = await runtime.addInstance();
+      await runtime.settled;
+      expect(first, 'secondary-1');
+      expect(container.read(desktopWidgetEnabledProvider), isTrue);
+      expect(
+        host.shown.where((call) => call.id == 'secondary-1').single.bounds,
+        const Rect.fromLTWH(1248, 604, 320, 420),
+      );
+
+      final second = await runtime.addInstance();
+      await runtime.settled;
+      expect(second, 'secondary-2');
+      expect(
+        host.shown.where((call) => call.id == 'secondary-2').single.bounds,
+        const Rect.fromLTWH(912, 604, 320, 420),
+      );
+
+      expect(await runtime.addInstance(), isNull);
+      final state = container.read(desktopWidgetStateProvider);
+      expect(state.instances.map((i) => i.id), ['primary', 'secondary-1', 'secondary-2']);
+      expect(state.nextInstanceId(), isNull);
+    });
+
+    test('addInstance turns the switch on and shows the first free slot', () async {
+      final runtime = await boot();
+      expect(container.read(desktopWidgetEnabledProvider), isFalse);
+
+      final id = await runtime.addInstance();
+      await runtime.settled;
+
+      expect(id, 'primary');
+      expect(container.read(desktopWidgetEnabledProvider), isTrue);
+      expect(host.shown.single.id, 'primary');
+      expect(host.shown.single.bounds, const Rect.fromLTWH(1584, 604, 320, 420));
+    });
+
+    test('closing one panel hides only that panel; the last close turns the switch off', () async {
+      final runtime = await boot();
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      expect(host.shown.map((call) => call.id), ['primary', 'secondary-1', 'secondary-2']);
+      host.hidden.clear();
+
+      host.callbacks!.onClose!('secondary-1');
+      await runtime.settled;
+
+      // The native window already hid itself; the runtime must not send a
+      // second hide, and the other panels stay untouched.
+      expect(host.hidden, isEmpty);
+      expect(container.read(desktopWidgetEnabledProvider), isTrue);
+      expect(container.read(desktopWidgetStateProvider).byId('secondary-2')!.visible, isTrue);
+      expect(container.read(desktopWidgetStateProvider).byId('secondary-1')!.visible, isFalse);
+
+      host.callbacks!.onClose!('secondary-2');
+      await runtime.settled;
+      expect(container.read(desktopWidgetEnabledProvider), isTrue);
+
+      host.callbacks!.onClose!('primary');
+      await runtime.settled;
+      expect(container.read(desktopWidgetEnabledProvider), isFalse);
+      expect(container.read(desktopWidgetStateProvider).visibleInstances, isEmpty);
+    });
+
+    test('alwaysOnTop is remembered per instance and follows that panel', () async {
+      final runtime = await boot();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+
+      host.callbacks!.onAlwaysOnTopChanged!('secondary-1', false);
+      await Future<void>.delayed(Duration.zero);
+      final state = container.read(desktopWidgetStateProvider);
+      expect(state.byId('secondary-1')!.alwaysOnTop, isFalse);
+      expect(state.primary!.alwaysOnTop, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      final saved = DesktopWidgetState.decode(prefs.getString(kDesktopWidgetStatePrefKey));
+      expect(saved.byId('secondary-1')!.alwaysOnTop, isFalse);
+
+      // Hide and show again: the panel keeps its own unpinned choice while
+      // the other panels stay pinned.
+      await runtime.setInstanceVisible('secondary-1', false);
+      await runtime.settled;
+      host.shown.clear();
+      await runtime.setInstanceVisible('secondary-1', true);
+      await runtime.settled;
+      expect(host.shown.single.id, 'secondary-1');
+      expect(host.shown.single.alwaysOnTop, isFalse);
+      expect(container.read(desktopWidgetStateProvider).primary!.alwaysOnTop, isTrue);
+    });
+
+    test('bounds changes are saved per instance and restored after restart', () async {
+      final runtime = await boot();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+
+      host.callbacks!.onBoundsChanged!(
+        const DesktopWidgetBoundsUpdate(
+          id: 'secondary-1',
+          bounds: Rect.fromLTWH(200, 140, 360, 500),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final saved = container.read(desktopWidgetStateProvider);
+      expect(saved.byId('secondary-1')!.bounds, const Rect.fromLTWH(200, 140, 360, 500));
+      expect(saved.primary!.bounds, const Rect.fromLTWH(1584, 604, 320, 420));
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(kDesktopWidgetStatePrefKey)!;
+      container.dispose();
+
+      // Cold start with the persisted JSON restores all three panels in place.
+      final restarted = await boot(
+        prefs: {kDesktopWidgetEnabledPrefKey: true, kDesktopWidgetStatePrefKey: raw},
+      );
+      expect(host.shown.map((call) => call.id).toSet(), {'primary', 'secondary-1', 'secondary-2'});
+      expect(
+        host.shown.where((call) => call.id == 'secondary-1').single.bounds,
+        const Rect.fromLTWH(200, 140, 360, 500),
+      );
+      expect(
+        host.shown.where((call) => call.id == 'primary').single.bounds,
+        const Rect.fromLTWH(1584, 604, 320, 420),
+      );
+      restarted.dispose();
+    });
+
+    test('setInstanceVisible hides one panel and removeInstance forgets it', () async {
+      final runtime = await boot();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.addInstance();
+      await runtime.settled;
+      host.hidden.clear();
+
+      await runtime.setInstanceVisible('secondary-1', false);
+      await runtime.settled;
+      expect(host.hidden, ['secondary-1']);
+      expect(container.read(desktopWidgetEnabledProvider), isTrue);
+
+      await runtime.removeInstance('secondary-2');
+      await runtime.settled;
+      expect(host.hidden, contains('secondary-2'));
+      final ids = container.read(desktopWidgetStateProvider).instances.map((i) => i.id).toList();
+      expect(ids, ['primary', 'secondary-1']);
+      expect(container.read(desktopWidgetStateProvider).byId('secondary-1')!.visible, isFalse);
+
+      await runtime.removeInstance('primary');
+      await runtime.settled;
+      expect(host.hidden.last, 'primary');
+      expect(container.read(desktopWidgetEnabledProvider), isFalse);
+      expect(container.read(desktopWidgetStateProvider).instances.map((i) => i.id), [
+        'secondary-1',
+      ]);
+    });
+
+    test('a persisted invisible instance is not shown on restore', () async {
+      final raw = DesktopWidgetState(
+        instances: const [
+          DesktopWidgetInstance(id: 'primary', x: 100, y: 100, width: 320, height: 420),
+          DesktopWidgetInstance(
+            id: 'secondary-1',
+            x: 500,
+            y: 100,
+            width: 320,
+            height: 420,
+            visible: false,
+          ),
+        ],
+      ).encode();
+      await boot(prefs: {kDesktopWidgetEnabledPrefKey: true, kDesktopWidgetStatePrefKey: raw});
+      expect(host.shown.map((call) => call.id), ['primary']);
+      expect(host.hidden, isEmpty);
+    });
+  });
+
+  test('noop shell accepts the tray add-widget callback', () async {
+    const shell = NoopDesktopShellService();
+    await shell.initialize(
+      onCaptureRequested: () {},
+      onQuit: () async {},
+      onCaptureDismissed: () {},
+      onAddDesktopWidget: () {},
+    );
+    expect(shell.isSupported, isFalse);
+  });
+
+  test('tray add-desktop-widget label exists in both locales', () {
+    expect(lookupAppLocalizations(const Locale('en')).trayAddDesktopWidget, 'Add desktop widget');
+    expect(lookupAppLocalizations(const Locale('zh')).trayAddDesktopWidget, '添加桌面小组件');
+  });
+
+  test('default slot placement steps left and stays inside the work area', () {
+    final slot0 = defaultDesktopWidgetBoundsForSlot(_workArea, 0);
+    final slot1 = defaultDesktopWidgetBoundsForSlot(_workArea, 1);
+    final slot2 = defaultDesktopWidgetBoundsForSlot(_workArea, 2);
+    expect(slot0.left - slot1.left, kDesktopWidgetDefaultSize.width + 16);
+    expect(slot1.left - slot2.left, kDesktopWidgetDefaultSize.width + 16);
+    expect(slot0.top, slot1.top);
+    expect(slot1.top, slot2.top);
+
+    const narrow = Rect.fromLTWH(0, 0, 700, 500);
+    final clamped = defaultDesktopWidgetBoundsForSlot(narrow, 2);
+    expect(narrow.contains(clamped.center), isTrue);
+    expect(clamped.size, kDesktopWidgetDefaultSize);
+  });
+
+  test('nextInstanceId skips taken slots and respects the cap', () {
+    const empty = DesktopWidgetState.empty;
+    expect(empty.nextInstanceId(), 'primary');
+    final withPrimary = empty.upsert(DesktopWidgetInstance.defaults());
+    expect(withPrimary.nextInstanceId(), 'secondary-1');
+    final three = withPrimary
+        .upsert(DesktopWidgetInstance.defaults(id: 'secondary-1'))
+        .upsert(DesktopWidgetInstance.defaults(id: 'secondary-2'));
+    expect(three.nextInstanceId(), isNull);
+    expect(three.isAtCapacity, isTrue);
+    expect(three.remove('secondary-1').nextInstanceId(), 'secondary-1');
+  });
+
+  test('restore places an added panel at its slot default, not primary', () {
+    final bounds = restoreDesktopWidgetBounds(
+      DesktopWidgetState.empty,
+      _workArea,
+      id: 'secondary-1',
+    );
+    expect(bounds, const Rect.fromLTWH(1248, 604, 320, 420));
+    expect(
+      restoreDesktopWidgetBounds(DesktopWidgetState.empty, _workArea, id: 'primary').size,
+      const Size(320, 420),
+    );
+  });
+}

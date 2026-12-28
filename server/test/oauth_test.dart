@@ -335,7 +335,12 @@ void main() {
 
   setUp(() {
     app = AppServer(
-      const Config(dbPath: ':memory:', port: 0, jwtSecret: 'test-secret'),
+      const Config(
+        dbPath: ':memory:',
+        port: 0,
+        jwtSecret: 'test-secret',
+        allowOpenRegister: true,
+      ),
     );
   });
 
@@ -903,7 +908,7 @@ void main() {
         'tools/list',
       );
       final tools = (rpc['result'] as Map)['tools'] as List;
-      expect(tools, hasLength(24));
+      expect(tools, hasLength(26));
     });
 
     test('state is echoed on the success redirect', () async {

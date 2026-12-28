@@ -1745,6 +1745,12 @@ abstract class AppLocalizations {
   /// **'Quick capture'**
   String get trayQuickCapture;
 
+  /// No description provided for @trayAddDesktopWidget.
+  ///
+  /// In en, this message translates to:
+  /// **'Add desktop widget'**
+  String get trayAddDesktopWidget;
+
   /// No description provided for @trayQuit.
   ///
   /// In en, this message translates to:

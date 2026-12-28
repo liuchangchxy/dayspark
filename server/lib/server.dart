@@ -11,6 +11,7 @@ import 'src/http.dart';
 import 'src/mcp/endpoint.dart';
 import 'src/oauth/as.dart';
 import 'src/oauth/middleware.dart';
+import 'src/rate_limit.dart';
 import 'src/routes/attachments.dart';
 import 'src/routes/auth.dart';
 import 'src/routes/devices.dart';
@@ -34,11 +35,20 @@ export 'src/mcp/tools.dart';
 export 'src/oauth/as.dart';
 export 'src/oauth/consent.dart';
 export 'src/oauth/middleware.dart';
+export 'src/rate_limit.dart';
 export 'src/sync/lww.dart';
 
 class AppServer {
-  AppServer(this.config, {AppDatabase? database})
-    : db = database ?? AppDatabase(openDatabase(config.dbPath)) {
+  AppServer(
+    this.config, {
+    AppDatabase? database,
+    DateTime Function()? clock,
+  }) : db = database ?? AppDatabase(openDatabase(config.dbPath)),
+       rateLimiter = SlidingWindowLimiter(clock: clock),
+       streamHub = StreamHub(
+         maxConnections: config.sseMaxConnections,
+         maxConnectionsPerUser: config.sseMaxConnectionsPerUser,
+       ) {
     auth = Auth(config, db);
     mcp = McpEndpoint(db: db, auth: auth, notifySeq: _notifySeq);
     // Real mcp:read/mcp:write gate (fail-closed default in the endpoint is
@@ -54,8 +64,11 @@ class AppServer {
   // gate: app.mcp.scopeChecker = myChecker before the first request.
   late final McpEndpoint mcp;
 
+  // In-memory per-IP sliding-window rate limiter for anonymous endpoints.
+  final SlidingWindowLimiter rateLimiter;
+
   // Per-user registry of open GET /sync/stream connections (SSE invalidation).
-  final StreamHub streamHub = StreamHub();
+  final StreamHub streamHub;
 
   // Optional external observer seam for seq advances; the SSE streamHub is
   // always wired regardless of whether this is set.
@@ -79,6 +92,7 @@ class AppServer {
       db: db,
       auth: auth,
       storageDir: config.attachmentDir,
+      maxUserBytes: config.maxUserAttachmentBytes,
     );
     registerSyncRoutes(router, db: db, auth: auth, notifySeq: _notifySeq);
     registerStreamRoutes(
@@ -89,9 +103,20 @@ class AppServer {
       heartbeat: config.sseHeartbeat,
     );
     router.post('/mcp', mcp.handle);
+    final rateLimits = rateLimitMiddleware(
+      limiter: rateLimiter,
+      trustedProxies: config.trustedProxies,
+      rules: {
+        'POST /auth/register': config.rateLimitRegister,
+        'POST /auth/login': config.rateLimitLogin,
+        'POST /auth/refresh': config.rateLimitRefresh,
+        'POST /oauth/register': config.rateLimitOauthRegister,
+      },
+    );
     return const Pipeline()
         .addMiddleware(logRequests())
         .addMiddleware(catchApiErrors())
+        .addMiddleware(rateLimits)
         .addHandler(router.call);
   }
 

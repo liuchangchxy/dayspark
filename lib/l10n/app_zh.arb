@@ -368,5 +368,6 @@
   "nextDay": "后一天",
   "trayShowWindow": "显示主窗口",
   "trayQuickCapture": "速记",
+  "trayAddDesktopWidget": "添加桌面小组件",
   "trayQuit": "退出"
 }

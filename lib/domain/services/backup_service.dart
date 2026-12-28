@@ -2,9 +2,18 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart'
+    show
+        isBuiltInSpaceSlug,
+        normalizeAiAutonomyRead,
+        normalizeAiAutonomyReasonRead,
+        normalizeSpaceSlug,
+        personalSpaceSlug;
 
 import '../../data/local/database/app_database.dart';
 import 'attachment_files.dart';
+import 'system_calendar_sync.dart';
+import '../utils/due_semantics.dart';
 import '../utils/effort.dart';
 
 /// Full DaySpark native backup & restore service.
@@ -44,6 +53,7 @@ class BackupService {
     final todos = await _db.select(_db.todos).get();
     final reminders = await _db.select(_db.reminders).get();
     final tags = await _db.select(_db.tags).get();
+    final spaces = await _db.select(_db.spaces).get();
     final eventTags = await _db.select(_db.eventTags).get();
     final todoTags = await _db.select(_db.todoTags).get();
     final attachments = await _db.select(_db.attachments).get();
@@ -54,6 +64,23 @@ class BackupService {
     return {
       'version': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'spaces': spaces
+          .map(
+            (sp) => {
+              'id': sp.id,
+              'slug': sp.slug,
+              'name': sp.name,
+              'description': sp.description,
+              'kind': sp.kind,
+              'color': sp.color,
+              'sortOrder': sp.sortOrder,
+              'createdAt': sp.createdAt.toUtc().toIso8601String(),
+              'updatedAt': sp.updatedAt.toUtc().toIso8601String(),
+              'deletedAt': sp.deletedAt?.toUtc().toIso8601String(),
+              'syncId': sp.syncId,
+            },
+          )
+          .toList(),
       'calendars': calendars
           .map(
             (c) => {
@@ -77,8 +104,12 @@ class BackupService {
               'calendarId': e.calendarId,
               'summary': e.summary,
               'description': e.description,
-              'startDt': e.startDt.toUtc().toIso8601String(),
-              'endDt': e.endDt.toUtc().toIso8601String(),
+              'startDt': e.isAllDay
+                  ? civilDateIsoOf(e.startDt)
+                  : e.startDt.toUtc().toIso8601String(),
+              'endDt': e.isAllDay
+                  ? civilDateIsoOf(e.endDt)
+                  : e.endDt.toUtc().toIso8601String(),
               'isAllDay': e.isAllDay,
               'location': e.location,
               'rrule': e.rrule,
@@ -96,7 +127,11 @@ class BackupService {
               'calendarId': t.calendarId,
               'summary': t.summary,
               'description': t.description,
-              'dueDate': t.dueDate?.toUtc().toIso8601String(),
+              'dueDate': t.dueDate == null
+                  ? null
+                  : (dueHasClock(t.dueDate, explicit: t.dueHasTime)
+                        ? t.dueDate!.toUtc().toIso8601String()
+                        : civilDateIsoOf(t.dueDate)),
               'startDate': t.startDate?.toUtc().toIso8601String(),
               'status': t.status,
               'completedAt': t.completedAt?.toUtc().toIso8601String(),
@@ -122,6 +157,12 @@ class BackupService {
                   ?.toUtc()
                   .toIso8601String(),
               'sortOrder': t.sortOrder,
+              'spaceId': t.spaceId,
+              'createdBy': t.createdBy,
+              'lastModifiedBy': t.lastModifiedBy,
+              // R9.1 §53: AI autonomy judgement and its one-line reason.
+              'aiAutonomy': t.aiAutonomy,
+              'aiAutonomyReason': t.aiAutonomyReason,
               'deletedAt': t.deletedAt?.toUtc().toIso8601String(),
               'syncId': t.syncId,
               'icsUid': t.icsUid,
@@ -199,6 +240,8 @@ class BackupService {
               'startAt': a.startAt.toUtc().toIso8601String(),
               'endAt': a.endAt.toUtc().toIso8601String(),
               'state': a.state,
+              'createdBy': a.createdBy,
+              'lastModifiedBy': a.lastModifiedBy,
               'syncId': a.syncId,
             },
           )
@@ -248,36 +291,39 @@ class BackupService {
   /// instance state existed.
   static BackupSummary inspect(Map<String, dynamic> data) {
     int count(String key) => (data[key] as List<dynamic>? ?? []).length;
+    bool isDeleted(Map<String, dynamic> row) => row['deletedAt'] != null;
     final version = data['version'] as int? ?? 1;
+    final todos = (data['todos'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+    final events = (data['events'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+    final trashedTodos = todos.where(isDeleted).length;
+    final trashedEvents = events.where(isDeleted).length;
+    final unfinishedTodos = todos
+        .where(
+          (t) =>
+              !isDeleted(t) &&
+              t['status'] != 'COMPLETED' &&
+              t['status'] != 'CANCELLED',
+        )
+        .length;
     return BackupSummary(
       version: version,
       exportedAt: DateTime.tryParse(
         data['exportedAt'] as String? ?? '',
       )?.toLocal(),
       calendars: count('calendars'),
-      events: count('events'),
-      todos: count('todos'),
+      events: events.length,
+      todos: todos.length,
       tags: count('tags'),
       reminders: count('reminders'),
       attachments: count('attachments'),
       allocations: count('taskAllocations'),
       instanceStates: count('taskInstanceStates'),
       templates: count('todoTemplates'),
-      unfinishedTodos: (data['todos'] as List<dynamic>? ?? [])
-          .cast<Map<String, dynamic>>()
-          .where(
-            (t) => t['status'] != 'COMPLETED' && t['status'] != 'CANCELLED',
-          )
-          .length,
-      trashItems:
-          (data['todos'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>()
-              .where((t) => t['deletedAt'] != null)
-              .length +
-          (data['events'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>()
-              .where((e) => e['deletedAt'] != null)
-              .length,
+      unfinishedTodos: unfinishedTodos,
+      trashedTodos: trashedTodos,
+      trashItems: trashedTodos + trashedEvents,
     );
   }
 
@@ -382,13 +428,18 @@ class BackupService {
     Map<String, dynamic> data, {
     Archive? archive,
   }) async {
-    await _db.transaction(() async {
+    // Pause automatic system-calendar mirroring during restore and trigger a
+    // single merged reconcile only after the transaction commits.
+    final gate = SystemCalendarSyncGate.of(_db);
+    await gate.runPaused(() async {
+      await _db.transaction(() async {
       List<Map<String, dynamic>> rows(String key) =>
           (data[key] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
 
       // ---------------------------------------------------------------- ids
       final localCalendars = await _db.select(_db.calendars).get();
       final localTags = await _db.select(_db.tags).get();
+      final localSpaces = await _db.select(_db.spaces).get();
       final localEvents = await _db.select(_db.events).get();
       final localTodos = await _db.select(_db.todos).get();
       final localReminders = await _db.select(_db.reminders).get();
@@ -396,6 +447,32 @@ class BackupService {
       final localAllocations = await _db.select(_db.taskAllocations).get();
       final localInstances = await _db.select(_db.taskInstanceStates).get();
       final localTemplates = await _db.select(_db.todoTemplates).get();
+      final localEventTags = await _db.select(_db.eventTags).get();
+      final localTodoTags = await _db.select(_db.todoTags).get();
+      final localSyncOutbox = await _db.select(_db.syncOutbox).get();
+      final localSystemCalendarLinks = await _db
+          .select(_db.systemCalendarLinks)
+          .get();
+      final localImportCheckpoints = await _db
+          .select(_db.importCheckpoints)
+          .get();
+      final seedCalendar = _unusedSeedCalendar(
+        calendars: localCalendars,
+        spaces: localSpaces,
+        events: localEvents,
+        todos: localTodos,
+        tags: localTags,
+        eventTags: localEventTags,
+        todoTags: localTodoTags,
+        reminders: localReminders,
+        attachments: localAttachments,
+        allocations: localAllocations,
+        instances: localInstances,
+        templates: localTemplates,
+        syncOutbox: localSyncOutbox,
+        systemCalendarLinks: localSystemCalendarLinks,
+        importCheckpoints: localImportCheckpoints,
+      );
 
       Map<String, int> bySync<T>(
         List<T> items,
@@ -451,6 +528,15 @@ class BackupService {
           '${row.todoSyncId}\u0000${row.occurrenceId}': row.id,
       };
 
+      final spaceById = {for (final row in localSpaces) row.id: row};
+      final spaceBySlug = {for (final row in localSpaces) row.slug: row};
+      final spaceBySync = bySync(
+        localSpaces,
+        (row) => row.id,
+        (row) => row.syncId,
+      );
+      final spaceIds = {for (final row in localSpaces) row.id};
+      final knownSpaceSlugs = {for (final row in localSpaces) row.slug};
       final calendarById = {for (final row in localCalendars) row.id: row};
       final calendarIds = {for (final row in localCalendars) row.id};
       final tagIds = {for (final row in localTags) row.id};
@@ -467,41 +553,157 @@ class BackupService {
       final eventMap = <int, int>{};
       final todoMap = <int, int>{};
 
+      // --------------------------------------------------------------- spaces
+      for (final sp in rows('spaces')) {
+        final rawSlug = sp['slug'];
+        final slug = rawSlug is String ? normalizeSpaceSlug(rawSlug) : null;
+        if (slug == null || isBuiltInSpaceSlug(slug)) continue;
+        final backupId = sp['id'] as int?;
+        final syncId = sp['syncId'] as String?;
+        final now = DateTime.now();
+        final name = (sp['name'] as String?)?.trim();
+        final companion = SpacesCompanion(
+          slug: Value(slug),
+          name: Value(name == null || name.isEmpty ? slug : name),
+          description: Value(sp['description'] as String?),
+          kind: const Value('project'),
+          color: Value(sp['color'] as String? ?? '#5F7183'),
+          sortOrder: Value(sp['sortOrder'] as int? ?? 2),
+          createdAt: Value(
+            DateTime.tryParse(sp['createdAt'] as String? ?? '')?.toUtc() ??
+                now,
+          ),
+          updatedAt: Value(
+            DateTime.tryParse(sp['updatedAt'] as String? ?? '')?.toUtc() ??
+                now,
+          ),
+          deletedAt: Value(
+            DateTime.tryParse(sp['deletedAt'] as String? ?? '')?.toUtc(),
+          ),
+          syncId: Value(syncId),
+        );
+        final match =
+            spaceBySlug[slug]?.id ??
+            (syncId == null || syncId.isEmpty ? null : spaceBySync[syncId]);
+        final int targetId;
+        if (match != null) {
+          targetId = match;
+          await (_db.update(
+            _db.spaces,
+          )..where((row) => row.id.equals(match))).write(companion);
+        } else if (backupId != null && spaceIds.add(backupId)) {
+          targetId = backupId;
+          await _db
+              .into(_db.spaces)
+              .insert(companion.copyWith(id: Value(backupId)));
+        } else {
+          targetId = await _db.into(_db.spaces).insert(companion);
+          spaceIds.add(targetId);
+        }
+        spaceById[targetId] = (await (_db.select(
+          _db.spaces,
+        )..where((row) => row.id.equals(targetId))).getSingle());
+        spaceBySlug[slug] = spaceById[targetId]!;
+        if (syncId != null && syncId.isNotEmpty) spaceBySync[syncId] = targetId;
+        knownSpaceSlugs.add(slug);
+      }
+
       // ----------------------------------------------------------- calendars
       final backupCalendars = rows('calendars');
+      final explicitDefaultIndices = <int>[
+        for (var i = 0; i < backupCalendars.length; i++)
+          if (backupCalendars[i]['isDefault'] == true) i,
+      ];
+      final hasExplicitBackupDefault = explicitDefaultIndices.isNotEmpty;
+      final hasLocalDefault = localCalendars.any((c) => c.isDefault);
+      final canReuseSeedCalendar = seedCalendar != null;
+
+      int? fallbackDefaultIndex() {
+        if (backupCalendars.isEmpty) return null;
+        var bestIndex = 0;
+        var bestSort = backupCalendars[0]['sortOrder'] as int? ?? 0;
+        for (var i = 1; i < backupCalendars.length; i++) {
+          final sort = backupCalendars[i]['sortOrder'] as int? ?? 0;
+          if (sort < bestSort) {
+            bestSort = sort;
+            bestIndex = i;
+          }
+        }
+        return bestIndex;
+      }
+
+      // Resolve which backup row should hold isDefault=true:
+      // 1. Prefer the backup's explicit default (last one if a malformed
+      //    backup marks multiple rows true, leaving strictly one default).
+      // 2. Otherwise, when restoring into an unused seed database or a target
+      //    with no default, promote the single calendar or lowest sortOrder.
+      // 3. Otherwise, preserve the target database's existing default.
+      final targetDefaultIndex = hasExplicitBackupDefault
+          ? explicitDefaultIndices.last
+          : (backupCalendars.isNotEmpty &&
+                    (canReuseSeedCalendar || !hasLocalDefault)
+                ? (backupCalendars.length == 1 ? 0 : fallbackDefaultIndex())
+                : null);
+
       // A backup's Default Calendar is user configuration. If it carries one,
-      // exactly one local row should be default afterwards.
-      if (backupCalendars.any((c) => c['isDefault'] == true)) {
+      // clear existing local flags so only the restored default remains.
+      if (hasExplicitBackupDefault && backupCalendars.isNotEmpty) {
         await (_db.update(_db.calendars)
               ..where((c) => c.isDefault.equals(true)))
             .write(const CalendarsCompanion(isDefault: Value(false)));
       }
-      for (final c in backupCalendars) {
+
+      int? legacyMatchIdFor(Map<String, dynamic> c) {
         final backupId = c['id'] as int;
         final syncId = c['syncId'] as String?;
+        if (syncId != null) return null;
+        // Legacy local-only calendars have no syncId. Recognising an
+        // unedited same-id match by identity fields avoids a duplicate without
+        // treating two unrelated same-id calendars as one.
+        final local = calendarById[backupId];
+        if (local == null || local.syncId != null) return null;
+        final color = c['color'] as String? ?? '#2563EB';
+        final timezone = c['timezone'] as String? ?? 'UTC';
+        return local.name == c['name'] &&
+                local.color == color &&
+                local.timezone == timezone
+            ? local.id
+            : null;
+      }
+
+      // Only reuse the seeded placeholder row when the entire target database
+      // is confirmed brand-new, unused, and unreferenced. Never delete or
+      // overwrite a user calendar by name.
+      int? seedReuseIndex;
+      if (canReuseSeedCalendar && backupCalendars.isNotEmpty) {
+        final existingLegacyMatchIndex = backupCalendars.indexWhere(
+          (c) => legacyMatchIdFor(c) == seedCalendar.id,
+        );
+        seedReuseIndex = existingLegacyMatchIndex >= 0
+            ? existingLegacyMatchIndex
+            : (targetDefaultIndex ?? fallbackDefaultIndex());
+      }
+
+      for (var i = 0; i < backupCalendars.length; i++) {
+        final c = backupCalendars[i];
+        final backupId = c['id'] as int;
+        final syncId = c['syncId'] as String?;
+        final match = i == seedReuseIndex && seedCalendar != null
+            ? seedCalendar.id
+            : (syncId == null ? legacyMatchIdFor(c) : calendarBySync[syncId]);
+        final matchedLocal = match == null ? null : calendarById[match];
+        final isDefault = targetDefaultIndex != null
+            ? i == targetDefaultIndex
+            : (matchedLocal?.isDefault ?? false);
         final companion = CalendarsCompanion(
           name: Value(c['name'] as String),
           color: Value(c['color'] as String? ?? '#2563EB'),
           timezone: Value(c['timezone'] as String? ?? 'UTC'),
           isActive: Value(c['isActive'] as bool? ?? true),
           sortOrder: Value(c['sortOrder'] as int? ?? 0),
-          isDefault: Value(c['isDefault'] as bool? ?? false),
+          isDefault: Value(isDefault),
           syncId: Value(syncId),
         );
-        // Legacy local-only calendars have no syncId. The same device's
-        // seeded "Personal" keeps its id across a restore into a fresh
-        // database; recognising it by identity fields avoids a duplicate
-        // without treating two unrelated same-id calendars as one.
-        final local = syncId == null ? calendarById[backupId] : null;
-        final legacyMatch =
-            local != null &&
-                local.syncId == null &&
-                local.name == c['name'] &&
-                local.color == (c['color'] as String? ?? '#2563EB') &&
-                local.timezone == (c['timezone'] as String? ?? 'UTC')
-            ? local.id
-            : null;
-        final match = syncId == null ? legacyMatch : calendarBySync[syncId];
         final int targetId;
         if (match != null) {
           targetId = match;
@@ -554,12 +756,15 @@ class BackupService {
         final mappedCalendar = calendarMap[e['calendarId'] as int];
         if (mappedCalendar == null) continue;
         final syncId = e['syncId'] as String?;
+        final isAllDay = e['isAllDay'] as bool? ?? false;
+        final rawStart = DateTime.parse(e['startDt'] as String).toUtc();
+        final rawEnd = DateTime.parse(e['endDt'] as String).toUtc();
         final companion = EventsCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(e['summary'] as String),
           description: Value(e['description'] as String?),
-          startDt: Value(DateTime.parse(e['startDt'] as String).toUtc()),
-          endDt: Value(DateTime.parse(e['endDt'] as String).toUtc()),
+          startDt: Value(isAllDay ? civilDateFromInstant(rawStart)! : rawStart),
+          endDt: Value(isAllDay ? civilDateFromInstant(rawEnd)! : rawEnd),
           isAllDay: Value(e['isAllDay'] as bool? ?? false),
           location: Value(e['location'] as String?),
           rrule: Value(e['rrule'] as String?),
@@ -600,14 +805,26 @@ class BackupService {
         final mappedCalendar = calendarMap[t['calendarId'] as int];
         if (mappedCalendar == null) continue;
         final syncId = t['syncId'] as String?;
+        // R9.1 §53: read-boundary tolerant; an unjudged task has no reason,
+        // and older backups without the keys restore as null.
+        final aiAutonomy = normalizeAiAutonomyRead(t['aiAutonomy']);
+        final aiAutonomyReason = aiAutonomy == null
+            ? null
+            : normalizeAiAutonomyReasonRead(t['aiAutonomyReason']);
+        final dueHasTime = t['dueHasTime'] as bool?;
+        final rawDue = t['dueDate'] == null
+            ? null
+            : DateTime.parse(t['dueDate'] as String).toUtc();
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
           description: Value(t['description'] as String?),
           dueDate: Value(
-            t['dueDate'] == null
+            rawDue == null
                 ? null
-                : DateTime.parse(t['dueDate'] as String).toUtc(),
+                : (dueHasClock(rawDue, explicit: dueHasTime)
+                      ? rawDue
+                      : civilDateFromInstant(rawDue)),
           ),
           startDate: Value(
             t['startDate'] == null
@@ -650,6 +867,16 @@ class BackupService {
           ),
           syncId: Value(syncId),
           icsUid: Value(t['icsUid'] as String?),
+          spaceId: Value(
+            switch (t['spaceId']) {
+              final String raw when knownSpaceSlugs.contains(raw) => raw,
+              _ => personalSpaceSlug,
+            },
+          ),
+          createdBy: Value(t['createdBy'] as String? ?? 'human'),
+          lastModifiedBy: Value(t['lastModifiedBy'] as String? ?? 'human'),
+          aiAutonomy: Value(aiAutonomy),
+          aiAutonomyReason: Value(aiAutonomyReason),
           // Parent links are remapped after every todo exists.
           parentId: const Value(null),
         );
@@ -770,6 +997,8 @@ class BackupService {
           startAt: Value(DateTime.parse(a['startAt'] as String).toUtc()),
           endAt: Value(DateTime.parse(a['endAt'] as String).toUtc()),
           state: Value(a['state'] as String? ?? 'active'),
+          createdBy: Value(a['createdBy'] as String? ?? 'human'),
+          lastModifiedBy: Value(a['lastModifiedBy'] as String? ?? 'human'),
           syncId: Value(syncId),
         );
         final match = syncId == null ? null : allocationBySync[syncId];
@@ -939,6 +1168,68 @@ class BackupService {
         );
       }
     });
+    gate.markDirty();
+  }, requestSyncOnComplete: false);
+  }
+
+  /// Returns the sole seeded placeholder calendar when [calendars] and every
+  /// user/reference table match a brand-new database created by
+  /// `AppDatabase.migration.onCreate`. Returns null if the database shows any
+  /// sign of user activity or modification.
+  static Calendar? _unusedSeedCalendar({
+    required List<Calendar> calendars,
+    required List<SpaceRecord> spaces,
+    required List<Event> events,
+    required List<Todo> todos,
+    required List<Tag> tags,
+    required List<EventTag> eventTags,
+    required List<TodoTag> todoTags,
+    required List<Reminder> reminders,
+    required List<Attachment> attachments,
+    required List<TaskAllocation> allocations,
+    required List<TaskInstanceState> instances,
+    required List<TodoTemplate> templates,
+    required List<SyncOutboxEntry> syncOutbox,
+    required List<SystemCalendarLink> systemCalendarLinks,
+    required List<ImportCheckpoint> importCheckpoints,
+  }) {
+    if (calendars.length != 1) return null;
+    if (events.isNotEmpty ||
+        todos.isNotEmpty ||
+        tags.isNotEmpty ||
+        eventTags.isNotEmpty ||
+        todoTags.isNotEmpty ||
+        reminders.isNotEmpty ||
+        attachments.isNotEmpty ||
+        allocations.isNotEmpty ||
+        instances.isNotEmpty ||
+        templates.isNotEmpty ||
+        syncOutbox.isNotEmpty ||
+        systemCalendarLinks.isNotEmpty ||
+        importCheckpoints.isNotEmpty) {
+      return null;
+    }
+    if (spaces.any(
+      (sp) =>
+          !isBuiltInSpaceSlug(sp.slug) ||
+          sp.syncId != null ||
+          sp.deletedAt != null,
+    )) {
+      return null;
+    }
+    final seed = calendars.single;
+    if (seed.name == 'Personal' &&
+        seed.color == '#5F7183' &&
+        seed.timezone == 'UTC' &&
+        seed.isActive &&
+        seed.sortOrder == 0 &&
+        seed.isDefault &&
+        seed.syncId == null &&
+        seed.serverRev == 0 &&
+        seed.lastSyncedAt == null) {
+      return seed;
+    }
+    return null;
   }
 
   Future<({String path, int size})?> _restoreAttachmentFile({
@@ -991,6 +1282,7 @@ class BackupSummary {
     required this.instanceStates,
     required this.templates,
     required this.unfinishedTodos,
+    this.trashedTodos = 0,
     required this.trashItems,
   });
 
@@ -998,6 +1290,7 @@ class BackupSummary {
   final DateTime? exportedAt;
   final int calendars;
   final int events;
+  /// Total todo records present in the backup (including soft-deleted rows).
   final int todos;
   final int tags;
   final int reminders;
@@ -1005,7 +1298,12 @@ class BackupSummary {
   final int allocations;
   final int instanceStates;
   final int templates;
+  /// Active unfinished todos (`deletedAt == null` and status not
+  /// `COMPLETED`/`CANCELLED`).
   final int unfinishedTodos;
+  /// Soft-deleted todo records (`deletedAt != null`).
+  final int trashedTodos;
+  /// Total soft-deleted todo and event records.
   final int trashItems;
 
   /// True when the package carries the planning/instance tables at all.

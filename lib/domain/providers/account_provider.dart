@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/feature_flags_provider.dart';
 import 'package:dayspark/domain/providers/sync_client_provider.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/sync_api_client.dart';
 import 'package:dayspark/domain/sync/sync_config.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
@@ -155,6 +156,15 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
     await ref.read(syncTokenStoreProvider).clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accountEmailKey);
+    // If signing out while a cloud-drive source (WebDAV / S3) was active,
+    // clear its runtime state and return the active source to the default
+    // self-hosted server so no cloud sync cursor/ETag lingers across sign-out.
+    final sourceStore = PrefsCloudSyncSourceStore(prefs);
+    if (sourceStore.read()?.isCloudDrive ?? false) {
+      await PrefsCloudSyncStateStore(prefs).clear();
+      await sourceStore.write(CloudSyncSource.daysparkServer);
+      ref.invalidate(syncSettingsProvider);
+    }
     // The sync identity pref survives logout so a same-identity relogin
     // keeps continuity (the reset above runs only on a real switch).
     await ref.read(setFeatureFlagProvider)(FeatureFlag.sync, false);

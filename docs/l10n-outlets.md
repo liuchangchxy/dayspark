@@ -4,7 +4,7 @@
 >
 > **规矩**：新增一个会出现用户可见文字的地方，必须同时 ①登记进本表 ②被冒烟覆盖。**不在表上的出口，视为未接线。**
 
-最后更新：2026-12-24（R12 #5 隐私锁：通知遮蔽文案 + Widget v6 locked 占位）
+最后更新：2026-12-28（登记 R9 双轨字典出口 `lib/l10n/r9_*.dart` 与新增通用文案归 ARB 规约）
 
 ---
 
@@ -12,7 +12,8 @@
 
 | # | 出口 | 文案来源 | 语言取自 | 语言切换时如何刷新 | 覆盖手段 |
 |---|---|---|---|---|---|
-| 1 | 应用内 UI | `AppLocalizations`（经 `AppStr` 之外的直接 `l.xxx`；含 D Final Shell、Action Inspector、Calendar 截止泳道，以及 Todo 安排/编辑时的 legacy recurrence 确认、来源证据、occurrence 预览与错误提示） | `MaterialApp.locale` ← `localeProvider` | 重建即生效 | `test/architecture/no_raw_text_guard_test.dart`（裸文案）+ `l10n_parity_guard_test.dart`（键对齐）+ `test/ui/widgets/todo/task_allocations_section_test.dart` |
+| 1 | 应用内 UI（ARB 主轨） | `AppLocalizations`（经 `AppStr` 之外的直接 `l.xxx`；含 D Final Shell、Action Inspector、Calendar 截止泳道，以及 Todo 安排/编辑时的 legacy recurrence 确认、来源证据、occurrence 预览与错误提示） | `MaterialApp.locale` ← `localeProvider` | 重建即生效 | `test/architecture/no_raw_text_guard_test.dart`（裸文案）+ `l10n_parity_guard_test.dart`（键对齐）+ `test/ui/widgets/todo/task_allocations_section_test.dart` |
+| 1b | 应用内 UI（R9 双轨） | `lib/l10n/r9_*.dart`（16 个双语字典文件，含 `r9_date_strings.dart`、`r9_editor_strings.dart`、`r9_strings.dart` 等；**冻结新增通用文案继续扩此轨，新通用文案优先归 ARB**） | `R9Locale.code` ← `localeProvider`（或 `Localizations.localeOf`） | 重建即生效 | `test/ui/r9/r9_localization_test.dart` + `no_raw_text_guard_test.dart`（仅拦 `lib/` 非 `l10n/` 裸中文）；**不含 ARB 键对齐守卫**，见已知缺口 #5 |
 | 2 | 本地通知（提醒） | `loadNotificationStrings()`（隐私锁启用时标题/正文替换为 `R9PrivacyStrings.notificationLockedTitle/Body`，payload 保留） | `resolveNotificationLocale()`：持久化 prefs → 系统 | **`ReminderReconciler.onLocaleChanged()`**：清掉已交给 OS 的 `_applied` 条目 → `_reconcileAll(force: true)` 重排；加密/解锁时 `PrivacyLockSurfaces` 触发 `reconcileAll()` | `test/domain/records/reminder_reconciler_test.dart` 测试 18 + `test/ui/r9/r9_privacy_lock_test.dart`（通知遮蔽） |
 | 3 | 桌面 / 锁屏小组件 | `WidgetUiStrings` 快照（预本地化后交给原生；v3 新增 `overdue`/`missed`/`unplanned` 出口，源自 `l.overdue`/`l.missed`/`l.unplannedInbox`；v6 新增 `locked`/`lockedHint`，源自 `R9PrivacyStrings.widgetLocked/widgetLockedHint`，锁定时写入无内容占位） | 同上 | `home_page.dart` 监听 `localeProvider` → `_refreshHomeWidget()`；隐私锁锁定/解锁/关闭时 `PrivacyLockSurfaces` 触发 `updateHomeWidgetProvider` | `test/infrastructure/home_widget_interactivity_test.dart` + `home_widget_service_test.dart` + `test/ui/r9/r9_privacy_lock_test.dart`（小组件锁定态） |
 | 4 | 通知动作按钮 / 渠道名 | 原生资源（Android `strings.xml` / iOS） | 系统语言，**不随 App 内切换** | 不适用（系统级，切换需改系统语言） | ⚠️ 未覆盖——见下方"已知缺口" |
@@ -31,6 +32,7 @@
    - **代价披露**：硬约束意味着 App 语言为英文时，即使用户用中文提问，AI 也用英文回答。这是 L-12 的要求，但双语用户可能觉得别扭；若要改回"跟随提问语言"，改 `buildChatSystemPrompt` 一处即可。
 3. **#1 的覆盖是"事后扫描"而非"事前拦截"**：`no_raw_text_guard_test.dart` 能拦住新写的裸中文，但拦不住"该加的 key 没加"——那个由键对齐门禁在补了 key 之后才生效。
 4. **Recurring Todo 确认页预览**：widget 测试现已覆盖预览成功后才可保存；2037 horizon/结果上限错误分支仍需单独行为测试。
+5. **R9 双轨字典（#1b）**：`lib/l10n/r9_*.dart` 以中英同行手写，不经 `app_en.arb`/`app_zh.arb`，因此 `l10n_parity_guard_test.dart` 不覆盖该轨，也不支持第三语言或标准 ICU plural。暂不做全量迁移；**新增通用 UI 文案优先写入 ARB**，仅在无 `BuildContext` 且与既有 R9 helper 强耦合时按最小范围沿用 `r9_*.dart`。
 
 ---
 

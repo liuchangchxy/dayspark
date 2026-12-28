@@ -3,11 +3,14 @@ import 'package:drift/drift.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
+import 'package:dayspark/domain/providers/todo_defaults_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/todo_hierarchy.dart';
 import 'package:dayspark/domain/services/todo_rollover.dart';
 import 'package:dayspark/domain/records/todo_series_writer.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/utils/effort.dart';
+import 'package:dayspark/domain/records/writers/subtask_carryover_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
@@ -65,6 +68,22 @@ final deletedTodosProvider = StreamProvider<List<Todo>>((ref) {
 final allTodosProvider = StreamProvider<List<Todo>>((ref) {
   final db = ref.watch(databaseProvider);
   return db.todosDao.watchAllNotDeleted();
+});
+
+/// All non-deleted todos across every hierarchy depth (roots and nested
+/// subtasks). Use [todoHierarchyProvider] for shared lookup maps, descendant
+/// stats, and ancestor paths instead of subscribing to [subtasksProvider] per
+/// row.
+final allTodosIncludingSubtasksProvider = StreamProvider<List<Todo>>((ref) {
+  final db = ref.watch(databaseProvider);
+  return db.todosDao.watchAllIncludingSubtasks();
+});
+
+/// Shared, single-pass in-memory hierarchy index derived from
+/// [allTodosIncludingSubtasksProvider].
+final todoHierarchyProvider = Provider<AsyncValue<TodoHierarchy>>((ref) {
+  final todosAsync = ref.watch(allTodosIncludingSubtasksProvider);
+  return todosAsync.whenData(TodoHierarchy.fromTodos);
 });
 
 /// One todo row for deep links: detail opened from a widget carries only the
@@ -192,17 +211,38 @@ final toggleTodoProvider =
         required bool isCompleted,
         occurrenceId,
         bool undo = false,
-      }) => RecordScope.run(
-        db,
-        (tx) => TodoWriter.setCompletion(
-          db,
-          tx,
-          id,
-          isCompleted: isCompleted,
-          occurrenceId: occurrenceId,
-          restoreReleasedAllocations: undo,
-        ),
-      );
+      }) async {
+        // The parent-completion preference is read at call time so tests and
+        // a settings change take effect without rebuilding providers.
+        final autoCompleteParent = isCompleted && !undo && occurrenceId == null
+            ? ref.read(autoCompleteParentProvider)
+            : false;
+        await RecordScope.run(db, (tx) async {
+          // Read before the write: reopening needs the child's completion
+          // instant, which setCompletion clears.
+          final child = await (db.select(
+            db.todos,
+          )..where((t) => t.id.equals(id))).getSingleOrNull();
+          await TodoWriter.setCompletion(
+            db,
+            tx,
+            id,
+            isCompleted: isCompleted,
+            occurrenceId: occurrenceId,
+            restoreReleasedAllocations: undo,
+            autoCompleteParent: autoCompleteParent,
+          );
+          if (!isCompleted && child?.parentId != null) {
+            await TodoWriter.reopenAutoCompletedParent(
+              db,
+              tx,
+              child!.parentId!,
+              reopenedChildId: child.id,
+              childCompletedAt: child.completedAt,
+            );
+          }
+        });
+      };
     });
 
 final ensureTodoSyncIdentityProvider = Provider<Future<Todo> Function(int)>((
@@ -276,6 +316,27 @@ final subtasksProvider = StreamProvider.autoDispose.family<List<Todo>, int>((
   final db = ref.watch(databaseProvider);
   return db.todosDao.watchSubtasks(parentId);
 });
+
+/// Carries the unfinished subtasks of a to-do over to a new parent dated
+/// [targetDate] (R10 benchmark C-08 / P2-2). Completed subtasks stay put.
+final carryOverSubtasksProvider =
+    Provider<
+      Future<SubtaskCarryoverResult> Function({
+        required int parentId,
+        required DateTime targetDate,
+      })
+    >((ref) {
+      final db = ref.read(databaseProvider);
+      return ({required parentId, required targetDate}) => RecordScope.run(
+        db,
+        (tx) => SubtaskCarryoverWriter.carryOver(
+          db,
+          tx,
+          parentId: parentId,
+          targetDate: targetDate,
+        ),
+      );
+    });
 
 // ── Scoped series edits (R9.1 §13.5) ─────────────────────────────────────
 
@@ -396,7 +457,6 @@ final extendTodoSeriesProvider =
           );
     });
 
-
 /// Moves the selected unfinished overdues to today and pins them at the top of
 /// today's deadline list (lower `sortOrder` sorts first). Every write goes
 /// through [TodoWriter.updateTodo] inside one [RecordScope] transaction so the
@@ -406,29 +466,30 @@ final rolloverTodosProvider =
       Future<int> Function({required List<Todo> todos, required DateTime today})
     >((ref) {
       final db = ref.read(databaseProvider);
-      return ({required todos, required today}) => RecordScope.run(db, (tx) async {
-        final all = await db.select(db.todos).get();
-        var nextSort = 0;
-        for (final row in all) {
-          if (row.sortOrder < nextSort) nextSort = row.sortOrder;
-        }
-        var moved = 0;
-        for (final candidate in todos) {
-          final fresh = await (db.select(
-            db.todos,
-          )..where((row) => row.id.equals(candidate.id))).getSingleOrNull();
-          if (fresh == null || !TodoRollover.isCandidate(fresh, today)) {
-            continue;
-          }
-          nextSort -= 1;
-          await TodoWriter.updateTodo(
-            db,
-            tx,
-            fresh.id,
-            TodoRollover.companion(fresh, today, sortOrder: nextSort),
-          );
-          moved += 1;
-        }
-        return moved;
-      });
+      return ({required todos, required today}) =>
+          RecordScope.run(db, (tx) async {
+            final all = await db.select(db.todos).get();
+            var nextSort = 0;
+            for (final row in all) {
+              if (row.sortOrder < nextSort) nextSort = row.sortOrder;
+            }
+            var moved = 0;
+            for (final candidate in todos) {
+              final fresh = await (db.select(
+                db.todos,
+              )..where((row) => row.id.equals(candidate.id))).getSingleOrNull();
+              if (fresh == null || !TodoRollover.isCandidate(fresh, today)) {
+                continue;
+              }
+              nextSort -= 1;
+              await TodoWriter.updateTodo(
+                db,
+                tx,
+                fresh.id,
+                TodoRollover.companion(fresh, today, sortOrder: nextSort),
+              );
+              moved += 1;
+            }
+            return moved;
+          });
     });

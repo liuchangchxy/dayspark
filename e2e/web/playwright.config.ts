@@ -2,9 +2,14 @@ import { defineConfig } from '@playwright/test';
 
 const port = Number(process.env.WEB_E2E_PORT ?? '8089');
 const baseURL = `http://127.0.0.1:${port}`;
+const browserName = (process.env.PLAYWRIGHT_BROWSER?.trim() || 'chromium') as
+  | 'chromium'
+  | 'firefox'
+  | 'webkit';
 // CI installs Playwright Chromium. Local runs on Windows can set
 // PLAYWRIGHT_CHANNEL=msedge to reuse the installed Edge browser.
-const channel = process.env.PLAYWRIGHT_CHANNEL?.trim() || undefined;
+const channel =
+  browserName === 'chromium' ? process.env.PLAYWRIGHT_CHANNEL?.trim() || undefined : undefined;
 
 export default defineConfig({
   testDir: './tests',
@@ -25,7 +30,7 @@ export default defineConfig({
     video: 'off',
     ...(channel ? { channel } : {}),
   },
-  projects: [{ name: 'chromium' }],
+  projects: [{ name: browserName, use: { browserName } }],
   webServer: {
     command: `node serve.mjs --root ../../build/web --port ${port}`,
     url: baseURL,

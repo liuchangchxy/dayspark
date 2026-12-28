@@ -80,6 +80,7 @@ void main() {
         port: 0,
         jwtSecret: 'test-secret',
         attachmentDir: storage.path,
+        allowOpenRegister: true,
       ),
     );
     final account = await _register(app, 'a@example.com');
@@ -284,5 +285,239 @@ void main() {
     }
     expect(victim.existsSync(), isTrue);
     expect(victim.readAsStringSync(), 'must survive');
+  });
+
+  group('per-user attachment quota', () {
+    late AppServer quotaApp;
+    late Directory quotaStorage;
+    late String userAToken;
+    late String userAId;
+    late String userBToken;
+    late String userBId;
+
+    int dirBytes(String uid) {
+      final dir = Directory('${quotaStorage.path}/$uid');
+      if (!dir.existsSync()) return 0;
+      var total = 0;
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is File) total += entity.lengthSync();
+      }
+      return total;
+    }
+
+    setUp(() async {
+      quotaStorage = Directory.systemTemp.createTempSync('dayspark_quota_test');
+      quotaApp = AppServer(
+        Config(
+          dbPath: ':memory:',
+          port: 0,
+          jwtSecret: 'test-secret',
+          attachmentDir: quotaStorage.path,
+          maxUserAttachmentBytes: 100,
+          allowOpenRegister: true,
+        ),
+      );
+      final a = await _register(quotaApp, 'quota-a@example.com');
+      userAToken = a.token;
+      userAId = a.userId;
+      final b = await _register(quotaApp, 'quota-b@example.com');
+      userBToken = b.token;
+      userBId = b.userId;
+    });
+
+    tearDown(() async {
+      await quotaApp.close();
+      if (quotaStorage.existsSync()) quotaStorage.deleteSync(recursive: true);
+    });
+
+    test('exact boundary succeeds, over-quota rejects with 413 and preserves existing files', () async {
+      final firstBytes = Uint8List.fromList(List<int>.filled(60, 1));
+      final secondBytes = Uint8List.fromList(List<int>.filled(40, 2));
+      final ref1 = await _upload(quotaApp, userAToken, firstBytes);
+      final ref2 = await _upload(quotaApp, userAToken, secondBytes);
+      expect(dirBytes(userAId), 100);
+
+      final rejected = await _request(
+        quotaApp.handler,
+        'POST',
+        '/attachments/upload',
+        token: userAToken,
+        bytes: const <int>[9],
+      );
+      expect(rejected.statusCode, 413);
+      expect((await _json(rejected))['error'], isA<Map<String, dynamic>>());
+      expect(dirBytes(userAId), 100);
+
+      final userDir = Directory('${quotaStorage.path}/$userAId');
+      expect(
+        userDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.tmp')),
+        isEmpty,
+      );
+
+      final dl1 = await _request(
+        quotaApp.handler,
+        'GET',
+        '/attachments/$ref1',
+        token: userAToken,
+      );
+      expect(dl1.statusCode, 200);
+      expect(await dl1.read().expand((c) => c).toList(), firstBytes);
+
+      final dl2 = await _request(
+        quotaApp.handler,
+        'GET',
+        '/attachments/$ref2',
+        token: userAToken,
+      );
+      expect(dl2.statusCode, 200);
+      expect(await dl2.read().expand((c) => c).toList(), secondBytes);
+    });
+
+    test('concurrent uploads enforce quota atomically without overshooting', () async {
+      final payload = Uint8List.fromList(List<int>.filled(40, 7));
+      final responses = await Future.wait(
+        List<Future<Response>>.generate(
+          5,
+          (_) => _request(
+            quotaApp.handler,
+            'POST',
+            '/attachments/upload',
+            token: userAToken,
+            bytes: payload,
+          ),
+        ),
+      );
+      final statuses = responses.map((r) => r.statusCode).toList();
+      expect(statuses.where((s) => s == 200).length, 2);
+      expect(statuses.where((s) => s == 413).length, 3);
+      expect(dirBytes(userAId), 80);
+    });
+
+    test('deleting a blob releases quota immediately while sync tombstone alone does not', () async {
+      final ref = await _upload(
+        quotaApp,
+        userAToken,
+        Uint8List.fromList(List<int>.filled(60, 3)),
+      );
+
+      // Push a soft-delete tombstone for an attachment metadata record; the
+      // binary blob stays on disk until DELETE /attachments/<ref> is called.
+      final push = await _request(
+        quotaApp.handler,
+        'POST',
+        '/sync/push',
+        token: userAToken,
+        body: {
+          'deviceId': 'dev-1',
+          'ops': [
+            {
+              'opId': 'op-del-att-1',
+              'op': 'delete',
+              'recordId': 'att-rec-1',
+              'type': 'attachment',
+              'fields': {'serverFileRef': ref},
+            },
+          ],
+        },
+      );
+      expect(push.statusCode, 200);
+      expect(dirBytes(userAId), 60);
+
+      final stillOver = await _request(
+        quotaApp.handler,
+        'POST',
+        '/attachments/upload',
+        token: userAToken,
+        bytes: Uint8List.fromList(List<int>.filled(50, 4)),
+      );
+      expect(stillOver.statusCode, 413);
+
+      // Deleting the blob releases its capacity.
+      final del = await _request(
+        quotaApp.handler,
+        'DELETE',
+        '/attachments/$ref',
+        token: userAToken,
+      );
+      expect(del.statusCode, 200);
+      expect(dirBytes(userAId), 0);
+
+      // Repeated delete remains idempotent.
+      final delAgain = await _request(
+        quotaApp.handler,
+        'DELETE',
+        '/attachments/$ref',
+        token: userAToken,
+      );
+      expect(delAgain.statusCode, 200);
+
+      // Now uploading 50 bytes succeeds.
+      await _upload(
+        quotaApp,
+        userAToken,
+        Uint8List.fromList(List<int>.filled(50, 5)),
+      );
+      expect(dirBytes(userAId), 50);
+    });
+
+    test('quota is isolated per account', () async {
+      await _upload(
+        quotaApp,
+        userAToken,
+        Uint8List.fromList(List<int>.filled(100, 1)),
+      );
+      final aOver = await _request(
+        quotaApp.handler,
+        'POST',
+        '/attachments/upload',
+        token: userAToken,
+        bytes: const <int>[1],
+      );
+      expect(aOver.statusCode, 413);
+
+      final refB = await _upload(
+        quotaApp,
+        userBToken,
+        Uint8List.fromList(List<int>.filled(100, 2)),
+      );
+      expect(dirBytes(userAId), 100);
+      expect(dirBytes(userBId), 100);
+
+      final delB = await _request(
+        quotaApp.handler,
+        'DELETE',
+        '/attachments/$refB',
+        token: userBToken,
+      );
+      expect(delB.statusCode, 200);
+      expect(dirBytes(userBId), 0);
+      expect(dirBytes(userAId), 100);
+    });
+
+    test('pre-existing blobs on disk count toward quota after restart', () async {
+      final userDir = Directory('${quotaStorage.path}/$userAId')
+        ..createSync(recursive: true);
+      File('${userDir.path}/preexisting-blob')
+          .writeAsBytesSync(List<int>.filled(70, 9), flush: true);
+
+      final rejected = await _request(
+        quotaApp.handler,
+        'POST',
+        '/attachments/upload',
+        token: userAToken,
+        bytes: Uint8List.fromList(List<int>.filled(31, 8)),
+      );
+      expect(rejected.statusCode, 413);
+
+      await _upload(
+        quotaApp,
+        userAToken,
+        Uint8List.fromList(List<int>.filled(30, 8)),
+      );
+      expect(dirBytes(userAId), 100);
+    });
   });
 }

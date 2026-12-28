@@ -408,6 +408,7 @@ void main() {
         dbPath: '${tempDir.path}/server.db',
         port: 0,
         jwtSecret: 'e2e-secret',
+        allowOpenRegister: true,
       ),
     );
     seqAdvances = <int>[];

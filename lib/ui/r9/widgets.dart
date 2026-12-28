@@ -1,11 +1,15 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/local/database/app_database.dart';
 import '../../domain/models/calendar_event_adapter.dart';
 import '../../domain/providers/action_projection_provider.dart';
+import '../../domain/providers/shortcuts_provider.dart';
 import '../../domain/providers/task_allocations_provider.dart';
+import '../../domain/providers/todo_pin.dart';
 import '../../domain/providers/todos_ui_prefs_provider.dart';
+import '../../l10n/r9_shortcut_strings.dart';
 import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
 import 'data.dart';
@@ -15,7 +19,7 @@ import 'primitives.dart';
 import 'state.dart';
 import 'tokens.dart';
 
-enum R9RowMenuAction { open, arrange, delete }
+enum R9RowMenuAction { open, arrange, pinTop, pinBottom, unpin, delete }
 
 class R9TodoRow extends ConsumerWidget {
   const R9TodoRow({
@@ -36,7 +40,11 @@ class R9TodoRow extends ConsumerWidget {
     this.onToggle,
     this.onOpen,
     this.onArrange,
+    this.onPinTop,
+    this.onPinBottom,
+    this.onUnpin,
     this.onDelete,
+    this.reorderIndex,
     this.deleteLabel,
     this.selectionMode = false,
     this.selected = false,
@@ -74,6 +82,16 @@ class R9TodoRow extends ConsumerWidget {
   final VoidCallback? onToggle;
   final VoidCallback? onOpen;
   final VoidCallback? onArrange;
+
+  /// R12 P3 pinning: shown in the row's menu when non-null. A pinned row only
+  /// offers what changes its state (top, bottom or unpin).
+  final VoidCallback? onPinTop;
+  final VoidCallback? onPinBottom;
+  final VoidCallback? onUnpin;
+
+  /// Custom sort order: the row's index in the reorderable group. Non-null
+  /// draws the drag handle that starts a reorder drag.
+  final int? reorderIndex;
   final VoidCallback? onDelete;
 
   /// The destructive action's menu label. An occurrence row skips only that
@@ -90,6 +108,94 @@ class R9TodoRow extends ConsumerWidget {
   final VoidCallback? onSelect;
   final VoidCallback? onLongPress;
 
+  bool get _hasRowMenu =>
+      !selectionMode &&
+      (onArrange != null ||
+          onDelete != null ||
+          onPinTop != null ||
+          onPinBottom != null ||
+          onUnpin != null);
+
+  List<PopupMenuEntry<R9RowMenuAction>> _menuItems(BuildContext context) {
+    return [
+      PopupMenuItem(
+        value: R9RowMenuAction.open,
+        height: 40,
+        child: Text(r9s.openDetail),
+      ),
+      if (onArrange != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.arrange,
+          height: 40,
+          child: Text(r9s.arrangeToTime),
+        ),
+      if (onPinTop != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.pinTop,
+          height: 40,
+          child: Text(r9s.pinToTop),
+        ),
+      if (onPinBottom != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.pinBottom,
+          height: 40,
+          child: Text(r9s.pinToBottom),
+        ),
+      if (onUnpin != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.unpin,
+          height: 40,
+          child: Text(r9s.unpin),
+        ),
+      if (onDelete != null)
+        PopupMenuItem(
+          value: R9RowMenuAction.delete,
+          height: 40,
+          child: Text(deleteLabel ?? r9s.moveToTrash),
+        ),
+    ];
+  }
+
+  void _handleMenuAction(R9RowMenuAction action) {
+    switch (action) {
+      case R9RowMenuAction.open:
+        onOpen?.call();
+      case R9RowMenuAction.arrange:
+        onArrange?.call();
+      case R9RowMenuAction.pinTop:
+        onPinTop?.call();
+      case R9RowMenuAction.pinBottom:
+        onPinBottom?.call();
+      case R9RowMenuAction.unpin:
+        onUnpin?.call();
+      case R9RowMenuAction.delete:
+        onDelete?.call();
+    }
+  }
+
+  /// R9.1 §54: a secondary (right) click opens the same row menu as the
+  /// trailing popup, on desktop and on compact phone rows alike.
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    if (!_hasRowMenu) return;
+    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (overlay is! RenderBox || !overlay.hasSize) return;
+    final local = overlay.globalToLocal(globalPosition);
+    final action = await showMenu<R9RowMenuAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        local.dx,
+        local.dy,
+        overlay.size.width - local.dx,
+        overlay.size.height - local.dy,
+      ),
+      items: _menuItems(context),
+    );
+    if (action != null) _handleMenuAction(action);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
@@ -100,6 +206,9 @@ class R9TodoRow extends ConsumerWidget {
     final isAgent = ref.watch(
       r9AgentTodoIdsProvider.select((ids) => ids.contains(todo.id)),
     );
+    // R9.1 §53: only judged rows carry a badge; unjudged rows stay unchanged.
+    final autonomy = normalizeAiAutonomyRead(todo.aiAutonomy);
+    final hasAutonomy = autonomy != null;
     // §13.5.3: how close a bounded series is to its end. Display only.
     final endInfo = r9TodoRecurring(todo)
         ? ref.watch(
@@ -179,9 +288,7 @@ class R9TodoRow extends ConsumerWidget {
           const SizedBox(width: R9Size.checkHit),
         Expanded(
           child: InkWell(
-            onTap: selectionMode
-                ? (selectable ? onSelect : null)
-                : onOpen,
+            onTap: selectionMode ? (selectable ? onSelect : null) : onOpen,
             onLongPress: selectionMode
                 ? null
                 : (selectable ? onLongPress : null),
@@ -191,16 +298,22 @@ class R9TodoRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // R13-4 P2-5: the title owns the full row width; the
+                  // priority flag, Agent pill and meta move to the lines below
+                  // so a large text scale or a narrow left column never
+                  // squeezes the title into a one-word column.
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (todo.priority > 0) ...[
+                      if (r9TodoPinned(todo)) ...[
                         Tooltip(
-                          message: r9PriorityLabel(todo.priority),
+                          message: r9TodoPinnedTop(todo)
+                              ? r9s.pinnedToTop
+                              : r9s.pinnedToBottom,
                           child: Icon(
-                            r9PriorityIcon(todo.priority),
-                            size: 15,
-                            color: r9PriorityTone(ds, todo.priority),
+                            Icons.push_pin,
+                            size: 13,
+                            color: ds.primary,
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -223,27 +336,82 @@ class R9TodoRow extends ConsumerWidget {
                                   ),
                         ),
                       ),
-                      if (isAgent) ...[
-                        const SizedBox(width: 6),
-                        const R9AgentBadge(),
-                      ],
                     ],
                   ),
-                  if (meta.isNotEmpty) ...[
+                  if (meta.isNotEmpty ||
+                      isAgent ||
+                      hasAutonomy ||
+                      todo.priority > 0) ...[
                     const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        R9Dot(color: calColor, size: 5),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            meta.join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: R9Type.meta.copyWith(color: ds.muted),
-                          ),
-                        ),
-                      ],
+                    // R13-4 P2-5: the flags wrap onto a second line instead of
+                    // overflowing a narrow/large-text row; the calendar meta
+                    // keeps whatever width is left and ellipsises.
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final priorityWidth = todo.priority > 0 ? 67.0 : 0.0;
+                        const badgeReserve = 70.0;
+                        const autonomyReserve = 86.0;
+                        final metaWidth =
+                            (box.maxWidth -
+                                    priorityWidth -
+                                    (isAgent ? badgeReserve : 0.0) -
+                                    (hasAutonomy ? autonomyReserve : 0.0) -
+                                    16)
+                                .clamp(0.0, double.infinity)
+                                .toDouble();
+                        return Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (todo.priority > 0)
+                              Tooltip(
+                                message: r9PriorityLabel(todo.priority),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      r9PriorityIcon(todo.priority),
+                                      size: 15,
+                                      color: r9PriorityTone(ds, todo.priority),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      r9PriorityLabel(todo.priority),
+                                      style: R9Type.micro.copyWith(
+                                        color: r9PriorityTone(ds, todo.priority),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (meta.isNotEmpty)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  R9Dot(color: calColor, size: 5),
+                                  const SizedBox(width: 4),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: metaWidth,
+                                    ),
+                                    child: Text(
+                                      meta.join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: R9Type.meta.copyWith(
+                                        color: ds.muted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (isAgent) const R9AgentBadge(),
+                            if (hasAutonomy) R9AutonomyBadge(autonomy: autonomy),
+                          ],
+                        );
+                      },
                     ),
                   ],
                   // mobile.js `mRow`: the phone row stacks the deadline under
@@ -277,72 +445,63 @@ class R9TodoRow extends ConsumerWidget {
               ),
             ),
           ),
+        if (!selectionMode && reorderIndex != null)
+          ReorderableDragStartListener(
+            index: reorderIndex!,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              child: Icon(
+                Icons.drag_indicator,
+                size: 16,
+                color: ds.muted,
+                semanticLabel: r9s.reorderHandle,
+              ),
+            ),
+          ),
         // mobile.js `mRow`: the square on the right is the arrange action; the
         // deadline itself now lives under the row's meta line.
         if (!selectionMode && compact && onArrange != null)
           R9IconButton(icon: R9Icons.plan, iconSize: 17, onPressed: onArrange),
-        if (!selectionMode &&
-            !compact &&
-            (onArrange != null || onDelete != null))
+        if (_hasRowMenu && !compact)
           PopupMenuButton<R9RowMenuAction>(
             tooltip: r9s.more,
             padding: EdgeInsets.zero,
             icon: Icon(Icons.more_horiz, size: 14, color: ds.muted),
             iconSize: 14,
             splashRadius: 14,
-            onSelected: (action) {
-              switch (action) {
-                case R9RowMenuAction.open:
-                  onOpen?.call();
-                case R9RowMenuAction.arrange:
-                  onArrange?.call();
-                case R9RowMenuAction.delete:
-                  onDelete?.call();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: R9RowMenuAction.open,
-                height: 40,
-                child: Text(r9s.openDetail),
-              ),
-              PopupMenuItem(
-                value: R9RowMenuAction.arrange,
-                height: 40,
-                child: Text(r9s.arrangeToTime),
-              ),
-              PopupMenuItem(
-                value: R9RowMenuAction.delete,
-                height: 40,
-                child: Text(deleteLabel ?? r9s.moveToTrash),
-              ),
-            ],
+            onSelected: _handleMenuAction,
+            itemBuilder: _menuItems,
           ),
       ],
     );
 
-    return Container(
-      constraints: BoxConstraints(
-        minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
-      ),
-      margin: EdgeInsets.zero,
-      decoration: BoxDecoration(
-        color: selectionMode && selected
-            ? ds.primary.withValues(alpha: 0.07)
-            : Colors.transparent,
-        border: Border(bottom: BorderSide(color: ds.lineSoft)),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          hoverColor: ds.free,
-          onTap: null,
-          onLongPress: selectionMode
-              ? null
-              : (selectable ? onLongPress : null),
-          child: Padding(
-            padding: EdgeInsets.only(right: compact ? 0 : 4),
-            child: content,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (details) =>
+          _showContextMenu(context, details.globalPosition),
+      child: Container(
+        constraints: BoxConstraints(
+          minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
+        ),
+        margin: EdgeInsets.zero,
+        decoration: BoxDecoration(
+          color: selectionMode && selected
+              ? ds.primary.withValues(alpha: 0.07)
+              : Colors.transparent,
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            hoverColor: ds.free,
+            onTap: null,
+            onLongPress: selectionMode
+                ? null
+                : (selectable ? onLongPress : null),
+            child: Padding(
+              padding: EdgeInsets.only(right: compact ? 0 : 4),
+              child: content,
+            ),
           ),
         ),
       ),
@@ -630,7 +789,7 @@ class R9DueRow extends StatelessWidget {
     final label = overdue ? r9s.overdueNoTimeline : r9s.dueNoTimeline;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(R9Size.r3),
+      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
@@ -676,7 +835,7 @@ class R9DueRow extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(5, 2, 6, 2),
               decoration: BoxDecoration(
                 border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(R9Size.r3),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
               ),
               child: Text(
                 label,
@@ -841,6 +1000,10 @@ class R9ComposerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
     final draft = ref.watch(r9ComposerProvider) != null;
+    final newTodoLabel = shortcutBindingLabel(
+      ref.watch(shortcutBindingsProvider)[ShortcutAction.newTodo]!,
+    );
+    final shortcutStrings = R9ShortcutStrings(Localizations.localeOf(context));
     return Padding(
       padding: EdgeInsets.fromLTRB(
         context.r9Desktop ? 26 : 16,
@@ -852,17 +1015,17 @@ class R9ComposerBar extends ConsumerWidget {
         constraints: const BoxConstraints(maxWidth: R9Size.composerWidth),
         child: Material(
           color: ds.surface,
-          borderRadius: BorderRadius.circular(R9Size.r5),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(R9Size.r5),
+            borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
             child: Container(
               height: R9Size.composerBarHeight,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(R9Size.r5),
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
                 border: Border.all(color: ds.line),
-                boxShadow: R9Shadows.one,
+                boxShadow: R9Shadows.one(context),
               ),
               child: Row(
                 children: [
@@ -909,7 +1072,7 @@ class R9ComposerBar extends ConsumerWidget {
                     )
                   else if (context.r9Desktop)
                     Tooltip(
-                      message: r9s.newShortcut,
+                      message: shortcutStrings.newShortcutTip(newTodoLabel),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         decoration: BoxDecoration(
@@ -917,7 +1080,7 @@ class R9ComposerBar extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(3),
                         ),
                         child: Text(
-                          'N',
+                          newTodoLabel,
                           style: R9Type.micro.copyWith(
                             fontSize: 9.5,
                             color: ds.faint,
@@ -1004,7 +1167,7 @@ class R9RecurrenceErrorBanner extends ConsumerWidget {
         decoration: BoxDecoration(
           color: ds.warnSoft,
           border: Border.all(color: ds.warn.withValues(alpha: 0.35)),
-          borderRadius: BorderRadius.circular(R9Size.r4),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         ),
         child: Row(
           children: [
@@ -1035,6 +1198,40 @@ class R9RecurrenceErrorBanner extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A vertical list of to-do rows that can be dragged into a custom order.
+///
+/// It is shrink-wrapped and never scrolls itself: the surrounding page list
+/// owns the scroll, and only the drag handle on each row starts a drag.
+class R9ReorderableRows extends StatelessWidget {
+  const R9ReorderableRows({
+    super.key,
+    required this.ids,
+    required this.rowBuilder,
+    required this.onReorder,
+  });
+
+  /// The row ids in their displayed order; one key per row.
+  final List<int> ids;
+  final Widget Function(BuildContext context, int index) rowBuilder;
+  final void Function(int oldIndex, int newIndex) onReorder;
+
+  @override
+  Widget build(BuildContext context) {
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      primary: false,
+      buildDefaultDragHandles: false,
+      itemCount: ids.length,
+      onReorderItem: onReorder,
+      itemBuilder: (context, index) => KeyedSubtree(
+        key: ValueKey('r9-reorder-row-${ids[index]}'),
+        child: rowBuilder(context, index),
       ),
     );
   }

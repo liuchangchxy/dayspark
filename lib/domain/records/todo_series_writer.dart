@@ -595,6 +595,11 @@ final class TodoSeriesWriter {
           ? edits.dueHasTime
           : Value(todo.dueHasTime),
       startDate: const Value(null),
+      spaceId: edits.spaceId.present
+          ? edits.spaceId
+          : Value(todo.spaceId ?? personalSpaceSlug),
+      createdBy: const Value('human'),
+      lastModifiedBy: const Value('human'),
       parentId: Value(todo.parentId),
       sortOrder: Value(todo.sortOrder),
       updatedAt: Value(DateTime.now()),
@@ -629,6 +634,11 @@ final class TodoSeriesWriter {
       dueHasTime: edits.dueHasTime.present
           ? edits.dueHasTime
           : Value(todo.dueHasTime),
+      spaceId: edits.spaceId.present
+          ? edits.spaceId
+          : Value(todo.spaceId ?? personalSpaceSlug),
+      createdBy: const Value('human'),
+      lastModifiedBy: const Value('human'),
       parentId: Value(todo.parentId),
       sortOrder: Value(todo.sortOrder),
       updatedAt: Value(DateTime.now()),

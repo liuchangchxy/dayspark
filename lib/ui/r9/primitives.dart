@@ -9,7 +9,9 @@ import 'tokens.dart';
 Color r9AgentColor(BuildContext context) {
   final raw = agentTagColor.replaceAll('#', '').trim();
   final value = int.tryParse(raw, radix: 16);
-  final base = value == null ? const Color(0xFF7C3AED) : Color(0xFF000000 | value);
+  final base = value == null
+      ? const Color(0xFF7C3AED)
+      : Color(0xFF000000 | value);
   if (!context.r9Dark) return base;
   final hsl = HSLColor.fromColor(base);
   return hsl.withLightness((hsl.lightness + 0.18).clamp(0.0, 0.82)).toColor();
@@ -48,17 +50,70 @@ class R9AgentBadge extends StatelessWidget {
   }
 }
 
+/// Small pill showing a to-do's AI autonomy judgement (R9.1 §53), matching
+/// the 10px micro badge rhythm of [R9AgentBadge]. `autonomous` wears the
+/// accent (AI can finish it alone); `human_required` wears the warm warning
+/// tone (a person must take part). Null/unknown renders nothing.
+class R9AutonomyBadge extends StatelessWidget {
+  const R9AutonomyBadge({super.key, required this.autonomy});
+
+  final String? autonomy;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final label = r9s.autonomyLabel(autonomy);
+    final human = autonomy == aiAutonomyHumanRequired;
+    final autonomous = autonomy == aiAutonomyAutonomous;
+    if (!human && !autonomous) return const SizedBox.shrink();
+    final color = human ? ds.warn : ds.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            human ? Icons.pan_tool_outlined : Icons.auto_awesome_outlined,
+            size: 10,
+            color: color,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: R9Type.micro.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The prototype's visual primitives (button, chip, segmented control, switch,
 /// field, check, badge, dashed box). They are deliberately small and flat:
 /// paper fills, hairline borders, 6–8px radii, one accent.
 class R9Shadows {
-  static const List<BoxShadow> one = [
-    BoxShadow(color: Color(0x12191A17), blurRadius: 8, offset: Offset(0, 2)),
+  /// Small elevation shadow, tinted by the active theme style.
+  static List<BoxShadow> one(BuildContext context) => [
+    BoxShadow(
+      color: context.r9.shadow,
+      blurRadius: 8,
+      offset: const Offset(0, 2),
+    ),
   ];
 
+  /// Large floating shadow (sheets, composer, search panel), tinted by the
+  /// active theme style.
   static List<BoxShadow> two(BuildContext context) => [
     BoxShadow(
-      color: context.r9Dark ? const Color(0x9E000000) : const Color(0x38191A17),
+      color: context.r9.shadowStrong,
       blurRadius: 48,
       spreadRadius: -22,
       offset: const Offset(0, 18),
@@ -90,9 +145,9 @@ class R9IconButton extends StatelessWidget {
       height: size,
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(R9Size.r3),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(R9Size.r3),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
           hoverColor: ds.surface2,
           onTap: onPressed,
           child: Icon(icon, size: iconSize, color: ds.muted),
@@ -141,10 +196,7 @@ class R9TextAction extends StatelessWidget {
             Icon(icon, size: 11, color: color),
             const SizedBox(width: 3),
           ],
-          Text(
-            label,
-            style: R9Type.meta.copyWith(color: color),
-          ),
+          Text(label, style: R9Type.meta.copyWith(color: color)),
         ],
       ),
     );
@@ -185,8 +237,7 @@ class R9Button extends StatelessWidget {
   /// the phone detail footer's `.m-scroll>.dp-foot .btn` is 44px.
   final double? height;
 
-  double get _height =>
-      height ?? (tall ? 48 : (small ? 40 : 44));
+  double get _height => height ?? (tall ? 48 : (small ? 40 : 44));
 
   @override
   Widget build(BuildContext context) {
@@ -218,9 +269,9 @@ class R9Button extends StatelessWidget {
       width: stretch ? double.infinity : null,
       child: Material(
         color: disabled ? bg.withValues(alpha: 0.45) : bg,
-        borderRadius: BorderRadius.circular(R9Size.r4),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(R9Size.r4),
+          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
           hoverColor: variant == R9ButtonVariant.ghost
               ? ds.surface2
               : ds.ink.withValues(alpha: 0.05),
@@ -228,7 +279,7 @@ class R9Button extends StatelessWidget {
           child: Container(
             padding: EdgeInsets.symmetric(horizontal: small ? 9 : 12),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(R9Size.r4),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
               border: Border.all(color: border),
             ),
             child: Row(
@@ -297,7 +348,7 @@ class R9Chip extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: large ? 10 : 8),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(R9Size.r2),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r2)),
         border: Border.all(color: border),
       ),
       child: Row(
@@ -407,7 +458,9 @@ class R9Segmented<T> extends StatelessWidget {
       padding: EdgeInsets.all(mini || inline ? 2 : 3),
       decoration: BoxDecoration(
         color: ds.surface3,
-        borderRadius: BorderRadius.circular(mini ? R9Size.r3 : R9Size.r5),
+        borderRadius: BorderRadius.circular(
+          mini ? ds.r(R9Size.r3) : ds.r(R9Size.r5),
+        ),
       ),
       child: Row(
         mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
@@ -476,9 +529,7 @@ class _Segment extends StatelessWidget {
     final accent = tone?.call(ds);
     final style = (mini ? R9Type.micro : R9Type.button).copyWith(
       fontSize: mini || inline ? 12 : null,
-      color: disabled
-          ? ds.faint
-          : (selected ? (accent ?? ds.ink) : ds.muted),
+      color: disabled ? ds.faint : (selected ? (accent ?? ds.ink) : ds.muted),
       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
     );
     final text = Text(
@@ -499,8 +550,8 @@ class _Segment extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: selected ? ds.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(mini ? 4 : R9Size.r3),
-          boxShadow: selected && !mini ? R9Shadows.one : null,
+          borderRadius: BorderRadius.circular(mini ? 4 : ds.r(R9Size.r3)),
+          boxShadow: selected && !mini ? R9Shadows.one(context) : null,
         ),
         alignment: Alignment.center,
         child: Row(
@@ -568,7 +619,7 @@ class R9Switch extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: value ? ds.onPrimary : ds.surface,
                   shape: BoxShape.circle,
-                  boxShadow: R9Shadows.one,
+                  boxShadow: R9Shadows.one(context),
                 ),
               ),
             ),
@@ -637,6 +688,7 @@ class R9Field extends StatelessWidget {
     this.minHeight,
     this.valueTag,
     this.valueTagColor,
+    this.wrapValue = false,
   });
 
   final String label;
@@ -646,6 +698,10 @@ class R9Field extends StatelessWidget {
   final Color? valueColor;
   final Widget? trailing;
   final bool mutedValue;
+
+  /// Allows long values (such as diagnostics summaries or next-ring counts on
+  /// narrow/large-text screens) to wrap cleanly instead of truncating.
+  final bool wrapValue;
 
   /// `detail.js dueLine`'s trailing `.tagtext`: `本次派生` (muted) or `已逾期`
   /// (red) sits 6px after the value, outside the ellipsised text.
@@ -701,58 +757,108 @@ class R9Field extends StatelessWidget {
     }
     final row = Container(
       constraints: BoxConstraints(minHeight: rowHeight),
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+      padding: EdgeInsets.symmetric(
+        horizontal: 2,
+        vertical: wrapValue ? 8 : 0,
+      ),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
-      child: Row(
-        children: [
-          // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
-          // 截止`), 6px before the label — not after it.
-          if (icon != null && icon != Icons.chevron_right) ...[
-            Icon(icon, size: 12, color: ds.faint),
-            const SizedBox(width: 6),
-          ],
-          Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
-          // `.field` is space-between with `.fv` right-aligned and shrinking:
-          // the value must be the only flexible child, or a trailing button
-          // (AI 配置与审核 · 打开) drifts to the middle of the row.
-          const SizedBox(width: 14),
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Flexible(
-                  child: Text(
-                    value,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: R9Type.fieldValue.copyWith(
-                      color: valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+      child: wrapValue
+          ? LayoutBuilder(
+              builder: (context, constraints) => Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (icon != null && icon != Icons.chevron_right) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Icon(icon, size: 12, color: ds.faint),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth.isFinite
+                          ? constraints.maxWidth * 0.44
+                          : double.infinity,
+                    ),
+                    child: Text(
+                      label,
+                      softWrap: true,
+                      style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      value,
+                      textAlign: TextAlign.right,
+                      softWrap: true,
+                      style: R9Type.fieldValue.copyWith(
+                        color: valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+                      ),
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 6),
+                    trailing!,
+                  ],
+                  if (icon == Icons.chevron_right) ...[
+                    const SizedBox(width: 5),
+                    Icon(icon, size: 12, color: ds.faint),
+                  ],
+                ],
+              ),
+            )
+          : Row(
+              children: [
+                // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
+                // 截止`), 6px before the label — not after it.
+                if (icon != null && icon != Icons.chevron_right) ...[
+                  Icon(icon, size: 12, color: ds.faint),
+                  const SizedBox(width: 6),
+                ],
+                Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
+                // `.field` is space-between with `.fv` right-aligned and shrinking:
+                // the value must be the only flexible child, or a trailing button
+                // (AI 配置与审核 · 打开) drifts to the middle of the row.
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          value,
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.fieldValue.copyWith(
+                            color:
+                                valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+                          ),
+                        ),
+                      ),
+                      if (valueTag != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          valueTag!,
+                          style: R9Type.micro.copyWith(
+                            fontSize: 10,
+                            color: valueTagColor ?? ds.muted,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                if (valueTag != null) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    valueTag!,
-                    style: R9Type.micro.copyWith(
-                      fontSize: 10,
-                      color: valueTagColor ?? ds.muted,
-                    ),
-                  ),
+                if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+                if (icon == Icons.chevron_right) ...[
+                  const SizedBox(width: 5),
+                  Icon(icon, size: 12, color: ds.faint),
                 ],
               ],
             ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 6), trailing!],
-          if (icon == Icons.chevron_right) ...[
-            const SizedBox(width: 5),
-            Icon(icon, size: 12, color: ds.faint),
-          ],
-        ],
-      ),
     );
     if (onTap == null) return row;
     return InkWell(onTap: onTap, child: row);
@@ -779,7 +885,7 @@ class R9Badge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(R9Size.r1),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r1)),
         border: Border.all(color: border),
       ),
       alignment: Alignment.center,
@@ -1185,6 +1291,81 @@ class R9EmptyState extends StatelessWidget {
   }
 }
 
+/// The DaySpark brand mark: the star-burst app icon (same geometry and colours
+/// as `assets/icon/icon.svg` / `icon.png`), painted directly so it stays crisp
+/// at any size and renders deterministically in widget tests. Shared by the
+/// desktop top bar and the About settings card so the in-app brand matches the
+/// launcher icon on every platform.
+class R9BrandMark extends StatelessWidget {
+  const R9BrandMark({super.key, this.size = 22});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.22),
+        child: CustomPaint(painter: const _R9BrandMarkPainter()),
+      ),
+    );
+  }
+}
+
+class _R9BrandMarkPainter extends CustomPainter {
+  const _R9BrandMarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 1024;
+    canvas.scale(s);
+    final background = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+      ).createShader(const Rect.fromLTWH(0, 0, 1024, 1024));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 1024, 1024), background);
+    canvas.translate(512, 512);
+
+    final bright = Paint()..color = const Color(0xF2FFFFFF);
+    final dim = Paint()..color = const Color(0xCCFFFFFF);
+    // Four axis-aligned petals (up, down, left, right).
+    canvas.drawPath(_petal(0, -280, 20, -180, 30, -120, 0, -40), bright);
+    canvas.drawPath(_petal(0, 280, 20, 180, 30, 120, 0, 40), bright);
+    canvas.drawPath(_petal(-280, 0, -180, -20, -120, -30, -40, 0), bright);
+    canvas.drawPath(_petal(280, 0, 180, -20, 120, -30, 40, 0), bright);
+    // Four diagonal petals.
+    canvas.drawPath(_petal(-198, -198, -130, -150, -80, -100, -28, -28), dim);
+    canvas.drawPath(_petal(198, -198, 130, -150, 80, -100, 28, -28), dim);
+    canvas.drawPath(_petal(-198, 198, -130, 150, -80, 100, -28, 28), dim);
+    canvas.drawPath(_petal(198, 198, 130, 150, 80, 100, 28, 28), dim);
+    canvas.drawCircle(Offset.zero, 32, Paint()..color = const Color(0xFFFFFFFF));
+  }
+
+  Path _petal(
+    double x0,
+    double y0,
+    double c1x,
+    double c1y,
+    double c2x,
+    double c2y,
+    double x1,
+    double y1,
+  ) {
+    return Path()
+      ..moveTo(x0, y0)
+      ..cubicTo(c1x, c1y, c2x, c2y, x1, y1)
+      ..cubicTo(-c2x, -c2y, -c1x, -c1y, -x0, -y0)
+      ..close();
+  }
+
+  @override
+  bool shouldRepaint(covariant _R9BrandMarkPainter oldDelegate) => false;
+}
+
 /// Shared surface chrome: the prototype's 10px overlay with a 48px shadow.
 class R9Surface extends StatelessWidget {
   const R9Surface({super.key, required this.child, this.padding});
@@ -1199,7 +1380,7 @@ class R9Surface extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: ds.surface,
-        borderRadius: BorderRadius.circular(R9Size.r6),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
         border: Border.all(color: ds.line),
       ),
       child: child,
@@ -1217,13 +1398,14 @@ Future<T?> showR9Sheet<T>(
   if (desktop && desktopDialog) {
     return showDialog<T>(
       context: context,
+      animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
       builder: (context) => Dialog(
         backgroundColor: context.r9.surface,
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(24),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(R9Size.r6),
+          borderRadius: BorderRadius.circular(context.r9.r(R9Size.r6)),
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440, maxHeight: 720),
@@ -1232,17 +1414,10 @@ Future<T?> showR9Sheet<T>(
       ),
     );
   }
-  final reduceMotion =
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
-    sheetAnimationStyle: reduceMotion
-        ? AnimationStyle.noAnimation
-        : const AnimationStyle(
-            duration: Duration(milliseconds: 200),
-            reverseDuration: Duration(milliseconds: 140),
-          ),
+    sheetAnimationStyle: R9Motion.sheetStyle(context),
     // Modal routes sit in the root Navigator, outside the shell's SafeArea.
     // Keep every shared sheet clear of the status bar and gesture/navigation
     // bar on edge-to-edge devices.
@@ -1250,8 +1425,10 @@ Future<T?> showR9Sheet<T>(
     backgroundColor: context.r9.surface,
     barrierColor: context.r9.scrim,
     constraints: const BoxConstraints(maxWidth: 560),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(R9Size.r7)),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(context.r9.r(R9Size.r7)),
+      ),
     ),
     // useSafeArea only clears the top and sides; the sheet itself runs under
     // the gesture/navigation bar, so its content needs the bottom inset.

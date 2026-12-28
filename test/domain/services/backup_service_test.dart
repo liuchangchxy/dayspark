@@ -758,6 +758,112 @@ void main() {
     expect(legacyRestored.effortMinutes, isNull);
   });
 
+  test('aiAutonomy and reason survive a backup round trip and old backups restore null', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Agent can finish',
+        aiAutonomy: const Value('autonomous'),
+        aiAutonomyReason: const Value('  local tests only  '),
+        syncId: const Value('todo-autonomy-sync'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Unjudged',
+        syncId: const Value('todo-unjudged-sync'),
+      ),
+    );
+
+    final jsonString = await service.exportJson();
+    final exported = jsonDecode(jsonString) as Map<String, dynamic>;
+    final exportedTodos = (exported['todos'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    final exportedJudged = exportedTodos.singleWhere(
+      (t) => t['syncId'] == 'todo-autonomy-sync',
+    );
+    expect(exportedJudged['aiAutonomy'], 'autonomous');
+    expect(exportedJudged['aiAutonomyReason'], '  local tests only  ');
+    final exportedUnjudged = exportedTodos.singleWhere(
+      (t) => t['syncId'] == 'todo-unjudged-sync',
+    );
+    expect(exportedUnjudged.containsKey('aiAutonomy'), isTrue);
+    expect(exportedUnjudged['aiAutonomy'], isNull);
+    expect(exportedUnjudged.containsKey('aiAutonomyReason'), isTrue);
+    expect(exportedUnjudged['aiAutonomyReason'], isNull);
+
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonString);
+
+    final restored = await db.select(db.todos).get();
+    final judged = restored.singleWhere((t) => t.syncId == 'todo-autonomy-sync');
+    expect(judged.aiAutonomy, 'autonomous');
+    expect(judged.aiAutonomyReason, 'local tests only');
+    final unjudged = restored.singleWhere(
+      (t) => t.syncId == 'todo-unjudged-sync',
+    );
+    expect(unjudged.aiAutonomy, isNull);
+    expect(unjudged.aiAutonomyReason, isNull);
+
+    // A backup written before the fields existed has no such keys.
+    final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
+    for (final todo in (decoded['todos'] as List<dynamic>)) {
+      final map = todo as Map<String, dynamic>;
+      map.remove('aiAutonomy');
+      map.remove('aiAutonomyReason');
+    }
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+
+    final legacyRestored = await db.select(db.todos).get();
+    expect(legacyRestored, hasLength(2));
+    for (final todo in legacyRestored) {
+      expect(todo.aiAutonomy, isNull);
+      expect(todo.aiAutonomyReason, isNull);
+    }
+  });
+
+  test('restore tolerates malformed aiAutonomy values and drops the reason with it', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Source',
+        aiAutonomy: const Value('human_required'),
+        aiAutonomyReason: const Value('needs a real device'),
+        syncId: const Value('todo-malformed-sync'),
+      ),
+    );
+    final decoded = jsonDecode(await service.exportJson()) as Map<String, dynamic>;
+    final todo = (decoded['todos'] as List<dynamic>).cast<Map<String, dynamic>>().single;
+    // Unknown token: not judged, so the reason must not survive on its own.
+    todo['aiAutonomy'] = 'probably_autonomous';
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+    var restored = (await db.select(db.todos).get()).single;
+    expect(restored.aiAutonomy, isNull);
+    expect(restored.aiAutonomyReason, isNull);
+
+    // Valid judgement with an overlong reason: reason reads as no reason.
+    todo['aiAutonomy'] = ' human_required ';
+    todo['aiAutonomyReason'] = 'x' * 501;
+    await db.delete(db.todos).go();
+    await db.delete(db.calendars).go();
+    await service.restoreFromJson(jsonEncode(decoded));
+    restored = (await db.select(db.todos).get()).single;
+    expect(restored.aiAutonomy, 'human_required');
+    expect(restored.aiAutonomyReason, isNull);
+  });
+
   test('todo templates survive a backup round trip and remap their calendar', () async {
     final sourceCal = await db
         .into(db.calendars)
@@ -936,4 +1042,375 @@ void main() {
     expect(summary.templates, 2);
     expect(summary.isEmpty, isFalse);
   });
+
+  test('backup preserves project spaces and task/allocation provenance', () async {
+    final calId = await db.into(db.calendars).insert(
+      CalendarsCompanion.insert(name: 'Personal'),
+    );
+    await db.into(db.spaces).insert(
+      SpacesCompanion.insert(
+        slug: 'dayspark',
+        name: 'DaySpark',
+        description: const Value('Main app'),
+        kind: const Value('project'),
+        color: const Value('#123456'),
+        sortOrder: const Value(2),
+        syncId: const Value('space-sync-1'),
+      ),
+    );
+    final todoId = await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Project task',
+        spaceId: const Value('dayspark'),
+        createdBy: const Value('agent'),
+        lastModifiedBy: const Value('human'),
+        syncId: const Value('todo-sync-space'),
+      ),
+    );
+    await db.into(db.taskAllocations).insert(
+      TaskAllocationsCompanion.insert(
+        todoId: Value(todoId),
+        todoSyncId: const Value('todo-sync-space'),
+        startAt: DateTime.utc(2026, 11, 10, 9),
+        endAt: DateTime.utc(2026, 11, 10, 10),
+        createdBy: const Value('agent'),
+        lastModifiedBy: const Value('human'),
+        syncId: const Value('alloc-sync-space'),
+      ),
+    );
+
+    final exported = jsonDecode(await service.exportJson()) as Map<String, dynamic>;
+    final spaces = exported['spaces'] as List<dynamic>;
+    expect(spaces.any((sp) => sp['slug'] == 'dayspark'), isTrue);
+    final exportedTodo = (exported['todos'] as List<dynamic>).single as Map;
+    expect(exportedTodo['spaceId'], 'dayspark');
+    expect(exportedTodo['createdBy'], 'agent');
+    expect(exportedTodo['lastModifiedBy'], 'human');
+
+    await db.delete(db.taskAllocations).go();
+    await db.delete(db.todos).go();
+    await (db.delete(db.spaces)..where((sp) => sp.slug.equals('dayspark'))).go();
+
+    await service.restoreData(exported);
+    final restoredSpace = (await db.select(db.spaces).get()).firstWhere(
+      (sp) => sp.slug == 'dayspark',
+    );
+    expect(restoredSpace.name, 'DaySpark');
+    expect(restoredSpace.color, '#123456');
+    final restoredTodo = await db.select(db.todos).getSingle();
+    expect(restoredTodo.spaceId, 'dayspark');
+    expect(restoredTodo.createdBy, 'agent');
+    expect(restoredTodo.lastModifiedBy, 'human');
+    final restoredAllocation = await db.select(db.taskAllocations).getSingle();
+    expect(restoredAllocation.createdBy, 'agent');
+    expect(restoredAllocation.lastModifiedBy, 'human');
+  });
+
+  test('summary counts active unfinished todos separately from trash while keeping total', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(calendarId: calId, summary: 'Open active'),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Completed active',
+        status: const Value('COMPLETED'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Cancelled active',
+        status: const Value('CANCELLED'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Open trashed',
+        deletedAt: Value(DateTime.utc(2026, 12, 20)),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Completed trashed',
+        status: const Value('COMPLETED'),
+        deletedAt: Value(DateTime.utc(2026, 12, 21)),
+      ),
+    );
+    await db.into(db.events).insert(
+      EventsCompanion.insert(
+        calendarId: calId,
+        summary: 'Trashed event',
+        startDt: DateTime.utc(2026, 12, 20, 9),
+        endDt: DateTime.utc(2026, 12, 20, 10),
+        deletedAt: Value(DateTime.utc(2026, 12, 21)),
+      ),
+    );
+
+    final bytes = await service.exportZip();
+    final inspected = await service.inspectZip(bytes);
+    expect(inspected.summary.todos, 5);
+    expect(inspected.summary.unfinishedTodos, 1);
+    expect(inspected.summary.trashedTodos, 2);
+    expect(inspected.summary.trashItems, 3);
+    expect(inspected.summary.events, 1);
+  });
+
+  test('restoring into a fresh unused seed database reuses seed row with single default', () async {
+    // Case 1: explicit default calendar from real-shaped backup
+    final explicitJson = jsonEncode({
+      'version': 2,
+      'exportedAt': '2026-12-28T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 7,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'isDefault': true,
+          'syncId': 'cal-real-1',
+        },
+      ],
+      'todos': [
+        {
+          'id': 10,
+          'calendarId': 7,
+          'summary': 'Imported task',
+          'status': 'NEEDS-ACTION',
+          'syncId': 'todo-real-1',
+        },
+      ],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(explicitJson);
+
+    var calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(1));
+    expect(calendars.single.name, '个人');
+    expect(calendars.single.syncId, 'cal-real-1');
+    expect(calendars.single.isDefault, isTrue);
+    var todos = await db.select(db.todos).get();
+    expect(todos.single.calendarId, calendars.single.id);
+
+    // Case 2: legacy single-calendar backup missing isDefault
+    final legacySingleJson = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 3,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': null,
+        },
+      ],
+      'todos': [
+        {
+          'id': 1,
+          'calendarId': 3,
+          'summary': 'Legacy task',
+          'status': 'NEEDS-ACTION',
+          'syncId': null,
+        },
+      ],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(legacySingleJson);
+
+    calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(1));
+    expect(calendars.single.name, '个人');
+    expect(calendars.single.isDefault, isTrue);
+    todos = await db.select(db.todos).get();
+    expect(todos.single.calendarId, calendars.single.id);
+
+    // Case 3: multi-calendar backup without isDefault uses lowest sortOrder
+    final legacyMultiJson = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 1,
+          'name': '工作',
+          'color': '#10B981',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 2,
+          'syncId': 'cal-work',
+        },
+        {
+          'id': 2,
+          'name': '生活',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': 'cal-life',
+        },
+      ],
+      'todos': <dynamic>[],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(legacyMultiJson);
+
+    calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(2));
+    expect(calendars.any((c) => c.name == 'Personal'), isFalse);
+    final defaults = calendars.where((c) => c.isDefault).toList();
+    expect(defaults, hasLength(1));
+    expect(defaults.single.syncId, 'cal-life');
+  });
+
+  test('non-empty database merge keeps user calendar and existing default when backup lacks isDefault', () async {
+    final seed = await db.select(db.calendars).getSingle();
+    // Add a user todo referencing the seed calendar so it is no longer unused.
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: seed.id,
+        summary: 'Existing local task',
+        syncId: const Value('local-todo-1'),
+      ),
+    );
+
+    final backupWithoutDefault = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 1,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': 'cal-backup-1',
+        },
+      ],
+      'todos': [
+        {
+          'id': 2,
+          'calendarId': 1,
+          'summary': 'Backup task',
+          'status': 'NEEDS-ACTION',
+          'syncId': 'backup-todo-1',
+        },
+      ],
+    });
+
+    await service.restoreFromJson(backupWithoutDefault);
+
+    final calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(2));
+    final keptLocal = calendars.singleWhere((c) => c.id == seed.id);
+    final imported = calendars.singleWhere((c) => c.syncId == 'cal-backup-1');
+    expect(keptLocal.name, 'Personal');
+    expect(keptLocal.isDefault, isTrue);
+    expect(imported.isDefault, isFalse);
+
+    final todos = await db.select(db.todos).get();
+    expect(
+      todos.singleWhere((t) => t.syncId == 'local-todo-1').calendarId,
+      keptLocal.id,
+    );
+    expect(
+      todos.singleWhere((t) => t.syncId == 'backup-todo-1').calendarId,
+      imported.id,
+    );
+
+    // Updating the default local calendar from an old backup omitting isDefault
+    // must keep isDefault=true instead of dropping it to zero defaults.
+    await (db.update(db.calendars)..where((c) => c.id.equals(keptLocal.id)))
+        .write(const CalendarsCompanion(syncId: Value('cal-local-sync')));
+    await service.restoreFromJson(
+      jsonEncode({
+        'version': 1,
+        'exportedAt': '2026-01-02T00:00:00.000Z',
+        'calendars': [
+          {
+            'id': 9,
+            'name': 'Personal Renamed',
+            'color': '#5F7183',
+            'timezone': 'UTC',
+            'isActive': true,
+            'sortOrder': 0,
+            'syncId': 'cal-local-sync',
+          },
+        ],
+        'todos': <dynamic>[],
+      }),
+    );
+
+    final updatedCalendars = await db.select(db.calendars).get();
+    final updatedDefault = updatedCalendars.singleWhere(
+      (c) => c.syncId == 'cal-local-sync',
+    );
+    expect(updatedDefault.name, 'Personal Renamed');
+    expect(updatedDefault.isDefault, isTrue);
+    expect(updatedCalendars.where((c) => c.isDefault), hasLength(1));
+  });
+
+  test('legacy unknownLegacy recurrence row (id=79 shape) round-trips losslessly', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: '个人', isDefault: const Value(true)));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        id: const Value(79),
+        calendarId: calId,
+        summary: 'R13·重复·每日晨跑',
+        rrule: const Value('RRULE:FREQ=DAILY;INTERVAL=1'),
+        recurrenceLegacyState: const Value('unknownLegacy'),
+        recurrenceEvidence: const Value(
+          '{"source":"sync","timeSemantic":"unknown"}',
+        ),
+        recurrenceRevision: const Value(0),
+        syncId: const Value('todo-legacy-79'),
+      ),
+    );
+
+    final bytes = await service.exportZip();
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreZip(bytes);
+
+    final restored = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals('todo-legacy-79'))).getSingle();
+    expect(restored.id, 79);
+    expect(restored.summary, 'R13·重复·每日晨跑');
+    expect(restored.rrule, 'RRULE:FREQ=DAILY;INTERVAL=1');
+    expect(restored.recurrenceAnchorSource, isNull);
+    expect(restored.recurrenceValueType, isNull);
+    expect(restored.recurrenceAnchorValue, isNull);
+    expect(restored.recurrenceTimeZone, isNull);
+    expect(restored.recurrenceRule, isNull);
+    expect(restored.recurrenceLegacyState, 'unknownLegacy');
+    expect(
+      restored.recurrenceEvidence,
+      '{"source":"sync","timeSemantic":"unknown"}',
+    );
+    expect(restored.recurrenceRevision, 0);
+  });
+
 }

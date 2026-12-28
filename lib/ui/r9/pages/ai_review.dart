@@ -379,7 +379,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                     ),
                     decoration: BoxDecoration(
                       color: ds.dangerSoft,
-                      borderRadius: BorderRadius.circular(R9Size.r3),
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
                     ),
                     child: Text(
                       _applyError!,
@@ -437,7 +437,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
       decoration: BoxDecoration(
         color: item.skip ? ds.surface2 : ds.surface,
         border: Border.all(color: error != null ? ds.danger : ds.line),
-        borderRadius: BorderRadius.circular(R9Size.r5),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -518,6 +518,16 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                 ),
               ),
               _row(context, r9s.aiFieldCalendar, _calendarLabel(context, item)),
+              _row(
+                context,
+                r9s.aiFieldRepeat,
+                Text(
+                  item.repeatRule == null
+                      ? r9s.aiRepeatNone
+                      : r9RepeatLabel(item.repeatRule),
+                  style: R9Type.fieldValue.copyWith(color: ds.ink2),
+                ),
+              ),
             ],
             if (item.kind == R9ProposalKind.todo) ...[
               _row(
@@ -531,6 +541,16 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                 ),
               ),
               _row(context, r9s.aiFieldCalendar, _calendarLabel(context, item)),
+              _row(
+                context,
+                r9s.aiFieldRepeat,
+                Text(
+                  item.repeatRule == null
+                      ? r9s.aiRepeatNone
+                      : r9RepeatLabel(item.repeatRule),
+                  style: R9Type.fieldValue.copyWith(color: ds.ink2),
+                ),
+              ),
             ],
             if (item.kind == R9ProposalKind.allocation) ...[
               _row(

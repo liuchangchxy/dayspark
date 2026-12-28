@@ -18,11 +18,12 @@ void main() {
     return id;
   }
 
-  /// 内容 precedes 子任务 in detail.js, so the subtask rows can sit below the
-  /// fold of the detail ListView and stay unbuilt until it is scrolled.
+  /// The subtask block sits directly under the title/status chips. On a phone
+  /// the rest of the detail page (time, organise, plan, notes) can sit below
+  /// the fold, but the first subtask row must already be on screen.
   Future<void> scrollDetailTo(WidgetTester tester, Finder target) async {
     for (var i = 0; i < 8 && target.evaluate().isEmpty; i++) {
-      await tester.drag(find.text('内容').first, const Offset(0, -220));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -220));
       await tester.pumpAndSettle();
     }
     // The detail keeps a fixed footer; a row that exists but sits beneath it
@@ -32,6 +33,39 @@ void main() {
       await tester.pumpAndSettle();
     }
   }
+
+  r9TestWidgets('phone detail shows subtasks without scrolling past notes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = await pumpR9App(tester);
+    final parentId = await seedTodo(db, summary: '写论文', dueDate: DateTime.now());
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: (await db.select(db.calendars).get()).first.id,
+            summary: '查资料',
+            parentId: Value(parentId),
+          ),
+        );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写论文').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    // Phone viewport: the subtask section is above the fold, so the user sees
+    // it without swiping through 时间/整理/计划/内容 first.
+    expect(find.text('子任务'), findsWidgets);
+    expect(find.text('查资料').hitTestable(), findsOneWidget);
+    final row = tester.getRect(find.text('查资料'));
+    expect(row.top, greaterThan(0));
+    expect(row.bottom, lessThan(844));
+  });
 
   r9TestWidgets('a subtask can be added and lands under its parent', (
     tester,
@@ -56,10 +90,12 @@ void main() {
       db.todos,
     )..where((t) => t.parentId.equals(parentId))).get();
     expect(subtasks.single.summary, '查资料');
+    // detail.js `.section-h .ct`: the head carries the bare `done/total`,
+    // directly above the first subtask row so it is on screen without scrolling.
+    await scrollDetailTo(tester, find.text('0/1'));
+    expect(find.text('0/1'), findsOneWidget);
     await scrollDetailTo(tester, find.text('查资料'));
     expect(find.text('查资料'), findsOneWidget);
-    // detail.js `.section-h .ct`: the head carries the bare `done/total`.
-    expect(find.text('0/1'), findsOneWidget);
   });
 
   r9TestWidgets('a subtask completes and deletes with undo', (tester) async {

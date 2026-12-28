@@ -229,7 +229,8 @@ Future<String> _ensureTag(
 /// Makes [names] the exact tag set of one record: missing ones are created and
 /// linked, extra links are tombstoned. Passing an empty list clears them.
 /// Todo tag writes always keep the reserved [agentTagName] tag because MCP is
-/// the agent lane; the UI's own tag writers do not pass through here.
+/// the agent lane. Legacy `project:` tags are rejected and stripped; spaces
+/// are a first-class field and never derived from tags.
 Future<void> replaceTags(
   AppDatabase db,
   String userId,
@@ -242,10 +243,13 @@ Future<void> replaceTags(
   for (final raw in names) {
     final name = raw.trim();
     if (name.isEmpty || desired.contains(name)) continue;
+    if (name.toLowerCase().startsWith('project:')) continue;
     desired.add(name);
   }
-  if (parentType == 'todo' && !desired.contains(agentTagName)) {
-    desired.add(agentTagName);
+  if (parentType == 'todo') {
+    if (!desired.contains(agentTagName)) {
+      desired.add(agentTagName);
+    }
   }
 
   final current = await loadRelations(
@@ -452,9 +456,11 @@ Future<List<Map<String, Object?>>> listTags(
   for (final row in tagRows) {
     final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
     if (row.deleted) continue;
+    final name = payload['name'] as String? ?? '';
+    if (name.toLowerCase().startsWith('project:')) continue;
     tags.add(<String, Object?>{
       'tag_id': row.id,
-      'name': payload['name'],
+      'name': name,
       'color': payload['color'],
       'usage': usage[row.id] ?? 0,
       'rev': row.rev,
