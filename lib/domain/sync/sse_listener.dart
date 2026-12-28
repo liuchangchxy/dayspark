@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:math';
+
+import 'exponential_backoff.dart';
 
 /// Keeps one SSE connection alive: parses `{"cursor":N}` signals from the
 /// client's cursor stream, forwards them, and reconnects with 1s → 60s
@@ -24,7 +25,10 @@ class SseListener {
   StreamSubscription<int>? _sub;
   Timer? _reconnectTimer;
   bool _running = false;
-  int _backoffSeconds = 1;
+  final ExponentialBackoff _backoff = ExponentialBackoff(
+    initialSeconds: 1,
+    maxSeconds: backoffCap,
+  );
 
   void start() {
     if (_running) return;
@@ -45,7 +49,7 @@ class SseListener {
     late final StreamSubscription<int> sub;
     sub = _open().listen(
       (cursor) {
-        _backoffSeconds = 1;
+        _backoff.reset();
         if (isInitial) {
           isInitial = false;
           onInitialCursor?.call(cursor);
@@ -64,9 +68,7 @@ class SseListener {
     if (identical(_sub, sub)) _sub = null;
     unawaited(sub.cancel());
     _reconnectTimer?.cancel();
-    final delay = _backoffSeconds;
-    _backoffSeconds = min(backoffCap, _backoffSeconds * 2);
-    _reconnectTimer = Timer(Duration(seconds: delay), _connect);
+    _reconnectTimer = Timer(_backoff.nextDuration(), _connect);
   }
 
   static const int backoffCap = 60;

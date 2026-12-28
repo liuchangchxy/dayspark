@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
@@ -9,6 +8,7 @@ import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/foundation.dart';
 
 import 'sync_api_client.dart';
+import 'exponential_backoff.dart';
 import 'sync_applier.dart';
 import 'sync_config.dart';
 import 'sync_fold.dart';
@@ -123,7 +123,10 @@ class SyncEngine {
   bool _stopped = false;
   bool _roundRunning = false;
   bool _roundQueued = false;
-  int _backoffSeconds = 1;
+  final ExponentialBackoff _backoff = ExponentialBackoff(
+    initialSeconds: 1,
+    maxSeconds: 60,
+  );
 
   SyncStatus get status => _status;
 
@@ -439,7 +442,7 @@ class SyncEngine {
       await cursorStore.writeCalendarEntityState(calendarEntityEnabled);
       await cursorStore.writeEventTimezoneBackfillState(true);
 
-      _backoffSeconds = 1;
+      _backoff.reset();
       _emit(
         SyncStatus(
           phase: SyncPhase.idle,
@@ -840,9 +843,7 @@ class SyncEngine {
 
   void _scheduleRetry() {
     _retryTimer?.cancel();
-    final delay = _backoffSeconds;
-    _backoffSeconds = min(_backoffSeconds * 2, 60);
-    _retryTimer = Timer(Duration(seconds: delay), () {
+    _retryTimer = Timer(_backoff.nextDuration(), () {
       if (!_stopped) unawaited(requestRound());
     });
   }
