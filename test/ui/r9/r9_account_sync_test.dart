@@ -420,4 +420,45 @@ void main() {
       expect(await PrefsCloudS3ConfigStore(prefs).load(), isNull);
     },
   );
+
+  r9TestWidgets('account sign-in explains DS-001 baseline sweep boundary (en)', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      overrides: overrides(),
+    );
+    await openAccount(tester);
+
+    expect(
+      find.textContaining('only covers locally created records not yet bound'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('never re-scanned or re-uploaded'),
+      findsOneWidget,
+    );
+  });
+
+  r9TestWidgets('account sign-in explains DS-001 baseline sweep boundary (zh)', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      initialQuery: const {'open': 'account'},
+      overrides: overrides(),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('仅覆盖本地新建、尚未绑定账号的记录'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('不会自动或手动重扫上传'),
+      findsOneWidget,
+    );
+  });
 }

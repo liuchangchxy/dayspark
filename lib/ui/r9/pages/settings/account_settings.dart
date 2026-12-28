@@ -1020,6 +1020,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
           s.localOnlyNote,
           style: R9Type.micro.copyWith(color: ds.muted, height: 1.6),
         ),
+        R9SettingsNote(s.accountSignInNote),
       ],
     );
   }

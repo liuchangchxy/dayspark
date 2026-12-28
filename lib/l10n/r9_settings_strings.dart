@@ -941,8 +941,8 @@ class R9SettingsStrings {
     'Local first: every feature works without an account; nothing is synced to other devices until you sign in.',
   );
   String get accountSignInNote => _t(
-    '登录会把本机已有数据作为首次同步的基准。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
-    'Signing in treats existing local data as the starting point for the first sync. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
+    '首次登录的基线扫描仅覆盖本地新建、尚未绑定账号的记录；已带同步标识且无待传队列的历史记录不会自动或手动重扫上传，以免跨账号数据混入。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
+    'The initial sign-in scan only covers locally created records not yet bound to an account. Historical records that already carry a sync ID with no pending outbox entry are never re-scanned or re-uploaded (automatically or manually), to prevent cross-account data leaks. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
   );
   String get invalidUrl => _t(
     '服务器地址需要是完整的 http(s) 地址。',
