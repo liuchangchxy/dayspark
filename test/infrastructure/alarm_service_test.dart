@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:alarm/alarm.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   int initCalls = 0;
   int stopAllCalls = 0;
   bool failInit = false;
+  bool acceptSet = true;
   Completer<void>? initGate;
   Completer<void>? stopAllGate;
   final List<AlarmSettings> stored = <AlarmSettings>[];
@@ -28,6 +30,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   @override
   Future<bool> set(AlarmSettings settings) async {
     setCalls.add(settings.id);
+    if (!acceptSet) return false;
     stored
       ..removeWhere((a) => a.id == settings.id)
       ..add(settings);
@@ -362,5 +365,71 @@ void main() {
       backend.stored.map((a) => a.id),
       unorderedEquals(<int>[AlarmService.testAlarmId, _todoAlarmId]),
     );
+  });
+
+  test('精确闹钟权限不可用时不排程、reconcile 返回 false 且清理残留闹钟', () async {
+    backend.stored.add(_settings(_todoAlarmId, future));
+    backend.stored.add(_settings(AlarmService.testAlarmId, future));
+    AlarmService.canScheduleExactAlarms = () async => false;
+
+    await AlarmService.scheduleAlarm(
+      id: 9,
+      type: 'todo',
+      dateTime: future,
+      title: 'T',
+      body: 'B',
+    );
+    expect(backend.setCalls, isEmpty);
+
+    final active = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+    expect(active, isFalse);
+    expect(backend.setCalls, isEmpty);
+    expect(backend.stored.map((a) => a.id), <int>[AlarmService.testAlarmId]);
+
+    // 即使存储里仍有未来闹钟，权限不可用时 status 也不将其报为 active。
+    backend.stored.add(_settings(_todoAlarmId, future));
+    final status = await AlarmService.status();
+    expect(status.count, 0);
+    expect(status.nextAt, isNull);
+
+    final testOk = await AlarmService.testRing(title: '测试', body: '内容');
+    expect(testOk, isFalse);
+    expect(backend.setCalls, isEmpty);
+  });
+
+  test('exactAlarmAllowed=false 或插件拒绝 set 时 reconcile 返回 false', () async {
+    final denied = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ], exactAlarmAllowed: false);
+    expect(denied, isFalse);
+    expect(backend.setCalls, isEmpty);
+
+    backend.acceptSet = false;
+    final rejected = await AlarmService.reconcile([
+      AlarmRequest(id: _todoAlarmId, dateTime: future, title: 'T', body: 'B'),
+    ]);
+    expect(rejected, isFalse);
+    expect(backend.setCalls, <int>[_todoAlarmId]);
+    expect(backend.stored, isEmpty);
+  });
+
+  test('AndroidManifest 只保留 SCHEDULE_EXACT_ALARM 并移除 USE_EXACT_ALARM', () {
+    final manifest = File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsStringSync();
+    final scheduleTag = RegExp(
+      r'<uses-permission[^>]*android:name="android\.permission\.SCHEDULE_EXACT_ALARM"[^>]*/>',
+    ).firstMatch(manifest);
+    expect(scheduleTag, isNotNull);
+    expect(scheduleTag!.group(0), isNot(contains('tools:node="remove"')));
+
+    final useExactMatches = RegExp(
+      r'<uses-permission[^>]*android:name="android\.permission\.USE_EXACT_ALARM"[^>]*/>',
+    ).allMatches(manifest).toList();
+    expect(useExactMatches, hasLength(1));
+    expect(useExactMatches.single.group(0), contains('tools:node="remove"'));
+    expect(manifest, contains('xmlns:tools="http://schemas.android.com/tools"'));
   });
 }

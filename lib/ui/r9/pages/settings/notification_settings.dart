@@ -113,6 +113,10 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
         permission != R9NotificationPermission.granted &&
         permission != R9NotificationPermission.systemManaged;
     final showsExactAlarm = available && platform == TargetPlatform.android;
+    final canExact = showsExactAlarm
+        ? ref.watch(r9CanScheduleExactProvider).valueOrNull
+        : null;
+    final exactBlocked = showsExactAlarm && canExact == false;
     final permissionLabel = switch (permission) {
       R9NotificationPermission.granted => s.permissionGranted,
       R9NotificationPermission.notGranted => s.permissionNotGranted,
@@ -212,7 +216,8 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
                 divider: true,
                 onChanged: _busy ? null : _toggleAlarm,
               ),
-              if (_alarm == true) _statusRow(context, _status),
+              if (_alarm == true)
+                _statusRow(context, _status, exactBlocked: exactBlocked),
               if (showsExactAlarm) _exactAlarmRow(context),
             ],
           ),
@@ -295,13 +300,20 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
     );
   }
 
-  Widget _statusRow(BuildContext context, AlarmStatus status) {
+  Widget _statusRow(
+    BuildContext context,
+    AlarmStatus status, {
+    required bool exactBlocked,
+  }) {
     final s = context.r9s;
     final ds = context.r9;
     final next = status.nextAt;
-    final text = next == null
+    final text = exactBlocked
+        ? s.alarmNeedExactPermission
+        : next == null
         ? s.alarmNoneScheduled
         : s.alarmScheduled(status.count, _formatDateTime(next));
+    final warn = exactBlocked || next == null;
     return Container(
       padding: const EdgeInsets.fromLTRB(13, 10, 13, 12),
       decoration: BoxDecoration(
@@ -318,9 +330,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
           const SizedBox(height: 4),
           Text(
             text,
-            style: R9Type.fieldValue.copyWith(
-              color: next == null ? ds.warn : ds.ink,
-            ),
+            style: R9Type.fieldValue.copyWith(color: warn ? ds.warn : ds.ink),
           ),
         ],
       ),

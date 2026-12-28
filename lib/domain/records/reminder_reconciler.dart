@@ -505,7 +505,11 @@ final class ReminderReconciler {
       );
     }
     try {
-      return await AlarmService.reconcile(requests);
+      final exactAllowed = await _notifications.canScheduleExactAlarms();
+      return await AlarmService.reconcile(
+        requests,
+        exactAlarmAllowed: exactAllowed,
+      );
     } catch (error) {
       debugPrint('reminder_reconciler: alarm reconcile failed: $error');
       return false;

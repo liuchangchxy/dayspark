@@ -48,8 +48,10 @@ final class _FakeOs implements NotificationGateway {
   @override
   Future<void> requestPermission() async {}
 
+  bool exactAlarms = true;
+
   @override
-  Future<bool> canScheduleExactAlarms() async => true;
+  Future<bool> canScheduleExactAlarms() async => exactAlarms;
 
   @override
   Future<void> requestExactAlarmsPermission() async {}
@@ -148,6 +150,7 @@ final class _FakeOs implements NotificationGateway {
 final class _FakeAlarmBackend implements AlarmBackend {
   final List<AlarmSettings> stored = <AlarmSettings>[];
   final List<int> setCalls = <int>[];
+  bool acceptSet = true;
 
   @override
   Future<void> init() async {}
@@ -158,6 +161,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   @override
   Future<bool> set(AlarmSettings settings) async {
     setCalls.add(settings.id);
+    if (!acceptSet) return false;
     stored
       ..removeWhere((alarm) => alarm.id == settings.id)
       ..add(settings);
@@ -392,6 +396,76 @@ void main() {
       expect(alarms.stored, isEmpty);
       expect(os.held, hasLength(1));
       expect(os.scheduleCalls, 1);
+    },
+  );
+
+  test(
+    'exact alarm denied falls back to ordinary notifications without double loss',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+      final slot = seriesSlotId(reminderId, 0);
+      alarms.stored.add(
+        AlarmSettings(
+          id: slot,
+          dateTime: DateTime(2099, 6, 10, 8),
+          assetAudioPath: null,
+          loopAudio: true,
+          vibrate: true,
+          volumeSettings: VolumeSettings.fixed(),
+          notificationSettings: const NotificationSettings(
+            title: 'Stale',
+            body: 'Stale',
+            stopButton: 'Stop',
+          ),
+        ),
+      );
+      os.exactAlarms = false;
+
+      await reconciler.reconcileAll();
+
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, isEmpty);
+      expect(alarms.stored, isEmpty);
+      expect(os.held.keys, contains(slot));
+      expect(os.scheduleCalls, 1);
+
+      // I6: restart with no change performs zero additional schedules.
+      os.scheduleCalls = 0;
+      final restarted = ReminderReconciler(
+        db: db,
+        notifications: os,
+        clock: () => now,
+      );
+      await restarted.reconcileAll();
+      expect(restarted.lastReport?.alarmsActive, isFalse);
+      expect(os.scheduleCalls, 0);
+    },
+  );
+
+  test(
+    'alarm backend seam denied or plugin rejecting set keeps ordinary notifications',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final reminderId = await addReminder(todoId, DateTime(2099, 6, 10, 8));
+      final slot = seriesSlotId(reminderId, 0);
+
+      // Case 1: gateway says true, AlarmService exact seam says false.
+      AlarmService.canScheduleExactAlarms = () async => false;
+      await reconciler.reconcileAll();
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, isEmpty);
+      expect(os.held.keys, contains(slot));
+
+      // Case 2: permission available, plugin rejects set().
+      AlarmService.canScheduleExactAlarms = () async => true;
+      alarms.acceptSet = false;
+      await reconciler.reconcileAll();
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
+      expect(alarms.setCalls, <int>[slot]);
+      expect(os.held.keys, contains(slot));
     },
   );
 
