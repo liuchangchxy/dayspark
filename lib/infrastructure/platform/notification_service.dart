@@ -72,6 +72,8 @@ class NotificationService implements NotificationGateway {
 
   static bool _tzReady = false;
 
+  static const String reminderChannelId = 'calendar_todo_reminders';
+
   static const MethodChannel _androidNotificationsChannel = MethodChannel(
     'com.dayspark.app/notifications',
   );
@@ -209,7 +211,7 @@ class NotificationService implements NotificationGateway {
       // Create notification channel with action support
       await android?.createNotificationChannel(
         const AndroidNotificationChannel(
-          'calendar_todo_reminders',
+          reminderChannelId,
           'Reminders',
           description: 'Notifications for calendar events and todos',
           importance: Importance.high,
@@ -484,6 +486,30 @@ class NotificationService implements NotificationGateway {
           AndroidFlutterLocalNotificationsPlugin
         >();
     return await android?.canScheduleExactNotifications() ?? false;
+  }
+
+  /// Whether the Android reminder notification channel is enabled
+  /// (`importance != Importance.none`). Returns null on other platforms or
+  /// when the OS does not expose channel status.
+  Future<bool?> isReminderChannelEnabled() async {
+    if (!isAndroid) return null;
+    if (!_initialized) await init();
+    try {
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      final channels = await android?.getNotificationChannels();
+      if (channels == null) return null;
+      for (final channel in channels) {
+        if (channel.id == reminderChannelId) {
+          return channel.importance != Importance.none;
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Asks for notification permission. On macOS and iOS the ask is a single

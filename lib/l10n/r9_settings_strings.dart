@@ -501,6 +501,22 @@ class R9SettingsStrings {
   );
   String get diagnosticsRefresh => _t('刷新', 'Refresh');
   String get diagnosticsPermission => _t('通知权限', 'Notification permission');
+  String get diagnosticsDelivery => _t('实际可送达', 'Deliverable');
+  String get diagnosticsDeliveryOk => _t('可送达', 'Deliverable');
+  String get diagnosticsDeliveryInexact => _t(
+    '降级可送达（精确闹钟关闭，可能延迟）',
+    'Degraded (exact alarms off, may be delayed)',
+  );
+  String get diagnosticsDeliveryBlockedPermission => _t(
+    '不可送达（通知权限未允许）',
+    'Not deliverable (permission denied)',
+  );
+  String get diagnosticsDeliveryBlockedChannel => _t(
+    '不可送达（通知渠道已关闭）',
+    'Not deliverable (channel disabled)',
+  );
+  String get diagnosticsDeliveryUnsupported =>
+      _t('当前平台不支持', 'Unsupported on this platform');
   String get diagnosticsTimezone => _t('时区', 'Time zone');
   String diagnosticsTimezoneValue(String name, String offset) =>
       _t('$name（UTC$offset）', '$name (UTC$offset)');

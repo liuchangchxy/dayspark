@@ -5,8 +5,29 @@ import 'package:dayspark/domain/providers/record_bus_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/domain/records/reminder_planner.dart';
 import 'package:dayspark/domain/records/reminder_reconciler.dart';
-import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
+import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Whether planned reminders can actually reach the user on this device.
+enum ReminderDeliveryStatus {
+  deliverable,
+  degradedInexact,
+  blockedPermission,
+  blockedChannel,
+  unsupported,
+}
+
+/// Optional override hook for Android notification channel status so tests and
+/// non-plugin gateways do not have to expand [NotificationGateway].
+final reminderChannelEnabledProvider = FutureProvider.autoDispose<bool?>((
+  ref,
+) async {
+  final gateway = ref.watch(notificationServiceProvider);
+  if (gateway is NotificationService) {
+    return gateway.isReminderChannelEnabled();
+  }
+  return null;
+});
 
 /// A snapshot of what the reminder pipeline plans, what the OS holds, and what
 /// the last reconcile run saw. Built from the same [ReminderPlanner.plan] call
@@ -16,6 +37,9 @@ final class ReminderDiagnostics {
     required this.supported,
     required this.permission,
     required this.deliveryDenied,
+    required this.canScheduleExact,
+    required this.channelEnabled,
+    required this.deliveryStatus,
     required this.budget,
     required this.plannedCount,
     required this.pendingCount,
@@ -32,6 +56,9 @@ final class ReminderDiagnostics {
   final bool supported;
   final R9NotificationPermission permission;
   final bool deliveryDenied;
+  final bool canScheduleExact;
+  final bool? channelEnabled;
+  final ReminderDeliveryStatus deliveryStatus;
   final int budget;
   final int plannedCount;
   final int pendingCount;
@@ -48,6 +75,25 @@ final class ReminderDiagnostics {
   final Object? lastError;
 }
 
+ReminderDeliveryStatus _resolveDeliveryStatus({
+  required bool supported,
+  required R9NotificationPermission permission,
+  required bool? channelEnabled,
+  required bool canScheduleExact,
+}) {
+  if (!supported) return ReminderDeliveryStatus.unsupported;
+  if (permission == R9NotificationPermission.notGranted) {
+    return ReminderDeliveryStatus.blockedPermission;
+  }
+  if (channelEnabled == false) {
+    return ReminderDeliveryStatus.blockedChannel;
+  }
+  if (!canScheduleExact) {
+    return ReminderDeliveryStatus.degradedInexact;
+  }
+  return ReminderDeliveryStatus.deliverable;
+}
+
 final reminderDiagnosticsProvider =
     FutureProvider.autoDispose<ReminderDiagnostics>((ref) async {
       final gateway = ref.watch(notificationServiceProvider);
@@ -61,6 +107,9 @@ final reminderDiagnosticsProvider =
           supported: false,
           permission: permission,
           deliveryDenied: permission == R9NotificationPermission.notGranted,
+          canScheduleExact: false,
+          channelEnabled: null,
+          deliveryStatus: ReminderDeliveryStatus.unsupported,
           budget: 0,
           plannedCount: 0,
           pendingCount: 0,
@@ -74,6 +123,10 @@ final reminderDiagnosticsProvider =
           lastError: reconciler.lastError,
         );
       }
+      final canScheduleExact = await gateway.canScheduleExactAlarms();
+      final channelEnabled = await ref.watch(
+        reminderChannelEnabledProvider.future,
+      );
       final db = ref.watch(databaseProvider);
       final todos = await db.select(db.todos).get();
       final events = await db.select(db.events).get();
@@ -95,6 +148,12 @@ final reminderDiagnosticsProvider =
       ];
       final budget = gateway.notificationBudget;
       final deliveryDenied = permission == R9NotificationPermission.notGranted;
+      final deliveryStatus = _resolveDeliveryStatus(
+        supported: true,
+        permission: permission,
+        channelEnabled: channelEnabled,
+        canScheduleExact: canScheduleExact,
+      );
       final seriesBudget = deliveryDenied
           ? budget
           : math.max(0, budget - snoozeFireAts.length);
@@ -129,6 +188,9 @@ final reminderDiagnosticsProvider =
         supported: true,
         permission: permission,
         deliveryDenied: deliveryDenied,
+        canScheduleExact: canScheduleExact,
+        channelEnabled: channelEnabled,
+        deliveryStatus: deliveryStatus,
         budget: budget,
         plannedCount: plan.desired.length,
         pendingCount: pending.length,

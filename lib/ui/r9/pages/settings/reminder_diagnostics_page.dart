@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import '../../../../domain/providers/reminder_diagnostics_provider.dart';
 import '../../../../domain/records/reminder_reconciler.dart';
+import '../../../../infrastructure/platform/notification_service.dart';
 import '../../../../l10n/r9_settings_strings.dart';
-import '../../../../infrastructure/platform/notification_gateway.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
@@ -12,11 +15,48 @@ import 'settings_common.dart';
 /// In-app reminder self-check: the planner snapshot, what the platform holds,
 /// the permission and time zone, and the last reconcile report. The numbers
 /// come from the same planner and gateway calls the reconciler uses.
-class R9ReminderDiagnosticsPage extends ConsumerWidget {
+class R9ReminderDiagnosticsPage extends ConsumerStatefulWidget {
   const R9ReminderDiagnosticsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<R9ReminderDiagnosticsPage> createState() =>
+      _R9ReminderDiagnosticsPageState();
+}
+
+class _R9ReminderDiagnosticsPageState
+    extends ConsumerState<R9ReminderDiagnosticsPage>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+    }
+  }
+
+  void _refresh() {
+    ref.invalidate(reminderChannelEnabledProvider);
+    ref.invalidate(reminderDiagnosticsProvider);
+    unawaited(
+      NotificationService.refreshLocalTimeZone().then((_) {
+        if (mounted) ref.invalidate(reminderDiagnosticsProvider);
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final ds = context.r9;
     final s = context.r9s;
     final async = ref.watch(reminderDiagnosticsProvider);
@@ -55,6 +95,12 @@ class R9ReminderDiagnosticsPage extends ConsumerWidget {
                     label: s.diagnosticsPermission,
                     value: _permissionLabel(data.permission, s),
                     mutedValue: true,
+                  ),
+                  R9Field(
+                    key: const ValueKey('diagnostics:delivery'),
+                    label: s.diagnosticsDelivery,
+                    value: _deliveryLabel(data.deliveryStatus, s),
+                    valueColor: _deliveryColor(data.deliveryStatus, ds),
                   ),
                   R9Field(
                     label: s.diagnosticsTimezone,
@@ -134,8 +180,7 @@ class R9ReminderDiagnosticsPage extends ConsumerWidget {
                     key: const ValueKey('diagnostics:refresh'),
                     label: s.diagnosticsRefresh,
                     small: true,
-                    onPressed: () =>
-                        ref.invalidate(reminderDiagnosticsProvider),
+                    onPressed: _refresh,
                   ),
                 ),
               ),
@@ -155,6 +200,28 @@ class R9ReminderDiagnosticsPage extends ConsumerWidget {
     R9NotificationPermission.systemManaged => s.permissionSystemManaged,
     R9NotificationPermission.unsupported => s.permissionUnsupported,
   };
+
+  String _deliveryLabel(
+    ReminderDeliveryStatus status,
+    R9SettingsStrings s,
+  ) => switch (status) {
+    ReminderDeliveryStatus.deliverable => s.diagnosticsDeliveryOk,
+    ReminderDeliveryStatus.degradedInexact => s.diagnosticsDeliveryInexact,
+    ReminderDeliveryStatus.blockedPermission =>
+      s.diagnosticsDeliveryBlockedPermission,
+    ReminderDeliveryStatus.blockedChannel =>
+      s.diagnosticsDeliveryBlockedChannel,
+    ReminderDeliveryStatus.unsupported => s.diagnosticsDeliveryUnsupported,
+  };
+
+  Color _deliveryColor(ReminderDeliveryStatus status, DsColors ds) =>
+      switch (status) {
+        ReminderDeliveryStatus.deliverable => ds.ok,
+        ReminderDeliveryStatus.degradedInexact => ds.warn,
+        ReminderDeliveryStatus.blockedPermission ||
+        ReminderDeliveryStatus.blockedChannel => ds.danger,
+        ReminderDeliveryStatus.unsupported => ds.faint,
+      };
 
   String _modeLabel(ReconcileReport report, R9SettingsStrings s) =>
       report.deliveryDenied
