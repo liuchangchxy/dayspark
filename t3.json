@@ -4,10 +4,10 @@
   "scripts": [
     {
       "name": "Setup Flutter dependencies",
-      "command": "flutter pub get && (cd packages/dayspark_contracts && dart pub get) && (cd server && dart pub get) && (cd tool/mcp_stdio_wrapper && dart pub get) && (cd tool/dayspark_cli && dart pub get) && (cd packages/dayspark_recurrence && dart pub get)",
+      "command": "flutter pub get && dart pub get --directory=packages/dayspark_contracts && dart pub get --directory=packages/dayspark_recurrence && dart pub get --directory=server && dart pub get --directory=tool/mcp_stdio_wrapper && dart pub get --directory=tool/dayspark_cli",
       "icon": "configure",
       "runOnWorktreeCreate": true,
-      "async": false
+      "async": true
     },
     {
       "name": "Analyze Flutter",
