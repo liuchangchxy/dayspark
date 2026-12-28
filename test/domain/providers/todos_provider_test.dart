@@ -6,6 +6,7 @@ import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/record_bus_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
+import 'package:dayspark/domain/records/todo_hierarchy.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
@@ -966,5 +967,278 @@ void main() {
       final todos = await testDb.select(testDb.todos).get();
       expect(todos.map((t) => t.id), [activeId]);
     });
+  });
+
+  group('todoHierarchyProvider', () {
+    Future<TodoHierarchy> readHierarchy() async {
+      await container.read(allTodosIncludingSubtasksProvider.future);
+      return container.read(todoHierarchyProvider).requireValue;
+    }
+
+    test(
+      'aggregates 4-level hierarchy, keeps completed ancestor descendants visible, and excludes completed/cancelled/deleted from incomplete',
+      () async {
+        final calId = await testDb
+            .into(testDb.calendars)
+            .insert(CalendarsCompanion.insert(name: 'Test'));
+
+        Future<int> insertTodo(
+          String summary, {
+          int? parentId,
+          String status = 'NEEDS-ACTION',
+          String? spaceId,
+          DateTime? deletedAt,
+        }) {
+          return testDb
+              .into(testDb.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calId,
+                  summary: summary,
+                  status: Value(status),
+                  parentId: Value(parentId),
+                  spaceId: spaceId == null
+                      ? const Value.absent()
+                      : Value(spaceId),
+                  deletedAt: Value(deletedAt),
+                ),
+              );
+        }
+
+        final rootId = await insertTodo('Root', status: 'COMPLETED');
+        final phaseId = await insertTodo('Phase', parentId: rootId);
+        final taskId = await insertTodo(
+          'Task',
+          parentId: phaseId,
+          status: 'IN-PROCESS',
+        );
+        final subOpenId = await insertTodo('Sub open', parentId: taskId);
+        final subDoneId = await insertTodo(
+          'Sub done',
+          parentId: taskId,
+          status: 'COMPLETED',
+        );
+        final subCancelledId = await insertTodo(
+          'Sub cancelled',
+          parentId: taskId,
+          status: 'CANCELLED',
+        );
+        final subDeletedId = await insertTodo(
+          'Sub deleted',
+          parentId: taskId,
+          deletedAt: DateTime(2026, 12, 29),
+        );
+        final subUnderDeletedId = await insertTodo(
+          'Child under deleted',
+          parentId: subDeletedId,
+        );
+
+        final hierarchy = await readHierarchy();
+
+        // Completed ancestor and orphan child under deleted parent stay visible.
+        expect(
+          hierarchy.byId.keys,
+          unorderedEquals([
+            rootId,
+            phaseId,
+            taskId,
+            subOpenId,
+            subDoneId,
+            subCancelledId,
+            subUnderDeletedId,
+          ]),
+        );
+        expect(hierarchy.byId.containsKey(subDeletedId), isFalse);
+
+        // Task has 3 live direct children: open, done, cancelled (deleted excluded).
+        expect(
+          hierarchy.statsFor(taskId),
+          const TodoDescendantStats(total: 3, incomplete: 1),
+        );
+        expect(
+          hierarchy.statsFor(phaseId),
+          const TodoDescendantStats(total: 4, incomplete: 2),
+        );
+        // Root is COMPLETED itself, but descendants are still aggregated.
+        expect(
+          hierarchy.statsFor(rootId),
+          const TodoDescendantStats(total: 5, incomplete: 3),
+        );
+        expect(
+          hierarchy.statsFor(subOpenId),
+          const TodoDescendantStats.empty(),
+        );
+        expect(
+          hierarchy.statsFor(subUnderDeletedId),
+          const TodoDescendantStats.empty(),
+        );
+
+        // Ancestor paths are root -> parent and exclude self.
+        expect(
+          hierarchy.ancestorPath(subOpenId).map((t) => t.id),
+          [rootId, phaseId, taskId],
+        );
+        expect(
+          hierarchy.ancestorPath(phaseId).map((t) => t.id),
+          [rootId],
+        );
+        expect(hierarchy.ancestorPath(rootId), isEmpty);
+        // Orphan parent (deleted) stops ancestor tracing without dropping the row.
+        expect(hierarchy.ancestorPath(subUnderDeletedId), isEmpty);
+
+        // subtasksProvider keeps direct non-deleted children semantics.
+        final directChildren = await container.read(
+          subtasksProvider(phaseId).future,
+        );
+        expect(directChildren.map((t) => t.id), [taskId]);
+      },
+    );
+
+    test(
+      'handles missing parent, self-loop, and multi-node cycles without hanging or self-counting',
+      () async {
+        final calId = await testDb
+            .into(testDb.calendars)
+            .insert(CalendarsCompanion.insert(name: 'Test'));
+
+        Future<int> insertTodo(String summary, {int? parentId}) {
+          return testDb
+              .into(testDb.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calId,
+                  summary: summary,
+                  parentId: Value(parentId),
+                ),
+              );
+        }
+
+        final orphanId = await insertTodo('Orphan', parentId: 999999);
+        final selfLoopId = await insertTodo('Self');
+        await (testDb.update(testDb.todos)
+              ..where((t) => t.id.equals(selfLoopId)))
+            .write(TodosCompanion(parentId: Value(selfLoopId)));
+
+        final cycleA = await insertTodo('Cycle A');
+        final cycleB = await insertTodo('Cycle B', parentId: cycleA);
+        final cycleC = await insertTodo('Cycle C', parentId: cycleB);
+        await (testDb.update(testDb.todos)..where((t) => t.id.equals(cycleA)))
+            .write(TodosCompanion(parentId: Value(cycleC)));
+        final cycleLeaf = await insertTodo('Cycle leaf', parentId: cycleB);
+
+        final hierarchy = await readHierarchy();
+
+        expect(
+          hierarchy.byId.keys,
+          containsAll([orphanId, selfLoopId, cycleA, cycleB, cycleC, cycleLeaf]),
+        );
+
+        expect(hierarchy.ancestorPath(orphanId), isEmpty);
+        expect(hierarchy.statsFor(orphanId), const TodoDescendantStats.empty());
+
+        expect(hierarchy.ancestorPath(selfLoopId), isEmpty);
+        expect(
+          hierarchy.statsFor(selfLoopId),
+          const TodoDescendantStats.empty(),
+        );
+        expect(hierarchy.childrenOf(selfLoopId), isEmpty);
+
+        // Multi-node cycle terminates cleanly and excludes self from stats and path.
+        expect(
+          hierarchy.ancestorPath(cycleA).map((t) => t.id),
+          isNot(contains(cycleA)),
+        );
+        expect(
+          hierarchy.ancestorPath(cycleA).map((t) => t.id),
+          [cycleB, cycleC],
+        );
+        expect(hierarchy.statsFor(cycleA).total, lessThanOrEqualTo(3));
+        expect(hierarchy.statsFor(cycleB).total, lessThanOrEqualTo(3));
+        expect(hierarchy.statsFor(cycleC).total, lessThanOrEqualTo(3));
+        expect(
+          hierarchy.statsFor(cycleLeaf),
+          const TodoDescendantStats.empty(),
+        );
+        expect(
+          hierarchy.ancestorPath(cycleLeaf).map((t) => t.id),
+          [cycleC, cycleA, cycleB],
+        );
+      },
+    );
+
+    test(
+      'stops ancestorPath at space boundaries and treats null space as personal',
+      () async {
+        final calId = await testDb
+            .into(testDb.calendars)
+            .insert(CalendarsCompanion.insert(name: 'Test'));
+
+        Future<int> insertTodo(
+          String summary, {
+          int? parentId,
+          String? spaceId,
+        }) {
+          return testDb
+              .into(testDb.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calId,
+                  summary: summary,
+                  parentId: Value(parentId),
+                  spaceId: Value(spaceId),
+                ),
+              );
+        }
+
+        final personalRootId = await insertTodo(
+          'Personal root',
+          spaceId: 'personal',
+        );
+        final nullSpaceMidId = await insertTodo(
+          'Null space mid',
+          parentId: personalRootId,
+          spaceId: null,
+        );
+        final personalLeafId = await insertTodo(
+          'Personal leaf',
+          parentId: nullSpaceMidId,
+          spaceId: 'personal',
+        );
+
+        final workParentId = await insertTodo(
+          'Work parent',
+          parentId: personalRootId,
+          spaceId: 'work',
+        );
+        final workChildId = await insertTodo(
+          'Work child',
+          parentId: workParentId,
+          spaceId: 'work',
+        );
+        final leakedPersonalGrandchildId = await insertTodo(
+          'Personal grandchild under work',
+          parentId: workParentId,
+          spaceId: 'personal',
+        );
+
+        final hierarchy = await readHierarchy();
+
+        // null spaceId normalizes to 'personal', so the chain stays intact.
+        expect(
+          hierarchy.ancestorPath(personalLeafId).map((t) => t.id),
+          [personalRootId, nullSpaceMidId],
+        );
+
+        // Work parent under personal root hides the personal root.
+        expect(hierarchy.ancestorPath(workParentId), isEmpty);
+        // Work child shows only work parent, stopping at the personal root.
+        expect(
+          hierarchy.ancestorPath(workChildId).map((t) => t.id),
+          [workParentId],
+        );
+        // Personal grandchild under work parent shows no cross-space parent title.
+        expect(hierarchy.ancestorPath(leakedPersonalGrandchildId), isEmpty);
+      },
+    );
   });
 }

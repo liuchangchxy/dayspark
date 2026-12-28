@@ -5,6 +5,7 @@ import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/task_allocations_provider.dart';
 import 'package:dayspark/domain/providers/todo_defaults_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/todo_hierarchy.dart';
 import 'package:dayspark/domain/services/todo_rollover.dart';
 import 'package:dayspark/domain/records/todo_series_writer.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
@@ -67,6 +68,22 @@ final deletedTodosProvider = StreamProvider<List<Todo>>((ref) {
 final allTodosProvider = StreamProvider<List<Todo>>((ref) {
   final db = ref.watch(databaseProvider);
   return db.todosDao.watchAllNotDeleted();
+});
+
+/// All non-deleted todos across every hierarchy depth (roots and nested
+/// subtasks). Use [todoHierarchyProvider] for shared lookup maps, descendant
+/// stats, and ancestor paths instead of subscribing to [subtasksProvider] per
+/// row.
+final allTodosIncludingSubtasksProvider = StreamProvider<List<Todo>>((ref) {
+  final db = ref.watch(databaseProvider);
+  return db.todosDao.watchAllIncludingSubtasks();
+});
+
+/// Shared, single-pass in-memory hierarchy index derived from
+/// [allTodosIncludingSubtasksProvider].
+final todoHierarchyProvider = Provider<AsyncValue<TodoHierarchy>>((ref) {
+  final todosAsync = ref.watch(allTodosIncludingSubtasksProvider);
+  return todosAsync.whenData(TodoHierarchy.fromTodos);
 });
 
 /// One todo row for deep links: detail opened from a widget carries only the

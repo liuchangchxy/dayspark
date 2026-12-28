@@ -338,6 +338,22 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
+  /// Watches every non-deleted todo across all hierarchy levels (roots and
+  /// nested subtasks). Existing top-level queries ([watchPending],
+  /// [watchCompleted], [watchAllNotDeleted]) keep their `parentId.isNull()`
+  /// semantics unchanged.
+  Stream<List<Todo>> watchAllIncludingSubtasks() {
+    return (select(todos)
+          ..where((t) => t.deletedAt.isNull())
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.sortOrder),
+            (t) => OrderingTerm.asc(t.priority),
+            (t) => OrderingTerm.asc(t.dueDate),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
+        .watch();
+  }
+
   /// Removes soft-deleted to-dos and their child rows. With [before], only
   /// rows whose `deletedAt` is strictly earlier than [before] are removed;
   /// rows deleted at exactly [before] stay.
