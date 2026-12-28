@@ -17,7 +17,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with the shared engine across COUNT/UNTIL/BYDAY/BYMONTHDAY, wall-clock DST gap/fold zones, localized skip filters, `payload.exdates`, cap/truncation and legacy fallback | Legacy events without `payload.timezone` expand in UTC; clients backfill the zone once and self-heal pulled legacy series, so server parity still depends on a client supplying the zone |
 | Server / packages | `server/`, `packages/`, `tool/mcp_stdio_wrapper`, `tool/dayspark_cli` tests | `server-test`, `recurrence-test` | Contracts, server, recurrence, MCP wrapper and CLI regressions | — |
 | Native macOS UI | `tool/test_ui.sh` → `integration_test/app_test.dart` + `integration_test/notification_native_test.dart` | local macOS only (no hosted CI) | Shipped `DaySparkApp` shell, composer, completion, search, theme persistence, back stack, mobile calendar/dock, native notification acceptance | Requires macOS host; notification acceptance is platform-specific |
-| Web real-browser E2E | `e2e/web/tests/smoke.spec.ts` (Playwright) | `build-web` | Boot + four tabs, create to-do and reload persistence, complete + undo, search, appearance persistence via real browser storage | Chromium/Edge only; canvas interactions go through Flutter semantics |
+| Web real-browser E2E | `e2e/web/tests/smoke.spec.ts`, `e2e/web/tests/offline.spec.ts` (Playwright) | `build-web` | Boot + four tabs, create to-do and reload persistence, complete + undo, search, appearance persistence, plus SW precache/offline reload/offline create+complete/online restore | CI runs Chromium only (`offline.spec.ts` verified locally on Edge/Chromium and Firefox on 2026-12-28; CI SW generation not wired yet); Safari blocked; canvas interactions go through Flutter semantics |
 | Mobile native E2E | `patrol_test/day_spark_e2e_test.dart` (Patrol) | CI: `build-android` `e2e` job; iOS: local Mac simulator | Android: to-do create/complete/undo, appearance preferences through real plugin, notification permission/system notification UI/home-resume state; iOS runs the same suite | Requires emulator/simulator. Android 3/3 passed locally on an API 35 x86_64 emulator on 2026-12-22 and in CI; iOS 3/3 passed locally on an iPhone 18 Pro simulator on 2026-12-23; no hosted Apple CI |
 | Test-quality guards | `tool/guard_test_tampering.py`, `tool/check_whitespace.py`, `tool/scan_hardcoded_paths.py` | `lint`, `guard-test-tampering` | Blocks assertion deletion, mixed line endings/trailing whitespace, hardcoded local paths | Not mutation testing; mutation tools are intentionally not in the core loop |
 
@@ -44,7 +44,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | Notifications, reminders, permissions, reminder ringing | Reminder/alarm unit tests (denied permission still reconciles ringing, no duplicate notification+ring delivery, alarm status/test ring, localized stop button, test ring survives resume reconcile); `notification_native_test.dart` (macOS) | Patrol notification policy, system settings, home/resume and Android back flow; MuMu Android 15 manual Test ringing with lock screen/background | `flutter-test`; `android_e2e`; local Apple | Actual scheduled alarm/ringing delivery (process killed) and notification taps on physical Android/iOS devices; Linux/Web have no local-notification scheduling |
 | Sync, accounts, MCP, backup, ICS | Sync/provider tests; `two_device_sync_test.dart`; runtime invariants; server tests; `guest_login_migration_test.dart` (S-10 baseline sweep, server duplicate fold, pull adoption by `icsUid`, payload round-trip); `server/test/record_writer_test.dart` (`icsUid` duplicate/validation) | — | `flutter-test`; `server-test` | Real two-device network loss/conflict scenario, hosted-server soak and large inbox; real account login on a guest-populated device against a hosted server |
 | Migrations and platform widgets | Drift migration tests; Android Robolectric widget tests | — | `flutter-test`; `android-unit-test` | iOS/macOS widget extension acceptance |
-| Web build | `tool/web_smoke.dart` blank-screen guard | Playwright five smoke flows on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Firefox/Safari, offline/service-worker reload and file import/export |
+| Web build | `tool/web_smoke.dart` blank-screen guard; `tool/build_web_sw.mjs` (Workbox SW precache) | Playwright five smoke flows + `offline.spec.ts` on the release bundle | `web_build` (also runs `e2e/*`, `lib/*`, `web/*`, full matrix) | Offline reload implemented & verified locally in Edge/Chromium and Firefox (first load requires network; clearing site data requires reload online); CI `_build-web.yml` SW generation pending confirmation; Safari blocked; file import/export unverified |
 | Platform builds and release shapes | `flutter analyze`, platform builds, unsigned release bundles | Native UI/E2E in reusable workflows | full matrix / platform path changes | Release workflow produces Android/Windows/Linux/Web only; Apple builds are local-only on macOS; store-installed artifacts remain release-only |
 | Test integrity | Whitespace, hardcoded path, version and assertion-tampering guards | — | `lint`, `guard-test-tampering` | No mutation testing in the core loop (intentional) |
 
@@ -57,11 +57,12 @@ flutter test --no-pub
 # Server recurrence differential and server suites
 cd server && dart pub get && dart test
 
-# Web E2E (after building the release bundle with self-hosted CanvasKit)
-flutter build web --release --no-web-resources-cdn
+# Web E2E (after building the release bundle with self-hosted CanvasKit + Workbox SW)
+bash tool/build_web.sh                   # or flutter build web --release --no-web-resources-cdn && node tool/build_web_sw.mjs --dir build/web
 cd e2e/web && npm ci
 npx playwright install chromium          # CI
 npm test                                 # set PLAYWRIGHT_CHANNEL=msedge locally on Windows
+PLAYWRIGHT_BROWSER=firefox npx playwright test tests/offline.spec.ts
 ```
 
 Patrol mobile E2E:

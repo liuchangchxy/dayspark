@@ -62,6 +62,8 @@ flutter build apk --release
 flutter build windows --release
 flutter build linux --release
 flutter build web --release --no-web-resources-cdn
+# 生成离线 Service Worker（Workbox 预缓存静态资源）
+bash tool/build_web.sh   # 等价于上面的 build + node tool/build_web_sw.mjs --dir build/web
 
 # Apple 平台仅本地构建（需要 macOS + Xcode；不在 release.yml 中）
 # Apple targets are local-only builds on macOS + Xcode (not in release.yml)
@@ -79,6 +81,7 @@ flutter build ios --release --no-codesign
 - **同步**：后台同步尚未重建，当前依赖前台触发与手动 Sync Now；自托管服务端见 [部署指南](docs/DEPLOY.md)。
 - **小组件**：快速添加通过 `dayspark://quick-add` 打开应用内新建页；Android widget 布局与 iOS widget / Quick Add 真机交互仍待验收。
 - **Apple 产物**：托管 Apple CI 与 release 中的 iOS/macOS 构建已于 2026-12-24 移除；Apple 包只能在本地 Mac 构建。
+- **Web 离线**：通过 `web/flutter_bootstrap.js` 与 `tool/build_web_sw.mjs`（Workbox 预缓存静态资源）生成 `sw.js` / `sw-manifest.json`。首次访问需联网加载并激活 Service Worker；之后断网可重载并读写本地 Drift SQLite/localStorage 数据。清除站点数据后需重新联网加载。不缓存 API、认证、同步或附件请求；新版本完整缓存后等待旧标签页关闭再切换。CI `_build-web.yml` 尚未接入 SW 生成步骤（待确认）。
 
 ## 配置 / Configuration
 

@@ -555,6 +555,12 @@
 - **别顺手改它**：web 上通知**不可用**是既有事实（`flutter_local_notifications` 无 web 实现，`_plugin.initialize()` 抛错被 `reminders_provider` 的 `.catchError((_) {})` 吞掉 → 静默不初始化）——这与"因 `Platform.*` 而抛"是两件事，已记 ROADMAP P3 #10
 - **Date**: 2026-09-26
 
+### Web 离线启动使用 Workbox 预缓存 `sw.js`，不走 `serviceWorkerSettings`（2026-12-28）
+- `web/flutter_bootstrap.js` 保留 `{{flutter_js}}` 与 `{{flutter_build_config}}`，调用无参 `_flutter.loader.load()`，在页面加载完成后直接注册 `new URL('sw.js', document.baseURI)`；**禁止**把 `sw.js` 塞进 `serviceWorkerSettings`（Flutter 3.47.3 会打弃用警告，且在 `skipWaiting: false` 更新等待旧标签页关闭时阻塞 4s 超时）。
+- `tool/build_web_sw.mjs`（依赖 `tool/web_sw/` 的 `workbox-build` 7.4.1）生成内联运行时的 `build/web/sw.js` 与 `build/web/sw-manifest.json`：`maximumFileSizeToCacheInBytes` 为 32 MiB（覆盖 `main.dart.js` 与 `canvaskit.wasm`）、`skipWaiting: false`、`clientsClaim: false`、`cleanupOutdatedCaches: true`、无 `runtimeCaching`、`navigateFallback: 'index.html'` 并排除 `/api|/sync|/auth|/oauth|/mcp|/attachments|/health`。
+- 排除 `flutter_service_worker.js`、`.last_build_id`、`sw.js`、`sw-manifest.json`、`**/*.map`、`**/*.symbols`，以及非 wasm 构建下的 `skwasm*`/`wimp*`。绝不清理 IndexedDB / OPFS / localStorage；首次访问须联网加载激活，清除站点数据后须重新联网加载。
+- **Date**: 2026-12-28
+
 ## CI/CD / 持续集成与发布
 
 ### shell 脚本的字面替换不要用 sed（2026-09-24）

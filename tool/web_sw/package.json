@@ -1,0 +1,12 @@
+{
+  "name": "dayspark-web-sw",
+  "private": true,
+  "type": "module",
+  "description": "Workbox service worker generator for DaySpark Web offline static asset precaching",
+  "scripts": {
+    "build": "node ../build_web_sw.mjs --dir ../../build/web"
+  },
+  "devDependencies": {
+    "workbox-build": "7.4.1"
+  }
+}
