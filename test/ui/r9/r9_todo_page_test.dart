@@ -274,24 +274,32 @@ void main() {
     await tester.pumpAndSettle();
     await openTodo(tester);
 
+    List<String> renderedSummaries() => tester
+        .widgetList<R9TodoRow>(find.byType(R9TodoRow))
+        .map((row) => row.todo.summary)
+        .toList();
+
     // Default flat: root (done), child (open, under completed parent),
     // grandchild (open) and done child all appear, each in its own due group.
-    expect(find.text('Child today'), findsOneWidget);
+    // Ancestor titles also appear in descendant path lines, so assert on the
+    // rendered rows themselves.
+    expect(renderedSummaries(), containsAll(['Child today', 'Grandchild later']));
+    expect(find.text('Child today'), findsWidgets);
     expect(find.text('Grandchild later'), findsOneWidget);
     await tester.tap(find.text('Done').last);
     await tester.pumpAndSettle();
-    expect(find.text('Root phase'), findsOneWidget);
-    expect(find.text('Done child'), findsOneWidget);
+    expect(renderedSummaries(), containsAll(['Root phase', 'Done child']));
     expect(find.text('2 open'), findsOneWidget);
     expect(rowWith(find.text('Grandchild later')), findsOneWidget);
 
     await tapScope(tester, 'Top level only');
     expect(find.text('Grandchild later'), findsNothing);
+    expect(renderedSummaries(), isNot(contains('Grandchild later')));
+    expect(renderedSummaries(), contains('Child today'));
     expect(find.text('1 top-level open'), findsOneWidget);
 
     await tapScope(tester, 'Include subtasks');
-    expect(find.text('Child today'), findsOneWidget);
-    expect(find.text('Grandchild later'), findsOneWidget);
+    expect(renderedSummaries(), containsAll(['Child today', 'Grandchild later']));
     expect(find.text('2 open'), findsOneWidget);
   });
 
@@ -407,7 +415,9 @@ void main() {
     await tapScope(tester, 'Include subtasks');
     expect(find.byIcon(Icons.drag_indicator), findsNothing);
 
-    // Filter by the Work calendar: only the nested Work row survives.
+    // Filter by the Work calendar: only the nested Work row survives. Its
+    // parent path stays visible under the surviving row; the parent row
+    // itself is filtered out (no row title "Parent" remains).
     await tester.tap(find.text('Filter').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Work').last);
@@ -416,7 +426,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Subtask in Work'), findsOneWidget);
     expect(find.text('Subtask in default calendar'), findsNothing);
-    expect(find.text('Parent'), findsNothing);
+    // Every rendered row is a filtered-in Work-calendar row: the parent row
+    // is gone, and only the surviving subtask row carries its parent path.
+    final rows = tester.widgetList<R9TodoRow>(find.byType(R9TodoRow)).toList();
+    expect(rows, hasLength(1));
+    expect(rows.single.todo.summary, 'Subtask in Work');
+    expect(
+      find.descendant(
+        of: find.byType(R9TodoRow),
+        matching: find.text('Parent'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('1 open'), findsOneWidget);
   });
 

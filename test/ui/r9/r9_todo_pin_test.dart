@@ -136,11 +136,16 @@ void main() {
   r9TestWidgets('custom order persists dragged rows through the provider', (
     tester,
   ) async {
+    // Flat mode disables cross-level custom dragging; custom order keeps its
+    // desktop drag handle in the top-level-only ("仅顶层") scope.
     final db = await pumpR9App(
       tester,
       locale: const Locale('en'),
       desktop: true,
-      preferences: {'todo_sort_mode': 'custom'},
+      preferences: {
+        'todo_sort_mode': 'custom',
+        'r9_workspace_include_subtasks': false,
+      },
     );
     final a = await seedTodo(db, summary: 'First');
     final b = await seedTodo(db, summary: 'Second');

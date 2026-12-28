@@ -130,7 +130,14 @@ void main() {
     (tester) async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
-      final db = await pumpR9App(tester, locale: const Locale('en'));
+      // This scenario verifies cascade deletion of a parent's subtasks when
+      // only top-level rows are listed; use the top-level-only scope so the
+      // select-all set stays parent + unrelated row.
+      final db = await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        preferences: const {'r9_workspace_include_subtasks': false},
+      );
       final calendarId = (await db.select(db.calendars).get()).first.id;
       final parent = await seedTodo(
         db,

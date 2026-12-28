@@ -391,8 +391,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Every depth is listed; the unfinished leaf outlives its completed chain.
-    expect(find.text('Phase root'), findsOneWidget);
-    expect(find.text('Stage'), findsOneWidget);
+    // Ancestor titles also appear in descendant path lines, so assert on the
+    // rendered rows themselves.
+    final summaries = tester
+        .widgetList<R9TodoRow>(find.byType(R9TodoRow))
+        .map((row) => row.todo.summary)
+        .toList();
+    expect(summaries, containsAll(['Phase root', 'Stage', 'Action leaf']));
     expect(find.text('Action leaf'), findsOneWidget);
   });
 
@@ -434,8 +439,14 @@ void main() {
     await tester.tap(find.text('Apply').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Autonomous child'), findsOneWidget);
-    expect(find.text('Human child'), findsNothing);
-    expect(find.text('Container'), findsNothing);
+    final rows = tester.widgetList<R9TodoRow>(find.byType(R9TodoRow)).toList();
+    expect(rows.map((row) => row.todo.summary), ['Autonomous child']);
+    expect(
+      find.descendant(
+        of: find.byType(R9TodoRow),
+        matching: find.text('Container'),
+      ),
+      findsOneWidget,
+    );
   });
 }
