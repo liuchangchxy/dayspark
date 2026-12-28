@@ -2758,6 +2758,67 @@ void main() {
       expect(payload['hint'], contains('list_tasks'));
     });
 
+    test('rejects cyclic parent_id on create and update', () async {
+      final root = await _toolData(app, token, 'create_task', {
+        'title': 'Root',
+      });
+      final rootId = (root['task'] as Map)['task_id'] as String;
+      final child = await _toolData(app, token, 'create_task', {
+        'title': 'Child',
+        'parent_id': rootId,
+      });
+      final childId = (child['task'] as Map)['task_id'] as String;
+      final grandchild = await _toolData(app, token, 'create_task', {
+        'title': 'Grandchild',
+        'parent_id': childId,
+      });
+      final grandchildId = (grandchild['task'] as Map)['task_id'] as String;
+      expect((grandchild['task'] as Map)['parent_id'], childId);
+
+      final selfError = await _toolError(app, token, 'update_task', {
+        'task_id': rootId,
+        'parent_id': rootId,
+      });
+      expect(selfError['code'], 'TASK_CYCLE');
+      expect(selfError['hint'], contains('acyclic'));
+      expect(selfError['task_id'], rootId);
+      expect(selfError['parent_id'], rootId);
+
+      final descendantError = await _toolError(app, token, 'update_task', {
+        'task_id': rootId,
+        'parent_id': grandchildId,
+      });
+      expect(descendantError['code'], 'TASK_CYCLE');
+      expect(descendantError['hint'], contains('descendants'));
+
+      final unchanged = await _toolData(app, token, 'get_task', {
+        'task_id': rootId,
+      });
+      expect((unchanged['task'] as Map)['parent_id'], isNull);
+    });
+
+    test('allows moving a task to a non-descendant parent', () async {
+      final first = await _toolData(app, token, 'create_task', {
+        'title': 'First',
+      });
+      final firstId = (first['task'] as Map)['task_id'] as String;
+      final child = await _toolData(app, token, 'create_task', {
+        'title': 'Child',
+        'parent_id': firstId,
+      });
+      final childId = (child['task'] as Map)['task_id'] as String;
+      final other = await _toolData(app, token, 'create_task', {
+        'title': 'Other',
+      });
+      final otherId = (other['task'] as Map)['task_id'] as String;
+
+      final moved = await _toolData(app, token, 'update_task', {
+        'task_id': childId,
+        'parent_id': otherId,
+      });
+      expect((moved['task'] as Map)['parent_id'], otherId);
+    });
+
     test('sets, edits and clears ai_autonomy and ai_autonomy_reason', () async {
       await _seed(
         app,

@@ -1029,14 +1029,20 @@ final class TodoWriter {
 
   static Future<List<int>> _allDescendantIds(AppDatabase db, int rootId) async {
     final result = <int>[];
+    final visited = <int>{rootId};
     var currentParents = [rootId];
     while (currentParents.isNotEmpty) {
       final children = await (db.select(
         db.todos,
       )..where((t) => t.parentId.isIn(currentParents))).get();
       if (children.isEmpty) break;
-      final childIds = children.map((c) => c.id).toList();
-      result.addAll(childIds);
+      final childIds = <int>[];
+      for (final child in children) {
+        if (visited.add(child.id)) {
+          result.add(child.id);
+          childIds.add(child.id);
+        }
+      }
       currentParents = childIds;
     }
     return result;
