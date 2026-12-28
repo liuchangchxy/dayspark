@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dayspark_server/server.dart';
 import 'package:test/test.dart';
 
@@ -24,6 +26,7 @@ void main() {
       expect(config.dbPath, './data/dayspark.db');
       expect(config.port, 8787);
       expect(config.allowOpenRegister, isFalse);
+      expect(config.trustedProxies, isEmpty);
       expect(config.sseMaxConnections, defaultSseMaxConnections);
       expect(config.sseMaxConnectionsPerUser, defaultSseMaxConnectionsPerUser);
       expect(config.rateLimitRegister.limit, defaultRegisterRateLimit.limit);
@@ -144,6 +147,58 @@ void main() {
         invalid.rateLimitOauthRegister.limit,
         defaultOauthRegisterRateLimit.limit,
       );
+    });
+
+    test('TRUSTED_PROXIES parses valid IP/CIDR entries and fails fast on invalid ones', () {
+      expect(
+        Config.fromEnv(const {
+          'JWT_SECRET': 'real-secret',
+          'TRUSTED_PROXIES': '   ,  ',
+        }).trustedProxies,
+        isEmpty,
+      );
+      expect(
+        Config.fromEnv(const {
+          'JWT_SECRET': 'real-secret',
+          'TRUSTED_PROXIES': '127.0.0.1, ::1, 10.0.0.0/8, fc00::/7',
+        }).trustedProxies,
+        ['127.0.0.1', '::1', '10.0.0.0/8', 'fc00::/7'],
+      );
+      for (final bad in [
+        'not-an-ip',
+        '10.0.0.1/33',
+        '10.0.0.1/-1',
+        '10.0.0.1/abc',
+        '::1/129',
+        '10.0.0.1/24/8',
+      ]) {
+        expect(
+          () => Config.fromEnv({
+            'JWT_SECRET': 'real-secret',
+            'TRUSTED_PROXIES': bad,
+          }),
+          throwsStateError,
+          reason: 'expected failure for "$bad"',
+        );
+      }
+    });
+
+    test('docker-compose.yml forwards security and rate-limit env vars', () {
+      final compose = File('docker-compose.yml').readAsStringSync();
+      for (final key in [
+        'JWT_SECRET',
+        'REQUIRE_JWT_SECRET',
+        'ALLOW_OPEN_REGISTER',
+        'TRUSTED_PROXIES',
+        'RATE_LIMIT_REGISTER_PER_HOUR',
+        'RATE_LIMIT_LOGIN_PER_MIN',
+        'RATE_LIMIT_REFRESH_PER_MIN',
+        'RATE_LIMIT_OAUTH_REGISTER_PER_MIN',
+        'SSE_MAX_CONNECTIONS',
+        'SSE_MAX_CONNECTIONS_PER_USER',
+      ]) {
+        expect(compose, contains('$key:'), reason: 'missing $key in compose');
+      }
     });
   });
 }

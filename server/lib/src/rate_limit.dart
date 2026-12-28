@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:shelf/shelf.dart';
@@ -130,27 +131,163 @@ class SlidingWindowLimiter {
   }
 }
 
+/// A single trusted reverse-proxy IP address or CIDR block.
+class TrustedProxy {
+  TrustedProxy._(this._bytes, this._prefixLength);
+
+  factory TrustedProxy.parse(String spec) {
+    final trimmed = spec.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('trusted proxy entry must not be empty');
+    }
+    final parts = trimmed.split('/');
+    if (parts.length > 2) {
+      throw FormatException('invalid trusted proxy "$spec"');
+    }
+    final addr = InternetAddress.tryParse(parts[0].trim());
+    if (addr == null) {
+      throw FormatException('invalid trusted proxy IP "$spec"');
+    }
+    var bytes = addr.rawAddress;
+    final rawMaxPrefix = bytes.length * 8;
+    var prefixLength = rawMaxPrefix;
+    if (parts.length == 2) {
+      final prefixText = parts[1].trim();
+      if (!RegExp(r'^\d+$').hasMatch(prefixText)) {
+        throw FormatException('invalid trusted proxy CIDR "$spec"');
+      }
+      prefixLength = int.parse(prefixText);
+      if (prefixLength < 0 || prefixLength > rawMaxPrefix) {
+        throw FormatException('trusted proxy prefix out of range "$spec"');
+      }
+    }
+    if (_isIpv4MappedIpv6(bytes) && prefixLength >= 96) {
+      bytes = Uint8List.fromList(bytes.sublist(12, 16));
+      prefixLength -= 96;
+    }
+    return TrustedProxy._(bytes, prefixLength);
+  }
+
+  final Uint8List _bytes;
+  final int _prefixLength;
+
+  bool matches(String ip) {
+    final candidate = _normalizeAddressBytes(ip);
+    if (candidate == null || candidate.length != _bytes.length) {
+      return false;
+    }
+    final fullBytes = _prefixLength ~/ 8;
+    for (var i = 0; i < fullBytes; i++) {
+      if (candidate[i] != _bytes[i]) {
+        return false;
+      }
+    }
+    final remainingBits = _prefixLength % 8;
+    if (remainingBits > 0) {
+      final mask = (0xff << (8 - remainingBits)) & 0xff;
+      if ((candidate[fullBytes] & mask) != (_bytes[fullBytes] & mask)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+bool _isIpv4MappedIpv6(Uint8List bytes) {
+  if (bytes.length != 16) {
+    return false;
+  }
+  for (var i = 0; i < 10; i++) {
+    if (bytes[i] != 0) {
+      return false;
+    }
+  }
+  return bytes[10] == 0xff && bytes[11] == 0xff;
+}
+
+Uint8List? _normalizeAddressBytes(String raw) {
+  final addr = InternetAddress.tryParse(raw.trim());
+  if (addr == null) {
+    return null;
+  }
+  final bytes = addr.rawAddress;
+  if (_isIpv4MappedIpv6(bytes)) {
+    return Uint8List.sublistView(bytes, 12, 16);
+  }
+  return bytes;
+}
+
+/// Parses a comma-separated `TRUSTED_PROXIES` environment variable value into
+/// validated IP/CIDR entries. Empty or whitespace-only input returns `const []`.
+List<String> parseTrustedProxies(String? raw) {
+  if (raw == null || raw.trim().isEmpty) {
+    return const [];
+  }
+  final entries = <String>[];
+  for (final part in raw.split(',')) {
+    final trimmed = part.trim();
+    if (trimmed.isEmpty) {
+      continue;
+    }
+    TrustedProxy.parse(trimmed);
+    entries.add(trimmed);
+  }
+  return List<String>.unmodifiable(entries);
+}
+
+bool _isTrustedProxy(String ip, List<TrustedProxy> trustedProxies) {
+  for (final proxy in trustedProxies) {
+    if (proxy.matches(ip)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Resolves the caller's IP for rate-limit bucketing.
 ///
-/// Prefers the first segment of `X-Forwarded-For` (assuming a trusted reverse
-/// proxy sets/prepends it), then falls back to `shelf.io.connection_info`,
-/// and finally `'unknown'` so callers without either share one bucket.
-String clientIp(Request request) {
-  final forwarded = request.headers['x-forwarded-for'];
-  if (forwarded != null && forwarded.isNotEmpty) {
-    final first = forwarded.split(',').first.trim();
-    if (first.isNotEmpty) {
-      return first;
-    }
-  }
+/// Always uses `shelf.io.connection_info` directly unless [trustedProxies] is
+/// non-empty and the direct peer IP matches a configured trusted proxy. Only
+/// then is `X-Forwarded-For` inspected (right-to-left, skipping trusted hops,
+/// failing closed to the direct peer IP on missing or malformed entries).
+/// Falls back to `'unknown'` when connection info is unavailable.
+String clientIp(
+  Request request, {
+  List<TrustedProxy> trustedProxies = const [],
+}) {
   final info = request.context['shelf.io.connection_info'];
-  if (info is HttpConnectionInfo) {
-    final address = info.remoteAddress.address;
-    if (address.isNotEmpty) {
-      return address;
-    }
+  final peerIp =
+      info is HttpConnectionInfo ? info.remoteAddress.address.trim() : '';
+  if (peerIp.isEmpty) {
+    return 'unknown';
   }
-  return 'unknown';
+  if (trustedProxies.isEmpty || !_isTrustedProxy(peerIp, trustedProxies)) {
+    return peerIp;
+  }
+  final forwarded = request.headers['x-forwarded-for'];
+  if (forwarded == null || forwarded.trim().isEmpty) {
+    return peerIp;
+  }
+  final segments = forwarded
+      .split(',')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList(growable: false);
+  if (segments.isEmpty) {
+    return peerIp;
+  }
+  String? lastTrusted;
+  for (var i = segments.length - 1; i >= 0; i--) {
+    final candidate = segments[i];
+    if (_normalizeAddressBytes(candidate) == null) {
+      return peerIp;
+    }
+    if (!_isTrustedProxy(candidate, trustedProxies)) {
+      return candidate;
+    }
+    lastTrusted = candidate;
+  }
+  return lastTrusted ?? peerIp;
 }
 
 String _normalizePath(String rawPath) {
@@ -168,13 +305,18 @@ String _normalizePath(String rawPath) {
 Middleware rateLimitMiddleware({
   required SlidingWindowLimiter limiter,
   required Map<String, RateLimitRule> rules,
+  List<String> trustedProxies = const [],
 }) {
+  final parsedProxies = trustedProxies
+      .map(TrustedProxy.parse)
+      .toList(growable: false);
   return (Handler inner) => (Request request) async {
     final routeKey =
         '${request.method.toUpperCase()} ${_normalizePath(request.url.path)}';
     final rule = rules[routeKey];
     if (rule != null) {
-      final decision = limiter.check(routeKey, clientIp(request), rule);
+      final key = clientIp(request, trustedProxies: parsedProxies);
+      final decision = limiter.check(routeKey, key, rule);
       if (!decision.allowed) {
         return jsonError(
           429,

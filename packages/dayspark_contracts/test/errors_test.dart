@@ -5,14 +5,21 @@ void main() {
   group('error code constants', () {
     test('expose stable wire values', () {
       expect(errUnauthorized, 'unauthorized');
+      expect(errRegistrationDisabled, 'registration_disabled');
       expect(errValidation, 'validation');
       expect(errConflict, 'conflict');
       expect(errRateLimited, 'rate_limited');
     });
 
     test('are distinct', () {
-      final codes = {errUnauthorized, errValidation, errConflict, errRateLimited};
-      expect(codes, hasLength(4));
+      final codes = {
+        errUnauthorized,
+        errRegistrationDisabled,
+        errValidation,
+        errConflict,
+        errRateLimited,
+      };
+      expect(codes, hasLength(5));
     });
   });
 }

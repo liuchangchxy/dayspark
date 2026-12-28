@@ -14,6 +14,20 @@ services:
       # Fails the compose render when .env is missing/empty, and the
       # container itself fails fast on an empty secret (REQUIRE_JWT_SECRET).
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in server/.env first — openssl rand -hex 32}"
+      REQUIRE_JWT_SECRET: "1"
+      # Closed by default; set ALLOW_OPEN_REGISTER=1 temporarily only when
+      # registering a new account, then revert to 0.
+      ALLOW_OPEN_REGISTER: "${ALLOW_OPEN_REGISTER:-0}"
+      # Empty = do not trust X-Forwarded-For (use direct connection peer IP).
+      # Set comma-separated proxy IPs/CIDRs only behind a reverse proxy.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      # Optional rate-limit and SSE caps; empty falls back to server defaults.
+      RATE_LIMIT_REGISTER_PER_HOUR: "${RATE_LIMIT_REGISTER_PER_HOUR:-}"
+      RATE_LIMIT_LOGIN_PER_MIN: "${RATE_LIMIT_LOGIN_PER_MIN:-}"
+      RATE_LIMIT_REFRESH_PER_MIN: "${RATE_LIMIT_REFRESH_PER_MIN:-}"
+      RATE_LIMIT_OAUTH_REGISTER_PER_MIN: "${RATE_LIMIT_OAUTH_REGISTER_PER_MIN:-}"
+      SSE_MAX_CONNECTIONS: "${SSE_MAX_CONNECTIONS:-}"
+      SSE_MAX_CONNECTIONS_PER_USER: "${SSE_MAX_CONNECTIONS_PER_USER:-}"
     volumes:
       - dayspark-data:/data
 

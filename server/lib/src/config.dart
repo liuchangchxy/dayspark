@@ -15,6 +15,7 @@ class Config {
     this.sseHeartbeat = const Duration(seconds: 25),
     this.attachmentDir = './data/attachments',
     this.allowOpenRegister = false,
+    this.trustedProxies = const [],
     this.sseMaxConnections = defaultSseMaxConnections,
     this.sseMaxConnectionsPerUser = defaultSseMaxConnectionsPerUser,
     this.rateLimitRegister = defaultRegisterRateLimit,
@@ -49,12 +50,19 @@ class Config {
         'ALLOW_INSECURE_DEV_SECRET=1 for local development only',
       );
     }
+    final List<String> trustedProxies;
+    try {
+      trustedProxies = parseTrustedProxies(env['TRUSTED_PROXIES']);
+    } on FormatException catch (e) {
+      throw StateError('Invalid TRUSTED_PROXIES: ${e.message}');
+    }
     return Config(
       dbPath: env['DB_PATH'] ?? './data/dayspark.db',
       port: int.tryParse(env['PORT'] ?? '') ?? 8787,
       jwtSecret: isMissingOrDefault ? insecureDevJwtSecret : rawSecret,
       attachmentDir: env['ATTACHMENT_DIR'] ?? './data/attachments',
       allowOpenRegister: env['ALLOW_OPEN_REGISTER'] == '1',
+      trustedProxies: trustedProxies,
       sseMaxConnections: _positiveInt(
         env,
         'SSE_MAX_CONNECTIONS',
@@ -115,6 +123,10 @@ class Config {
   /// Open self-registration (`POST /auth/register`) is closed by default so a
   /// public deployment cannot be abused for unlimited accounts or argon2 load.
   final bool allowOpenRegister;
+
+  /// Reverse-proxy IPs or CIDR blocks allowed to supply `X-Forwarded-For` for
+  /// rate-limit bucketing. Empty by default (always use the connection peer IP).
+  final List<String> trustedProxies;
 
   /// Global and per-user caps for open `GET /sync/stream` SSE connections.
   final int sseMaxConnections;

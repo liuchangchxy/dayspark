@@ -17,7 +17,7 @@ void registerAuthRoutes(
     if (!auth.config.allowOpenRegister) {
       throw ApiException(
         403,
-        errUnauthorized,
+        errRegistrationDisabled,
         'open registration is disabled',
       );
     }

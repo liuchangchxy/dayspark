@@ -813,12 +813,13 @@
 
 ## Server / 服务端
 
-### 公网暴露前安全默认（方案 A，2026-12-28）
-- `ALLOW_OPEN_REGISTER` 默认关闭（`POST /auth/register` 在读 body 与 argon2 之前返回 `403` `errUnauthorized` 标准信封）；仅显式 `ALLOW_OPEN_REGISTER=1` 放开。测试通过 `Config(allowOpenRegister: true)` 显式开启。
-- `JWT_SECRET` 默认拒绝空值、纯空白与硬编码开发值 `dayspark-dev-insecure-secret`；`REQUIRE_JWT_SECRET=1`（Dockerfile 固定）优先拒绝且覆盖 `ALLOW_INSECURE_DEV_SECRET=1`，该开关仅限非 `REQUIRE_JWT_SECRET=1` 本地开发。
-- `server/lib/src/rate_limit.dart` 的内存滑动窗口限流覆盖 `POST /auth/register`（5/h/IP）、`POST /auth/login`（10/m/IP）、`POST /auth/refresh`（30/m/IP）、`POST /oauth/register`（5/m/IP），按 `X-Forwarded-For` 首段 → `shelf.io.connection_info` → `unknown` 分桶，key 上限 `10000` 防止伪造 IP 撑爆内存；超限统一返回 `429` + `errRateLimited` 信封 + `Retry-After` 秒数（零协议破坏，客户端无需改动）。
+### 公网暴露前安全默认（方案 A，2026-12-28；同日遗留修补）
+- `ALLOW_OPEN_REGISTER` 默认关闭（`POST /auth/register` 在读 body 与 argon2 之前返回 `403` `errRegistrationDisabled` / `"registration_disabled"` 标准信封）；仅显式 `ALLOW_OPEN_REGISTER=1` 放开。测试通过 `Config(allowOpenRegister: true)` 显式开启。
+- `JWT_SECRET` 默认拒绝空值、纯空白与硬编码开发值 `dayspark-dev-insecure-secret`；`REQUIRE_JWT_SECRET=1`（Dockerfile 与 `server/docker-compose.yml` 固定）优先拒绝且覆盖 `ALLOW_INSECURE_DEV_SECRET=1`，该开关仅限非 `REQUIRE_JWT_SECRET=1` 本地开发。
+- `server/lib/src/rate_limit.dart` 的内存滑动窗口限流覆盖 `POST /auth/register`（5/h/IP）、`POST /auth/login`（10/m/IP）、`POST /auth/refresh`（30/m/IP）、`POST /oauth/register`（5/m/IP），默认**不信任 `X-Forwarded-For`**，直接使用 `shelf.io.connection_info`（无则 `unknown`）；仅当 `TRUSTED_PROXIES`（逗号分隔 IP/CIDR，启动时校验）显式配置且直连对端命中时才从右向左解析 `X-Forwarded-For`（遇非法段 fail-closed 回退对端 IP）。key 上限 `10000`；超限统一返回 `429` + `errRateLimited` 信封 + `Retry-After` 秒数。单层反代须用 `$remote_addr` 覆写 `X-Forwarded-For`。
 - `StreamHub` 默认限制全局 `100` / 单用户 `5` 条并发 SSE（`SSE_MAX_CONNECTIONS` / `SSE_MAX_CONNECTIONS_PER_USER`），超限在建连接/启心跳之前返回 `429` + `errRateLimited` + `Retry-After: 5`，避免连接或 Timer 泄漏。
-- **Why**: 匿名 argon2 端点（`/auth/register`、`/auth/login`、`/oauth/register`）、无限注册、固定开发密钥与无上限 SSE 是公网暴露前的高/中危入口；反代规则仅作纵深防御，服务端自身必须默认 fail-closed。
+- `server/docker-compose.yml` 透传 `REQUIRE_JWT_SECRET`（固定 `1`）、`ALLOW_OPEN_REGISTER`（默认 `0`）、`TRUSTED_PROXIES` 及限流/SSE 配额（留空回退服务端默认值）。
+- **Why**: 匿名 argon2 端点（`/auth/register`、`/auth/login`、`/oauth/register`）、无限注册、固定开发密钥、无上限 SSE 与无条件信任 `X-Forwarded-For` 是公网暴露前的高/中危入口；反代规则仅作纵深防御，服务端自身必须默认 fail-closed。
 - **Date**: 2026-12-28
 
 ### 服务端 schema 迁移此前完全没有测试覆盖（2026-10-01 补齐）

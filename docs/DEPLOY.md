@@ -50,11 +50,23 @@ curl http://<nas-ip>:8787/health
 docker compose ps        # STATUS should show (healthy) / 应显示 (healthy)
 ```
 
-Then in the app: **Settings → Server URL** = `http://<nas-ip>:8787`（局域网内）, log in / register.
-应用内：**设置 → 服务器地址** 填 `http://<nas-ip>:8787`，登录或注册。
+Then in the app: **Settings → Server URL** = `http://<nas-ip>:8787`（局域网内）, log in.
+应用内：**设置 → 服务器地址** 填 `http://<nas-ip>:8787`，登录。
 
-`docker-compose.yml` exposes port **8787**, mounts the `dayspark-data` volume at `/data`, and injects `JWT_SECRET` from `server/.env` — compose itself errors out if the variable is missing.
-`docker-compose.yml` 映射 **8787** 端口、挂载 `dayspark-data` 卷到 `/data`，并从 `server/.env` 注入 `JWT_SECRET`（缺失时 compose 直接报错）。
+### First-time registration / 首次注册
+
+Open self-registration is disabled by default (`ALLOW_OPEN_REGISTER=0`). If you already have an account in the `dayspark-data` volume, keep it disabled and just log in. For a brand-new server with no accounts yet:
+开放注册默认关闭（`ALLOW_OPEN_REGISTER=0`）。若 `dayspark-data` 卷中已有账号，保持关闭直接登录即可；若为全新空库，按以下三步创建首个账号：
+
+1. Temporarily set `ALLOW_OPEN_REGISTER=1` in `server/.env` and apply it: `docker compose up -d`.
+   临时在 `server/.env` 中设置 `ALLOW_OPEN_REGISTER=1`，执行 `docker compose up -d` 重建容器。
+2. Register your account in the app (**Settings → Server URL**) or via `POST /auth/register`.
+   在应用内（或调用 `POST /auth/register`）完成注册。
+3. Immediately set `ALLOW_OPEN_REGISTER=0` (or remove the line) and run `docker compose up -d` again.
+   完成后立即改回 `ALLOW_OPEN_REGISTER=0`（或删掉该行），再次执行 `docker compose up -d`。
+
+`docker-compose.yml` exposes port **8787**, mounts the `dayspark-data` volume at `/data`, pins `REQUIRE_JWT_SECRET=1`, injects `JWT_SECRET` from `server/.env` (compose itself errors out if missing), and forwards `ALLOW_OPEN_REGISTER`, `TRUSTED_PROXIES`, rate-limit, and SSE cap variables (empty optional values fall back to server defaults).
+`docker-compose.yml` 映射 **8787** 端口、挂载 `dayspark-data` 卷到 `/data`、固定 `REQUIRE_JWT_SECRET=1`、从 `server/.env` 注入 `JWT_SECRET`（缺失时 compose 直接报错），并透传 `ALLOW_OPEN_REGISTER`、`TRUSTED_PROXIES` 及限流/SSE 配额变量（可选项留空时回退服务端默认值）。
 
 ---
 
@@ -92,7 +104,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Single-layer proxy: overwrite X-Forwarded-For instead of appending
+        # $proxy_add_x_forwarded_for so clients cannot inject fake left-hand IPs.
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
@@ -101,7 +115,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Connection "";
 
@@ -127,11 +141,11 @@ If a health check or monitor probes `/health` through the proxy it works unchang
 In addition to reverse-proxy rules, the server enforces conservative in-app defaults out of the box (no client protocol changes required):
 除反代规则外，服务端内置以下保守默认值（零协议破坏，客户端无需改动）：
 
-- **Open registration (`ALLOW_OPEN_REGISTER`)**: defaults to `0` (`POST /auth/register` returns `403` with the standard `{"error":{"code":"unauthorized","message":"open registration is disabled"}}` envelope before body parsing or argon2 hashing). Set `ALLOW_OPEN_REGISTER=1` only when intentionally accepting new sign-ups.
-  开放注册默认关闭（`POST /auth/register` 在读 body 与 argon2 计算前返回 `403` 标准错误信封）；仅显式 `ALLOW_OPEN_REGISTER=1` 时放开。
-- **Non-default `JWT_SECRET`**: required on startup by default (empty, whitespace-only, or the legacy dev string are rejected). `REQUIRE_JWT_SECRET=1` (set in `server/Dockerfile`) always takes precedence; `ALLOW_INSECURE_DEV_SECRET=1` works only outside `REQUIRE_JWT_SECRET=1` for local dev.
-  默认强制非空且非默认 `JWT_SECRET`；`REQUIRE_JWT_SECRET=1`（Dockerfile 已固定）优先拒绝，`ALLOW_INSECURE_DEV_SECRET=1` 仅非 `REQUIRE_JWT_SECRET=1` 本地开发可用。
-- **In-memory sliding-window rate limits** (keyed by client IP — first segment of `X-Forwarded-For` when set by a trusted proxy, else connection remote IP, else `unknown`; over-limit returns `429`, `error.code = "rate_limited"`, and `Retry-After` seconds):
+- **Open registration (`ALLOW_OPEN_REGISTER`)**: defaults to `0` (`POST /auth/register` returns `403` with the standard `{"error":{"code":"registration_disabled","message":"open registration is disabled"}}` envelope before body parsing or argon2 hashing). Set `ALLOW_OPEN_REGISTER=1` only when intentionally accepting new sign-ups.
+  开放注册默认关闭（`POST /auth/register` 在读 body 与 argon2 计算前返回 `403` 与 `error.code = "registration_disabled"`）；仅显式 `ALLOW_OPEN_REGISTER=1` 时放开。
+- **Non-default `JWT_SECRET`**: required on startup by default (empty, whitespace-only, or the legacy dev string are rejected). `REQUIRE_JWT_SECRET=1` (set in `server/Dockerfile` and `server/docker-compose.yml`) always takes precedence; `ALLOW_INSECURE_DEV_SECRET=1` works only outside `REQUIRE_JWT_SECRET=1` for local dev.
+  默认强制非空且非默认 `JWT_SECRET`；`REQUIRE_JWT_SECRET=1`（Dockerfile 与 docker-compose 已固定）优先拒绝，`ALLOW_INSECURE_DEV_SECRET=1` 仅非 `REQUIRE_JWT_SECRET=1` 本地开发可用。
+- **In-memory sliding-window rate limits** (keyed by client IP — by default the server **ignores `X-Forwarded-For`** and uses the direct connection peer IP from `shelf.io.connection_info`, falling back to `unknown` when unavailable; only when `TRUSTED_PROXIES` explicitly lists comma-separated IP/CIDR entries and the direct peer matches does it read `X-Forwarded-For` right-to-left, failing closed to the peer IP on malformed entries; over-limit returns `429`, `error.code = "rate_limited"`, and `Retry-After` seconds):
 
   | Route | Env var | Default limit | Window |
   | --- | --- | --- | --- |
@@ -140,8 +154,8 @@ In addition to reverse-proxy rules, the server enforces conservative in-app defa
   | `POST /auth/refresh` | `RATE_LIMIT_REFRESH_PER_MIN` | `30` | `1m` |
   | `POST /oauth/register` | `RATE_LIMIT_OAUTH_REGISTER_PER_MIN` | `5` | `1m` |
 
-  Behind a reverse proxy, make sure the proxy overwrites/prepends `X-Forwarded-For` properly; direct internet exposure allows clients to spoof that header. Reverse-proxy rate limiting remains recommended as defense in depth.
-  经反代部署时确保反代正确覆写/前置 `X-Forwarded-For`；直接暴露公网时客户端可伪造该头，仍建议配合反代限流做纵深防御。
+  For a single-layer reverse proxy, overwrite `X-Forwarded-For` with `$remote_addr` (do not append `$proxy_add_x_forwarded_for`) and set `TRUSTED_PROXIES` to the proxy's peer IP/CIDR as seen by the server (never `0.0.0.0/0`). Invalid `TRUSTED_PROXIES` entries fail fast on startup. Reverse-proxy rate limiting remains recommended as defense in depth.
+  单层反代请用 `$remote_addr` 覆写 `X-Forwarded-For`（不要追加 `$proxy_add_x_forwarded_for`），并将 `TRUSTED_PROXIES` 设为服务端实际看到的反代对端 IP/网段（勿填 `0.0.0.0/0`）。非法 `TRUSTED_PROXIES` 会在启动时 fail-fast。仍建议配合反代限流做纵深防御。
 - **SSE connection caps** on `GET /sync/stream` (over-limit returns `429`, `error.code = "rate_limited"`, `Retry-After: 5`, without attaching or leaking a stream):
   - `SSE_MAX_CONNECTIONS` (default `100`): global concurrent stream cap.
   - `SSE_MAX_CONNECTIONS_PER_USER` (default `5`): per-user concurrent stream cap.

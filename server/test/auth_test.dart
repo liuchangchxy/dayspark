@@ -60,7 +60,7 @@ void main() {
     expect(res.statusCode, 403);
     final body = jsonDecode(await res.readAsString()) as Map<String, dynamic>;
     final error = body['error'] as Map<String, dynamic>;
-    expect(error['code'], errUnauthorized);
+    expect(error['code'], errRegistrationDisabled);
     expect(error['message'], contains('disabled'));
 
     final users = await closedApp.db.select(closedApp.db.users).get();

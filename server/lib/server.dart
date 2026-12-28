@@ -104,6 +104,7 @@ class AppServer {
     router.post('/mcp', mcp.handle);
     final rateLimits = rateLimitMiddleware(
       limiter: rateLimiter,
+      trustedProxies: config.trustedProxies,
       rules: {
         'POST /auth/register': config.rateLimitRegister,
         'POST /auth/login': config.rateLimitLogin,
