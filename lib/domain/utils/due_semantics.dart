@@ -30,3 +30,19 @@ DateTime? dueValueFor(DateTime? due, {required bool withTime}) {
   if (withTime) return due;
   return DateTime(due.year, due.month, due.day);
 }
+
+/// Encodes a date-only civil day as UTC midnight (`YYYY-MM-DDT00:00:00.000Z`)
+/// so the calendar date stays identical across time zones (e.g. Asia/Shanghai
+/// and America/Los_Angeles). Timed values must keep using instant ISO-8601.
+String? civilDateIsoOf(DateTime? dt) {
+  if (dt == null) return null;
+  return DateTime.utc(dt.year, dt.month, dt.day).toIso8601String();
+}
+
+/// Restores a date-only wire instant to local midnight of its UTC civil day.
+/// Timed values keep their exact instant semantics and must not call this.
+DateTime? civilDateFromInstant(DateTime? instant) {
+  if (instant == null) return null;
+  final utc = instant.toUtc();
+  return DateTime(utc.year, utc.month, utc.day);
+}

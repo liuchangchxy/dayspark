@@ -4,6 +4,7 @@ import 'package:dayspark/domain/records/writers/event_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_allocation_writer.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/utils/effort.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart';
@@ -277,6 +278,9 @@ class SyncApplier {
       }
     }
 
+    final isAllDay = optionalBool(payload['isAllDay']) ?? false;
+    final rawStart = requireDateTime(payload, 'startDt');
+    final rawEnd = requireDateTime(payload, 'endDt');
     final companion = EventsCompanion(
       calendarId: Value(
         await resolveCalendarId(
@@ -286,9 +290,9 @@ class SyncApplier {
         ),
       ),
       summary: Value(requireString(payload, 'summary')),
-      startDt: Value(requireDateTime(payload, 'startDt')),
-      endDt: Value(requireDateTime(payload, 'endDt')),
-      isAllDay: Value(optionalBool(payload['isAllDay']) ?? false),
+      startDt: Value(isAllDay ? civilDateFromInstant(rawStart)! : rawStart),
+      endDt: Value(isAllDay ? civilDateFromInstant(rawEnd)! : rawEnd),
+      isAllDay: Value(isAllDay),
       description: Value(optionalString(payload['description'])),
       location: Value(optionalString(payload['location'])),
       rrule: Value(optionalString(payload['rrule'])),
@@ -417,6 +421,13 @@ class SyncApplier {
         : payload.containsKey('aiAutonomyReason')
         ? normalizeAiAutonomyReasonRead(payload['aiAutonomyReason'])
         : normalizeAiAutonomyReasonRead(existing?.aiAutonomyReason);
+    final rawDue = parseIso(payload['dueDate']);
+    final dueHasTime = payload['dueHasTime'] as bool?;
+    final dueDate = rawDue == null
+        ? null
+        : (dueHasClock(rawDue, explicit: dueHasTime)
+              ? rawDue
+              : civilDateFromInstant(rawDue));
     final companion = TodosCompanion(
       calendarId: Value(
         await resolveCalendarId(
@@ -426,10 +437,10 @@ class SyncApplier {
         ),
       ),
       summary: Value(requireString(payload, 'summary')),
-      dueDate: Value(parseIso(payload['dueDate'])),
+      dueDate: Value(dueDate),
       // Absent on payloads written before this column existed: null means
       // unknown, and the readers fall back to the legacy midnight rule.
-      dueHasTime: Value(payload['dueHasTime'] as bool?),
+      dueHasTime: Value(dueHasTime),
       startDate: Value(parseIso(payload['startDate'])),
       priority: Value(optionalInt(payload['priority']) ?? 0),
       status: Value(optionalString(payload['status']) ?? 'NEEDS-ACTION'),

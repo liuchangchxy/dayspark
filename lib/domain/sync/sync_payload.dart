@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/utils/effort.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
@@ -117,8 +118,8 @@ Future<Map<String, Object?>> eventToPayload(AppDatabase db, Event e) async {
     'calendarId': e.calendarId,
     'calendarSyncId': calSyncId,
     'summary': e.summary,
-    'startDt': isoOf(e.startDt),
-    'endDt': isoOf(e.endDt),
+    'startDt': e.isAllDay ? civilDateIsoOf(e.startDt) : isoOf(e.startDt),
+    'endDt': e.isAllDay ? civilDateIsoOf(e.endDt) : isoOf(e.endDt),
     'isAllDay': e.isAllDay,
     'description': e.description,
     'location': e.location,
@@ -153,7 +154,11 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     'calendarId': t.calendarId,
     'calendarSyncId': calSyncId,
     'summary': t.summary,
-    'dueDate': isoOf(t.dueDate),
+    'dueDate': t.dueDate == null
+        ? null
+        : (dueHasClock(t.dueDate, explicit: t.dueHasTime)
+              ? isoOf(t.dueDate)
+              : civilDateIsoOf(t.dueDate)),
     // R9.1 §23: the due kind travels with the deadline; without it a peer
     // device would re-derive date-only from the clock and lose it.
     'dueHasTime': t.dueHasTime,

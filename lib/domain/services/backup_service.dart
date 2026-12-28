@@ -13,6 +13,7 @@ import 'package:dayspark_contracts/dayspark_contracts.dart'
 import '../../data/local/database/app_database.dart';
 import 'attachment_files.dart';
 import 'system_calendar_sync.dart';
+import '../utils/due_semantics.dart';
 import '../utils/effort.dart';
 
 /// Full DaySpark native backup & restore service.
@@ -103,8 +104,12 @@ class BackupService {
               'calendarId': e.calendarId,
               'summary': e.summary,
               'description': e.description,
-              'startDt': e.startDt.toUtc().toIso8601String(),
-              'endDt': e.endDt.toUtc().toIso8601String(),
+              'startDt': e.isAllDay
+                  ? civilDateIsoOf(e.startDt)
+                  : e.startDt.toUtc().toIso8601String(),
+              'endDt': e.isAllDay
+                  ? civilDateIsoOf(e.endDt)
+                  : e.endDt.toUtc().toIso8601String(),
               'isAllDay': e.isAllDay,
               'location': e.location,
               'rrule': e.rrule,
@@ -122,7 +127,11 @@ class BackupService {
               'calendarId': t.calendarId,
               'summary': t.summary,
               'description': t.description,
-              'dueDate': t.dueDate?.toUtc().toIso8601String(),
+              'dueDate': t.dueDate == null
+                  ? null
+                  : (dueHasClock(t.dueDate, explicit: t.dueHasTime)
+                        ? t.dueDate!.toUtc().toIso8601String()
+                        : civilDateIsoOf(t.dueDate)),
               'startDate': t.startDate?.toUtc().toIso8601String(),
               'status': t.status,
               'completedAt': t.completedAt?.toUtc().toIso8601String(),
@@ -747,12 +756,15 @@ class BackupService {
         final mappedCalendar = calendarMap[e['calendarId'] as int];
         if (mappedCalendar == null) continue;
         final syncId = e['syncId'] as String?;
+        final isAllDay = e['isAllDay'] as bool? ?? false;
+        final rawStart = DateTime.parse(e['startDt'] as String).toUtc();
+        final rawEnd = DateTime.parse(e['endDt'] as String).toUtc();
         final companion = EventsCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(e['summary'] as String),
           description: Value(e['description'] as String?),
-          startDt: Value(DateTime.parse(e['startDt'] as String).toUtc()),
-          endDt: Value(DateTime.parse(e['endDt'] as String).toUtc()),
+          startDt: Value(isAllDay ? civilDateFromInstant(rawStart)! : rawStart),
+          endDt: Value(isAllDay ? civilDateFromInstant(rawEnd)! : rawEnd),
           isAllDay: Value(e['isAllDay'] as bool? ?? false),
           location: Value(e['location'] as String?),
           rrule: Value(e['rrule'] as String?),
@@ -799,14 +811,20 @@ class BackupService {
         final aiAutonomyReason = aiAutonomy == null
             ? null
             : normalizeAiAutonomyReasonRead(t['aiAutonomyReason']);
+        final dueHasTime = t['dueHasTime'] as bool?;
+        final rawDue = t['dueDate'] == null
+            ? null
+            : DateTime.parse(t['dueDate'] as String).toUtc();
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
           description: Value(t['description'] as String?),
           dueDate: Value(
-            t['dueDate'] == null
+            rawDue == null
                 ? null
-                : DateTime.parse(t['dueDate'] as String).toUtc(),
+                : (dueHasClock(rawDue, explicit: dueHasTime)
+                      ? rawDue
+                      : civilDateFromInstant(rawDue)),
           ),
           startDate: Value(
             t['startDate'] == null
