@@ -109,21 +109,23 @@ void main() {
       await $('Granted').waitUntilVisible();
 
       if (Platform.isAndroid) {
-        // Exercise the system notification shade, then close it. Patrol's
-        // `closeNotifications()` throws when UiDevice's wait-for-idle after
-        // the back press times out on a slow emulator (observed 500 on CI),
-        // even though the shade does close; `pressBack()` ignores that
-        // return value and the resume checks below still verify the app.
+        // Exercise the system notification shade, then go straight to Home.
+        // Calling `pressBack()` here is racy on slow CI emulators: if the shade
+        // has not finished taking focus or dismisses early, Back pops the
+        // Notifications settings route back to Me before `pressHome()`.
         await $.platform.mobile.openNotifications();
-        await $.platform.android.pressBack();
+        await $.pump(const Duration(milliseconds: 500));
       }
 
       await $.platform.mobile.pressHome();
       await $.platform.mobile.openApp();
       // `openApp` re-delivers the launch intent (singleTop) and the slow CI
       // emulator can take several seconds to re-render the resumed page; give
-      // the resumed frame a moment before the visibility waits.
+      // the resumed frame a moment and ensure the top capability row is in view.
       await $.pump(const Duration(seconds: 1));
+      await $('Local notifications available').scrollTo(
+        scrollDirection: AxisDirection.up,
+      );
       await $('Local notifications available').waitUntilVisible();
       await $('Granted').waitUntilVisible();
 

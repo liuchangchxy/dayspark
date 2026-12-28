@@ -66,11 +66,12 @@ Future<AppDatabase> launchDaySpark(PatrolIntegrationTester $) async {
 /// `requestPermission` after the same rationale).
 Future<void> grantNotificationPermission(PatrolIntegrationTester $) async {
   if (Platform.isAndroid) {
-    await $.pump(const Duration(milliseconds: 300));
+    await $.pump(const Duration(milliseconds: 500));
     if (await $.platform.mobile.isPermissionDialogVisible(
-      timeout: const Duration(seconds: 10),
+      timeout: const Duration(seconds: 25),
     )) {
       await $.platform.mobile.grantPermissionWhenInUse();
+      await $.pump(const Duration(seconds: 1));
       await $.pumpAndSettle();
     }
   }
