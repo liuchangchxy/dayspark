@@ -113,6 +113,7 @@ final createTodoProvider =
         RecurrenceSpec? recurrenceSpec,
         int? parentId,
         int? effortMinutes,
+        String? spaceId,
       })
     >((ref) {
       final db = ref.read(databaseProvider);
@@ -129,6 +130,7 @@ final createTodoProvider =
         recurrenceSpec,
         parentId,
         effortMinutes,
+        spaceId,
       }) {
         return RecordScope.run(
           db,
@@ -160,6 +162,9 @@ final createTodoProvider =
                   : const Value.absent(),
               effortMinutes: effortMinutes != null
                   ? Value(normalizeEffortMinutes(effortMinutes))
+                  : const Value.absent(),
+              spaceId: spaceId != null
+                  ? Value(spaceId)
                   : const Value.absent(),
             ),
             recurrenceSpec: recurrenceSpec,

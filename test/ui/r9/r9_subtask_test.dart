@@ -137,4 +137,38 @@ void main() {
     )..where((t) => t.id.equals(subtaskId))).getSingle();
     expect(restored.deletedAt, isNull);
   });
+
+  r9TestWidgets('adding a subtask in a project space keeps parent space', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, desktop: true);
+    final parentId = await seedTodo(
+      db,
+      summary: '项目任务',
+      dueDate: DateTime.now(),
+    );
+    await (db.update(db.todos)..where((t) => t.id.equals(parentId))).write(
+      const TodosCompanion(spaceId: Value('dayspark')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('项目任务').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    await scrollDetailTo(tester, find.text('添加子任务'));
+    await tester.tap(find.text('添加子任务').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '执行项');
+    await tester.pump();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('添加')),
+    );
+    await tester.pumpAndSettle();
+
+    final subtasks = await (db.select(
+      db.todos,
+    )..where((t) => t.parentId.equals(parentId))).get();
+    expect(subtasks.single.summary, '执行项');
+    expect(subtasks.single.spaceId, 'dayspark');
+  });
 }

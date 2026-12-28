@@ -1597,6 +1597,7 @@ class _TodoDetailBody extends ConsumerWidget {
             priority: 0,
             status: 'NEEDS-ACTION',
             parentId: todo.id,
+            spaceId: _normalizedSubtaskSpace(todo),
           );
         }
       });
@@ -3382,6 +3383,11 @@ void _showUndoSnack(
     );
 }
 
+String _normalizedSubtaskSpace(Todo parent) {
+  final raw = parent.spaceId?.trim();
+  return (raw == null || raw.isEmpty) ? personalSpaceSlug : raw;
+}
+
 Future<void> _addSubtask(
   BuildContext context,
   WidgetRef ref,
@@ -3402,6 +3408,7 @@ Future<void> _addSubtask(
       priority: 0,
       status: 'NEEDS-ACTION',
       parentId: parent.id,
+      spaceId: _normalizedSubtaskSpace(parent),
     );
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)
