@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../domain/providers/account_provider.dart';
 import '../../../../domain/providers/cloud_sync_provider.dart';
 import '../../../../domain/providers/sync_client_provider.dart';
+import '../../../../domain/sync/cloud/cloud_s3_config.dart';
 import '../../../../domain/sync/cloud/cloud_sync_backend.dart';
 import '../../../../domain/sync/cloud/cloud_sync_settings.dart';
 import '../../../../domain/sync/cloud/cloud_webdav_config.dart';
@@ -16,10 +17,10 @@ import '../../primitives.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 
-/// Settings · 账号与同步. Choose between the self-hosted DaySpark server and
-/// a user-owned WebDAV folder (with optional E2E encryption), inspect the
-/// active sync state, test the connection, run a manual round and manage
-/// devices / sign-out.
+/// Settings · 账号与同步. Choose between the self-hosted DaySpark server,
+/// WebDAV or S3-compatible object storage (with optional E2E encryption),
+/// inspect the active sync state, test the connection, run a manual round and
+/// manage devices / sign-out.
 class R9AccountSettings extends ConsumerStatefulWidget {
   const R9AccountSettings({super.key});
 
@@ -38,13 +39,25 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   final _davUser = TextEditingController();
   final _davSecret = TextEditingController();
   final _davPassphrase = TextEditingController();
+  final _s3Endpoint = TextEditingController();
+  final _s3Region = TextEditingController(text: CloudS3Config.defaultRegion);
+  final _s3Bucket = TextEditingController();
+  final _s3Prefix = TextEditingController();
+  final _s3AccessKey = TextEditingController();
+  final _s3SecretKey = TextEditingController();
+  final _s3Passphrase = TextEditingController();
   bool _seeded = false;
   bool _davSeeded = false;
   bool _davSaving = false;
   bool _davTesting = false;
+  bool _s3Seeded = false;
+  bool _s3Saving = false;
+  bool _s3Testing = false;
   bool _switchingSource = false;
   String? _davError;
   String? _davNotice;
+  String? _s3Error;
+  String? _s3Notice;
 
   @override
   void dispose() {
@@ -56,6 +69,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     _davUser.dispose();
     _davSecret.dispose();
     _davPassphrase.dispose();
+    _s3Endpoint.dispose();
+    _s3Region.dispose();
+    _s3Bucket.dispose();
+    _s3Prefix.dispose();
+    _s3AccessKey.dispose();
+    _s3SecretKey.dispose();
+    _s3Passphrase.dispose();
     super.dispose();
   }
 
@@ -68,6 +88,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     final serverSync = ref.watch(syncStatusProvider);
     final cloudSync = ref.watch(cloudSyncStatusProvider);
     final davConfig = ref.watch(cloudWebDavConfigProvider).valueOrNull;
+    final s3Config = ref.watch(cloudS3ConfigProvider).valueOrNull;
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final settings = ref.watch(syncSettingsProvider).valueOrNull;
     if (!_seeded && settings?.baseUrl != null) {
@@ -76,7 +97,9 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     }
     final source = settings?.source ?? CloudSyncSource.daysparkServer;
     final webDav = source == CloudSyncSource.webdav;
-    final sync = webDav ? cloudSync : serverSync;
+    final s3 = source == CloudSyncSource.s3;
+    final isCloud = source.isCloudDrive;
+    final sync = isCloud ? cloudSync : serverSync;
     if (webDav && !_davSeeded && davConfig != null) {
       _davUrl.text = davConfig.baseUrl;
       _davPath.text = davConfig.documentPath;
@@ -85,10 +108,22 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _davPassphrase.text = davConfig.passphrase ?? '';
       _davSeeded = true;
     }
+    if (s3 && !_s3Seeded && s3Config != null) {
+      _s3Endpoint.text = s3Config.endpoint;
+      _s3Region.text = s3Config.region;
+      _s3Bucket.text = s3Config.bucket;
+      _s3Prefix.text = s3Config.pathPrefix;
+      _s3AccessKey.text = s3Config.accessKey;
+      _s3SecretKey.text = s3Config.secretKey;
+      _s3Passphrase.text = s3Config.passphrase ?? '';
+      _s3Seeded = true;
+    }
     final loggedIn = state?.email != null;
-    final configured = webDav
-        ? (davConfig?.isComplete ?? false)
-        : loggedIn;
+    final configured = switch (source) {
+      CloudSyncSource.webdav => davConfig?.isComplete ?? false,
+      CloudSyncSource.s3 => s3Config?.isComplete ?? false,
+      _ => loggedIn,
+    };
     final syncState = r9SyncStateOf(
       configured: configured,
       status: sync,
@@ -102,6 +137,8 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
         const SizedBox(height: 18),
         if (webDav)
           _webDav(context, s, sync, syncState, davConfig)
+        else if (s3)
+          _s3(context, s, sync, syncState, s3Config)
         else if (auth.isLoading && state == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 28),
@@ -137,7 +174,8 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     R9SettingsStrings s,
     CloudSyncSource source,
   ) {
-    final busy = _switchingSource || _davSaving || _davTesting;
+    final busy =
+        _switchingSource || _davSaving || _davTesting || _s3Saving || _s3Testing;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -169,8 +207,16 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
               subtitle: s.sourceWebDavSubtitle,
               selected: source == CloudSyncSource.webdav,
               enabled: !busy,
-              divider: false,
               onTap: () => _selectSource(CloudSyncSource.webdav),
+            ),
+            _SourceRow(
+              icon: Icons.cloud_upload_outlined,
+              title: s.sourceS3Title,
+              subtitle: s.sourceS3Subtitle,
+              selected: source == CloudSyncSource.s3,
+              enabled: !busy,
+              divider: false,
+              onTap: () => _selectSource(CloudSyncSource.s3),
             ),
           ],
         ),
@@ -180,7 +226,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _selectSource(CloudSyncSource next) async {
-    if (_switchingSource || _davSaving || _davTesting) return;
+    if (_switchingSource ||
+        _davSaving ||
+        _davTesting ||
+        _s3Saving ||
+        _s3Testing) {
+      return;
+    }
     final current =
         ref.read(syncSettingsProvider).valueOrNull?.source ??
         CloudSyncSource.daysparkServer;
@@ -189,7 +241,10 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _switchingSource = true;
       _davError = null;
       _davNotice = null;
+      _s3Error = null;
+      _s3Notice = null;
       if (next == CloudSyncSource.webdav) _davSeeded = false;
+      if (next == CloudSyncSource.s3) _s3Seeded = false;
     });
     try {
       await ref.read(cloudSyncControllerProvider).selectSource(next);
@@ -480,6 +535,304 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     if (error.contains('MKCOL')) return s.webDavFolderFailed;
     if (error.contains('401') || error.contains('403')) {
       return s.webDavUnauthorized;
+    }
+    return s.webDavSyncFailed;
+  }
+
+  Widget _s3(
+    BuildContext context,
+    R9SettingsStrings s,
+    SyncStatus sync,
+    R9SyncState syncState,
+    CloudS3Config? config,
+  ) {
+    final busy = _s3Saving || _s3Testing;
+    final statusText = _statusText(s, syncState);
+    final failure = _s3Failure(s, sync);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        R9SettingsForm(
+          children: [
+            R9SettingsFormField(
+              label: s.s3Endpoint,
+              controller: _s3Endpoint,
+              hint: s.s3EndpointHint,
+              keyboardType: TextInputType.url,
+            ),
+            R9SettingsFormField(
+              label: s.s3Region,
+              controller: _s3Region,
+              hint: s.s3RegionHint,
+            ),
+            R9SettingsFormField(
+              label: s.s3Bucket,
+              controller: _s3Bucket,
+              hint: s.s3BucketHint,
+            ),
+            R9SettingsFormField(
+              label: s.s3PathPrefix,
+              controller: _s3Prefix,
+              hint: s.s3PathPrefixHint,
+            ),
+            R9SettingsFormField(
+              label: s.s3AccessKey,
+              controller: _s3AccessKey,
+              hint: s.s3AccessKeyHint,
+            ),
+            R9SettingsFormField(
+              label: s.s3SecretKey,
+              controller: _s3SecretKey,
+              hint: s.s3SecretKeyHint,
+              obscure: true,
+            ),
+            R9SettingsFormField(
+              label: s.webDavPassphrase,
+              controller: _s3Passphrase,
+              hint: s.webDavPassphraseHint,
+              obscure: true,
+            ),
+            if (_s3Error != null) R9SettingsFormError(_s3Error!),
+            if (_s3Notice != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _s3Notice!,
+                  style: R9Type.meta.copyWith(color: context.r9.success),
+                ),
+              ),
+            if (failure != null) R9SettingsFormError(failure),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            R9Button(
+              label: s.webDavTestConnection,
+              large: true,
+              onPressed: busy ? null : _testS3,
+            ),
+            R9Button(
+              label: s.save,
+              large: true,
+              onPressed: busy ? null : () => _saveS3(notify: true),
+            ),
+            R9Button(
+              label: s.syncNow,
+              icon: Icons.sync,
+              variant: R9ButtonVariant.primary,
+              large: true,
+              onPressed: busy ? null : _syncS3Now,
+            ),
+            if (busy)
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: context.r9.primary,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        R9SettingsCard(
+          children: [
+            R9Field(
+              label: s.syncStatusLabel,
+              value: statusText,
+              mutedValue: true,
+            ),
+            R9Field(
+              label: s.lastSyncLabel,
+              value: sync.lastSyncAt == null
+                  ? s.neverSynced
+                  : s.shortDateTime(sync.lastSyncAt!.toLocal()),
+              mutedValue: true,
+            ),
+            R9Field(
+              label: s.webDavTarget,
+              value: config?.documentUri.toString() ?? s.notSet,
+              icon: Icons.link,
+            ),
+            R9Field(
+              label: s.webDavEncryptionLabel,
+              value: (config?.isEncrypted ?? false)
+                  ? s.webDavEncryptionOn
+                  : s.webDavEncryptionOff,
+              icon: Icons.lock_outline,
+              mutedValue: true,
+            ),
+          ],
+        ),
+        if (config != null) ...[
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: R9Button(
+              label: s.s3Clear,
+              variant: R9ButtonVariant.danger,
+              onPressed: busy ? null : () => _clearS3(context, s),
+            ),
+          ),
+        ],
+        R9SettingsNote(s.s3SecurityNote),
+        R9SettingsNote(s.s3ConditionalNote),
+        R9SettingsNote(s.webDavScopeNote),
+      ],
+    );
+  }
+
+  CloudS3Config? _buildValidatedS3Config(R9SettingsStrings s) {
+    final raw = _s3Endpoint.text.trim().replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (!uri.isScheme('http') && !uri.isScheme('https'))) {
+      setState(() {
+        _s3Error = s.s3InvalidEndpoint;
+        _s3Notice = null;
+      });
+      return null;
+    }
+    final bucket = _s3Bucket.text.trim();
+    final accessKey = _s3AccessKey.text.trim();
+    final secretKey = _s3SecretKey.text;
+    if (bucket.isEmpty || accessKey.isEmpty || secretKey.isEmpty) {
+      setState(() {
+        _s3Error = s.s3MissingRequired;
+        _s3Notice = null;
+      });
+      return null;
+    }
+    final region = _s3Region.text.trim();
+    final passphrase = _s3Passphrase.text;
+    return CloudS3Config(
+      endpoint: raw,
+      region: region.isEmpty ? CloudS3Config.defaultRegion : region,
+      bucket: bucket,
+      pathPrefix: _s3Prefix.text.trim(),
+      accessKey: accessKey,
+      secretKey: secretKey,
+      passphrase: passphrase.isEmpty ? null : passphrase,
+    );
+  }
+
+  Future<void> _testS3() async {
+    final s = context.r9s;
+    final config = _buildValidatedS3Config(s);
+    if (config == null) return;
+    setState(() {
+      _s3Testing = true;
+      _s3Error = null;
+      _s3Notice = null;
+    });
+    try {
+      final probe = await ref.read(cloudSyncControllerProvider).testS3(config);
+      if (!mounted) return;
+      setState(() {
+        if (!probe.documentExists) {
+          _s3Notice = s.webDavTestOkEmpty;
+        } else if (probe.documentEncrypted) {
+          _s3Notice = s.webDavTestOkEncrypted;
+        } else {
+          _s3Notice = s.webDavTestOkPlain;
+        }
+      });
+    } on CloudBackendException catch (error) {
+      if (!mounted) return;
+      setState(() => _s3Error = _s3ErrorMessage(s, '$error'));
+    } catch (error) {
+      debugPrint('settings: test S3 failed: $error');
+      if (!mounted) return;
+      setState(() => _s3Error = _s3ErrorMessage(s, '$error'));
+    } finally {
+      if (mounted) setState(() => _s3Testing = false);
+    }
+  }
+
+  Future<bool> _saveS3({required bool notify}) async {
+    final s = context.r9s;
+    final config = _buildValidatedS3Config(s);
+    if (config == null) return false;
+    setState(() {
+      _s3Saving = true;
+      _s3Error = null;
+      _s3Notice = null;
+    });
+    try {
+      await ref.read(cloudSyncControllerProvider).saveS3(config);
+      if (notify && mounted) r9Toast(context, s.s3Saved);
+      return true;
+    } catch (error) {
+      debugPrint('settings: save S3 config failed: $error');
+      if (mounted) setState(() => _s3Error = s.error);
+      return false;
+    } finally {
+      if (mounted) setState(() => _s3Saving = false);
+    }
+  }
+
+  Future<void> _syncS3Now() async {
+    final s = context.r9s;
+    if (!await _saveS3(notify: false)) return;
+    final ok = await ref.read(cloudSyncControllerProvider).syncNow();
+    if (!ok && mounted) {
+      final failure = _s3Failure(s, ref.read(cloudSyncStatusProvider));
+      r9Toast(context, failure ?? s.error);
+    }
+  }
+
+  Future<void> _clearS3(BuildContext context, R9SettingsStrings s) async {
+    final confirmed = await r9Confirm(
+      context,
+      title: s.s3ClearTitle,
+      body: s.s3ClearBody,
+      confirmLabel: s.s3Clear,
+      danger: true,
+    );
+    if (!confirmed) return;
+    await ref.read(cloudSyncControllerProvider).clearS3();
+    if (!mounted) return;
+    setState(() {
+      _s3Endpoint.clear();
+      _s3Region.text = CloudS3Config.defaultRegion;
+      _s3Bucket.clear();
+      _s3Prefix.clear();
+      _s3AccessKey.clear();
+      _s3SecretKey.clear();
+      _s3Passphrase.clear();
+      _s3Error = null;
+      _s3Notice = null;
+      _s3Seeded = false;
+    });
+    if (context.mounted) r9Toast(context, s.s3Cleared);
+  }
+
+  String? _s3Failure(R9SettingsStrings s, SyncStatus sync) {
+    if (sync.phase != SyncPhase.error) return null;
+    final error = sync.lastError;
+    if (error == null) return null;
+    return _s3ErrorMessage(s, error);
+  }
+
+  String _s3ErrorMessage(R9SettingsStrings s, String error) {
+    if (error.contains('Remote document is encrypted')) {
+      return s.webDavEncryptedNeedsSecret;
+    }
+    if (error.contains('CloudDecryptionException')) {
+      return s.webDavDecryptFailed;
+    }
+    if (error.contains('ETag')) return s.s3NoEtag;
+    if (error.contains('404') || error.contains('not found')) {
+      return s.s3BucketNotFound;
+    }
+    if (error.contains('401') || error.contains('403')) {
+      return s.s3Unauthorized;
     }
     return s.webDavSyncFailed;
   }

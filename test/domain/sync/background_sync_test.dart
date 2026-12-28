@@ -172,6 +172,16 @@ void main() {
       expect(databasesOpened, 0);
     });
 
+    test('s3 active: no database, no network', () async {
+      seedConfiguredPrefs(source: CloudSyncSource.s3);
+
+      final outcome = await buildRunner().run();
+
+      expect(outcome, BackgroundSyncOutcome.skippedCloudSource);
+      expect(apiFactories, 0);
+      expect(databasesOpened, 0);
+    });
+
     test('not configured: no database, no network', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         'feature_sync': true,

@@ -57,6 +57,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
+  aws_common:
+    dependency: "direct main"
+    description:
+      name: aws_common
+      sha256: ae25e41bd62d8eb21dfbc5a15080d673c572051458ff795cb498c09dbe6801d8
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.7.17"
+  aws_signature_v4:
+    dependency: "direct main"
+    description:
+      name: aws_signature_v4
+      sha256: e1cccdc73d445b582ecc2ad0590c750e25ed198bba7edf46a86e5a74180e2602
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.6.14"
   boolean_selector:
     dependency: transitive
     description:
@@ -692,6 +708,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.6.0"
+  http2:
+    dependency: transitive
+    description:
+      name: http2
+      sha256: "382d3aefc5bd6dc68c6b892d7664f29b5beb3251611ae946a98d35158a82bbfa"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.3.1"
   http_methods:
     dependency: transitive
     description:
@@ -937,6 +961,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.3.0"
+  os_detect:
+    dependency: transitive
+    description:
+      name: os_detect
+      sha256: "7d87c0dd98c6faf110d5aa498e9a6df02ffce4bb78cc9cfc8ad02929be9bb71f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.3"
   package_config:
     dependency: transitive
     description:

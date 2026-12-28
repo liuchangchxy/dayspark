@@ -61,7 +61,7 @@ final syncEngineProvider = Provider<SyncEngine?>((ref) {
   // Exactly one transport may run: while a cloud drive is the active source
   // the self-hosted engine stays down, otherwise both would push the same
   // rows and each would read the other's writes back as remote truth.
-  if (settings.source == CloudSyncSource.webdav) return null;
+  if (settings.source?.isCloudDrive ?? false) return null;
   final db = ref.watch(databaseProvider);
   final tokens = ref.watch(syncTokenStoreProvider);
   final client = AuthSyncApiClient(

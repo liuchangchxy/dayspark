@@ -156,11 +156,11 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
     await ref.read(syncTokenStoreProvider).clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accountEmailKey);
-    // If signing out while WebDAV was active, clear its runtime state and
-    // return the active source to the default self-hosted server so no cloud
-    // sync cursor/ETag lingers across sign-out.
+    // If signing out while a cloud-drive source (WebDAV / S3) was active,
+    // clear its runtime state and return the active source to the default
+    // self-hosted server so no cloud sync cursor/ETag lingers across sign-out.
     final sourceStore = PrefsCloudSyncSourceStore(prefs);
-    if (sourceStore.read() == CloudSyncSource.webdav) {
+    if (sourceStore.read()?.isCloudDrive ?? false) {
       await PrefsCloudSyncStateStore(prefs).clear();
       await sourceStore.write(CloudSyncSource.daysparkServer);
       ref.invalidate(syncSettingsProvider);

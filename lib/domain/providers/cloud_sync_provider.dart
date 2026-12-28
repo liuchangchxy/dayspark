@@ -7,11 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dayspark/domain/providers/account_provider.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/sync_client_provider.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_state_cipher.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_backend.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_engine.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_webdav_config.dart';
+import 'package:dayspark/domain/sync/cloud/s3_backend.dart';
 import 'package:dayspark/domain/sync/cloud/webdav_backend.dart';
 import 'package:dayspark/domain/sync/sync_config.dart';
 import 'package:dayspark/domain/sync/sync_engine.dart' show SyncStatus;
@@ -29,9 +31,26 @@ final cloudSyncBackendFactoryProvider =
       );
     });
 
+/// Builds the cloud backend for an S3-compatible configuration — the test seam
+/// that replaces Dio with a fake without touching the network.
+final cloudS3BackendFactoryProvider =
+    Provider<CloudSyncBackend Function(CloudS3Config config)>((ref) {
+      return (config) => S3Backend(config: config);
+    });
+
 /// Builds the optional E2E cipher from the saved WebDAV passphrase/key.
 final cloudSyncCipherFactoryProvider =
     Provider<CloudStateCipher? Function(CloudWebDavConfig config)>((ref) {
+      return (config) {
+        final secret = config.passphrase;
+        if (secret == null || secret.isEmpty) return null;
+        return CloudStateCipher.fromUserSecret(secret);
+      };
+    });
+
+/// Builds the optional E2E cipher from the saved S3 passphrase/key.
+final cloudS3CipherFactoryProvider =
+    Provider<CloudStateCipher? Function(CloudS3Config config)>((ref) {
       return (config) {
         final secret = config.passphrase;
         if (secret == null || secret.isEmpty) return null;
@@ -46,22 +65,43 @@ final cloudWebDavConfigProvider = FutureProvider<CloudWebDavConfig?>((
   return PrefsCloudWebDavConfigStore(settings.prefs).load();
 });
 
-/// The cloud-drive engine for the active source. Null while another source
-/// is selected, or until a complete WebDAV destination is configured.
+final cloudS3ConfigProvider = FutureProvider<CloudS3Config?>((ref) async {
+  final settings = await ref.watch(syncSettingsProvider.future);
+  return PrefsCloudS3ConfigStore(settings.prefs).load();
+});
+
+/// The cloud-drive engine for the active source. Null while the self-hosted
+/// server is selected, or until the selected drive destination is complete.
 final cloudSyncEngineProvider = Provider<CloudSyncEngine?>((ref) {
   final settings = ref.watch(syncSettingsProvider).valueOrNull;
-  if (settings == null || settings.source != CloudSyncSource.webdav) {
+  final source = settings?.source;
+  if (settings == null || source == null || !source.isCloudDrive) {
     return null;
   }
-  final config = ref.watch(cloudWebDavConfigProvider).valueOrNull;
-  if (config == null || !config.isComplete) return null;
+
+  final CloudSyncBackend backend;
+  final CloudStateCipher? cipher;
+  switch (source) {
+    case CloudSyncSource.webdav:
+      final config = ref.watch(cloudWebDavConfigProvider).valueOrNull;
+      if (config == null || !config.isComplete) return null;
+      backend = ref.watch(cloudSyncBackendFactoryProvider)(config);
+      cipher = ref.watch(cloudSyncCipherFactoryProvider)(config);
+    case CloudSyncSource.s3:
+      final config = ref.watch(cloudS3ConfigProvider).valueOrNull;
+      if (config == null || !config.isComplete) return null;
+      backend = ref.watch(cloudS3BackendFactoryProvider)(config);
+      cipher = ref.watch(cloudS3CipherFactoryProvider)(config);
+    default:
+      return null;
+  }
 
   final engine = CloudSyncEngine(
     db: ref.watch(databaseProvider),
-    backend: ref.watch(cloudSyncBackendFactoryProvider)(config),
+    backend: backend,
     snapshots: PrefsSyncSnapshotStore(settings.prefs),
     stateStore: PrefsCloudSyncStateStore(settings.prefs),
-    cipher: ref.watch(cloudSyncCipherFactoryProvider)(config),
+    cipher: cipher,
   );
   unawaited(engine.start());
 
@@ -101,23 +141,25 @@ final cloudSyncStatusProvider =
 /// transport is active.
 final activeSyncStatusProvider = Provider<SyncStatus>((ref) {
   final settings = ref.watch(syncSettingsProvider).valueOrNull;
-  if (settings?.source == CloudSyncSource.webdav) {
+  if (settings?.source?.isCloudDrive ?? false) {
     return ref.watch(cloudSyncStatusProvider);
   }
   return ref.watch(syncStatusProvider);
 });
 
 /// Whether the active transport is ready to run: a signed-in server session
-/// or a complete WebDAV destination. The R9 sync state uses this instead of
-/// "logged in", because a drive has no account.
+/// or a complete WebDAV / S3 destination. The R9 sync state uses this instead
+/// of "logged in", because a drive has no account.
 final syncConfiguredProvider = Provider<bool>((ref) {
   final settings = ref.watch(syncSettingsProvider).valueOrNull;
   if (settings == null) return false;
-  if (settings.source == CloudSyncSource.webdav) {
-    return ref.watch(cloudWebDavConfigProvider).valueOrNull?.isComplete ??
-        false;
-  }
-  return ref.watch(accountAuthProvider).valueOrNull?.email != null;
+  return switch (settings.source) {
+    CloudSyncSource.webdav =>
+      ref.watch(cloudWebDavConfigProvider).valueOrNull?.isComplete ?? false,
+    CloudSyncSource.s3 =>
+      ref.watch(cloudS3ConfigProvider).valueOrNull?.isComplete ?? false,
+    _ => ref.watch(accountAuthProvider).valueOrNull?.email != null,
+  };
 });
 
 class CloudSyncController {
@@ -175,6 +217,41 @@ class CloudSyncController {
     await backend.ensureReady();
     final snap = await backend.read();
     return WebDavProbeResult(
+      documentExists: snap != null,
+      documentEncrypted:
+          snap != null && CloudStateCipher.isEncryptedDocument(snap.body),
+      etag: snap?.etag,
+    );
+  }
+
+  Future<void> saveS3(CloudS3Config config) async {
+    final settings = await _ref.read(syncSettingsProvider.future);
+    await PrefsCloudS3ConfigStore(settings.prefs).save(config);
+    _ref.invalidate(cloudS3ConfigProvider);
+    // Wait for the new config so a "Sync now" that follows can build the
+    // engine immediately instead of reading a loading provider as null.
+    await _ref.read(cloudS3ConfigProvider.future);
+    _ref.invalidate(cloudSyncEngineProvider);
+  }
+
+  /// Clears S3 credentials, passphrase and sync state, and stops the cloud
+  /// engine. Local data is kept intact.
+  Future<void> clearS3() async {
+    final settings = await _ref.read(syncSettingsProvider.future);
+    await PrefsCloudS3ConfigStore(settings.prefs).clear();
+    await PrefsCloudSyncStateStore(settings.prefs).clear();
+    _ref.invalidate(cloudS3ConfigProvider);
+    _ref.invalidate(cloudSyncEngineProvider);
+  }
+
+  Future<S3ProbeResult> testS3(CloudS3Config config) async {
+    final backend = _ref.read(cloudS3BackendFactoryProvider)(config);
+    if (backend is S3Backend) {
+      return backend.testConnection();
+    }
+    await backend.ensureReady();
+    final snap = await backend.read();
+    return S3ProbeResult(
       documentExists: snap != null,
       documentEncrypted:
           snap != null && CloudStateCipher.isEncryptedDocument(snap.body),

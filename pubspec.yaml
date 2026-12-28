@@ -82,6 +82,9 @@ dependencies:
   local_auth: ^3.0.4
   crypto: ^3.0.8
   pointycastle: ^4.0.0
+  # S3-compatible object storage SigV4 signing (pure Dart, avoids minio's xml ^6 conflict with excel_plus)
+  aws_common: ^0.7.15
+  aws_signature_v4: ^0.6.13
 
   # Windows desktop shell: tray, global hotkey, compact L0 window.
   # Stay on the pre-nativeapi stable line: the newer releases require a

@@ -1,4 +1,5 @@
 import 'package:dayspark/domain/providers/cloud_sync_provider.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_webdav_config.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,7 @@ void main() {
 
   List<Override> overrides() => [
     cloudSyncBackendFactoryProvider.overrideWithValue((config) => backend),
+    cloudS3BackendFactoryProvider.overrideWithValue((config) => backend),
   ];
 
   Future<void> openAccount(WidgetTester tester) async {
@@ -37,7 +39,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  r9TestWidgets('the source picker offers the server and WebDAV', (
+  Future<void> chooseS3(WidgetTester tester) async {
+    await tester.tap(find.text('S3-compatible'));
+    await tester.pumpAndSettle();
+  }
+
+  r9TestWidgets('the source picker offers the server, WebDAV and S3-compatible', (
     tester,
   ) async {
     await pumpR9App(
@@ -50,6 +57,7 @@ void main() {
     expect(find.text('Sync source'), findsOneWidget);
     expect(find.text('Self-hosted Server'), findsOneWidget);
     expect(find.text('WebDAV'), findsOneWidget);
+    expect(find.text('S3-compatible'), findsOneWidget);
 
     expect(find.text('Server'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
@@ -191,5 +199,145 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('WebDAV'), findsWidgets);
     expect(find.text('Local only'), findsNothing);
+  });
+
+  r9TestWidgets('S3 credentials and passphrase stay in secure storage only', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      overrides: overrides(),
+    );
+    await openAccount(tester);
+    await chooseS3(tester);
+
+    expect(find.text('Endpoint'), findsOneWidget);
+    expect(find.text('Region'), findsOneWidget);
+    expect(find.text('Bucket'), findsOneWidget);
+    expect(find.text('Path prefix'), findsOneWidget);
+    expect(find.text('Access key'), findsOneWidget);
+    expect(find.text('Secret key'), findsOneWidget);
+    expect(find.text('Encryption passphrase'), findsOneWidget);
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://s3.example.com');
+    await tester.enterText(fields.at(1), 'ap-east-1');
+    await tester.enterText(fields.at(2), 'my-dayspark-bucket');
+    await tester.enterText(fields.at(3), 'personal');
+    await tester.enterText(fields.at(4), 'ak-test-value');
+    await tester.enterText(fields.at(5), 'sk-test-value');
+    await tester.enterText(fields.at(6), 's3-e2e-passphrase');
+    await tester.pump();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(PrefsCloudSyncSourceStore(prefs).read(), CloudSyncSource.s3);
+    final config = await PrefsCloudS3ConfigStore(prefs).load();
+    expect(config, isNotNull);
+    expect(config!.endpoint, 'https://s3.example.com');
+    expect(config.region, 'ap-east-1');
+    expect(config.bucket, 'my-dayspark-bucket');
+    expect(config.pathPrefix, 'personal');
+    expect(config.isEncrypted, isTrue);
+
+    expect(prefs.getString('cloud_s3_access_key'), isNull);
+    expect(prefs.getString('cloud_s3_secret_key'), isNull);
+    expect(prefs.getString('cloud_s3_passphrase'), isNull);
+    expect(
+      prefs.getKeys().where((k) => prefs.get(k) == 'ak-test-value'),
+      isEmpty,
+    );
+    expect(
+      prefs.getKeys().where((k) => prefs.get(k) == 'sk-test-value'),
+      isEmpty,
+    );
+    expect(
+      prefs.getKeys().where((k) => prefs.get(k) == 's3-e2e-passphrase'),
+      isEmpty,
+    );
+    expect(
+      await const FlutterSecureStorage().read(key: 'cloud_s3_access_key'),
+      'ak-test-value',
+    );
+    expect(
+      await const FlutterSecureStorage().read(key: 'cloud_s3_secret_key'),
+      'sk-test-value',
+    );
+    expect(
+      await const FlutterSecureStorage().read(key: 'cloud_s3_passphrase'),
+      's3-e2e-passphrase',
+    );
+
+    // Return to Me page and verify it reflects S3-compatible rather than Local only.
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+    expect(find.text('S3-compatible'), findsWidgets);
+    expect(find.text('Local only'), findsNothing);
+  });
+
+  r9TestWidgets('S3 validates endpoint/required fields and supports test & clear', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      overrides: overrides(),
+    );
+    await openAccount(tester);
+    await chooseS3(tester);
+
+    await tester.enterText(find.byType(TextField).at(0), 'invalid-endpoint');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The endpoint must be a complete http(s) URL.'),
+      findsOneWidget,
+    );
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://s3.example.com');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a bucket, access key and secret key.'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(fields.at(2), 'dayspark-bucket');
+    await tester.enterText(fields.at(4), 'ak');
+    await tester.enterText(fields.at(5), 'sk');
+    await tester.ensureVisible(find.text('Test connection'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Test connection'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Connected. No remote sync document yet; it will be created on first sync.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Clear S3 settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear S3 settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear S3 settings').last);
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(await PrefsCloudS3ConfigStore(prefs).load(), isNull);
   });
 }

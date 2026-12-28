@@ -8,6 +8,7 @@ import '../sync_config.dart';
 enum CloudSyncSource {
   daysparkServer,
   webdav,
+  s3,
   googleDrive,
   oneDrive,
   dropbox,
@@ -25,13 +26,13 @@ enum CloudSyncSource {
     return null;
   }
 
-  /// Which sources can actually be selected today. The six drive providers
-  /// need a client ID registered under the account holder's developer
-  /// account, so the app cannot ship them yet. WebDAV needs no registration
-  /// and the self-hosted server is this project's own, so those two are the
-  /// whole selectable set; the rest stay in the enum so settings and stored
-  /// preferences already speak the full vocabulary.
-  bool get isWired => this == daysparkServer || this == webdav;
+  /// Which sources can actually be selected today. The six hosted-drive
+  /// providers need a client ID registered under the account holder's
+  /// developer account, so the app cannot ship them yet. WebDAV and
+  /// S3-compatible object storage need no app-level registration, and the
+  /// self-hosted server is this project's own; the rest stay in the enum so
+  /// settings and stored preferences already speak the full vocabulary.
+  bool get isWired => this == daysparkServer || this == webdav || this == s3;
 
   bool get isCloudDrive => this != daysparkServer;
 }

@@ -42,7 +42,11 @@ class R9MePage extends ConsumerWidget {
     final sync = ref.watch(activeSyncStatusProvider);
     final syncConfigured = ref.watch(syncConfiguredProvider);
     final source = ref.watch(syncSettingsProvider).valueOrNull?.source;
-    final webDav = source == CloudSyncSource.webdav;
+    final isCloudDrive = source?.isCloudDrive ?? false;
+    final cloudSourceLabel = switch (source) {
+      CloudSyncSource.s3 => s.sourceS3Title,
+      _ => s.sourceWebDavTitle,
+    };
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final flags = ref.watch(featureFlagsProvider).valueOrNull;
     final style = ref.watch(themeStyleProvider);
@@ -92,7 +96,7 @@ class R9MePage extends ConsumerWidget {
           _MeEntry(
             icon: Icons.person_outline,
             label: s.meEntryAccount,
-            value: webDav ? s.sourceWebDavTitle : (email ?? s.meNotSignedIn),
+            value: isCloudDrive ? cloudSourceLabel : (email ?? s.meNotSignedIn),
             onTap: () => ref
                 .read(r9WorkspaceProvider.notifier)
                 .openOverlay(R9Overlay.account),
@@ -248,11 +252,11 @@ class R9MePage extends ConsumerWidget {
         ],
         _AccountCard(
           initial: initial,
-          loggedIn: loggedIn || webDav,
-          title: webDav
-              ? s.sourceWebDavTitle
+          loggedIn: loggedIn || isCloudDrive,
+          title: isCloudDrive
+              ? cloudSourceLabel
               : (loggedIn ? s.meLocalAccount : s.meNotSignedIn),
-          subtitle: webDav
+          subtitle: isCloudDrive
               ? syncLabel
               : (loggedIn ? '$email · $syncLabel' : syncLabel),
           syncHealthy: syncConfigured && sync.lastError == null,

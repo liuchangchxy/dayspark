@@ -736,8 +736,8 @@ class R9SettingsStrings {
 
   String get accountTitle => _t('账号与同步', 'Account & sync');
   String get accountIntro => _t(
-    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器，或使用你自己的 WebDAV 目录（支持端到端加密）。',
-    'Local first: every feature works without sync. Choose a self-hosted DaySpark server or a WebDAV folder you own (with optional end-to-end encryption).',
+    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器、WebDAV 目录或 S3 兼容对象存储（均支持端到端加密）。',
+    'Local first: every feature works without sync. Choose a self-hosted DaySpark server, a WebDAV folder or S3-compatible object storage (with optional end-to-end encryption).',
   );
 
   // ----------------------------------------------------------------- sources
@@ -756,6 +756,11 @@ class R9SettingsStrings {
   String get sourceWebDavSubtitle => _t(
     '在你自己拥有的网盘或目录里同步一个文件',
     'Sync one document on a drive or folder you own',
+  );
+  String get sourceS3Title => _t('S3 兼容存储', 'S3-compatible');
+  String get sourceS3Subtitle => _t(
+    '使用 AWS S3、Cloudflare R2、MinIO 等兼容存储桶',
+    'Sync one object in AWS S3, Cloudflare R2, MinIO or compatible storage',
   );
 
   String get webDavAddress => _t('WebDAV 地址', 'WebDAV address');
@@ -833,8 +838,58 @@ class R9SettingsStrings {
     'Credentials and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
   );
   String get webDavScopeNote => _t(
-    '当前仅接入自托管 Server 与 WebDAV；S3 与托管云盘 OAuth 不在本次范围。',
-    'Only the self-hosted server and WebDAV are wired today; S3 and hosted-drive OAuth are out of scope.',
+    '当前已接入自托管 Server、WebDAV 与 S3 兼容对象存储；托管云盘 OAuth 不在本次范围。',
+    'The self-hosted server, WebDAV and S3-compatible storage are wired today; hosted-drive OAuth is out of scope.',
+  );
+
+  String get s3Endpoint => _t('Endpoint 地址', 'Endpoint');
+  String get s3EndpointHint =>
+      _t('https://s3.example.com', 'https://s3.example.com');
+  String get s3Region => _t('区域（Region）', 'Region');
+  String get s3RegionHint => 'us-east-1';
+  String get s3Bucket => _t('存储桶（Bucket）', 'Bucket');
+  String get s3BucketHint => _t('my-dayspark-bucket', 'my-dayspark-bucket');
+  String get s3PathPrefix => _t('路径前缀', 'Path prefix');
+  String get s3PathPrefixHint => _t('可选，如 apps/notes', 'Optional, e.g. apps/notes');
+  String get s3AccessKey => _t('Access Key', 'Access key');
+  String get s3AccessKeyHint => _t('必填', 'Required');
+  String get s3SecretKey => _t('Secret Key', 'Secret key');
+  String get s3SecretKeyHint => _t('必填', 'Required');
+  String get s3Clear => _t('清除 S3 配置', 'Clear S3 settings');
+  String get s3ClearTitle => _t('清除 S3 配置？', 'Clear S3 settings?');
+  String get s3ClearBody => _t(
+    '仅清除本机保存的 S3 配置、密钥、加密口令与同步状态，本地数据与远端对象均保留。',
+    'Clears the saved S3 endpoint, credentials, passphrase and sync state on this device. Local data and the remote object are kept.',
+  );
+  String get s3Cleared => _t('S3 配置已清除', 'S3 settings cleared');
+  String get s3Saved => _t('S3 设置已保存', 'S3 settings saved');
+  String get s3InvalidEndpoint => _t(
+    'Endpoint 需要是完整的 http(s) URL。',
+    'The endpoint must be a complete http(s) URL.',
+  );
+  String get s3MissingRequired => _t(
+    '请填写 Bucket、Access Key 与 Secret Key。',
+    'Enter a bucket, access key and secret key.',
+  );
+  String get s3BucketNotFound => _t(
+    '找不到这个 Bucket，请检查名称、Endpoint 与区域。',
+    'Bucket not found. Check the bucket name, endpoint and region.',
+  );
+  String get s3Unauthorized => _t(
+    'S3 拒绝了访问凭据或权限不足。',
+    'S3 rejected the credentials or denied access.',
+  );
+  String get s3NoEtag => _t(
+    '这个 S3 服务端没有提供 ETag，无法安全地条件写入。',
+    'This S3 server exposes no ETag, so conditional writes cannot be safe.',
+  );
+  String get s3SecurityNote => _t(
+    'Access Key、Secret Key 与加密口令仅保存在系统安全存储中，不写入业务数据、云端对象、日志或仓库。',
+    'Access keys, secret keys and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud object, logs or the repository.',
+  );
+  String get s3ConditionalNote => _t(
+    '默认使用路径样式访问并发送 If-Match / If-None-Match；部分兼容网关忽略条件头时会先通过 HEAD 比对 ETag 兜底。',
+    'Uses path-style addressing with If-Match / If-None-Match; a pre-write HEAD ETag check narrows races on gateways that ignore conditional headers.',
   );
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>
