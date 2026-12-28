@@ -1,7 +1,7 @@
 # Deployment Guide / 部署指南
 
-Self-hosted DaySpark sync server (Docker + Docker Compose, e.g. on a NAS).
-自托管 DaySpark 同步后端（Docker + Docker Compose，适用于 NAS 等常开设备）。
+Optional self-hosted DaySpark sync server (Docker + Docker Compose, e.g. on a NAS). DaySpark is local-first and prefers bring-your-own storage (WebDAV / S3-compatible object storage); see Section 8 below and [`cloud-sync-providers.md`](cloud-sync-providers.md).
+可选的自托管 DaySpark 同步后端（Docker + Docker Compose，适用于 NAS 等常开设备）。DaySpark 为本地优先，同步首选自备存储（WebDAV / S3 兼容对象存储），详见下文第 8 节与 [`cloud-sync-providers.md`](cloud-sync-providers.md)。
 
 All state lives inside the `dayspark-data` volume: the SQLite file `/data/dayspark.db` plus attachment blobs in `/data/attachments` (`ATTACHMENT_DIR`, pinned in the image). Backing up the volume backs up both — a db-only copy restores rows whose attachment files are gone.
 全部数据都在 `dayspark-data` 卷里：SQLite 文件 `/data/dayspark.db`，以及 `/data/attachments` 里的附件文件（`ATTACHMENT_DIR`，镜像里已固定）。备份该卷即备份两者 —— 只拷数据库会恢复出「有行、没文件」的附件。
@@ -223,4 +223,46 @@ cd server && docker compose up -d --build
 ```
 
 Rebuild replaces the image; the `dayspark-data` volume is untouched, so data survives（重建只换镜像，`dayspark-data` 卷不受影响，数据保留）. Schema migrations run automatically at startup（schema 迁移在启动时自动执行）.
+
+---
+
+## 8. BYO Cloud Storage (WebDAV / S3) Self-Test Matrix / 自备存储（WebDAV / S3）自测矩阵
+
+DaySpark defaults to local-first storage and prefers bring-your-own **WebDAV / S3-compatible** object storage for centerless sync; the self-hosted server in Sections 1–7 is optional. Background scheduling (`WorkManager` / `BGAppRefreshTask`) applies **only** to the self-hosted server — activating a cloud-drive source automatically cancels and skips background wake-ups (`lib/domain/sync/background_sync.dart`, `lib/domain/providers/background_sync_provider.dart`).
+
+DaySpark 默认本地优先，无中心同步首选自备 **WebDAV / S3 兼容对象存储**；第 1–7 节的自托管 Server 为可选模式。后台调度（`WorkManager` / `BGAppRefreshTask`）**仅**服务自托管 Server——启用云盘源时会自动取消并跳过后台唤醒。
+
+- **Single-document transport / 单文档传输**：WebDAV defaults to `/dayspark/state.json`; S3 defaults to `<prefix>/dayspark/state.json` (or `dayspark/state.json` when prefix is empty). Retries up to `maxMergeRetries = 3` on `CloudPreconditionFailed` (`lib/domain/sync/cloud/cloud_sync_engine.dart`).
+- **E2E encryption / 端到端加密**：Optional, configured via a sync passphrase (PBKDF2-HMAC-SHA256, default `120000` iterations, AES-256-GCM) or raw 32-byte key (`base64:` / `hex:`). Leaving it blank stores **plaintext JSON**. When the remote document is encrypted, a missing or wrong passphrase/key fails closed (`CloudDecryptionException`) without overwriting the remote object (`lib/domain/sync/cloud/cloud_state_cipher.dart`).
+- **Local baseline / 本地基线**：`S3Backend` uses `aws_signature_v4` and enables pre-write `HEAD` ETag check by default (`verifyEtagBeforeWrite = true`) alongside `If-Match` / `If-None-Match: *`; local `moto 5.2.7` verified native conditional writes (see `cloud-sync-providers.md` §6). **No real cloud vendor API has been integration-tested yet.**
+
+### 8.1 S3-compatible providers / S3 兼容云厂商矩阵
+
+| 厂商 | 状态 | ETag 返回（GET/PUT/HEAD） | 过期条件写拒绝（412/409） | 冲突重合并 | 双端收敛 | `forcePathStyle` 注意点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| AWS S3 | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需确认区域端点与路径/虚拟主机样式 |
+| Cloudflare R2 | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需确认自定义/S3 API 端点样式 |
+| 阿里云 OSS | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需实测是否强制虚拟主机样式 |
+| 腾讯 COS | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需实测是否强制虚拟主机样式 |
+| 七牛 Kodo | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需实测是否强制虚拟主机样式 |
+
+> **`forcePathStyle` 实现现状**：配置层 `CloudS3Config` 支持 `forcePathStyle`（默认 `true`，即路径样式 `https://endpoint/bucket/key`；设为 `false` 为虚拟主机样式 `https://bucket.endpoint/key`，见 `lib/domain/sync/cloud/cloud_s3_config.dart`）。基线 `11ba5f11` 设置页（`lib/ui/r9/pages/settings/account_settings.dart`）尚未暴露 `forcePathStyle` 开关；若某厂商要求虚拟主机样式，须确认客户端已提供该开关再完成 UI 联调。另注意：`verifyEtagBeforeWrite = true` 仅缩小忽略条件头网关的并发窗口，不能替代服务端原子 `If-Match` / `If-None-Match`。
+
+### 8.2 WebDAV providers / WebDAV 服务矩阵
+
+优先级：**Nextcloud（首选）→ 坚果云（其次）→ AList（仅作兼容参考）**。
+
+| 服务端 | 优先级 | 状态 | ETag 返回（GET/PUT/HEAD） | 过期条件写拒绝（412） | 冲突重合并 | 双端收敛 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Nextcloud | 首选 | 未验证（需真实实例/凭据联调） | 未验证 | 未验证 | 未验证 | 未验证 | — |
+| 坚果云 | 其次 | 未验证（需真实账号/应用密码联调） | 未验证 | 未验证 | 未验证 | 未验证 | — |
+| AList | 兼容参考 | 未验证（需真实实例/凭据联调） | 未验证 | 未验证 | 未验证 | 未验证 | 仅作兼容参考，具体行为依底层存储挂载而异，未实测 |
+
+### 8.3 Acceptance checklist per provider / 逐家联调验收项
+
+- [ ] **ETag**：`GET` 与 `PUT`（或 `PUT` 后回查 `HEAD`）均返回非空 ETag；若服务端省略 ETag，客户端必须拒绝盲写（`webdav_backend.dart` / `s3_backend.dart`）。
+- [ ] **过期条件写拒绝**：使用过期 ETag 发 `If-Match`、或对已存在对象发 `If-None-Match: *`，服务端应拒绝覆盖（WebDAV 判定 `412`；S3 判定 `412` 或 `409`）。
+- [ ] **冲突重合并**：双端离线改动同一文档后先后同步，触发 `CloudPreconditionFailed` 后自动重读、字段级 LWW 重合并并重新写入（`maxMergeRetries = 3`）。
+- [ ] **双端收敛**：覆盖新增、修改、软删（tombstone）与端到端加密文档；校验两轮同步后双端结果一致，且缺失/错误口令不覆盖远端密文。
+- [ ] **`forcePathStyle`（仅 S3）**：记录目标厂商实际所需的 URL 样式（`true` 路径样式 / `false` 虚拟主机样式），若需 `false` 则同步补齐设置页开关并复验。
 
