@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
@@ -2557,6 +2559,7 @@ class _MonthCell extends StatelessWidget {
       '${day.day}',
       style: R9Type.meta.copyWith(
         fontSize: 12,
+        height: showText ? 1.2 : null,
         fontWeight: isToday ? FontWeight.w600 : FontWeight.w500,
         color: outside
             ? ds.faint
@@ -2569,31 +2572,65 @@ class _MonthCell extends StatelessWidget {
 
     final Widget content;
     if (showText) {
+      final textScaler = MediaQuery.textScalerOf(context);
+      final entryHeight = math.max(15.0, textScaler.scale(10.5) * 1.25 + 2);
+      final moreStyle = R9Type.micro.copyWith(
+        fontSize: 9.5,
+        height: 1.2,
+        color: ds.muted,
+      );
+      // Reserve extra line-height headroom so CJK fallback metrics do not
+      // trigger fractional subpixel overflows inside the cell.
+      final moreHeight = textScaler.scale(9.5) * 1.4 + 2;
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           number,
           const SizedBox(height: 2),
           Expanded(
-            child: ClipRect(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final entry in entries.take(3))
-                    _MonthTextEntry(entry: entry),
-                  if (entries.length > 3)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6, top: 1),
-                      child: Text(
-                        strings.moreCount(entries.length - 3),
-                        style: R9Type.micro.copyWith(
-                          fontSize: 9.5,
-                          color: ds.muted,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final available = constraints.maxHeight;
+                if (available <= 0 || entries.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                final maxRows = math.min(3, entries.length);
+                final fitsAll =
+                    entries.length <= 3 &&
+                    maxRows * entryHeight <= available + 0.01;
+                final visibleCount = fitsAll
+                    ? entries.length
+                    : available < moreHeight
+                    ? 0
+                    : ((available - moreHeight) / entryHeight).floor().clamp(
+                        0,
+                        3,
+                      );
+                final hiddenCount = entries.length - visibleCount;
+                if (visibleCount == 0 && available < moreHeight) {
+                  return const SizedBox.shrink();
+                }
+                return ClipRect(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final entry in entries.take(visibleCount))
+                        _MonthTextEntry(entry: entry, rowHeight: entryHeight),
+                      if (hiddenCount > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6, top: 1),
+                          child: Text(
+                            strings.moreCount(hiddenCount),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: moreStyle,
+                          ),
                         ),
-                      ),
-                    ),
-                ],
-              ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -2652,7 +2689,9 @@ class _MonthCell extends StatelessWidget {
           ),
           Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(5, 3, 5, 4),
+              padding: showText
+                  ? const EdgeInsets.fromLTRB(5, 2, 5, 2)
+                  : const EdgeInsets.fromLTRB(5, 3, 5, 4),
               child: content,
             ),
           ),
@@ -2839,9 +2878,10 @@ class _MonthEntry {
 }
 
 class _MonthTextEntry extends StatelessWidget {
-  const _MonthTextEntry({required this.entry});
+  const _MonthTextEntry({required this.entry, this.rowHeight = 15});
 
   final _MonthEntry entry;
+  final double rowHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -2865,7 +2905,7 @@ class _MonthTextEntry extends StatelessWidget {
     return InkWell(
       onTap: entry.onTap,
       child: SizedBox(
-        height: 15,
+        height: rowHeight,
         child: Row(
           children: [
             if (isDue)
@@ -3757,18 +3797,28 @@ class _TimeBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
+    final textScaler = MediaQuery.textScalerOf(context);
     final isPlan = segment.allocation != null;
     final compact = width < 64;
-    final showMeta = height >= 32;
+    final titleFontSize = compact ? 9.5 : 10.5;
+    final borderVertical = isPlan ? 2.0 : 0.0;
+    final innerHeight = math.max(0.0, height - borderVertical);
+    final topPad = innerHeight < 24 ? 0.0 : (innerHeight < 34 ? 2.0 : 3.0);
+    final bottomPad = innerHeight < 24 ? 0.0 : 2.0;
+    final availContentHeight = math.max(0.0, innerHeight - topPad - bottomPad);
+    final scaledTitleH = textScaler.scale(titleFontSize) * 1.3;
+    final scaledMetaH = textScaler.scale(9.5) * 1.3;
+    final showMeta =
+        height >= 32 && availContentHeight >= scaledTitleH + 1 + scaledMetaH;
     final showCalendar = width >= 140 && !compact;
     final time = strings.timeRangeMinutes(segment.startMin, segment.endMin);
     final meta = isPlan
         ? '${strings.plan} · ${showCalendar ? '$calendarName · ' : ''}$time'
         : '${showCalendar ? '$calendarName · ' : ''}$time';
     final titleStyle = R9Type.micro.copyWith(
-      fontSize: compact ? 9.5 : 10.5,
+      fontSize: titleFontSize,
       fontWeight: FontWeight.w600,
-      height: 1.25,
+      height: showMeta ? 1.25 : 1.15,
       color: ds.ink,
     );
     final metaStyle = R9Type.micro.copyWith(
@@ -3783,40 +3833,40 @@ class _TimeBlock extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: titleStyle,
     );
-    final content = Padding(
-      padding: EdgeInsets.fromLTRB(isPlan ? 4 : 6, 3, 4, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isPlan)
-            Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: segment.color, width: 1.2),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
+    final titleRow = isPlan
+        ? Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  border: Border.all(color: segment.color, width: 1.2),
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                const SizedBox(width: 4),
-                Expanded(child: title),
+              ),
+              const SizedBox(width: 4),
+              Expanded(child: title),
+            ],
+          )
+        : title;
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(isPlan ? 4 : 6, topPad, 4, bottomPad),
+      child: showMeta
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                titleRow,
+                const SizedBox(height: 1),
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: metaStyle,
+                ),
               ],
             )
-          else
-            title,
-          if (showMeta) ...[
-            const SizedBox(height: 1),
-            Text(
-              meta,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: metaStyle,
-            ),
-          ],
-        ],
-      ),
+          : Align(alignment: Alignment.centerLeft, child: titleRow),
     );
     final Widget body;
     if (isPlan) {
@@ -3929,18 +3979,26 @@ class _ResizeHandleState extends State<_ResizeHandle> {
           Positioned(
             left: 0,
             right: 0,
-            bottom: 14,
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: ds.surface,
-                  border: Border.all(color: ds.line),
-                  borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
-                ),
-                child: Text(
-                  widget.strings.timeRangeMinutes(widget.startMin, preview),
-                  style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.ink2),
+            // Place the preview capsule just below the block edge so it does
+            // not cover the time text inside short blocks; flip above near 24:00.
+            top: widget.endMin >= 23 * 60 + 30 ? null : 14,
+            bottom: widget.endMin >= 23 * 60 + 30 ? 14 : null,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ds.surface,
+                    border: Border.all(color: ds.line),
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
+                  ),
+                  child: Text(
+                    widget.strings.timeRangeMinutes(widget.startMin, preview),
+                    style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.ink2),
+                  ),
                 ),
               ),
             ),
@@ -3950,7 +4008,7 @@ class _ResizeHandleState extends State<_ResizeHandle> {
   }
 }
 
-class _DragSource extends StatelessWidget {
+class _DragSource extends StatefulWidget {
   const _DragSource({
     required this.data,
     required this.feedback,
@@ -3962,29 +4020,100 @@ class _DragSource extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_DragSource> createState() => _DragSourceState();
+}
+
+class _DragSourceState extends State<_DragSource> {
+  int? _activePointer;
+  bool _dragging = false;
+  bool _listeningKey = false;
+
+  void _registerKeyHandler() {
+    if (_listeningKey) return;
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _listeningKey = true;
+  }
+
+  void _unregisterKeyHandler() {
+    if (!_listeningKey) return;
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _listeningKey = false;
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!_dragging) return false;
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _cancelDrag();
+      // Consume Escape so overlays like _DrawerDismissHost stay open.
+      return true;
+    }
+    return false;
+  }
+
+  void _onDragStarted() {
+    _dragging = true;
+    _registerKeyHandler();
+  }
+
+  void _onDragFinished() {
+    _dragging = false;
+    _unregisterKeyHandler();
+  }
+
+  void _cancelDrag() {
+    final pointer = _activePointer;
+    _activePointer = null;
+    _dragging = false;
+    _unregisterKeyHandler();
+    if (pointer != null) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+  }
+
+  @override
+  void dispose() {
+    _unregisterKeyHandler();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final feedbackWidget = Material(
       type: MaterialType.transparency,
       child: Transform.translate(
         offset: const Offset(-72, -18),
-        child: feedback,
+        child: widget.feedback,
       ),
     );
     if (context.r9Desktop) {
-      return Draggable<_CalendarDragData>(
-        data: data,
-        dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: feedbackWidget,
-        childWhenDragging: Opacity(opacity: 0.35, child: child),
-        child: child,
+      return Listener(
+        onPointerDown: (event) => _activePointer = event.pointer,
+        onPointerUp: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        onPointerCancel: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        child: Draggable<_CalendarDragData>(
+          data: widget.data,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: feedbackWidget,
+          childWhenDragging: Opacity(opacity: 0.35, child: widget.child),
+          onDragStarted: _onDragStarted,
+          onDragEnd: (_) => _onDragFinished(),
+          onDraggableCanceled: (_, _) => _onDragFinished(),
+          onDragCompleted: _onDragFinished,
+          child: widget.child,
+        ),
       );
     }
     return LongPressDraggable<_CalendarDragData>(
-      data: data,
+      data: widget.data,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: feedbackWidget,
-      childWhenDragging: Opacity(opacity: 0.35, child: child),
-      child: child,
+      childWhenDragging: Opacity(opacity: 0.35, child: widget.child),
+      child: widget.child,
     );
   }
 }
