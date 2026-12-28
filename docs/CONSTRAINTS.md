@@ -614,6 +614,13 @@
 - **Why**: 不设 jdk-dir 每次本地 APK 构建都在第一步炸，报错指向 Gradle 而非真正原因
 - **Date**: 2026-09-22
 
+### 新增原生插件后不要用 `--no-pub` 构建（GeneratedPluginRegistrant 陈旧）
+- `flutter build apk --debug --no-pub` 等带 `--no-pub` 的构建不会刷新被 gitignore 的 `GeneratedPluginRegistrant`（Android 为 `android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java`，Windows/macOS 也有同名注册文件），该文件可能停留在旧插件列表
+- 实测（2026-12-28，fb80/40d4 验收）：工作树加入 `workmanager ^0.9.0` 后，07:49 用 `--no-pub` 构建的 Debug APK 仍只有 19 个插件注册、缺 `WorkmanagerPlugin`，App 启动报 `workmanager initialize channel-error` 且后台同步无法调度；不带 `--no-pub` 的 `flutter build apk --debug` 于 08:04 重建（`GeneratedPluginRegistrant.java:114` 含 `WorkmanagerPlugin`）后 PASS
+- 规则：`pubspec.yaml`/`pubspec.lock` 新增或升级原生插件后，先 `flutter pub get` 或直接不带 `--no-pub` 构建，再验证注册文件与真机；只跑测试的 `--no-pub` 命令不受影响
+- **Why**: 注册文件由 Flutter 工具在 `pub get`/非 `--no-pub` 构建时生成且被 gitignore，CI 全新检出无此问题，本机增量工作树才会踩到
+- **Date**: 2026-12-28
+
 ## Toolchain / 工具链
 
 ### 本地 Flutter 版本与 CI pin 不一致（2026-09-22）

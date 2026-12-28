@@ -1,6 +1,6 @@
 # DaySpark 产品与业务规范
 
-DaySpark（灵光）是一款好看、好用、功能完整、离线优先、自托管同步、支持 AI 与 MCP 的全端日历待办效率软件。Flutter 是正式客户端框架，目标平台为 Android、iOS、macOS、Windows、Linux 和 Web。目标平台不等于每个平台的每项能力均已验收。
+DaySpark（灵光）是一款好看、好用、功能完整、离线优先、同步优先自备存储（WebDAV/S3 客户端端到端加密，自托管 Server 为可选模式）、支持 AI 与 MCP 的全端日历待办效率软件。Flutter 是正式客户端框架，目标平台为 Android、iOS、macOS、Windows、Linux 和 Web。目标平台不等于每个平台的每项能力均已验收。
 
 ## 规范的权威边界
 

@@ -119,6 +119,10 @@ server {
 ```
 
 If a health check or monitor probes `/health` through the proxy it works unchanged; only `/sync/stream` needs the settings above（`/health` 经反代照常可用，仅 `/sync/stream` 需要上述配置）.
+
+`/auth/register`, `/auth/login` (including unknown-email dummy verification) and `/oauth/register` are all anonymous password-hashing entry points. Put the `/auth/*` prefix and `/oauth/register` behind per-IP rate limits at the proxy too, similar to the `dcr` zone above; do not rate-limit the whole site (it would starve sync/SSE traffic). Note this is defense in depth: the app-side hardening (closing open registration by default, in-app sliding-window rate limits, mandatory `JWT_SECRET`) is tracked separately and the proxy rule alone does not replace it.
+`/auth/register`、`/auth/login`（未知邮箱也会跑 dummyVerify）与 `/oauth/register` 都是匿名可达的密码哈希入口。反代侧同样要对 `/auth/*` 前缀与 `/oauth/register` 做按 IP 限流（参照上方 `dcr` zone），不要整站限流（会饿死 sync/SSE 流量）。这只是纵深防御：应用层加固（默认关闭开放注册、内存滑动窗口限流、强制 `JWT_SECRET`）另行推进，反代规则不能替代它。
+
 Put TLS in front (section 4's `tailscale serve`, or certbot + the block above).
 TLS 终止见第 4 节（`tailscale serve`）或 certbot + 上面的配置。
 

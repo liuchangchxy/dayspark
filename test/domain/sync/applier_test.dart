@@ -261,6 +261,54 @@ void main() {
     expect(row.serverRev, 4);
   });
 
+  test(
+    'tombstone for an already-trashed row adopts the server tombstone time',
+    () async {
+      // A local soft delete stamped its own wall clock (truncated to seconds
+      // by Drift). When the server echo arrives a second later, the row must
+      // converge on the server timestamp instead of keeping the local one.
+      final localStamp = DateTime.utc(2026, 9, 23, 9, 0, 31);
+      final serverTs = DateTime.utc(2026, 9, 23, 9, 0, 32);
+      final localId = await db
+          .into(db.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calendarId,
+              summary: 'Trashed locally',
+              startDt: DateTime(2026, 9, 24, 10),
+              endDt: DateTime(2026, 9, 24, 11),
+              syncId: const Value('rec-local-del'),
+              deletedAt: Value(localStamp),
+              updatedAt: Value(localStamp),
+            ),
+          );
+
+      final applied = await applyRecord(
+        SyncRecord(
+          id: 'rec-local-del',
+          type: RecordType.event,
+          payload: const {},
+          rev: 4,
+          deleted: true,
+          serverTs: serverTs,
+        ),
+      );
+      expect(applied, true);
+
+      final row = await (db.select(
+        db.events,
+      )..where((t) => t.id.equals(localId))).getSingle();
+      expect(row.deletedAt!.toUtc(), serverTs, reason: 'deletedAt');
+      expect(row.updatedAt.toUtc(), serverTs, reason: 'updatedAt');
+      expect(row.serverRev, 4);
+      expect(
+        batches,
+        isEmpty,
+        reason: 'already trashed locally: no second removed registration',
+      );
+    },
+  );
+
   test('tombstone for an unknown record is a no-op', () async {
     final applied = await applyRecord(
       SyncRecord(

@@ -69,6 +69,9 @@ flutter build macos --release
 flutter build ios --release --no-codesign
 ```
 
+> 新增或升级原生插件后不要用 `--no-pub` 构建：被 gitignore 的 `GeneratedPluginRegistrant` 不会刷新，旧注册文件会缺少新插件（实测 `workmanager` 缺注册导致后台同步报 `channel-error`）。先 `flutter pub get` 或直接运行上面的构建命令。详见 [CONSTRAINTS](docs/CONSTRAINTS.md)「新增原生插件后不要用 `--no-pub` 构建」。
+> Do not build with `--no-pub` after adding/upgrading a native plugin: the gitignored `GeneratedPluginRegistrant` is not regenerated and misses the new plugin. Run `flutter pub get` or the plain build commands above.
+
 ## 平台能力说明 / Platform notes
 
 - **通知**：Android、iOS、macOS、Windows 支持本地通知；Linux 与 Web 不支持，设置页会如实显示不可用。

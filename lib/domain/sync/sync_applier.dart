@@ -229,7 +229,13 @@ class SyncApplier {
     if (record.deleted) {
       if (existing == null) return null;
       if (existing.deletedAt != null) {
-        await EventWriter.applyRemoteRev(db, tx, existing.id, record.rev);
+        await EventWriter.applyRemoteRev(
+          db,
+          tx,
+          existing.id,
+          record.rev,
+          tombstoneAt: record.serverTs,
+        );
       } else {
         // Local trash mirrors the server tombstone; the row itself stays
         // so the recycle-bin restore path keeps working.
@@ -326,7 +332,13 @@ class SyncApplier {
       }
       if (existing == null) return null;
       if (existing.deletedAt != null) {
-        await TodoWriter.applyRemoteRev(db, tx, existing.id, record.rev);
+        await TodoWriter.applyRemoteRev(
+          db,
+          tx,
+          existing.id,
+          record.rev,
+          tombstoneAt: record.serverTs,
+        );
       } else {
         await TodoWriter.applyRemoteTombstone(
           db,

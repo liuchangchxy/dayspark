@@ -307,16 +307,24 @@ final class EventWriter {
     tx.removed(RecordType.event, id, reminderIds: reminderIds);
   }
 
-  // 只推进 rev：参考时间与父状态都没变，登记反而会在冷启动账本上触发一次
-  // 多余的 schedule（Δ=0），所以有意空登记。
+  // 只推进 rev，不重复登记 removed：参考时间与父状态没变，登记反而会在冷启动
+  // 账本上触发一次多余的 schedule（Δ=0）；通知已在本地软删时按父行 inactive
+  // 撤销。同一次远端墓碑要写入服务端墓碑时间 [tombstoneAt]，让本机软删时的
+  // deletedAt/updatedAt 收敛到服务端真值（否则双端快照差 1 秒，见
+  // two_device_sync_test 'delete on A tombstones the record on B'）。
   static Future<void> applyRemoteRev(
     AppDatabase db,
     RecordScope tx,
     int id,
-    int rev,
-  ) async {
+    int rev, {
+    DateTime? tombstoneAt,
+  }) async {
     await (db.update(db.events)..where((t) => t.id.equals(id))).write(
-      EventsCompanion(serverRev: Value(rev)),
+      EventsCompanion(
+        serverRev: Value(rev),
+        deletedAt: tombstoneAt == null ? const Value.absent() : Value(tombstoneAt),
+        updatedAt: tombstoneAt == null ? const Value.absent() : Value(tombstoneAt),
+      ),
     );
   }
 

@@ -870,15 +870,22 @@ final class TodoWriter {
     }
   }
 
-  // 只推进 rev，有意空登记（同 event_writer 的 applyRemoteRev）。
+  // 只推进 rev，不重复登记 removed（同 event_writer 的 applyRemoteRev）；
+  // 同一次远端墓碑写入服务端墓碑时间 [tombstoneAt]，让本机软删行的
+  // deletedAt/updatedAt 与服务端真值收敛。
   static Future<void> applyRemoteRev(
     AppDatabase db,
     RecordScope tx,
     int id,
-    int rev,
-  ) async {
+    int rev, {
+    DateTime? tombstoneAt,
+  }) async {
     await (db.update(db.todos)..where((t) => t.id.equals(id))).write(
-      TodosCompanion(serverRev: Value(rev)),
+      TodosCompanion(
+        serverRev: Value(rev),
+        deletedAt: tombstoneAt == null ? const Value.absent() : Value(tombstoneAt),
+        updatedAt: tombstoneAt == null ? const Value.absent() : Value(tombstoneAt),
+      ),
     );
   }
 
