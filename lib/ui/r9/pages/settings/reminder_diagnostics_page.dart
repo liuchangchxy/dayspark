@@ -95,12 +95,14 @@ class _R9ReminderDiagnosticsPageState
                     label: s.diagnosticsPermission,
                     value: _permissionLabel(data.permission, s),
                     mutedValue: true,
+                    wrapValue: true,
                   ),
                   R9Field(
                     key: const ValueKey('diagnostics:delivery'),
                     label: s.diagnosticsDelivery,
                     value: _deliveryLabel(data.deliveryStatus, s),
                     valueColor: _deliveryColor(data.deliveryStatus, ds),
+                    wrapValue: true,
                   ),
                   R9Field(
                     label: s.diagnosticsTimezone,
@@ -109,6 +111,7 @@ class _R9ReminderDiagnosticsPageState
                       _offset(data.timeZoneOffset),
                     ),
                     mutedValue: true,
+                    wrapValue: true,
                   ),
                   R9Field(
                     label: s.diagnosticsPlanner,
@@ -121,6 +124,7 @@ class _R9ReminderDiagnosticsPageState
                                 ))
                         : '—',
                     mutedValue: true,
+                    wrapValue: true,
                   ),
                   R9Field(
                     key: const ValueKey('diagnostics:horizon'),
@@ -131,6 +135,7 @@ class _R9ReminderDiagnosticsPageState
                               : _formatDateTime(data.horizonAt!))
                         : '—',
                     mutedValue: true,
+                    wrapValue: true,
                   ),
                   R9Field(
                     label: s.diagnosticsPending,
@@ -141,6 +146,7 @@ class _R9ReminderDiagnosticsPageState
                           )
                         : '—',
                     mutedValue: true,
+                    wrapValue: true,
                   ),
                 ],
               ),
@@ -153,6 +159,7 @@ class _R9ReminderDiagnosticsPageState
                       label: s.diagnosticsLastReconcile,
                       value: s.diagnosticsLastNone,
                       mutedValue: true,
+                      wrapValue: true,
                     )
                   else
                     R9Field(
@@ -164,6 +171,7 @@ class _R9ReminderDiagnosticsPageState
                         _modeLabel(data.lastReport!, s),
                       ),
                       mutedValue: true,
+                      wrapValue: true,
                     ),
                 ],
               ),

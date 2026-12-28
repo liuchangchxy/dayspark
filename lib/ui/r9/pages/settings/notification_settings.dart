@@ -140,11 +140,13 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
                   ? s.notificationsAvailable
                   : s.notificationsUnsupported,
               mutedValue: true,
+              wrapValue: true,
             ),
             R9Field(
               label: s.permissionLabel,
               value: permissionLabel,
               mutedValue: true,
+              wrapValue: true,
             ),
           ],
         ),
@@ -257,6 +259,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
         label: s.nextRingLabel,
         value: s.nextRingUnsupported,
         mutedValue: true,
+        wrapValue: true,
       );
     } else if (summary.hasError) {
       content = Padding(
@@ -271,6 +274,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
         label: s.nextRingLabel,
         value: s.nextRingNone,
         mutedValue: true,
+        wrapValue: true,
       );
     } else {
       final next = summary.valueOrNull!;
@@ -281,6 +285,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
             label: s.nextRingLabel,
             value: s.nextRingSummary(_formatDateTime(next.nextAt), next.count),
             mutedValue: true,
+            wrapValue: true,
           ),
           // §43: how far ahead the current plan reaches. A daily series is
           // capped at 16 slots, so this tells the user when the schedule runs
@@ -290,6 +295,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
             label: s.nextRingHorizonLabel,
             value: _formatDateTime(next.lastAt),
             mutedValue: true,
+            wrapValue: true,
           ),
         ],
       );

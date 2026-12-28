@@ -688,6 +688,7 @@ class R9Field extends StatelessWidget {
     this.minHeight,
     this.valueTag,
     this.valueTagColor,
+    this.wrapValue = false,
   });
 
   final String label;
@@ -697,6 +698,10 @@ class R9Field extends StatelessWidget {
   final Color? valueColor;
   final Widget? trailing;
   final bool mutedValue;
+
+  /// Allows long values (such as diagnostics summaries or next-ring counts on
+  /// narrow/large-text screens) to wrap cleanly instead of truncating.
+  final bool wrapValue;
 
   /// `detail.js dueLine`'s trailing `.tagtext`: `本次派生` (muted) or `已逾期`
   /// (red) sits 6px after the value, outside the ellipsised text.
@@ -752,58 +757,108 @@ class R9Field extends StatelessWidget {
     }
     final row = Container(
       constraints: BoxConstraints(minHeight: rowHeight),
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+      padding: EdgeInsets.symmetric(
+        horizontal: 2,
+        vertical: wrapValue ? 8 : 0,
+      ),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
-      child: Row(
-        children: [
-          // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
-          // 截止`), 6px before the label — not after it.
-          if (icon != null && icon != Icons.chevron_right) ...[
-            Icon(icon, size: 12, color: ds.faint),
-            const SizedBox(width: 6),
-          ],
-          Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
-          // `.field` is space-between with `.fv` right-aligned and shrinking:
-          // the value must be the only flexible child, or a trailing button
-          // (AI 配置与审核 · 打开) drifts to the middle of the row.
-          const SizedBox(width: 14),
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Flexible(
-                  child: Text(
-                    value,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: R9Type.fieldValue.copyWith(
-                      color: valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+      child: wrapValue
+          ? LayoutBuilder(
+              builder: (context, constraints) => Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (icon != null && icon != Icons.chevron_right) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Icon(icon, size: 12, color: ds.faint),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth.isFinite
+                          ? constraints.maxWidth * 0.44
+                          : double.infinity,
+                    ),
+                    child: Text(
+                      label,
+                      softWrap: true,
+                      style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      value,
+                      textAlign: TextAlign.right,
+                      softWrap: true,
+                      style: R9Type.fieldValue.copyWith(
+                        color: valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+                      ),
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 6),
+                    trailing!,
+                  ],
+                  if (icon == Icons.chevron_right) ...[
+                    const SizedBox(width: 5),
+                    Icon(icon, size: 12, color: ds.faint),
+                  ],
+                ],
+              ),
+            )
+          : Row(
+              children: [
+                // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
+                // 截止`), 6px before the label — not after it.
+                if (icon != null && icon != Icons.chevron_right) ...[
+                  Icon(icon, size: 12, color: ds.faint),
+                  const SizedBox(width: 6),
+                ],
+                Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
+                // `.field` is space-between with `.fv` right-aligned and shrinking:
+                // the value must be the only flexible child, or a trailing button
+                // (AI 配置与审核 · 打开) drifts to the middle of the row.
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          value,
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.fieldValue.copyWith(
+                            color:
+                                valueColor ?? (mutedValue ? ds.faint : ds.ink2),
+                          ),
+                        ),
+                      ),
+                      if (valueTag != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          valueTag!,
+                          style: R9Type.micro.copyWith(
+                            fontSize: 10,
+                            color: valueTagColor ?? ds.muted,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                if (valueTag != null) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    valueTag!,
-                    style: R9Type.micro.copyWith(
-                      fontSize: 10,
-                      color: valueTagColor ?? ds.muted,
-                    ),
-                  ),
+                if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+                if (icon == Icons.chevron_right) ...[
+                  const SizedBox(width: 5),
+                  Icon(icon, size: 12, color: ds.faint),
                 ],
               ],
             ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 6), trailing!],
-          if (icon == Icons.chevron_right) ...[
-            const SizedBox(width: 5),
-            Icon(icon, size: 12, color: ds.faint),
-          ],
-        ],
-      ),
     );
     if (onTap == null) return row;
     return InkWell(onTap: onTap, child: row);

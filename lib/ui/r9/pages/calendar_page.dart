@@ -1771,8 +1771,16 @@ class _CalendarHeader extends StatelessWidget {
     TextStyle style, {
     double horizontalPadding = 4,
     double chevronSize = 13,
+    bool scaleDown = false,
   }) {
     final ds = context.r9;
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: scaleDown ? TextOverflow.visible : TextOverflow.ellipsis,
+      softWrap: false,
+      style: style,
+    );
     return InkWell(
       onTap: onPickDate,
       borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
@@ -1785,12 +1793,13 @@ class _CalendarHeader extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
+              child: scaleDown
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: text,
+                    )
+                  : text,
             ),
             const SizedBox(width: 5),
             Icon(Icons.expand_more, size: chevronSize, color: ds.faint),
@@ -1928,6 +1937,7 @@ class _CalendarHeader extends StatelessWidget {
                               mobileStyle,
                               horizontalPadding: 6,
                               chevronSize: 11,
+                              scaleDown: true,
                             );
                           },
                         ),
