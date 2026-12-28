@@ -559,6 +559,7 @@
 - `web/flutter_bootstrap.js` 保留 `{{flutter_js}}` 与 `{{flutter_build_config}}`，调用无参 `_flutter.loader.load()`，在页面加载完成后直接注册 `new URL('sw.js', document.baseURI)`；**禁止**把 `sw.js` 塞进 `serviceWorkerSettings`（Flutter 3.47.3 会打弃用警告，且在 `skipWaiting: false` 更新等待旧标签页关闭时阻塞 4s 超时）。
 - `tool/build_web_sw.mjs`（依赖 `tool/web_sw/` 的 `workbox-build` 7.4.1）生成内联运行时的 `build/web/sw.js` 与 `build/web/sw-manifest.json`：`maximumFileSizeToCacheInBytes` 为 32 MiB（覆盖 `main.dart.js` 与 `canvaskit.wasm`）、`skipWaiting: false`、`clientsClaim: false`、`cleanupOutdatedCaches: true`、无 `runtimeCaching`、`navigateFallback: 'index.html'` 并排除 `/api|/sync|/auth|/oauth|/mcp|/attachments|/health`。
 - 排除 `flutter_service_worker.js`、`.last_build_id`、`sw.js`、`sw-manifest.json`、`**/*.map`、`**/*.symbols`，以及非 wasm 构建下的 `skwasm*`/`wimp*`。绝不清理 IndexedDB / OPFS / localStorage；首次访问须联网加载激活，清除站点数据后须重新联网加载。
+- CI 接入：`.github/workflows/_build-web.yml` 在 `flutter build web --release --no-web-resources-cdn` 之后、Web smoke / E2E / 打包 zip 之前执行 `npm ci --prefix tool/web_sw` 与 `node tool/build_web_sw.mjs --dir build/web`，并将 `tool/web_sw/package-lock.json` 纳入 `setup-node` 缓存路径。
 - **Date**: 2026-12-28
 
 ## CI/CD / 持续集成与发布
