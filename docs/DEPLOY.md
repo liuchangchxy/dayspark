@@ -65,8 +65,8 @@ Open self-registration is disabled by default (`ALLOW_OPEN_REGISTER=0`). If you 
 3. Immediately set `ALLOW_OPEN_REGISTER=0` (or remove the line) and run `docker compose up -d` again.
    完成后立即改回 `ALLOW_OPEN_REGISTER=0`（或删掉该行），再次执行 `docker compose up -d`。
 
-`docker-compose.yml` exposes port **8787**, mounts the `dayspark-data` volume at `/data`, pins `REQUIRE_JWT_SECRET=1`, injects `JWT_SECRET` from `server/.env` (compose itself errors out if missing), and forwards `ALLOW_OPEN_REGISTER`, `TRUSTED_PROXIES`, rate-limit, and SSE cap variables (empty optional values fall back to server defaults).
-`docker-compose.yml` 映射 **8787** 端口、挂载 `dayspark-data` 卷到 `/data`、固定 `REQUIRE_JWT_SECRET=1`、从 `server/.env` 注入 `JWT_SECRET`（缺失时 compose 直接报错），并透传 `ALLOW_OPEN_REGISTER`、`TRUSTED_PROXIES` 及限流/SSE 配额变量（可选项留空时回退服务端默认值）。
+`docker-compose.yml` exposes port **8787**, mounts the `dayspark-data` volume at `/data`, pins `REQUIRE_JWT_SECRET=1`, injects `JWT_SECRET` from `server/.env` (compose itself errors out if missing), and forwards `ALLOW_OPEN_REGISTER`, `TRUSTED_PROXIES`, `MAX_USER_ATTACHMENT_BYTES`, rate-limit, and SSE cap variables (empty optional values fall back to server defaults).
+`docker-compose.yml` 映射 **8787** 端口、挂载 `dayspark-data` 卷到 `/data`、固定 `REQUIRE_JWT_SECRET=1`、从 `server/.env` 注入 `JWT_SECRET`（缺失时 compose 直接报错），并透传 `ALLOW_OPEN_REGISTER`、`TRUSTED_PROXIES`、`MAX_USER_ATTACHMENT_BYTES` 及限流/SSE 配额变量（可选项留空时回退服务端默认值）。
 
 ---
 
@@ -159,6 +159,8 @@ In addition to reverse-proxy rules, the server enforces conservative in-app defa
 - **SSE connection caps** on `GET /sync/stream` (over-limit returns `429`, `error.code = "rate_limited"`, `Retry-After: 5`, without attaching or leaking a stream):
   - `SSE_MAX_CONNECTIONS` (default `100`): global concurrent stream cap.
   - `SSE_MAX_CONNECTIONS_PER_USER` (default `5`): per-user concurrent stream cap.
+- **Per-account attachment quota (`MAX_USER_ATTACHMENT_BYTES`)**: default `1073741824` (1 GiB); unset, empty, `0`, negative or non-numeric values fall back to the default. Enforced atomically per user on `POST /attachments/upload` (single-file cap remains 25 MiB): over-quota uploads return `413` with the standard `validation` envelope and keep existing files. Capacity is released by `DELETE /attachments/<ref>`; synced `attachment` tombstones only delete metadata rows and do not free disk blobs. Before enabling `ALLOW_OPEN_REGISTER=1` on a public deployment, keep this quota enabled (and add reverse-proxy limits as defense in depth).
+  单账号附件磁盘配额 `MAX_USER_ATTACHMENT_BYTES`（默认 `1073741824` 即 1 GiB；未设、空、`0`、负数或非法值回退默认值）。`POST /attachments/upload` 按账号原子检查（单文件 25 MiB 上限不变），超额返回 `413` 标准 `validation` 信封并保留已有文件；仅 `DELETE /attachments/<ref>` 释放容量（同步的 `attachment` tombstone 只删元数据，不删磁盘 blob）。公网开启 `ALLOW_OPEN_REGISTER=1` 前应保持配额启用（并建议配合反代限流）。
 
 Put TLS in front (section 4's `tailscale serve`, or certbot + the block above).
 TLS 终止见第 4 节（`tailscale serve`）或 certbot + 上面的配置。
@@ -246,7 +248,7 @@ DaySpark 默认本地优先，无中心同步首选自备 **WebDAV / S3 兼容�
 | 腾讯 COS | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需实测是否强制虚拟主机样式 |
 | 七牛 Kodo | 未验证（需真实凭据授权后逐家联调） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证；需实测是否强制虚拟主机样式 |
 
-> **`forcePathStyle` 实现现状**：配置层 `CloudS3Config` 支持 `forcePathStyle`（默认 `true`，即路径样式 `https://endpoint/bucket/key`；设为 `false` 为虚拟主机样式 `https://bucket.endpoint/key`，见 `lib/domain/sync/cloud/cloud_s3_config.dart`）。基线 `11ba5f11` 设置页（`lib/ui/r9/pages/settings/account_settings.dart`）尚未暴露 `forcePathStyle` 开关；若某厂商要求虚拟主机样式，须确认客户端已提供该开关再完成 UI 联调。另注意：`verifyEtagBeforeWrite = true` 仅缩小忽略条件头网关的并发窗口，不能替代服务端原子 `If-Match` / `If-None-Match`。
+> **`forcePathStyle` 实现现状**：配置层 `CloudS3Config` 支持 `forcePathStyle`（默认 `true`，即路径样式 `https://endpoint/bucket/key`；设为 `false` 为虚拟主机样式 `https://bucket.endpoint/key`，见 `lib/domain/sync/cloud/cloud_s3_config.dart`）。提交 `5c7c8f78` 起设置页（`lib/ui/r9/pages/settings/account_settings.dart`）已提供 S3 高级「路径样式访问」开关（默认开启，读取/测试连接/保存/清除全链路生效，清除配置后重置为默认开启）；若某厂商要求虚拟主机样式，在设置页关闭该开关后完成 UI 联调。另注意：`verifyEtagBeforeWrite = true` 仅缩小忽略条件头网关的并发窗口，不能替代服务端原子 `If-Match` / `If-None-Match`。
 
 ### 8.2 WebDAV providers / WebDAV 服务矩阵
 
@@ -264,5 +266,5 @@ DaySpark 默认本地优先，无中心同步首选自备 **WebDAV / S3 兼容�
 - [ ] **过期条件写拒绝**：使用过期 ETag 发 `If-Match`、或对已存在对象发 `If-None-Match: *`，服务端应拒绝覆盖（WebDAV 判定 `412`；S3 判定 `412` 或 `409`）。
 - [ ] **冲突重合并**：双端离线改动同一文档后先后同步，触发 `CloudPreconditionFailed` 后自动重读、字段级 LWW 重合并并重新写入（`maxMergeRetries = 3`）。
 - [ ] **双端收敛**：覆盖新增、修改、软删（tombstone）与端到端加密文档；校验两轮同步后双端结果一致，且缺失/错误口令不覆盖远端密文。
-- [ ] **`forcePathStyle`（仅 S3）**：记录目标厂商实际所需的 URL 样式（`true` 路径样式 / `false` 虚拟主机样式），若需 `false` 则同步补齐设置页开关并复验。
+- [ ] **`forcePathStyle`（仅 S3）**：记录目标厂商实际所需的 URL 样式（`true` 路径样式 / `false` 虚拟主机样式），并在设置页对应切换「路径样式访问」开关后复验。
 
