@@ -1,0 +1,6 @@
+// Keep the macOS Widget extension version and build number aligned with the
+// host app (pubspec.yaml -> Flutter-Generated.xcconfig) without pulling in
+// Pods-Runner flags.
+FLUTTER_BUILD_NAME = 1.0
+FLUTTER_BUILD_NUMBER = 1
+#include? "../Flutter/ephemeral/Flutter-Generated.xcconfig"
