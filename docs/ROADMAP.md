@@ -6,6 +6,20 @@
 
 **R10：正式产品质量收口（`v0.36.0`，2026-12-22 起）。** 主分支 `main` 已发布 `v0.36.0`（合并提交 `d55c74ca`），CI 与 Release 工作流均通过。本轮冻结新功能扩张：不启动 P2 `FocusSessions`，不重启旧功能 PR；唯一主线是按真实用户流程完成产品验收，并集中修复阻塞正式可用的问题。项目真实状态以本文件与 [验收记录](evidence/r10-product-closure-2026-12-22.md) 为准。
 
+### 2026-12-28 同步方式方向决策、自备存储实现与真机验收
+
+- **方向拍板**：基于 2026-12-26 调研讨论与 2026-12-28 拍板，确立「自备存储（WebDAV / S3 兼容）为无中心首选，自托管 `server/` 降级为可选模式，中继/隧道为备选，消费网盘不优先」（决策见 `DECISIONS.md` `[2026-12-28]`，对比与状态见 [cloud-sync-providers.md](cloud-sync-providers.md)）。
+- **已实现与提交**：
+  - 共享 LWW 仲裁：`9691256b`（`packages/dayspark_contracts/lib/src/lww.dart`，服务端与客户端共用）。
+  - WebDAV Provider + E2E 加密：`60219010`（`CloudSyncSource.webdav`，`isWired=true`，`pointycastle` AES-256-GCM + PBKDF2，条件写 `If-Match`/`If-None-Match` + 412 重试，单文档 `/dayspark/state.json`，本地 HTTP 桩 E2E）。
+  - S3 兼容 Provider：`eee4d9d4`（`CloudSyncSource.s3`，`isWired=true`，`aws_common` + `aws_signature_v4` 纯 Dart SigV4，复用 `CloudSyncEngine`/`CloudStateCipher`，`<prefix>/dayspark/state.json`，`If-Match`/`If-None-Match` + 写前 `HEAD` ETag 兜底；本地 moto 5.2.7 实测原生强制条件写）。
+  - 后台同步重建与云盘互斥：`c2fcfaed` / `bca794b5`（`workmanager ^0.9.0`，仅服务自托管 `SyncEngine`；云盘源激活时自动取消并跳过）。
+  - 自动化验证：`test/domain/sync/cloud/` 56 项通过、全量 `flutter test` 1566 项通过（本地证据 `.local/webdav-3392-20261228-2315/`、`.local/s3-3492-20261228-2330/`，不随仓库分发）。
+- **真机双设备与后台同步验收**：本地证据 `.local/sync-accept-20261228-2355/REPORT.md`（不随仓库分发；被测提交 `bca794b5`，自托管 server + Windows 桌面 Debug + MuMu Android 15 Debug）。
+  - **PASS 范围**：基础双设备同步（SSE A→B ~29ms、B→A ~86ms）、断网入队与自动重连（以停/启自托管 server 代替桥接模拟器飞行模式）、字段级 LWW 冲突合并（C1 PASS；C2 双端同为墓碑）、600 条大收件箱分页拉取（2.96s）、回前台补同步、重建 Debug APK 后的 WorkManager 后台 Isolate 冷唤醒拉取（含 401 自动 refresh）及 WebDAV / 登出互斥门控。
+  - **已知观察**：① 预建旧 `--no-pub` APK 的 `GeneratedPluginRegistrant.java` 缺 `WorkmanagerPlugin` 注册导致初次 F 项 FAIL，执行 `flutter build apk --debug` 重建后 PASS（新增原生插件后避免带 `--no-pub` 构建）；② 基线 `_baselineSweep` 按 DS-001 仅扫描 `sync_id IS NULL` 行，已带 `sync_id` 且无 outbox 的历史记录不会自动上传；③ C2 墓碑态在双端一致（`deleted=1, rev=3`），但本地缓存 `status`/`deleted_at` 快照不完全字节相等。
+- **待办与限制**：真实云厂商 API 联调（AWS S3 / R2 / OSS / COS / 七牛）需账号密钥（`human_required`）；六家消费网盘枚举未接线，client ID 与审核属 `human_required`；中继/隧道远程访问待评估（任务 `01a2afeb-35c0`）；WebDAV/S3 后台唤醒不在当前范围；S3 表单未暴露 `forcePathStyle` 开关（配置层默认 `true`）；iOS `BGAppRefreshTask` 真机唤醒（需 Mac）与 Android Doze 自然批处理唤醒未测；`r9_workspace_dock_order` 为本地偏好未跨端同步（r13 §7.3）。
+
 ### 2026-12-24 体验修复与文档收口（四批，Android 模拟器测试响铃已复核，真机待验收）
 
 用户于 2026-12-24 依据 [UX 缺陷与功能宣称审计](qa/ux-bug-audit-2026-12-24.md) 授权全量修复：
@@ -147,9 +161,10 @@
 
 - **平台实测**：Android widget 启动器布局、iOS 通知冷启动及 widget / Quick Add 交互仍需真机或模拟器证据；Windows Android 验收与 APK 构建优先派到 Windows 环境；旧 CI 或构建通过不代表这些交互已验收。
 - **原生入口**：外部深链、通知动作与 Widget 创建的端到端路径需在真实设备上复验；本轮已修正代码侧的身份与失败保留契约，但平台层仍待证据。通知的排期/报告/取消已在 macOS 用真实插件验证；Android（MuMu Android 15）已验证排期/回读/替换/取消、精确闹钟（`RTC_WAKEUP`，`exactAllowReason=policy_permission`）与真实投递（`dumpsys notification` 可见标题、正文与动作），详见 [CONSTRAINTS](CONSTRAINTS.md)「Android 真机（MuMu）验证记录」。**仍未验收**：设备重启后提醒恢复（MuMu 对清单接收器跳过 `BOOT_COMPLETED` 派发，属模拟器策略限制，需真机复验）、iOS 真机投递与冷启动、通知动作点击写入、权限撤回/时区变化/跨 DST 真机行为。
-- **跨设备同步**：多人/多设备的冲突与离线合并仍以服务器与真实账号环境为准；本机验证覆盖的是状态显示与失败提示，不等同于同步语义全链路验收。
+- **跨设备同步**：自托管 server 的双设备真机矩阵已完成验收（Windows 桌面 Debug + MuMu Android 15 Debug：SSE 基础同步、停/启 server 断网入队与重连、LWW 冲突合并、600 条大收件箱分页拉取、回前台补同步均 PASS，详见上方「2026-12-28」小节与本地证据 `.local/sync-accept-20261228-2355/REPORT.md`，不随仓库分发）。**仍未测**：iOS `BGAppRefreshTask` 真机唤醒（需 Mac）、Android Doze 自然批处理、真实物理飞行模式切换、真实云厂商（AWS S3 / R2 / OSS / COS / 七牛）账号联调与消费网盘 OAuth。
 - **Windows 桌面悬浮窗（剩余项）**：本机真实桌面已验证显示/隐藏、快速添加、勾选完成、置顶、拖动、缩放、关闭、重开恢复、打开主窗口与主/小组件数据同步；**未验证**：隐私锁开启时的锁定占位（需先设 PIN）、多显示器/不同 DPI 切换下的位置校正、第二引擎的 `path_provider_windows`/`shared_preferences_windows` 插件注册（本机 debug 构建下均正常工作，但 release 构建未实测）、高并发写下的 SQLite 锁竞争。P3-1 多实例/托盘快速添加仍为待办。
-- **后台同步**：已重建（移植自 `2cafec98`，2026-12-28），只走系统调度（Android WorkManager / iOS BGAppRefreshTask，15 分钟最小间隔，不接推送）；当前仅服务自托管 `SyncEngine`，`cloud_sync_source=webdav` 等云盘源激活时自动取消并跳过（WebDAV 后台唤醒不在本轮范围）。真实双设备与 iOS 真机唤醒仍待验收。
+- **后台同步**：已重建（移植自 `2cafec98`，2026-12-28），只走系统调度（Android WorkManager / iOS BGAppRefreshTask，15 分钟最小间隔，不接推送）；当前仅服务自托管 `SyncEngine`，`cloud_sync_source` 为云盘源（如 `webdav`、`s3`）时自动取消并跳过（WebDAV/S3 后台唤醒不在本轮范围）。Android WorkManager 已在重建后的 Debug APK 上经 `jobscheduler run -f` 强制触发冷唤醒与门控验收 PASS；**仍未测**：iOS `BGAppRefreshTask` 真机唤醒（需 Mac）与 Android Doze 自然批处理唤醒。
+- **同步路线待办**：中继/隧道远程访问评估（任务 `01a2afeb-35c0`，备选轻量方向）；真实云厂商账号联调（S3/R2/OSS/COS/七牛）与六家消费网盘 client ID/审核（`human_required`）。
 
 Phase 3 / PR #123 的差异清单与阶段证据（`docs/evidence/r9.1-phase3-*`、`docs/evidence/r9.1-integration/`）是历史资料，不再作为当前验收清单；其中仍然真实的缺陷已并入上述问题域。其他历史待办保留在 [历史路线图](archive/baseline-2026-12/ROADMAP-legacy.md)，状态可能过期。
 

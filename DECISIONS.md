@@ -587,3 +587,23 @@ Flutter 是正式全端框架；运行中的 R9.1 原型定义视觉与交互，
   - 附件先写行后写文件 → 判错代价：上传失败会留下「未上传」行（用户可见的降级状态），但不会产生无人知晓的孤儿文件，且离线可用。
   - blob 删除尽力而为 → 判错代价：接受服务端孤儿文件，需要运维偶尔清理，换取离线删除不被阻断。
   - zip 备份 → 判错代价：备份不再是可直接阅读的纯 JSON，需要额外 `archive` 依赖；换来附件本体随包走、恢复后能真正打开。
+
+### [2026-12-28] 同步方式方向决策：自备存储（WebDAV/S3）为首选，自托管 Server 降级为可选模式
+- **触发背景**：既有 `server/` 自托管同步按旧基线「自托管 NAS 优先」建成（outbox → push/pull → 服务端字段级 LWW + SSE + 前台 15s 轮询 + 后台 15 分钟周期）。2026-12-26 经四轮讨论与外部方案扩展调研，用户质疑「让普通用户自建中心化服务器或依赖消费网盘不切实际」；2026-12-28 用户拍板优先走「自备存储」路线（先 WebDAV 后 S3 兼容），并将本决策落盘作为后续开发与审计依据。
+- **核心决策**：
+  1. **自备存储（WebDAV / S3 兼容对象存储）为无中心首选路线**（已实现并提交：共享 LWW `9691256b`、WebDAV `60219010`、S3 兼容 `eee4d9d4`）。客户端端到端加密（`CloudStateCipher`：AES-256-GCM + PBKDF2-HMAC-SHA256，口令/原始密钥本地保存不离端，信封元数据作 GCM AAD）+ 客户端字段级 LWW 合并（与服务端共用 `packages/dayspark_contracts/lib/src/lww.dart`）+ 条件写（`If-Match` / `If-None-Match` + ETag；S3 另默认开启写前 `HEAD` ETag 兜底）+ 412 重读重合并。单文档对象结构（WebDAV 默认 `/dayspark/state.json`，S3 默认 `<prefix>/dayspark/state.json`）；唯一活动同步源互斥，切源迁移全量快照。
+  2. **自托管 `server/` 降级为可选模式，而非默认或唯一同步方式**：既有自托管能力保留可用，但默认安装与首次体验不依赖中心服务器，以本地优先。
+  3. **消费网盘不作为首选路线**：见 `docs/cloud-sync-providers.md`。百度网盘与 115 为 `GATED`（实名/人工审核门槛），夸克网盘为 `UNAVAILABLE`（无官方 API）；Google Drive 无原生条件写，OneDrive / Dropbox 有原生条件写，但三者均需真人注册开发者应用并内置 client ID。六家消费网盘枚举暂保留在 `CloudSyncSource` 中，`isWired == false`。
+  4. **中继 / 隧道型远程访问为备选轻量方向**：参考 T3 Code（Cloudflare Tunnel + 配对码 + 设备审批）、Syncthing 公共中继、Tailscale、Home Assistant Cloud/Link，只转发不存明文，用于自托管 `server/` 用户免公网 IP 连接；待评估（DaySpark 任务 `01a2afeb-35c0`）。
+  5. **暂不采用 CRDT、变更日志或商业同步引擎**：沿用既有字段级 LWW + 全量快照单文档 + 条件写核心，与 `server/` 共用合并规则，避免引入额外日志/CRDT/中心数据库复杂度。本轮扩展调研对照（2026-12-26）覆盖：Syncthing、Tailscale、DecSync、Joplin、Obsidian（Sync / Remotely Save）、Anytype、Standard Notes、Notesnook、EteSync、Taskwarrior 3 TaskChampion、KeePass 2.x、floccus、CouchDB / PouchDB、PowerSync / ElectricSQL / RxDB、Home Assistant Cloud / Link（详细对比与可借鉴模式见 `docs/cloud-sync-providers.md` §6）。
+- **对应 SPEC 章节**：`SPEC.md` 权威边界指向的 `docs/DATA_CONTRACTS.md`「同步与账号隔离」及 `design/opendesign/v1-r9.1-2026-11-29/R9.1_SPEC.md` §23「后端与同步必须补齐的契约」（与 §27.4 系统日历双向同步正交）。
+- **影响范围**：
+  - 文档：`DECISIONS.md`、`docs/ROADMAP.md`、`docs/cloud-sync-providers.md`（另 `bca794b5` 已补充 `docs/CONSTRAINTS.md` 与 `docs/ROADMAP.md` 后台同步说明）。
+  - 代码：`packages/dayspark_contracts/lib/src/lww.dart`、`server/lib/src/sync/lww.dart`、`lib/domain/sync/cloud/*`（`cloud_sync_settings.dart`、`cloud_sync_state.dart`、`cloud_sync_backend.dart`、`cloud_sync_engine.dart`、`cloud_state_cipher.dart`、`cloud_webdav_config.dart`、`webdav_backend.dart`、`cloud_s3_config.dart`、`s3_backend.dart`）、`lib/domain/sync/sync_outbox.dart`、`lib/domain/sync/background_sync*.dart`、`lib/domain/providers/{cloud_sync_provider,background_sync_provider,sync_client_provider,account_provider}.dart`、`lib/ui/r9/pages/settings/account_settings.dart`、`lib/ui/r9/pages/me_page.dart`、`lib/l10n/r9_settings_strings.dart`。
+  - 范围边界与待办：后台同步（`c2fcfaed` / `bca794b5`）目前仅服务自托管 `SyncEngine`，云盘源（`isCloudDrive`）激活时自动取消并跳过（WebDAV/S3 后台唤醒不在当前范围）；S3 设置表单暂未暴露 `forcePathStyle` 开关（配置层支持，默认 `true`）；真实云厂商 API 联调与消费网盘 client ID 属 `human_required`。
+- **Rulings 裁定披露**：
+  - 自备存储采用单文档状态快照而非变更日志 → 判错代价：大文档或多设备高并发时需整体读写与 412 重试，带宽开销随数据量增长；但免去日志压缩、GC、乱序重放与跨对象一致性。
+  - 自托管 `server/` 降级为可选模式而非默认/唯一 → 判错代价：既有自托管用户仍可继续使用，但默认安装与首次体验不依赖服务器、以本地优先，历史文档中「自托管优先」表述需后续逐步对齐。
+  - S3 条件写发送 `If-Match` / `If-None-Match: *` 并默认开启写前 `HEAD` ETag 兜底 → 判错代价：每次写入多一次 `HEAD` 请求，且对忽略条件头的旧网关在 HEAD→PUT 之间仍有 TOCTOU 窗口；但对合规服务端（本地 moto 5.2.7 实测）原子强制。
+  - 优先复用成熟开源实现而非自造轮子 → 判错代价：引入 `pointycastle ^4.0.0`、`aws_common ^0.7.15`、`aws_signature_v4 ^0.6.13`（避免 `minio` 的 `xml ^6` 与 `excel_plus` 冲突）、`workmanager ^0.9.0` 并受其版本约束；但显著降低加密、SigV4 签名与系统后台调度风险。
+- **验证摘要**：`test/domain/sync/cloud/` 56 项通过、全量 `flutter test` 1566 项通过（本地证据 `.local/webdav-3392-20261228-2315/`、`.local/s3-3492-20261228-2330/`，不随仓库分发）；自托管真机双设备与 WorkManager 验收见本地证据 `.local/sync-accept-20261228-2355/REPORT.md`（不随仓库分发）。真实云厂商账号联调（AWS S3 / R2 / OSS / COS / 七牛）与 iOS `BGAppRefreshTask` 真机唤醒尚未验证。
