@@ -322,4 +322,31 @@ void main() {
     expect(find.textContaining('Alpha stale'), findsNothing);
     expect(find.textContaining('Beta fresh'), findsWidgets);
   });
+
+  r9TestWidgets('search input reserves vertical padding for descenders on mobile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      initialQuery: const {'open': 'search'},
+    );
+    await tester.pumpAndSettle();
+
+    final fieldFinder = find.byType(TextField).first;
+    await tester.enterText(fieldFinder, 'abcdefghijklmnopqrstuvwxyz gjpqy');
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(fieldFinder);
+    final decoration = field.decoration!;
+    expect(decoration.isCollapsed, isNot(isTrue));
+    final padding = decoration.contentPadding! as EdgeInsets;
+    expect(padding.top, greaterThanOrEqualTo(4));
+    expect(padding.bottom, greaterThanOrEqualTo(4));
+    expect(tester.takeException(), isNull);
+  });
 }

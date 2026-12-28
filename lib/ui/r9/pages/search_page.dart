@@ -416,7 +416,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
           const SizedBox(width: 2),
           Expanded(
             child: Container(
-              height: 40,
+              constraints: const BoxConstraints(minHeight: 40),
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: ds.surface,
@@ -480,7 +480,8 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
         color: ds.ink,
       ),
       decoration: InputDecoration(
-        isCollapsed: true,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 4),
         hintText: mobile ? r9s.searchPlaceholderMobile : r9s.searchPlaceholder,
         hintStyle: R9Type.composerInput.copyWith(
           fontSize: mobile ? 14 : 15,
