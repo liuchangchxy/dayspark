@@ -43,16 +43,17 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           set -euo pipefail
-          # Full matrix: main pushes, scheduled sweeps, manual runs, and PRs
-          # carrying the ci:full label.
+          # Full matrix: scheduled sweeps, manual runs, and PRs carrying the
+          # ci:full label. Both PRs and pushes to main are scoped by changed
+          # paths so merging a verified PR does not unconditionally re-run
+          # the entire platform matrix.
           all=false
           case "$EVENT_NAME" in
             schedule|workflow_dispatch) all=true ;;
-            push)
-              if [ "$REF" = "refs/heads/main" ]; then all=true; fi ;;
             pull_request)
               case ",${PR_LABELS:-}," in
                 *,ci:full,*) all=true ;;
@@ -71,17 +72,21 @@ jobs:
           full=false
 
           if [ "$all" = "false" ]; then
-            if [ -z "$PR_BASE" ] || ! git cat-file -e "$PR_BASE^{commit}" 2>/dev/null; then
+            DIFF_BASE="$PR_BASE"
+            if [ -z "$DIFF_BASE" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              DIFF_BASE="$PUSH_BEFORE"
+            fi
+            if [ -z "$DIFF_BASE" ] || ! git cat-file -e "$DIFF_BASE^{commit}" 2>/dev/null; then
               full=true
             else
-              CHANGED=$(git diff --name-only "$PR_BASE" HEAD)
+              CHANGED=$(git diff --name-only "$DIFF_BASE" HEAD)
               if [ -z "$CHANGED" ]; then
                 full=true
               else
                 while IFS= read -r file; do
                   [ -z "$file" ] && continue
                   case "$file" in
-                    docs/*|design/*|research/*|.claude/*|.agents/*|*.md|LICENSE|NOTICE|.gitattributes|.gitignore)
+                    docs/*|design/*|research/*|.claude/*|.agents/*|*.md|LICENSE|NOTICE|.gitattributes|.gitignore|t3.json)
                       ;;
                     server/*|tool/mcp_stdio_wrapper/*|tool/dayspark_cli/*)
                       server=true ;;
@@ -90,10 +95,10 @@ jobs:
                     packages/dayspark_recurrence/*)
                       flutter_test=true; recurrence=true; web_build=true ;;
                     lib/*|assets/*|l10n.yaml)
-                      # Pure Dart/app changes: tests plus the fast Web release
-                      # build and real-device E2E flows. Use the ci:full label
-                      # for the full platform build matrix.
-                      flutter_test=true; web_build=true; android_e2e=true ;;
+                      # Pure Dart/app changes: unit/widget tests plus the fast
+                      # Web release build. Android E2E runs on android/*,
+                      # patrol_test/*, ci:full, weekly schedule, or manual runs.
+                      flutter_test=true; web_build=true ;;
                     pubspec.yaml|pubspec.lock)
                       flutter_test=true; full=true ;;
                     test/*|integration_test/*|test_driver/*|analysis_options.yaml)
