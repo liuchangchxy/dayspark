@@ -26,6 +26,8 @@ void main() {
       expect(config.dbPath, './data/dayspark.db');
       expect(config.port, 8787);
       expect(config.allowOpenRegister, isFalse);
+      expect(config.maxUserAttachmentBytes, defaultMaxUserAttachmentBytes);
+      expect(defaultMaxUserAttachmentBytes, 1024 * 1024 * 1024);
       expect(config.trustedProxies, isEmpty);
       expect(config.sseMaxConnections, defaultSseMaxConnections);
       expect(config.sseMaxConnectionsPerUser, defaultSseMaxConnectionsPerUser);
@@ -149,6 +151,26 @@ void main() {
       );
     });
 
+    test('MAX_USER_ATTACHMENT_BYTES parses positive ints and falls back otherwise', () {
+      expect(
+        Config.fromEnv(const {
+          'JWT_SECRET': 'real-secret',
+          'MAX_USER_ATTACHMENT_BYTES': '2048',
+        }).maxUserAttachmentBytes,
+        2048,
+      );
+      for (final raw in ['', '0', '-1', 'abc']) {
+        expect(
+          Config.fromEnv({
+            'JWT_SECRET': 'real-secret',
+            'MAX_USER_ATTACHMENT_BYTES': raw,
+          }).maxUserAttachmentBytes,
+          defaultMaxUserAttachmentBytes,
+          reason: 'expected default fallback for "$raw"',
+        );
+      }
+    });
+
     test('TRUSTED_PROXIES parses valid IP/CIDR entries and fails fast on invalid ones', () {
       expect(
         Config.fromEnv(const {
@@ -196,6 +218,7 @@ void main() {
         'RATE_LIMIT_OAUTH_REGISTER_PER_MIN',
         'SSE_MAX_CONNECTIONS',
         'SSE_MAX_CONNECTIONS_PER_USER',
+        'MAX_USER_ATTACHMENT_BYTES',
       ]) {
         expect(compose, contains('$key:'), reason: 'missing $key in compose');
       }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'http.dart';
 import 'rate_limit.dart';
 
 const String serverVersion = '0.1.0';
@@ -14,6 +15,7 @@ class Config {
     this.refreshTtl = const Duration(days: 30),
     this.sseHeartbeat = const Duration(seconds: 25),
     this.attachmentDir = './data/attachments',
+    this.maxUserAttachmentBytes = defaultMaxUserAttachmentBytes,
     this.allowOpenRegister = false,
     this.trustedProxies = const [],
     this.sseMaxConnections = defaultSseMaxConnections,
@@ -61,6 +63,11 @@ class Config {
       port: int.tryParse(env['PORT'] ?? '') ?? 8787,
       jwtSecret: isMissingOrDefault ? insecureDevJwtSecret : rawSecret,
       attachmentDir: env['ATTACHMENT_DIR'] ?? './data/attachments',
+      maxUserAttachmentBytes: _positiveInt(
+        env,
+        'MAX_USER_ATTACHMENT_BYTES',
+        defaultMaxUserAttachmentBytes,
+      ),
       allowOpenRegister: env['ALLOW_OPEN_REGISTER'] == '1',
       trustedProxies: trustedProxies,
       sseMaxConnections: _positiveInt(
@@ -119,6 +126,11 @@ class Config {
   /// volume in Docker) so a container rebuild does not take user files with
   /// it while the SQLite db survives.
   final String attachmentDir;
+
+  /// Per-account total attachment storage quota in bytes (default 1 GiB).
+  /// Enforced atomically on `POST /attachments/upload` and released by
+  /// `DELETE /attachments/<ref>`.
+  final int maxUserAttachmentBytes;
 
   /// Open self-registration (`POST /auth/register`) is closed by default so a
   /// public deployment cannot be abused for unlimited accounts or argon2 load.

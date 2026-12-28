@@ -2,6 +2,7 @@ import 'package:dayspark/domain/providers/cloud_sync_provider.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_webdav_config.dart';
+import 'package:dayspark/ui/r9/primitives.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -291,6 +292,7 @@ void main() {
     await chooseS3(tester);
 
     await tester.enterText(find.byType(TextField).at(0), 'invalid-endpoint');
+    await tester.pump();
     await tester.ensureVisible(find.text('Save'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
@@ -302,6 +304,7 @@ void main() {
 
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'https://s3.example.com');
+    await tester.pump();
     await tester.ensureVisible(find.text('Save'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
@@ -340,4 +343,81 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(await PrefsCloudS3ConfigStore(prefs).load(), isNull);
   });
+
+  r9TestWidgets(
+    'S3 path-style toggle defaults on, passes through test/save/restore, and resets on clear',
+    (tester) async {
+      CloudS3Config? lastTestedConfig;
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        overrides: [
+          cloudSyncBackendFactoryProvider.overrideWithValue((config) => backend),
+          cloudS3BackendFactoryProvider.overrideWithValue((config) {
+            lastTestedConfig = config;
+            return backend;
+          }),
+        ],
+      );
+      await openAccount(tester);
+      await chooseS3(tester);
+
+      final toggleLabel = find.text('Path-style addressing (advanced)');
+      expect(toggleLabel, findsOneWidget);
+      expect(tester.widget<R9Switch>(find.byType(R9Switch)).value, isTrue);
+
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'https://s3.example.com');
+      await tester.enterText(fields.at(2), 'my-bucket');
+      await tester.enterText(fields.at(4), 'ak');
+      await tester.enterText(fields.at(5), 'sk');
+
+      // Flip off -> virtual-hosted style.
+      await tester.ensureVisible(toggleLabel);
+      await tester.pumpAndSettle();
+      await tester.tap(toggleLabel);
+      await tester.pumpAndSettle();
+      expect(tester.widget<R9Switch>(find.byType(R9Switch)).value, isFalse);
+
+      // Test connection must receive forcePathStyle=false.
+      await tester.ensureVisible(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      expect(lastTestedConfig, isNotNull);
+      expect(lastTestedConfig!.forcePathStyle, isFalse);
+
+      // Save persists forcePathStyle=false and displays virtual-hosted target URI.
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final prefs = await SharedPreferences.getInstance();
+      final saved = await PrefsCloudS3ConfigStore(prefs).load();
+      expect(saved, isNotNull);
+      expect(saved!.forcePathStyle, isFalse);
+      expect(
+        find.text('https://my-bucket.s3.example.com/dayspark/state.json'),
+        findsOneWidget,
+      );
+
+      // Leave and reopen Account & sync: restored switch stays false.
+      await tester.tap(find.byIcon(Icons.arrow_back).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Account & sync').first);
+      await tester.pumpAndSettle();
+      expect(tester.widget<R9Switch>(find.byType(R9Switch)).value, isFalse);
+
+      // Clear resets switch back to default true and clears persisted pref.
+      await tester.ensureVisible(find.text('Clear S3 settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear S3 settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear S3 settings').last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<R9Switch>(find.byType(R9Switch)).value, isTrue);
+      expect(prefs.getBool('cloud_s3_force_path_style'), isNull);
+      expect(await PrefsCloudS3ConfigStore(prefs).load(), isNull);
+    },
+  );
 }

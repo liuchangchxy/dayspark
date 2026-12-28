@@ -51,6 +51,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   bool _davSaving = false;
   bool _davTesting = false;
   bool _s3Seeded = false;
+  bool _s3ForcePathStyle = true;
   bool _s3Saving = false;
   bool _s3Testing = false;
   bool _switchingSource = false;
@@ -88,7 +89,8 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     final serverSync = ref.watch(syncStatusProvider);
     final cloudSync = ref.watch(cloudSyncStatusProvider);
     final davConfig = ref.watch(cloudWebDavConfigProvider).valueOrNull;
-    final s3Config = ref.watch(cloudS3ConfigProvider).valueOrNull;
+    final s3ConfigAsync = ref.watch(cloudS3ConfigProvider);
+    final s3Config = s3ConfigAsync.valueOrNull;
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final settings = ref.watch(syncSettingsProvider).valueOrNull;
     if (!_seeded && settings?.baseUrl != null) {
@@ -108,7 +110,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _davPassphrase.text = davConfig.passphrase ?? '';
       _davSeeded = true;
     }
-    if (s3 && !_s3Seeded && s3Config != null) {
+    if (s3 && !_s3Seeded && !s3ConfigAsync.isLoading && s3Config != null) {
       _s3Endpoint.text = s3Config.endpoint;
       _s3Region.text = s3Config.region;
       _s3Bucket.text = s3Config.bucket;
@@ -116,6 +118,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _s3AccessKey.text = s3Config.accessKey;
       _s3SecretKey.text = s3Config.secretKey;
       _s3Passphrase.text = s3Config.passphrase ?? '';
+      _s3ForcePathStyle = s3Config.forcePathStyle;
       _s3Seeded = true;
     }
     final loggedIn = state?.email != null;
@@ -593,6 +596,15 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
               hint: s.webDavPassphraseHint,
               obscure: true,
             ),
+            R9SettingsToggleRow(
+              label: s.s3ForcePathStyle,
+              description: s.s3ForcePathStyleDesc,
+              value: _s3ForcePathStyle,
+              divider: false,
+              onChanged: busy
+                  ? null
+                  : (value) => setState(() => _s3ForcePathStyle = value),
+            ),
             if (_s3Error != null) R9SettingsFormError(_s3Error!),
             if (_s3Notice != null)
               Padding(
@@ -719,6 +731,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       accessKey: accessKey,
       secretKey: secretKey,
       passphrase: passphrase.isEmpty ? null : passphrase,
+      forcePathStyle: _s3ForcePathStyle,
     );
   }
 
@@ -806,6 +819,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _s3AccessKey.clear();
       _s3SecretKey.clear();
       _s3Passphrase.clear();
+      _s3ForcePathStyle = true;
       _s3Error = null;
       _s3Notice = null;
       _s3Seeded = false;

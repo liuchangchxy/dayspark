@@ -28,6 +28,8 @@ services:
       RATE_LIMIT_OAUTH_REGISTER_PER_MIN: "${RATE_LIMIT_OAUTH_REGISTER_PER_MIN:-}"
       SSE_MAX_CONNECTIONS: "${SSE_MAX_CONNECTIONS:-}"
       SSE_MAX_CONNECTIONS_PER_USER: "${SSE_MAX_CONNECTIONS_PER_USER:-}"
+      # Optional per-account attachment quota in bytes; empty falls back to 1 GiB.
+      MAX_USER_ATTACHMENT_BYTES: "${MAX_USER_ATTACHMENT_BYTES:-}"
     volumes:
       - dayspark-data:/data
 

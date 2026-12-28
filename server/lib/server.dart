@@ -92,6 +92,7 @@ class AppServer {
       db: db,
       auth: auth,
       storageDir: config.attachmentDir,
+      maxUserBytes: config.maxUserAttachmentBytes,
     );
     registerSyncRoutes(router, db: db, auth: auth, notifySeq: _notifySeq);
     registerStreamRoutes(

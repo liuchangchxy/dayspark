@@ -851,6 +851,12 @@ class R9SettingsStrings {
   String get s3BucketHint => _t('my-dayspark-bucket', 'my-dayspark-bucket');
   String get s3PathPrefix => _t('路径前缀', 'Path prefix');
   String get s3PathPrefixHint => _t('可选，如 apps/notes', 'Optional, e.g. apps/notes');
+  String get s3ForcePathStyle =>
+      _t('使用路径样式访问（高级）', 'Path-style addressing (advanced)');
+  String get s3ForcePathStyleDesc => _t(
+    '开启：endpoint/bucket/key（兼容 MinIO 与多数自建网关）；关闭：bucket.endpoint/key（虚拟主机样式）。',
+    'On: endpoint/bucket/key (MinIO and most custom gateways). Off: bucket.endpoint/key (virtual-hosted style).',
+  );
   String get s3AccessKey => _t('Access Key', 'Access key');
   String get s3AccessKeyHint => _t('必填', 'Required');
   String get s3SecretKey => _t('Secret Key', 'Secret key');

@@ -317,6 +317,53 @@ void main() {
       expect(await store.load(), isNull);
       expect(secure, isEmpty);
     });
+
+    test('PrefsCloudS3ConfigStore persists forcePathStyle=false, defaults missing to true, and clears it', () async {
+      final secure = <String, String>{};
+      const channel = MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            final args = (call.arguments as Map).cast<String, dynamic>();
+            final key = args['key'] as String?;
+            switch (call.method) {
+              case 'read':
+                return key == null ? null : secure[key];
+              case 'write':
+                secure[key!] = args['value'] as String;
+                return null;
+              case 'delete':
+                secure.remove(key);
+                return null;
+              default:
+                return null;
+            }
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = PrefsCloudS3ConfigStore(prefs);
+
+      await store.save(makeConfig(forcePathStyle: false));
+      expect(prefs.getBool('cloud_s3_force_path_style'), isFalse);
+      final loadedFalse = await store.load();
+      expect(loadedFalse!.forcePathStyle, isFalse);
+
+      // Missing key falls back to true for backward compatibility.
+      await prefs.remove('cloud_s3_force_path_style');
+      final loadedDefault = await store.load();
+      expect(loadedDefault!.forcePathStyle, isTrue);
+
+      await store.save(makeConfig(forcePathStyle: false));
+      await store.clear();
+      expect(prefs.getBool('cloud_s3_force_path_style'), isNull);
+      expect(await store.load(), isNull);
+    });
   });
 
   group('S3Backend', () {
