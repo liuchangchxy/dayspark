@@ -1,7 +1,12 @@
+import 'package:dayspark/core/theme/app_theme.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
-import 'package:drift/drift.dart' show Value;
+import 'package:dayspark/domain/records/todo_hierarchy.dart';
+import 'package:dayspark/l10n/r9_locale.dart';
 import 'package:dayspark/ui/r9/primitives.dart';
+import 'package:dayspark/ui/r9/widgets.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/r9_harness.dart';
@@ -170,5 +175,175 @@ void main() {
     )..where((t) => t.parentId.equals(parentId))).get();
     expect(subtasks.single.summary, '执行项');
     expect(subtasks.single.spaceId, 'dayspark');
+  });
+
+  r9TestWidgets('detail direct subtask row shows aggregated descendant badge', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, desktop: true);
+    final parentId = await openParent(tester, db);
+    final calendarId = (await db.select(db.calendars).get()).first.id;
+    final childId = await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calendarId,
+        summary: '查资料',
+        parentId: Value(parentId),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calendarId,
+        summary: '读论文',
+        parentId: Value(childId),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await scrollDetailTo(tester, find.text('1 项未完成'));
+    expect(find.text('1 项未完成'), findsOneWidget);
+
+    // Completing the only grandchild switches the direct subtask's badge to
+    // "all done" while keeping the original done/total head intact.
+    final grandchild = await (db.select(
+      db.todos,
+    )..where((t) => t.summary.equals('读论文'))).getSingle();
+    await (db.update(db.todos)..where((t) => t.id.equals(grandchild.id))).write(
+      const TodosCompanion(status: Value('COMPLETED')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已全部结束'), findsOneWidget);
+    expect(find.text('1 项未完成'), findsNothing);
+  });
+
+  group('R9TodoRow hierarchy path and descendant badge', () {
+    Widget buildRow({
+      required Todo todo,
+      required List<Todo> ancestorPath,
+      required TodoDescendantStats stats,
+      VoidCallback? onOpenParent,
+      VoidCallback? onOpenSubtasks,
+      bool compact = false,
+      double width = 900,
+    }) {
+      return ProviderScope(
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          theme: AppTheme.light(),
+          home: MediaQuery(
+            data: MediaQueryData(size: Size(width, 800)),
+            child: Scaffold(
+              body: SizedBox(
+                width: width,
+                child: R9TodoRow(
+                  todo: todo,
+                  today: DateTime(2026, 12, 29),
+                  calendars: const {},
+                  compact: compact,
+                  ancestorPath: ancestorPath,
+                  descendantStats: stats,
+                  onOpenParent: onOpenParent,
+                  onOpenSubtasks: onOpenSubtasks,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Todo makeTodo(int id, String summary) => Todo(
+      id: id,
+      calendarId: 1,
+      summary: summary,
+      status: 'NEEDS-ACTION',
+      priority: 0,
+      sortOrder: 0,
+      recurrenceRevision: 0,
+      percentComplete: 0,
+      createdAt: DateTime(2026, 12, 29),
+      updatedAt: DateTime(2026, 12, 29),
+      serverRev: 0,
+    );
+
+    r9TestWidgets('shows full path, descendant badge and fires callbacks', (
+      tester,
+    ) async {
+      final root = makeTodo(1, '阶段一');
+      final parent = makeTodo(2, '写论文');
+      final leaf = makeTodo(3, '查资料');
+      var parentOpens = 0;
+      var subtaskOpens = 0;
+      await tester.pumpWidget(
+        buildRow(
+          todo: leaf,
+          ancestorPath: [root, parent],
+          stats: const TodoDescendantStats(total: 10, incomplete: 3),
+          onOpenParent: () => parentOpens++,
+          onOpenSubtasks: () => subtaskOpens++,
+        ),
+      );
+
+      expect(find.text('阶段一 › 写论文'), findsOneWidget);
+      expect(find.text('3 项未完成'), findsOneWidget);
+      expect(find.byTooltip('含所有层级的子任务'), findsOneWidget);
+
+      await tester.tap(find.text('阶段一 › 写论文'));
+      await tester.pump();
+      expect(parentOpens, 1);
+
+      await tester.tap(find.text('3 项未完成'));
+      await tester.pump();
+      expect(subtaskOpens, 1);
+    });
+
+    r9TestWidgets('compact path keeps only direct parent and ellipsises middle', (
+      tester,
+    ) async {
+      final root = makeTodo(1, '阶段一');
+      final parent = makeTodo(2, '写论文');
+      final leaf = makeTodo(3, '查资料');
+      await tester.pumpWidget(
+        buildRow(
+          todo: leaf,
+          ancestorPath: [root, parent],
+          stats: const TodoDescendantStats(total: 3, incomplete: 0),
+          compact: true,
+          width: 320,
+        ),
+      );
+      expect(find.text('… › 写论文'), findsOneWidget);
+      expect(find.text('已全部结束'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    r9TestWidgets('childless todo renders neither path nor badge', (tester) async {
+      final leaf = makeTodo(3, '查资料');
+      await tester.pumpWidget(
+        buildRow(
+          todo: leaf,
+          ancestorPath: const [],
+          stats: const TodoDescendantStats.empty(),
+        ),
+      );
+      expect(find.text('查资料'), findsOneWidget);
+      expect(find.byType(R9DescendantBadge), findsNothing);
+      expect(find.byTooltip('含所有层级的子任务'), findsNothing);
+    });
+
+    r9TestWidgets('English copy uses the same l10n table', (tester) async {
+      addTearDown(() => R9Locale.code = 'zh');
+      R9Locale.code = 'en';
+      final parent = makeTodo(2, 'Write paper');
+      final leaf = makeTodo(3, 'Collect sources');
+      await tester.pumpWidget(
+        buildRow(
+          todo: leaf,
+          ancestorPath: [parent],
+          stats: const TodoDescendantStats(total: 4, incomplete: 2),
+        ),
+      );
+      expect(find.text('Write paper'), findsOneWidget);
+      expect(find.text('2 open'), findsOneWidget);
+    });
   });
 }

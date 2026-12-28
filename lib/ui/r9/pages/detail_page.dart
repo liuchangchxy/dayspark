@@ -3694,6 +3694,8 @@ class _SubtasksSection extends ConsumerWidget {
     final subtasks =
         ref.watch(subtasksProvider(parent.id)).valueOrNull ?? const <Todo>[];
     if (subtasks.isEmpty) return _EmptyHint(l.noSubtasks);
+    // Shared hierarchy index: no per-row `watchSubtasks()` subscriptions.
+    final hierarchy = ref.watch(todoHierarchyProvider).valueOrNull;
     // `.sub-row{min-height:42px}` on desktop; `.m-scroll .sub-row` lifts the
     // phone row to 48px. `.sub-row` rows carry a bottom hairline.
     final mobile = MediaQuery.sizeOf(context).width < R9Size.desktopBreakpoint;
@@ -3774,6 +3776,14 @@ class _SubtasksSection extends ConsumerWidget {
                               color: ds.faint,
                             ),
                           ),
+                          if (hierarchy != null &&
+                              hierarchy.statsFor(subtask.id).hasChildren) ...[
+                            const SizedBox(height: 2),
+                            R9DescendantBadge(
+                              stats: hierarchy.statsFor(subtask.id),
+                              compact: mobile,
+                            ),
+                          ],
                         ],
                       ),
                     ),

@@ -9,6 +9,7 @@ import '../../domain/providers/shortcuts_provider.dart';
 import '../../domain/providers/task_allocations_provider.dart';
 import '../../domain/providers/todo_pin.dart';
 import '../../domain/providers/todos_ui_prefs_provider.dart';
+import '../../domain/records/todo_hierarchy.dart';
 import '../../l10n/r9_shortcut_strings.dart';
 import '../../l10n/r9_strings.dart';
 import 'composer_draft.dart';
@@ -51,6 +52,10 @@ class R9TodoRow extends ConsumerWidget {
     this.selectable = true,
     this.onSelect,
     this.onLongPress,
+    this.ancestorPath,
+    this.descendantStats,
+    this.onOpenParent,
+    this.onOpenSubtasks,
   });
 
   final Todo todo;
@@ -107,6 +112,17 @@ class R9TodoRow extends ConsumerWidget {
   final bool selectable;
   final VoidCallback? onSelect;
   final VoidCallback? onLongPress;
+
+  /// Root-to-direct-parent chain for a nested todo. Empty/null draws no path.
+  /// Tapping the path opens the direct parent via [onOpenParent].
+  final List<Todo>? ancestorPath;
+
+  /// Aggregated descendant progress across all depths. Only drawn when
+  /// [TodoDescendantStats.hasChildren] is true; tapping opens the subtask
+  /// section via [onOpenSubtasks].
+  final TodoDescendantStats? descendantStats;
+  final VoidCallback? onOpenParent;
+  final VoidCallback? onOpenSubtasks;
 
   bool get _hasRowMenu =>
       !selectionMode &&
@@ -338,10 +354,20 @@ class R9TodoRow extends ConsumerWidget {
                       ),
                     ],
                   ),
+                  if (ancestorPath != null && ancestorPath!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    _R9ParentPath(
+                      path: ancestorPath!,
+                      compact: compact,
+                      enabled: !selectionMode && onOpenParent != null,
+                      onTap: onOpenParent,
+                    ),
+                  ],
                   if (meta.isNotEmpty ||
                       isAgent ||
                       hasAutonomy ||
-                      todo.priority > 0) ...[
+                      todo.priority > 0 ||
+                      (descendantStats?.hasChildren ?? false)) ...[
                     const SizedBox(height: 3),
                     // R13-4 P2-5: the flags wrap onto a second line instead of
                     // overflowing a narrow/large-text row; the calendar meta
@@ -351,11 +377,16 @@ class R9TodoRow extends ConsumerWidget {
                         final priorityWidth = todo.priority > 0 ? 67.0 : 0.0;
                         const badgeReserve = 70.0;
                         const autonomyReserve = 86.0;
+                        final descendantWidth =
+                            (descendantStats?.hasChildren ?? false)
+                                ? (compact ? 88.0 : 120.0)
+                                : 0.0;
                         final metaWidth =
                             (box.maxWidth -
                                     priorityWidth -
                                     (isAgent ? badgeReserve : 0.0) -
                                     (hasAutonomy ? autonomyReserve : 0.0) -
+                                    descendantWidth -
                                     16)
                                 .clamp(0.0, double.infinity)
                                 .toDouble();
@@ -409,6 +440,13 @@ class R9TodoRow extends ConsumerWidget {
                               ),
                             if (isAgent) const R9AgentBadge(),
                             if (hasAutonomy) R9AutonomyBadge(autonomy: autonomy),
+                            if (descendantStats != null &&
+                                descendantStats!.hasChildren)
+                              R9DescendantBadge(
+                                stats: descendantStats!,
+                                compact: compact,
+                                onTap: selectionMode ? null : onOpenSubtasks,
+                              ),
                           ],
                         );
                       },
@@ -505,6 +543,68 @@ class R9TodoRow extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The root-to-direct-parent chain under a nested todo's title. Desktop shows
+/// the complete path; compact phone rows keep the direct parent and ellipsise
+/// any longer ancestry so the row never overflows. Semantics expose the full
+/// `A › B › C` path regardless of visual truncation.
+class _R9ParentPath extends StatelessWidget {
+  const _R9ParentPath({
+    required this.path,
+    required this.compact,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final List<Todo> path;
+  final bool compact;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final separator = r9s.parentPathSeparator;
+    final fullPath = path.map((todo) => todo.summary).join(separator);
+    final visible = compact && path.length > 1
+        ? '…$separator${path.last.summary}'
+        : fullPath;
+    final style = R9Type.micro.copyWith(fontSize: 10.5, color: ds.muted);
+    final text = Text(
+      visible,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final child = Semantics(
+      label: fullPath,
+      button: enabled,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.subdirectory_arrow_right, size: 11, color: ds.muted),
+          const SizedBox(width: 2),
+          Flexible(child: text),
+        ],
+      ),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: compact ? 220 : 520,
+      ),
+      child: enabled
+          ? InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: child,
+              ),
+            )
+          : child,
     );
   }
 }
