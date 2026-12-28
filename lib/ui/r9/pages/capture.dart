@@ -434,8 +434,12 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   }
 
   List<R9Suggestion> _nlpSuggestions(R9ComposerDraft draft) {
-    if (draft.suggestions.isEmpty) return const [];
-    final nlp = draft.suggestions.first.result;
+    final active = [
+      for (final suggestion in draft.suggestions)
+        if (suggestion.source == draft.title) suggestion,
+    ];
+    if (active.isEmpty) return const [];
+    final nlp = active.first.result;
     if (nlp.dateError != null || nlp.timeError != null || nlp.repeatError != null) {
       return const [];
     }
@@ -445,7 +449,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
     // composer, where there is room to choose between them.
     final primaryDate = nlp.date;
     return [
-      for (final suggestion in draft.suggestions)
+      for (final suggestion in active)
         if (suggestion.action == R9SuggestionAction.due &&
                 suggestion.result.date == primaryDate ||
             suggestion.action == R9SuggestionAction.repeat)

@@ -307,8 +307,13 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
   }
 
   Widget _suggestions(BuildContext context, R9ComposerDraft draft) {
+    final active = [
+      for (final suggestion in draft.suggestions)
+        if (suggestion.source == draft.title) suggestion,
+    ];
+    if (active.isEmpty) return const SizedBox.shrink();
     final ds = context.r9;
-    final nlp = draft.suggestions.first.result;
+    final nlp = active.first.result;
     if (nlp.dateError != null || nlp.timeError != null || nlp.repeatError != null) {
       return Container(
         margin: EdgeInsets.symmetric(horizontal: widget.mobile ? 16 : 12),
@@ -340,7 +345,7 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Icon(Icons.auto_awesome_outlined, size: 12, color: ds.warn),
-          for (final suggestion in draft.suggestions)
+          for (final suggestion in active)
             _suggestionButton(
               context,
               draft,

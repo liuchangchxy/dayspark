@@ -401,6 +401,8 @@ class R9ComposerAttachment {
 }
 
 class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
+  int _persistEpoch = 0;
+
   @override
   R9ComposerDraft? build() {
     // Restore asynchronously: `build` must stay synchronous, and the composer
@@ -423,12 +425,16 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
 
   Future<void> _restore() async {
     if (!_hasBinding) return;
+    final epoch = _persistEpoch;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(r9ComposerDraftPrefKey);
-      if (raw == null) return;
+      if (raw == null || epoch != _persistEpoch) return;
       final restored = _draftFromJson(jsonDecode(raw));
-      if (restored != null && restored.hasContent && state == null) {
+      if (restored != null &&
+          restored.hasContent &&
+          state == null &&
+          epoch == _persistEpoch) {
         state = restored;
       }
     } catch (error, stack) {
@@ -438,6 +444,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
 
   void _persist() {
     final draft = state;
+    final epoch = ++_persistEpoch;
     if (draft == null || !draft.hasContent) {
       unawaited(_clearPersisted());
       return;
@@ -446,6 +453,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
     unawaited(() async {
       try {
         final prefs = await SharedPreferences.getInstance();
+        if (epoch != _persistEpoch) return;
         await prefs.setString(
           r9ComposerDraftPrefKey,
           jsonEncode(_draftToJson(draft)),
@@ -683,7 +691,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
       }
       var next = existing.copyWith(origin: seed.origin);
       if (seed.title != null && next.title.isEmpty) {
-        next = next.copyWith(title: seed.title);
+        next = next.copyWith(title: seed.title, suggestions: const []);
       }
       if ((seed.location ?? '').isNotEmpty && next.location.isEmpty) {
         next = next.copyWith(location: seed.location);
@@ -740,6 +748,9 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
           captureDate: null,
         );
       }
+      if (next.suggestions.any((item) => item.source != next.title)) {
+        next = next.copyWith(suggestions: const []);
+      }
       state = next;
       _persist();
       return;
@@ -749,6 +760,7 @@ class R9ComposerNotifier extends Notifier<R9ComposerDraft?> {
   }
 
   void close() {
+    _persistEpoch++;
     state = null;
     unawaited(_clearPersisted());
   }
