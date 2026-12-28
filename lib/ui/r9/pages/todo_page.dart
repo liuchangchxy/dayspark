@@ -11,6 +11,7 @@ import '../../../domain/providers/todo_pin_provider.dart';
 import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/providers/todos_ui_prefs_provider.dart';
+import '../../../domain/records/todo_hierarchy.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/records/writers/todo_batch_writer.dart';
 import '../../../l10n/r9_calendar_strings.dart';
@@ -300,12 +301,20 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         ref.watch(allActiveTaskAllocationsProvider).valueOrNull ??
         const <TaskAllocationCalendarItem>[];
     final recent = ref.watch(r9RecentDoneProvider);
+    final includeSubtasks = workspace.todoMode == R9TodoMode.all &&
+        workspace.includeSubtasks;
+    // Flat mode reads the single shared hierarchy index; top-level modes keep
+    // their existing top-level DAO queries.
+    final hierarchyAsync = includeSubtasks
+        ? ref.watch(todoHierarchyProvider)
+        : AsyncValue<TodoHierarchy>.data(TodoHierarchy.empty);
     final requiredData = [
       pending,
       completed,
       unplanned,
       ref.watch(actionTaskInstanceStatesProvider),
       ref.watch(allActiveTaskAllocationsProvider),
+      if (includeSubtasks) hierarchyAsync,
     ];
     final loadError = requiredData.where((value) => value.hasError).firstOrNull;
     // A failed refresh over an already-rendered list is a warning, not an
@@ -324,6 +333,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ref.invalidate(unplannedTodosProvider);
               ref.invalidate(actionTaskInstanceStatesProvider);
               ref.invalidate(allActiveTaskAllocationsProvider);
+              ref.invalidate(allTodosIncludingSubtasksProvider);
             },
           ),
         ),
@@ -342,6 +352,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       allocationMap.putIfAbsent(item.todo.id, () => []).add(item);
     }
 
+    final hierarchy = hierarchyAsync.valueOrNull ?? TodoHierarchy.empty;
     // The desktop head and the phone 待安排 door count the same rows the
     // planning sheet lists: unscheduled todos visible under the workspace
     // filters and not hidden from the calendar.
@@ -352,18 +363,36 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       ...pending.valueOrNull ?? const <Todo>[],
       ...unplanned.valueOrNull ?? const <Todo>[],
     ];
-    final active = allPending
-        .where((todo) => _passFilter(todo, workspace, tagMap))
-        .toList();
+    // Flat mode counts every incomplete depth under the workspace filters;
+    // top-level mode keeps the original root-only count and row set.
+    final flatFiltered = includeSubtasks
+        ? hierarchy.items
+            .where((todo) => _passFilter(todo, workspace, tagMap))
+            .toList()
+        : <Todo>[];
+    final active = includeSubtasks
+        ? flatFiltered.where(TodoHierarchy.isIncomplete).toList()
+        : allPending
+            .where((todo) => _passFilter(todo, workspace, tagMap))
+            .toList();
     final uniqueActive = {
       for (final todo in active) todo.id: todo,
     }.values.toList();
-    final completedFiltered = (completed.valueOrNull ?? const [])
-        .where((todo) => _passFilter(todo, workspace, tagMap))
-        .toList();
+    final completedFiltered = includeSubtasks
+        ? flatFiltered
+            .where((todo) => todo.status == 'COMPLETED')
+            .toList()
+        : (completed.valueOrNull ?? const [])
+            .where((todo) => _passFilter(todo, workspace, tagMap))
+            .toList();
     final todoById = <int, Todo>{
-      for (final todo in allPending) todo.id: todo,
-      for (final todo in completed.valueOrNull ?? const <Todo>[]) todo.id: todo,
+      if (includeSubtasks) ...{
+        for (final todo in hierarchy.items) todo.id: todo,
+      } else ...{
+        for (final todo in allPending) todo.id: todo,
+        for (final todo in completed.valueOrNull ?? const <Todo>[])
+          todo.id: todo,
+      },
     };
     final todoBySync = <String, Todo>{
       for (final todo in todoById.values)
@@ -396,6 +425,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         allocationMap: allocationMap,
         recent: recent,
         todoById: todoById,
+        hierarchy: hierarchy,
+        reorderable: !includeSubtasks,
       ),
       R9TodoMode.due => _dueList(
         context,
@@ -470,6 +501,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                     ref.invalidate(unplannedTodosProvider);
                     ref.invalidate(actionTaskInstanceStatesProvider);
                     ref.invalidate(allActiveTaskAllocationsProvider);
+                    ref.invalidate(allTodosIncludingSubtasksProvider);
                   },
                 ),
               ],
@@ -485,6 +517,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             workspace,
             uniqueActive,
             unscheduledCount: unscheduledCount,
+            openCount: active.length,
+            topLevelOpenCount: uniqueActive.length,
           ),
         // todo.js `todoDesktop` puts the rail under the head in All and Due;
         // mobile.js keeps it for the Due tab only (`.m-rail`), so a phone's
@@ -560,6 +594,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 todos: uniqueActive,
               ),
             ),
+          if (workspace.todoMode == R9TodoMode.all)
+            _includeSubtasksToggle(context, ref, workspace),
           Expanded(
             child: Align(
               alignment: Alignment.topCenter,
@@ -726,11 +762,17 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     R9Workspace workspace,
     List<Todo> active, {
     required int unscheduledCount,
+    required int openCount,
+    required int topLevelOpenCount,
   }) {
     final ds = context.r9;
-    final count = workspace.todoMode == R9TodoMode.due
-        ? r9s.dueOn(r9Md(workspace.browseDate))
-        : r9s.openItems(active.length);
+    final count = switch (workspace.todoMode) {
+      R9TodoMode.due => r9s.dueOn(r9Md(workspace.browseDate)),
+      R9TodoMode.all when workspace.includeSubtasks =>
+        r9s.openItems(openCount),
+      R9TodoMode.all => r9s.openItemsTopLevel(topLevelOpenCount),
+      R9TodoMode.unscheduled => r9s.openItems(active.length),
+    };
     final tabs = R9Segmented<R9TodoMode>(
       value: workspace.todoMode,
       onChanged: (mode) {
@@ -750,7 +792,13 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       padding: const EdgeInsets.only(top: 20, bottom: 4),
       child: Row(
         children: [
-          tabs,
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: tabs,
+            ),
+          ),
           const SizedBox(width: 14),
           Expanded(
             flex: 2,
@@ -761,6 +809,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               style: R9Type.meta.copyWith(color: ds.muted),
             ),
           ),
+          if (workspace.todoMode == R9TodoMode.all) ...[
+            _includeSubtasksToggle(context, ref, workspace),
+            const SizedBox(width: 8),
+          ],
           R9Button(
             label: r9s.select,
             small: true,
@@ -778,6 +830,43 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Compact two-option switch for the flat all-todos scope. Uses the same
+  /// segment vocabulary as the mode tabs; `FittedBox` keeps narrow desktops
+  /// and large text scales from overflowing the head row.
+  Widget _includeSubtasksToggle(
+    BuildContext context,
+    WidgetRef ref,
+    R9Workspace workspace,
+  ) {
+    final toggle = R9Segmented<bool>(
+      value: workspace.includeSubtasks,
+      mini: true,
+      onChanged: (value) => ref
+          .read(r9WorkspaceProvider.notifier)
+          .setIncludeSubtasks(value),
+      options: [
+        R9SegmentedOption(true, r9s.includeSubtasks),
+        R9SegmentedOption(false, r9s.onlyTopLevel),
+      ],
+    );
+    if (!context.r9Desktop) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: toggle,
+          ),
+        ),
+      );
+    }
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: toggle,
     );
   }
 
@@ -1382,6 +1471,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required Map<int, List<TaskAllocationCalendarItem>> allocationMap,
     required List<R9RecentDone> recent,
     required Map<int, Todo> todoById,
+    required TodoHierarchy hierarchy,
+    required bool reorderable,
   }) {
     final showDone = !(ref.watch(hideCompletedProvider).valueOrNull ?? false);
     final sixThings = ref.watch(sixThingsModeProvider);
@@ -1467,6 +1558,27 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         if (!pinnedIds.contains(todo.id)) todo,
     ];
 
+    // Row hierarchy decoration is derived from the shared index, never from a
+    // per-row query. Invalid parents yield null callbacks, so a path click only
+    // opens a valid direct parent in this row's hierarchy.
+    List<Todo>? ancestorPathFor(Todo todo) {
+      final path = hierarchy.ancestorPath(todo.id);
+      return path.isEmpty ? null : path;
+    }
+
+    VoidCallback? onOpenParentFor(Todo todo) {
+      final parentId = todo.parentId;
+      if (parentId == null) return null;
+      final parent = hierarchy.byId[parentId];
+      if (parent == null || hierarchy.ancestorPath(todo.id).isEmpty) return null;
+      return () => ref.read(r9WorkspaceProvider.notifier).openTodo(parent.id);
+    }
+
+    VoidCallback? onOpenSubtasksFor(Todo todo) =>
+        hierarchy.statsFor(todo.id).hasChildren
+            ? () => ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id)
+            : null;
+
     Widget pinnedRow(R9RecentDone record) {
       final todo = todoById[record.todoId]!;
       final selectable = _noteRow(todo, record.occurrence, done: true);
@@ -1484,6 +1596,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         selectable: selectable,
         onSelect: selectable ? () => _toggleSelected(todo.id) : null,
         onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+        ancestorPath: ancestorPathFor(todo),
+        descendantStats: hierarchy.statsFor(todo.id),
+        onOpenParent: onOpenParentFor(todo),
+        onOpenSubtasks: onOpenSubtasksFor(todo),
         onToggle: () => _toggle(
           context,
           ref,
@@ -1541,6 +1657,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         selectable: selectable,
         onSelect: selectable ? () => _toggleSelected(todo.id) : null,
         onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+        ancestorPath: ancestorPathFor(todo),
+        descendantStats: hierarchy.statsFor(todo.id),
+        onOpenParent: onOpenParentFor(todo),
+        onOpenSubtasks: onOpenSubtasksFor(todo),
         // A skipped instance has no deadline to report; the next live
         // occurrence will supply one.
         showDue: skipped ? false : null,
@@ -1595,6 +1715,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         count: overdue.length + pinnedIn('overdue').length,
         workspace: workspace,
         sortMode: sortMode,
+        reorderable: reorderable,
         render: (todo, reorderIndex) =>
             liveRow(todo, 'overdue', reorderIndex: reorderIndex),
       ),
@@ -1610,6 +1731,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         count: dueToday.length + pinnedIn('today').length,
         workspace: workspace,
         sortMode: sortMode,
+        reorderable: reorderable,
         render: (todo, reorderIndex) =>
             liveRow(todo, 'today', reorderIndex: reorderIndex),
         slotCap: sixThings ? 6 : null,
@@ -1624,6 +1746,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         count: series.length + pinnedIn('series').length,
         workspace: workspace,
         sortMode: sortMode,
+        reorderable: reorderable,
         render: (todo, reorderIndex) =>
             liveRow(todo, 'series', reorderIndex: reorderIndex),
       ),
@@ -1637,6 +1760,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         count: later.length + pinnedIn('later').length,
         workspace: workspace,
         sortMode: sortMode,
+        reorderable: reorderable,
         render: (todo, reorderIndex) =>
             liveRow(todo, 'later', reorderIndex: reorderIndex),
       ),
@@ -1650,6 +1774,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         count: none.length + pinnedIn('none').length,
         workspace: workspace,
         sortMode: sortMode,
+        reorderable: reorderable,
         render: (todo, reorderIndex) =>
             liveRow(todo, 'none', reorderIndex: reorderIndex),
       ),
@@ -1681,6 +1806,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               selectable: selectable,
               onSelect: selectable ? () => _toggleSelected(todo.id) : null,
               onLongPress: selectable ? () => _enterSelection(todo.id) : null,
+              ancestorPath: ancestorPathFor(todo),
+              descendantStats: hierarchy.statsFor(todo.id),
+              onOpenParent: onOpenParentFor(todo),
+              onOpenSubtasks: onOpenSubtasksFor(todo),
               onToggle: () => _toggle(context, ref, todo, null, done: true),
               onOpen: () =>
                   ref.read(r9WorkspaceProvider.notifier).openTodo(todo.id),

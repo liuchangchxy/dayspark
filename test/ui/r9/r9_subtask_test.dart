@@ -1,16 +1,15 @@
+import '../../support/r9_harness.dart';
 import 'package:dayspark/core/theme/app_theme.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/todo_hierarchy.dart';
 import 'package:dayspark/l10n/r9_locale.dart';
 import 'package:dayspark/ui/r9/primitives.dart';
 import 'package:dayspark/ui/r9/widgets.dart';
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../support/r9_harness.dart';
-
 /// Subtasks are real to-dos with a parent. The prototype does not draw them,
 /// but the product's hierarchy has to keep working in the rebuilt detail pane.
 void main() {
@@ -345,5 +344,98 @@ void main() {
       expect(find.text('Write paper'), findsOneWidget);
       expect(find.text('2 open'), findsOneWidget);
     });
+  });
+
+  /// Flat view shows every depth on its own due/priority group, keeps
+  /// unfinished children of completed ancestors visible, and passes the shared
+  /// hierarchy metadata to each row.
+  r9TestWidgets('flat All shows nested subtasks under completed ancestors', (
+    tester,
+  ) async {
+    final db = await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final cal = (await db.select(db.calendars).get()).first.id;
+    final root = await seedTodo(
+      db,
+      summary: 'Phase root',
+      dueDate: today,
+      status: 'COMPLETED',
+    );
+    final stageId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: cal,
+            summary: 'Stage',
+            dueDate: Value(today),
+            status: const Value('COMPLETED'),
+            parentId: Value(root),
+          ),
+        );
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: cal,
+            summary: 'Action leaf',
+            dueDate: Value(today.add(const Duration(days: 1))),
+            parentId: Value(stageId),
+          ),
+        );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('To-dos').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Done').last);
+    await tester.pumpAndSettle();
+
+    // Every depth is listed; the unfinished leaf outlives its completed chain.
+    expect(find.text('Phase root'), findsOneWidget);
+    expect(find.text('Stage'), findsOneWidget);
+    expect(find.text('Action leaf'), findsOneWidget);
+  });
+
+  /// Per-task workspace filters apply to each flat row's own fields, including
+  /// nested subtasks.
+  r9TestWidgets('flat All filters subtasks by their own fields', (tester) async {
+    final db = await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    final cal = (await db.select(db.calendars).get()).first.id;
+    final containerId = await seedTodo(db, summary: 'Container');
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: cal,
+            summary: 'Autonomous child',
+            parentId: Value(containerId),
+            aiAutonomy: Value(aiAutonomyAutonomous),
+          ),
+        );
+    await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: cal,
+            summary: 'Human child',
+            parentId: Value(containerId),
+            aiAutonomy: Value(aiAutonomyHumanRequired),
+          ),
+        );
+    await tester.pumpAndSettle();
+
+    // Open the filter sheet in All and pick the autonomous option.
+    await tester.tap(find.text('To-dos').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Filter').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI can do it').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Autonomous child'), findsOneWidget);
+    expect(find.text('Human child'), findsNothing);
+    expect(find.text('Container'), findsNothing);
   });
 }
