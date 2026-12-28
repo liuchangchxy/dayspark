@@ -53,6 +53,8 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
         .get();
   }
 
+  static const int _searchInlineIdLimit = 200;
+
   /// §14.2/§14.3: event title, notes, location, tag name and calendar name
   /// all match; relevance runs exact title → prefix → contains → tag/calendar
   /// → location → notes, then the nearest start within a tier.
@@ -62,64 +64,117 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
     int offset = 0,
     SearchFilter filter = const SearchFilter(),
     DateTime? now,
-  }) {
+  }) async {
     final pattern = SearchPattern(query);
-    if (pattern.needle.isEmpty) return Future.value(const <Event>[]);
+    if (pattern.needle.isEmpty) return const <Event>[];
+    // Events carry no completion state, so a status filter leaves them out.
+    if (filter.status != SearchStatusFilter.any) return const <Event>[];
     final range = filter.resolveRange(now ?? DateTime.now());
-    final summary = events.summary.lower();
-    final notes = events.description.lower();
-    final location = events.location.lower();
-    final tagHit = existsQuery(
-      select(eventTags).join([
-        innerJoin(tags, tags.id.equalsExp(eventTags.tagId)),
-      ])..where(
-        eventTags.eventId.equalsExp(events.id) &
-            tags.name.lower().like(pattern.contains, escapeChar: kSearchLikeEscape),
-      ),
+
+    // Pre-resolve the small calendars/tags tables instead of running
+    // correlated EXISTS subqueries twice per event row (WHERE + ORDER BY).
+    final calQuery = selectOnly(calendars)
+      ..addColumns([calendars.id])
+      ..where(
+        calendars.name.like(pattern.contains, escapeChar: kSearchLikeEscape) &
+            (filter.calendarId == null
+                ? const Constant(true)
+                : calendars.id.equals(filter.calendarId!)),
+      );
+    final matchedCalendarIds = await calQuery
+        .map((row) => row.read(calendars.id)!)
+        .get();
+    final matchedTagIds = await (selectOnly(tags)
+          ..addColumns([tags.id])
+          ..where(
+            tags.name.like(pattern.contains, escapeChar: kSearchLikeEscape),
+          ))
+        .map((row) => row.read(tags.id)!)
+        .get();
+
+    final calendarHit = matchedCalendarIds.isEmpty
+        ? null
+        : matchedCalendarIds.length == 1
+        ? events.calendarId.equals(matchedCalendarIds.single)
+        : matchedCalendarIds.length <= _searchInlineIdLimit
+        ? events.calendarId.isIn(matchedCalendarIds)
+        : events.calendarId.isInQuery(calQuery);
+    final tagHit = matchedTagIds.isEmpty
+        ? null
+        : events.id.isInQuery(
+            selectOnly(eventTags)
+              ..addColumns([eventTags.eventId])
+              ..where(
+                matchedTagIds.length <= _searchInlineIdLimit
+                    ? eventTags.tagId.isIn(matchedTagIds)
+                    : eventTags.tagId.isInQuery(
+                        selectOnly(tags)
+                          ..addColumns([tags.id])
+                          ..where(
+                            tags.name.like(
+                              pattern.contains,
+                              escapeChar: kSearchLikeEscape,
+                            ),
+                          ),
+                      ),
+              ),
+          );
+    final tagOrCalHit = tagHit == null
+        ? calendarHit
+        : calendarHit == null
+        ? tagHit
+        : (calendarHit | tagHit);
+
+    // SQLite's built-in LIKE and COLLATE NOCASE fold ASCII A-Z only, matching
+    // asciiLowerCase() and SQLite's built-in lower() without allocating a
+    // lowercased copy of every column value during full scans.
+    final summary = events.summary;
+    final notes = events.description;
+    final location = events.location;
+    final summaryContains = summary.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    final calendarHit = existsQuery(
-      select(calendars)..where(
-        (c) =>
-            events.calendarId.equalsExp(c.id) &
-            c.name.lower().like(
-              pattern.contains,
-              escapeChar: kSearchLikeEscape,
-            ),
-      ),
+    final locationContains = location.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    var rank = const Variable(SearchTier.notes).iif(
-      notes.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      const Variable(SearchTier.none),
+    final notesContains = notes.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    rank = const Variable(SearchTier.location).iif(
-      location.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      rank,
+
+    // WHERE guarantees at least one field matched, so the fallback tier is
+    // notes (1). Strongest match wins, so the strongest test is applied last.
+    var rank = const Variable(SearchTier.location).iif(
+      locationContains,
+      const Variable(SearchTier.notes),
     );
-    rank = const Variable(SearchTier.tagOrCalendar).iif(
-      tagHit | calendarHit,
-      rank,
-    );
-    rank = const Variable(SearchTier.titleContains).iif(
-      summary.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      rank,
-    );
+    if (tagOrCalHit != null) {
+      rank = const Variable(SearchTier.tagOrCalendar).iif(tagOrCalHit, rank);
+    }
+    rank = const Variable(SearchTier.titleContains).iif(summaryContains, rank);
     rank = const Variable(SearchTier.titlePrefix).iif(
       summary.like(pattern.prefix, escapeChar: kSearchLikeEscape),
       rank,
     );
     rank = const Variable(SearchTier.exactTitle).iif(
-      summary.equals(pattern.needle),
+      summary.collate(Collate.noCase).equals(pattern.needle),
       rank,
     );
+
+    // Evaluate cheap integer predicates before full-text LIKE scans so high-hit
+    // calendar/tag queries short-circuit immediately.
+    var matchCondition = summaryContains | locationContains | notesContains;
+    if (tagOrCalHit != null) {
+      matchCondition = tagOrCalHit | matchCondition;
+    }
+
     return (select(events)
           ..where(
             (t) =>
                 t.deletedAt.isNull() &
-                (summary.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    notes.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    location.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    tagHit |
-                    calendarHit) &
+                matchCondition &
                 _searchFilterCondition(t, filter, range),
           )
           ..orderBy([
@@ -139,15 +194,6 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
     ({DateTime? from, DateTime? to}) range,
   ) {
     Expression<bool> condition = const Constant(true);
-    // Events carry no completion state, so a status filter leaves them out:
-    // "open" and "completed" are both to-do concepts.
-    switch (filter.status) {
-      case SearchStatusFilter.any:
-        break;
-      case SearchStatusFilter.open:
-      case SearchStatusFilter.completed:
-        condition = condition & const Constant(false);
-    }
     if (range.from != null) {
       condition = condition & t.startDt.isBiggerOrEqualValue(range.from!);
     }
@@ -158,12 +204,13 @@ class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
       condition = condition & t.calendarId.equals(filter.calendarId!);
     }
     if (filter.tagId != null) {
-      final tagHit = existsQuery(
-        select(eventTags)..where(
-          (et) => et.eventId.equalsExp(t.id) & et.tagId.equals(filter.tagId!),
-        ),
-      );
-      condition = condition & tagHit;
+      condition =
+          condition &
+          t.id.isInQuery(
+            selectOnly(eventTags)
+              ..addColumns([eventTags.eventId])
+              ..where(eventTags.tagId.equals(filter.tagId!)),
+          );
     }
     return condition;
   }

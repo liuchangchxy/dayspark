@@ -152,6 +152,8 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
         .watch();
   }
 
+  static const int _searchInlineIdLimit = 200;
+
   /// §14.2/§14.3: title, notes, tag name and calendar name all match, and
   /// the order is relevance first — exact title, title prefix, title
   /// contains, tag/calendar, then notes. Within a tier unfinished work comes
@@ -162,62 +164,109 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
     int offset = 0,
     SearchFilter filter = const SearchFilter(),
     DateTime? now,
-  }) {
+  }) async {
     final pattern = SearchPattern(query);
-    if (pattern.needle.isEmpty) return Future.value(const <Todo>[]);
+    if (pattern.needle.isEmpty) return const <Todo>[];
     final range = filter.resolveRange(now ?? DateTime.now());
-    final summary = todos.summary.lower();
-    final notes = todos.description.lower();
-    final tagHit = existsQuery(
-      select(todoTags).join([
-        innerJoin(tags, tags.id.equalsExp(todoTags.tagId)),
-      ])..where(
-        todoTags.todoId.equalsExp(todos.id) &
-            tags.name.lower().like(pattern.contains, escapeChar: kSearchLikeEscape),
-      ),
+
+    // Pre-resolve the small calendars/tags tables instead of running
+    // correlated EXISTS subqueries twice per todo row (WHERE + ORDER BY).
+    final calQuery = selectOnly(calendars)
+      ..addColumns([calendars.id])
+      ..where(
+        calendars.name.like(pattern.contains, escapeChar: kSearchLikeEscape) &
+            (filter.calendarId == null
+                ? const Constant(true)
+                : calendars.id.equals(filter.calendarId!)),
+      );
+    final matchedCalendarIds = await calQuery
+        .map((row) => row.read(calendars.id)!)
+        .get();
+    final matchedTagIds = await (selectOnly(tags)
+          ..addColumns([tags.id])
+          ..where(
+            tags.name.like(pattern.contains, escapeChar: kSearchLikeEscape),
+          ))
+        .map((row) => row.read(tags.id)!)
+        .get();
+
+    final calendarHit = matchedCalendarIds.isEmpty
+        ? null
+        : matchedCalendarIds.length == 1
+        ? todos.calendarId.equals(matchedCalendarIds.single)
+        : matchedCalendarIds.length <= _searchInlineIdLimit
+        ? todos.calendarId.isIn(matchedCalendarIds)
+        : todos.calendarId.isInQuery(calQuery);
+    final tagHit = matchedTagIds.isEmpty
+        ? null
+        : todos.id.isInQuery(
+            selectOnly(todoTags)
+              ..addColumns([todoTags.todoId])
+              ..where(
+                matchedTagIds.length <= _searchInlineIdLimit
+                    ? todoTags.tagId.isIn(matchedTagIds)
+                    : todoTags.tagId.isInQuery(
+                        selectOnly(tags)
+                          ..addColumns([tags.id])
+                          ..where(
+                            tags.name.like(
+                              pattern.contains,
+                              escapeChar: kSearchLikeEscape,
+                            ),
+                          ),
+                      ),
+              ),
+          );
+    final tagOrCalHit = tagHit == null
+        ? calendarHit
+        : calendarHit == null
+        ? tagHit
+        : (calendarHit | tagHit);
+
+    // SQLite's built-in LIKE and COLLATE NOCASE fold ASCII A-Z only, matching
+    // asciiLowerCase() and SQLite's built-in lower() without allocating a
+    // lowercased copy of every column value during full scans.
+    final summary = todos.summary;
+    final notes = todos.description;
+    final summaryContains = summary.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    final calendarHit = existsQuery(
-      select(calendars)..where(
-        (c) =>
-            todos.calendarId.equalsExp(c.id) &
-            c.name.lower().like(
-              pattern.contains,
-              escapeChar: kSearchLikeEscape,
-            ),
-      ),
+    final notesContains = notes.like(
+      pattern.contains,
+      escapeChar: kSearchLikeEscape,
     );
-    // Strongest match wins, so the strongest test is applied last: each
-    // statement overwrites the rank set by the weaker ones below it.
-    var rank = const Variable(SearchTier.notes).iif(
-      notes.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      const Variable(SearchTier.none),
-    );
-    rank = const Variable(SearchTier.tagOrCalendar).iif(
-      tagHit | calendarHit,
-      rank,
-    );
-    rank = const Variable(SearchTier.titleContains).iif(
-      summary.like(pattern.contains, escapeChar: kSearchLikeEscape),
-      rank,
-    );
+
+    // WHERE guarantees at least one field matched, so the fallback tier is
+    // notes (1). Strongest match wins, so the strongest test is applied last.
+    Expression<int> rank = const Variable(SearchTier.notes);
+    if (tagOrCalHit != null) {
+      rank = const Variable(SearchTier.tagOrCalendar).iif(tagOrCalHit, rank);
+    }
+    rank = const Variable(SearchTier.titleContains).iif(summaryContains, rank);
     rank = const Variable(SearchTier.titlePrefix).iif(
       summary.like(pattern.prefix, escapeChar: kSearchLikeEscape),
       rank,
     );
     rank = const Variable(SearchTier.exactTitle).iif(
-      summary.equals(pattern.needle),
+      summary.collate(Collate.noCase).equals(pattern.needle),
       rank,
     );
+
+    // Evaluate cheap integer predicates before full-text LIKE scans so high-hit
+    // calendar/tag queries short-circuit immediately.
+    var matchCondition = summaryContains | notesContains;
+    if (tagOrCalHit != null) {
+      matchCondition = tagOrCalHit | matchCondition;
+    }
+
     final unfinished = todos.status.isNotIn(const ['COMPLETED', 'CANCELLED']);
     final hasDue = todos.dueDate.isNotNull();
     return (select(todos)
           ..where(
             (t) =>
                 t.deletedAt.isNull() &
-                (summary.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    notes.like(pattern.contains, escapeChar: kSearchLikeEscape) |
-                    tagHit |
-                    calendarHit) &
+                matchCondition &
                 _searchFilterCondition(t, filter, range),
           )
           ..orderBy([
@@ -258,12 +307,13 @@ class TodosDao extends DatabaseAccessor<AppDatabase> with _$TodosDaoMixin {
       condition = condition & t.calendarId.equals(filter.calendarId!);
     }
     if (filter.tagId != null) {
-      final tagHit = existsQuery(
-        select(todoTags)..where(
-          (tt) => tt.todoId.equalsExp(t.id) & tt.tagId.equals(filter.tagId!),
-        ),
-      );
-      condition = condition & tagHit;
+      condition =
+          condition &
+          t.id.isInQuery(
+            selectOnly(todoTags)
+              ..addColumns([todoTags.todoId])
+              ..where(todoTags.tagId.equals(filter.tagId!)),
+          );
     }
     return condition;
   }

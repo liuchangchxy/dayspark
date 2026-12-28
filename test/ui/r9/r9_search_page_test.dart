@@ -225,4 +225,101 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Plan open task'), findsWidgets);
   });
+
+  r9TestWidgets('highlights matching substring case-insensitively in title', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: '周报Report季度Review');
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await type(tester, 'report');
+
+    final richTexts = tester.widgetList<RichText>(
+      find.descendant(
+        of: find.byType(R9SearchPage),
+        matching: find.byType(RichText),
+      ),
+    );
+    var highlighted = false;
+    for (final rt in richTexts) {
+      rt.text.visitChildren((span) {
+        if (span is TextSpan &&
+            span.text == 'Report' &&
+            span.style?.backgroundColor != null) {
+          highlighted = true;
+          return false;
+        }
+        return true;
+      });
+      if (highlighted) break;
+    }
+    expect(highlighted, isTrue);
+  });
+
+  r9TestWidgets('rapid query replacement ignores stale debounce result', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: 'Alpha only item');
+    await seedTodo(db, summary: 'Beta only item');
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.enterText(find.byType(TextField).first, 'beta');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Beta only item'), findsWidgets);
+    expect(find.textContaining('Alpha only item'), findsNothing);
+  });
+
+  r9TestWidgets('Enter during pending debounce opens new query row, not old', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: 'Alpha stale');
+    await seedTodo(db, summary: 'Beta fresh');
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await type(tester, 'alpha');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    // Change query without waiting for debounce, then press Enter immediately.
+    await tester.enterText(find.byType(TextField).first, 'beta');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Alpha stale'), findsNothing);
+    expect(find.textContaining('Beta fresh'), findsWidgets);
+  });
 }

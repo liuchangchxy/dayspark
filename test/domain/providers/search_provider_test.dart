@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -224,6 +226,316 @@ void main() {
       expect(byNotes.single.summary, 'Lunch');
       final byCalendar = await db.eventsDao.searchEvents('work', limit: 50);
       expect(byCalendar, hasLength(2));
+    });
+
+    test(
+      'calendar and tag matches beat location and notes but stay below title',
+      () async {
+        final calId = await db
+            .into(db.calendars)
+            .insert(
+              CalendarsCompanion.insert(
+                name: 'AlphaCal',
+                color: const Value('#FF9800'),
+              ),
+            );
+        final tagId = await db
+            .into(db.tags)
+            .insert(TagsCompanion.insert(name: 'alphaTag'));
+
+        // Todos: exact(6) > prefix(5) > contains(4) > tag/cal(3) > notes(1)
+        await insert(make('alpha', calendar: calId));
+        await insert(make('Alpha prefix', calendar: workId));
+        await insert(make('Middle alpha word', calendar: workId));
+        await insert(
+          make('Calendar only row', calendar: calId, notes: 'alpha note'),
+        );
+        final tagOnlyTodoId = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: workId,
+                summary: 'Tag only row',
+                description: const Value('alpha note'),
+              ),
+            );
+        await db
+            .into(db.todoTags)
+            .insert(TodoTagsCompanion.insert(todoId: tagOnlyTodoId, tagId: tagId));
+        await insert(make('Notes only row', calendar: workId, notes: 'alpha'));
+
+        final todoResults = await db.todosDao.searchTodos('ALPHA', limit: 50);
+        expect(
+          todoResults.map((t) => t.summary).toList(),
+          [
+            'alpha',
+            'Alpha prefix',
+            'Middle alpha word',
+            'Calendar only row',
+            'Tag only row',
+            'Notes only row',
+          ],
+        );
+
+        // Events: title(4) > cal/tag(3) > location(2) > notes(1)
+        await db
+            .into(db.events)
+            .insert(
+              EventsCompanion.insert(
+                calendarId: workId,
+                summary: 'Event alpha title',
+                startDt: DateTime(2026, 12, 2, 9),
+                endDt: DateTime(2026, 12, 2, 10),
+              ),
+            );
+        await db
+            .into(db.events)
+            .insert(
+              EventsCompanion.insert(
+                calendarId: calId,
+                summary: 'Event cal match',
+                startDt: DateTime(2026, 12, 2, 10),
+                endDt: DateTime(2026, 12, 2, 11),
+                location: const Value('alpha room'),
+              ),
+            );
+        final tagEventId = await db
+            .into(db.events)
+            .insert(
+              EventsCompanion.insert(
+                calendarId: workId,
+                summary: 'Event tag match',
+                startDt: DateTime(2026, 12, 2, 11),
+                endDt: DateTime(2026, 12, 2, 12),
+                description: const Value('alpha desc'),
+              ),
+            );
+        await db
+            .into(db.eventTags)
+            .insert(EventTagsCompanion.insert(eventId: tagEventId, tagId: tagId));
+        await db
+            .into(db.events)
+            .insert(
+              EventsCompanion.insert(
+                calendarId: workId,
+                summary: 'Event loc match',
+                startDt: DateTime(2026, 12, 2, 12),
+                endDt: DateTime(2026, 12, 2, 13),
+                location: const Value('Alpha Hall'),
+              ),
+            );
+        await db
+            .into(db.events)
+            .insert(
+              EventsCompanion.insert(
+                calendarId: workId,
+                summary: 'Event notes match',
+                startDt: DateTime(2026, 12, 2, 13),
+                endDt: DateTime(2026, 12, 2, 14),
+                description: const Value('alpha notes'),
+              ),
+            );
+
+        final eventResults = await db.eventsDao.searchEvents('alpha', limit: 50);
+        expect(
+          eventResults.map((e) => e.summary).toList(),
+          [
+            'Event alpha title',
+            'Event cal match',
+            'Event tag match',
+            'Event loc match',
+            'Event notes match',
+          ],
+        );
+      },
+    );
+
+    test(
+      'Chinese, mixed ASCII case, escapes and emoji match verbatim',
+      () async {
+        await insert(make('a_b literal'));
+        await insert(make('axb wildcard'));
+        await insert(make(r'path\to\file'));
+        await insert(make('pathXtoXfile'));
+        await insert(make('周报Report季度Review'));
+        await insert(make('週報繁體測試'));
+        await insert(make('周报简体测试'));
+        await insert(make('🚀火箭发布'));
+
+        expect(
+          (await db.todosDao.searchTodos('a_b', limit: 50))
+              .map((t) => t.summary),
+          ['a_b literal'],
+        );
+        expect(
+          (await db.todosDao.searchTodos(r'path\to\file', limit: 50))
+              .map((t) => t.summary),
+          [r'path\to\file'],
+        );
+        expect(
+          (await db.todosDao.searchTodos('周报report', limit: 50))
+              .map((t) => t.summary),
+          ['周报Report季度Review'],
+        );
+        expect(
+          (await db.todosDao.searchTodos('週報', limit: 50))
+              .map((t) => t.summary),
+          ['週報繁體測試'],
+        );
+        expect(
+          (await db.todosDao.searchTodos('🚀', limit: 50))
+              .map((t) => t.summary),
+          ['🚀火箭发布'],
+        );
+      },
+    );
+
+    test('handles >200 matching tags via subquery fallback', () async {
+      final todoId = await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: workId,
+              summary: 'Many tags target',
+            ),
+          );
+      for (var i = 0; i < 205; i++) {
+        final tagId = await db
+            .into(db.tags)
+            .insert(TagsCompanion.insert(name: 'bulktag_$i'));
+        if (i == 204) {
+          await db
+              .into(db.todoTags)
+              .insert(TodoTagsCompanion.insert(todoId: todoId, tagId: tagId));
+        }
+      }
+      final rows = await db.todosDao.searchTodos('bulktag', limit: 50);
+      expect(rows.map((t) => t.summary), ['Many tags target']);
+    });
+
+    test('offset pagination is non-overlapping across pages', () async {
+      for (var i = 0; i < 65; i++) {
+        await insert(
+          make(
+            'Paginate item ${i.toString().padLeft(2, '0')}',
+            due: DateTime(2026, 12, 1).add(Duration(days: i)),
+          ),
+        );
+      }
+      final page1 = await db.todosDao.searchTodos(
+        'paginate',
+        limit: kSearchPageSize + 1,
+        offset: 0,
+      );
+      expect(page1.length, kSearchPageSize + 1);
+      final p1Ids = page1.take(kSearchPageSize).map((t) => t.id).toList();
+
+      final page2 = await db.todosDao.searchTodos(
+        'paginate',
+        limit: kSearchPageSize + 1,
+        offset: kSearchPageSize,
+      );
+      expect(page2.length, 15);
+      final p2Ids = page2.map((t) => t.id).toList();
+
+      expect(p1Ids.toSet().intersection(p2Ids.toSet()), isEmpty);
+      expect({...p1Ids, ...p2Ids}, hasLength(65));
+    });
+  });
+
+  group('SearchSession isolation and pagination', () {
+    test('stale query completion does not overwrite active query', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final slowA = Completer<SearchResults>();
+      final fastB = Completer<SearchResults>();
+      final keyA = (query: 'old', filter: const SearchFilter());
+      final keyB = (query: 'new', filter: const SearchFilter());
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          searchResultsProvider(keyA).overrideWith((ref) => slowA.future),
+          searchResultsProvider(keyB).overrideWith((ref) => fastB.future),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
+
+      final subA = container.listen(searchSessionProvider(keyA), (_, __) {});
+      final subB = container.listen(searchSessionProvider(keyB), (_, __) {});
+
+      // New query finishes first.
+      fastB.complete(SearchResults([], [], query: 'new'));
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(searchSessionProvider(keyB)).valueOrNull?.query, 'new');
+
+      // Drop old query subscription before it completes, then complete it.
+      subA.close();
+      slowA.complete(SearchResults([], [], query: 'old'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(searchSessionProvider(keyB)).valueOrNull?.query, 'new');
+      subB.close();
+    });
+
+    test('loadMore appends and deduplicates rows shifted by concurrent insert', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final calId = await db
+          .into(db.calendars)
+          .insert(
+            CalendarsCompanion.insert(
+              name: 'Work',
+              color: const Value('#2196F3'),
+            ),
+          );
+      for (var i = 0; i < 55; i++) {
+        await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calId,
+                summary: 'Dedup task ${i.toString().padLeft(2, '0')}',
+                dueDate: Value(DateTime(2026, 12, 10).add(Duration(days: i))),
+              ),
+            );
+      }
+
+      const key = (query: 'dedup', filter: SearchFilter());
+      final container = ProviderContainer(
+        overrides: [databaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
+
+      final sub = container.listen(searchSessionProvider(key), (_, __) {});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      var state = container.read(searchSessionProvider(key)).valueOrNull!;
+      expect(state.todos, hasLength(kSearchPageSize));
+      expect(state.hasMoreTodos, isTrue);
+
+      // Insert a higher-ranked/earlier-due row between page 1 and page 2 so
+      // offset 50 repeats the last row from page 1.
+      await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Dedup task shifted',
+              dueDate: Value(DateTime(2026, 12, 1)),
+            ),
+          );
+
+      await container.read(searchSessionProvider(key).notifier).loadMore();
+      state = container.read(searchSessionProvider(key)).valueOrNull!;
+      final ids = state.todos.map((t) => t.id).toList();
+      expect(ids.toSet().length, ids.length);
+      expect(state.todos.length, 55);
+      expect(state.hasMoreTodos, isFalse);
+      sub.close();
     });
   });
 
