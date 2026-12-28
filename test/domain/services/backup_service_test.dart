@@ -1107,4 +1107,310 @@ void main() {
     expect(restoredAllocation.lastModifiedBy, 'human');
   });
 
+  test('summary counts active unfinished todos separately from trash while keeping total', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(calendarId: calId, summary: 'Open active'),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Completed active',
+        status: const Value('COMPLETED'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Cancelled active',
+        status: const Value('CANCELLED'),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Open trashed',
+        deletedAt: Value(DateTime.utc(2026, 12, 20)),
+      ),
+    );
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: calId,
+        summary: 'Completed trashed',
+        status: const Value('COMPLETED'),
+        deletedAt: Value(DateTime.utc(2026, 12, 21)),
+      ),
+    );
+    await db.into(db.events).insert(
+      EventsCompanion.insert(
+        calendarId: calId,
+        summary: 'Trashed event',
+        startDt: DateTime.utc(2026, 12, 20, 9),
+        endDt: DateTime.utc(2026, 12, 20, 10),
+        deletedAt: Value(DateTime.utc(2026, 12, 21)),
+      ),
+    );
+
+    final bytes = await service.exportZip();
+    final inspected = await service.inspectZip(bytes);
+    expect(inspected.summary.todos, 5);
+    expect(inspected.summary.unfinishedTodos, 1);
+    expect(inspected.summary.trashedTodos, 2);
+    expect(inspected.summary.trashItems, 3);
+    expect(inspected.summary.events, 1);
+  });
+
+  test('restoring into a fresh unused seed database reuses seed row with single default', () async {
+    // Case 1: explicit default calendar from real-shaped backup
+    final explicitJson = jsonEncode({
+      'version': 2,
+      'exportedAt': '2026-12-28T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 7,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'isDefault': true,
+          'syncId': 'cal-real-1',
+        },
+      ],
+      'todos': [
+        {
+          'id': 10,
+          'calendarId': 7,
+          'summary': 'Imported task',
+          'status': 'NEEDS-ACTION',
+          'syncId': 'todo-real-1',
+        },
+      ],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(explicitJson);
+
+    var calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(1));
+    expect(calendars.single.name, '个人');
+    expect(calendars.single.syncId, 'cal-real-1');
+    expect(calendars.single.isDefault, isTrue);
+    var todos = await db.select(db.todos).get();
+    expect(todos.single.calendarId, calendars.single.id);
+
+    // Case 2: legacy single-calendar backup missing isDefault
+    final legacySingleJson = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 3,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': null,
+        },
+      ],
+      'todos': [
+        {
+          'id': 1,
+          'calendarId': 3,
+          'summary': 'Legacy task',
+          'status': 'NEEDS-ACTION',
+          'syncId': null,
+        },
+      ],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(legacySingleJson);
+
+    calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(1));
+    expect(calendars.single.name, '个人');
+    expect(calendars.single.isDefault, isTrue);
+    todos = await db.select(db.todos).get();
+    expect(todos.single.calendarId, calendars.single.id);
+
+    // Case 3: multi-calendar backup without isDefault uses lowest sortOrder
+    final legacyMultiJson = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 1,
+          'name': '工作',
+          'color': '#10B981',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 2,
+          'syncId': 'cal-work',
+        },
+        {
+          'id': 2,
+          'name': '生活',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': 'cal-life',
+        },
+      ],
+      'todos': <dynamic>[],
+    });
+
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreFromJson(legacyMultiJson);
+
+    calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(2));
+    expect(calendars.any((c) => c.name == 'Personal'), isFalse);
+    final defaults = calendars.where((c) => c.isDefault).toList();
+    expect(defaults, hasLength(1));
+    expect(defaults.single.syncId, 'cal-life');
+  });
+
+  test('non-empty database merge keeps user calendar and existing default when backup lacks isDefault', () async {
+    final seed = await db.select(db.calendars).getSingle();
+    // Add a user todo referencing the seed calendar so it is no longer unused.
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        calendarId: seed.id,
+        summary: 'Existing local task',
+        syncId: const Value('local-todo-1'),
+      ),
+    );
+
+    final backupWithoutDefault = jsonEncode({
+      'version': 1,
+      'exportedAt': '2026-01-01T00:00:00.000Z',
+      'calendars': [
+        {
+          'id': 1,
+          'name': '个人',
+          'color': '#2563EB',
+          'timezone': 'UTC',
+          'isActive': true,
+          'sortOrder': 0,
+          'syncId': 'cal-backup-1',
+        },
+      ],
+      'todos': [
+        {
+          'id': 2,
+          'calendarId': 1,
+          'summary': 'Backup task',
+          'status': 'NEEDS-ACTION',
+          'syncId': 'backup-todo-1',
+        },
+      ],
+    });
+
+    await service.restoreFromJson(backupWithoutDefault);
+
+    final calendars = await db.select(db.calendars).get();
+    expect(calendars, hasLength(2));
+    final keptLocal = calendars.singleWhere((c) => c.id == seed.id);
+    final imported = calendars.singleWhere((c) => c.syncId == 'cal-backup-1');
+    expect(keptLocal.name, 'Personal');
+    expect(keptLocal.isDefault, isTrue);
+    expect(imported.isDefault, isFalse);
+
+    final todos = await db.select(db.todos).get();
+    expect(
+      todos.singleWhere((t) => t.syncId == 'local-todo-1').calendarId,
+      keptLocal.id,
+    );
+    expect(
+      todos.singleWhere((t) => t.syncId == 'backup-todo-1').calendarId,
+      imported.id,
+    );
+
+    // Updating the default local calendar from an old backup omitting isDefault
+    // must keep isDefault=true instead of dropping it to zero defaults.
+    await (db.update(db.calendars)..where((c) => c.id.equals(keptLocal.id)))
+        .write(const CalendarsCompanion(syncId: Value('cal-local-sync')));
+    await service.restoreFromJson(
+      jsonEncode({
+        'version': 1,
+        'exportedAt': '2026-01-02T00:00:00.000Z',
+        'calendars': [
+          {
+            'id': 9,
+            'name': 'Personal Renamed',
+            'color': '#5F7183',
+            'timezone': 'UTC',
+            'isActive': true,
+            'sortOrder': 0,
+            'syncId': 'cal-local-sync',
+          },
+        ],
+        'todos': <dynamic>[],
+      }),
+    );
+
+    final updatedCalendars = await db.select(db.calendars).get();
+    final updatedDefault = updatedCalendars.singleWhere(
+      (c) => c.syncId == 'cal-local-sync',
+    );
+    expect(updatedDefault.name, 'Personal Renamed');
+    expect(updatedDefault.isDefault, isTrue);
+    expect(updatedCalendars.where((c) => c.isDefault), hasLength(1));
+  });
+
+  test('legacy unknownLegacy recurrence row (id=79 shape) round-trips losslessly', () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: '个人', isDefault: const Value(true)));
+    await db.into(db.todos).insert(
+      TodosCompanion.insert(
+        id: const Value(79),
+        calendarId: calId,
+        summary: 'R13·重复·每日晨跑',
+        rrule: const Value('RRULE:FREQ=DAILY;INTERVAL=1'),
+        recurrenceLegacyState: const Value('unknownLegacy'),
+        recurrenceEvidence: const Value(
+          '{"source":"sync","timeSemantic":"unknown"}',
+        ),
+        recurrenceRevision: const Value(0),
+        syncId: const Value('todo-legacy-79'),
+      ),
+    );
+
+    final bytes = await service.exportZip();
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    service = BackupService(db);
+    await service.restoreZip(bytes);
+
+    final restored = await (db.select(
+      db.todos,
+    )..where((t) => t.syncId.equals('todo-legacy-79'))).getSingle();
+    expect(restored.id, 79);
+    expect(restored.summary, 'R13·重复·每日晨跑');
+    expect(restored.rrule, 'RRULE:FREQ=DAILY;INTERVAL=1');
+    expect(restored.recurrenceAnchorSource, isNull);
+    expect(restored.recurrenceValueType, isNull);
+    expect(restored.recurrenceAnchorValue, isNull);
+    expect(restored.recurrenceTimeZone, isNull);
+    expect(restored.recurrenceRule, isNull);
+    expect(restored.recurrenceLegacyState, 'unknownLegacy');
+    expect(
+      restored.recurrenceEvidence,
+      '{"source":"sync","timeSemantic":"unknown"}',
+    );
+    expect(restored.recurrenceRevision, 0);
+  });
+
 }
