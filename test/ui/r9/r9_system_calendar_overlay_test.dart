@@ -20,6 +20,7 @@ void main() {
     required FakeSystemCalendarService service,
     Map<String, Object> preferences = const {},
     Locale locale = const Locale('zh'),
+    bool mirrorDisabled = true,
   }) async {
     tester.view.physicalSize = const Size(420, 860);
     tester.view.devicePixelRatio = 1.0;
@@ -28,7 +29,11 @@ void main() {
       tester,
       locale: locale,
       preferences: {'calendar_view_mode': 'month', ...preferences},
-      overrides: [systemCalendarServiceProvider.overrideWithValue(service)],
+      overrides: [
+        systemCalendarServiceProvider.overrideWithValue(service),
+        if (!mirrorDisabled)
+          systemCalendarMirrorDisabledProvider.overrideWithValue(false),
+      ],
     );
     await tester.pumpAndSettle();
   }
@@ -174,7 +179,12 @@ void main() {
   ) async {
     final service = makeService();
     service.writeAccess = SystemCalendarAccess.denied;
-    await pumpPhone(tester, service: service, locale: const Locale('en'));
+    await pumpPhone(
+      tester,
+      service: service,
+      locale: const Locale('en'),
+      mirrorDisabled: false,
+    );
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('System calendars').first);

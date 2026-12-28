@@ -15,6 +15,7 @@ import '../utils/due_semantics.dart';
 import '../records/writers/event_writer.dart';
 import '../records/writers/todo_writer.dart';
 import 'ical/ical_converter.dart';
+import 'system_calendar_sync.dart';
 
 /// Delivers exported text to the browser instead of the file system. Injected
 /// so the web branch can be exercised where `kIsWeb` is false.
@@ -260,67 +261,71 @@ class IcsService {
     var duplicates = 0;
     var failed = 0;
     final failures = <IcsFailure>[];
-    await RecordScope.run(_db, (tx) async {
-      for (final child in component.children) {
-        if (child is VEvent) {
-          try {
-            final childCal = VCalendar()
-              ..productId = '-//CalendarTodoApp//EN'
-              ..children.add(child);
-            final companion = _converter.icalToEventCompanion(
-              childCal.toString(),
-              calendarId,
-            );
-            if (await _isDuplicateEvent(companion)) {
-              duplicates++;
-              continue;
-            }
-            await EventWriter.importRow(_db, tx, companion);
-            events++;
-          } catch (e) {
-            failed++;
-            failures.add(IcsFailure(_labelOf(child), e.toString()));
-          }
-        } else if (child is VTodo) {
-          try {
-            final childCal = VCalendar()
-              ..productId = '-//CalendarTodoApp//EN'
-              ..children.add(child);
-            var companion = _converter.icalToTodoCompanion(
-              childCal.toString(),
-              calendarId,
-            );
-            final import = _recurrenceFromIcs(child, component);
-            if (import != null) {
-              companion = companion.copyWith(
-                rrule: Value(import.rule),
-                startDate: import.startDate == null
-                    ? const Value.absent()
-                    : Value(import.startDate),
-                dueDate: import.dueDate == null
-                    ? const Value.absent()
-                    : Value(import.dueDate),
+    final gate = SystemCalendarSyncGate.of(_db);
+    await gate.runPaused(() async {
+      await RecordScope.run(_db, (tx) async {
+        for (final child in component.children) {
+          if (child is VEvent) {
+            try {
+              final childCal = VCalendar()
+                ..productId = '-//CalendarTodoApp//EN'
+                ..children.add(child);
+              final companion = _converter.icalToEventCompanion(
+                childCal.toString(),
+                calendarId,
               );
+              if (await _isDuplicateEvent(companion)) {
+                duplicates++;
+                continue;
+              }
+              await EventWriter.importRow(_db, tx, companion);
+              events++;
+            } catch (e) {
+              failed++;
+              failures.add(IcsFailure(_labelOf(child), e.toString()));
             }
-            if (await _isDuplicateTodo(companion)) {
-              duplicates++;
-              continue;
+          } else if (child is VTodo) {
+            try {
+              final childCal = VCalendar()
+                ..productId = '-//CalendarTodoApp//EN'
+                ..children.add(child);
+              var companion = _converter.icalToTodoCompanion(
+                childCal.toString(),
+                calendarId,
+              );
+              final import = _recurrenceFromIcs(child, component);
+              if (import != null) {
+                companion = companion.copyWith(
+                  rrule: Value(import.rule),
+                  startDate: import.startDate == null
+                      ? const Value.absent()
+                      : Value(import.startDate),
+                  dueDate: import.dueDate == null
+                      ? const Value.absent()
+                      : Value(import.dueDate),
+                );
+              }
+              if (await _isDuplicateTodo(companion)) {
+                duplicates++;
+                continue;
+              }
+              await TodoWriter.importRow(
+                _db,
+                tx,
+                companion,
+                recurrenceSpec: import?.spec,
+                recurrenceEvidence: import?.evidence,
+              );
+              todos++;
+            } catch (e) {
+              failed++;
+              failures.add(IcsFailure(_labelOf(child), e.toString()));
             }
-            await TodoWriter.importRow(
-              _db,
-              tx,
-              companion,
-              recurrenceSpec: import?.spec,
-              recurrenceEvidence: import?.evidence,
-            );
-            todos++;
-          } catch (e) {
-            failed++;
-            failures.add(IcsFailure(_labelOf(child), e.toString()));
           }
         }
-      }
-    });
+      });
+      if (events > 0 || todos > 0) gate.markDirty();
+    }, requestSyncOnComplete: false);
     return IcsImportResult(
       events: events,
       todos: todos,
@@ -345,59 +350,63 @@ class IcsService {
 
     // 一批导入 = 一个事务 = 一个事件批；畸形行在 catch 里记录 failed 计数，不登记
     // （没落库的行不该让派生态去重读）。
-    await RecordScope.run(_db, (tx) async {
-      for (final child in component.children) {
-        if (child is VEvent) {
-          try {
-            final childCal = VCalendar();
-            childCal.productId = '-//CalendarTodoApp//EN';
-            childCal.children.add(child);
-            final companion = _converter.icalToEventCompanion(
-              childCal.toString(),
-              calendarId,
-            );
-            await EventWriter.importRow(_db, tx, companion);
-            events++;
-          } catch (e) {
-            failed++;
-            debugPrint('ics: VEVENT insert error: $e');
-          }
-        } else if (child is VTodo) {
-          try {
-            final childCal = VCalendar();
-            childCal.productId = '-//CalendarTodoApp//EN';
-            childCal.children.add(child);
-            var companion = _converter.icalToTodoCompanion(
-              childCal.toString(),
-              calendarId,
-            );
-            final import = _recurrenceFromIcs(child, component);
-            if (import != null) {
-              companion = companion.copyWith(
-                rrule: Value(import.rule),
-                startDate: import.startDate == null
-                    ? const Value.absent()
-                    : Value(import.startDate),
-                dueDate: import.dueDate == null
-                    ? const Value.absent()
-                    : Value(import.dueDate),
+    final gate = SystemCalendarSyncGate.of(_db);
+    await gate.runPaused(() async {
+      await RecordScope.run(_db, (tx) async {
+        for (final child in component.children) {
+          if (child is VEvent) {
+            try {
+              final childCal = VCalendar();
+              childCal.productId = '-//CalendarTodoApp//EN';
+              childCal.children.add(child);
+              final companion = _converter.icalToEventCompanion(
+                childCal.toString(),
+                calendarId,
               );
+              await EventWriter.importRow(_db, tx, companion);
+              events++;
+            } catch (e) {
+              failed++;
+              debugPrint('ics: VEVENT insert error: $e');
             }
-            await TodoWriter.importRow(
-              _db,
-              tx,
-              companion,
-              recurrenceSpec: import?.spec,
-              recurrenceEvidence: import?.evidence,
-            );
-            todos++;
-          } catch (e) {
-            failed++;
-            debugPrint('ics: VTODO insert error: $e');
+          } else if (child is VTodo) {
+            try {
+              final childCal = VCalendar();
+              childCal.productId = '-//CalendarTodoApp//EN';
+              childCal.children.add(child);
+              var companion = _converter.icalToTodoCompanion(
+                childCal.toString(),
+                calendarId,
+              );
+              final import = _recurrenceFromIcs(child, component);
+              if (import != null) {
+                companion = companion.copyWith(
+                  rrule: Value(import.rule),
+                  startDate: import.startDate == null
+                      ? const Value.absent()
+                      : Value(import.startDate),
+                  dueDate: import.dueDate == null
+                      ? const Value.absent()
+                      : Value(import.dueDate),
+                );
+              }
+              await TodoWriter.importRow(
+                _db,
+                tx,
+                companion,
+                recurrenceSpec: import?.spec,
+                recurrenceEvidence: import?.evidence,
+              );
+              todos++;
+            } catch (e) {
+              failed++;
+              debugPrint('ics: VTODO insert error: $e');
+            }
           }
         }
-      }
-    });
+      });
+      if (events > 0 || todos > 0) gate.markDirty();
+    }, requestSyncOnComplete: false);
 
     return (events: events, todos: todos, failed: failed);
   }

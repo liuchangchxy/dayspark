@@ -1,13 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/providers/system_calendar_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/writers/event_writer.dart';
 import 'package:dayspark/domain/records/writers/task_allocation_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
+import 'package:dayspark/domain/services/backup_service.dart';
+import 'package:dayspark/domain/services/ics_service.dart';
 import 'package:dayspark/domain/services/system_calendar_service.dart';
 import 'package:dayspark/domain/services/system_calendar_sync.dart';
+import 'package:dayspark/domain/services/tabular_import/tabular_import_service.dart';
 
 import '../../helpers/fake_system_calendar_service.dart';
 import '../../helpers/test_database.dart';
@@ -661,5 +672,466 @@ void main() {
     expect(engine.status.failures, isEmpty);
     expect(await links(), hasLength(2));
     expect(service.eventsInCalendar(config.calendarId!), hasLength(2));
+  });
+
+  group('batch protection, test isolation & import coalescing', () {
+    test('AppDatabase.forTesting blocks the default platform calendar channel',
+        () async {
+      const channel = MethodChannel('com.dayspark.app/system_calendar');
+      final methodCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            methodCalls.add(call.method);
+            return 'granted';
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      expect(db.isTesting, isTrue);
+      await createEvent(
+        summary: 'Isolated',
+        start: now.add(const Duration(hours: 1)),
+        end: now.add(const Duration(hours: 2)),
+      );
+      final realChannelEngine = SystemCalendarSyncEngine(
+        db: db,
+        service: const SystemCalendarService(),
+        readConfig: () => config,
+        onCalendarIdChanged: (_) async {},
+        onStatusChanged: (_) {},
+        clock: () => now,
+      );
+
+      await realChannelEngine.syncNow();
+
+      expect(methodCalls, isEmpty);
+      expect(realChannelEngine.status.error, isNull);
+      expect(await links(), isEmpty);
+    });
+
+    test('runtime disables automatic mirroring by default for test databases',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'system_calendar_sync_enabled': true,
+      });
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          systemCalendarServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(systemCalendarMirrorDisabledProvider), isTrue);
+      container.read(systemCalendarSyncRuntimeProvider);
+      await pumpEventQueue();
+      await createEvent(
+        summary: 'No mirror in test',
+        start: now.add(const Duration(hours: 1)),
+        end: now.add(const Duration(hours: 2)),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(service.createCalls, 0);
+      expect(await links(), isEmpty);
+    });
+
+    test('syncs >100 events and allocations in batches of 100 without truncation',
+        () async {
+      final createCountsAtYield = <int>[];
+      final batchedEngine = SystemCalendarSyncEngine(
+        db: db,
+        service: service,
+        readConfig: () => config,
+        onCalendarIdChanged: (id) async {
+          config = makeConfig(
+            config.mode,
+            calendarId: id,
+            enabled: config.enabled,
+          );
+        },
+        onStatusChanged: (_) {},
+        clock: () => now,
+        yieldFn: () async {
+          createCountsAtYield.add(service.createCalls);
+        },
+      );
+
+      for (var i = 0; i < 250; i++) {
+        await createEvent(
+          summary: 'Event $i',
+          start: now.add(Duration(hours: 1 + i)),
+          end: now.add(Duration(hours: 2 + i)),
+        );
+      }
+      for (var i = 0; i < 10; i++) {
+        final todoId = await createTodo('Todo $i');
+        await createAllocation(
+          todoId,
+          now.add(Duration(hours: 1 + i)),
+          now.add(Duration(hours: 2 + i)),
+        );
+      }
+
+      await batchedEngine.syncNow();
+
+      expect(createCountsAtYield, [100, 200]);
+      expect(batchedEngine.status.interrupted, isFalse);
+      expect(batchedEngine.status.error, isNull);
+      expect(batchedEngine.status.failures, isEmpty);
+      expect(batchedEngine.status.syncedCount, 260);
+      expect(batchedEngine.status.pendingCount, 0);
+      expect(service.createCalls, 260);
+      expect(service.eventsInCalendar(config.calendarId!), hasLength(260));
+      expect(await links(), hasLength(260));
+
+      // Second sync chunks getEventsByIds to <= 100 and produces zero duplicates.
+      service.getEventsByIdsBatchSizes.clear();
+      await batchedEngine.syncNow();
+      expect(service.getEventsByIdsBatchSizes, [100, 100, 60]);
+      expect(service.createCalls, 260);
+      expect(service.updateCalls, 0);
+      expect(service.eventsInCalendar(config.calendarId!), hasLength(260));
+      expect(await links(), hasLength(260));
+    });
+
+    test('interrupted batch sync resumes from persisted links with zero duplicates',
+        () async {
+      late SystemCalendarSyncEngine resumableEngine;
+      var stopOnFirstYield = true;
+      resumableEngine = SystemCalendarSyncEngine(
+        db: db,
+        service: service,
+        readConfig: () => config,
+        onCalendarIdChanged: (id) async {
+          config = makeConfig(
+            config.mode,
+            calendarId: id,
+            enabled: config.enabled,
+          );
+        },
+        onStatusChanged: (_) {},
+        clock: () => now,
+        yieldFn: () async {
+          if (stopOnFirstYield) {
+            stopOnFirstYield = false;
+            resumableEngine.requestStop();
+          }
+        },
+      );
+
+      for (var i = 0; i < 250; i++) {
+        await createEvent(
+          summary: 'Resume $i',
+          start: now.add(Duration(hours: 1 + i)),
+          end: now.add(Duration(hours: 2 + i)),
+        );
+      }
+
+      await resumableEngine.syncNow();
+
+      expect(resumableEngine.status.interrupted, isTrue);
+      expect(resumableEngine.status.error, isNull);
+      expect(resumableEngine.status.lastSyncedAt, isNull);
+      expect(resumableEngine.status.syncedCount, 100);
+      expect(resumableEngine.status.pendingCount, 150);
+      expect(service.createCalls, 100);
+      expect(await links(), hasLength(100));
+      expect(service.eventsInCalendar(config.calendarId!), hasLength(100));
+
+      // Resume: only the remaining 150 events are written.
+      await resumableEngine.syncNow();
+
+      expect(resumableEngine.status.interrupted, isFalse);
+      expect(resumableEngine.status.error, isNull);
+      expect(resumableEngine.status.lastSyncedAt, isNotNull);
+      expect(resumableEngine.status.syncedCount, 150);
+      expect(resumableEngine.status.pendingCount, 0);
+      expect(service.createCalls, 250);
+      expect(await links(), hasLength(250));
+      final synced = service.eventsInCalendar(config.calendarId!);
+      expect(synced, hasLength(250));
+      expect(synced.map((e) => e.title).toSet(), hasLength(250));
+    });
+
+    test('partial failures across batches retry cleanly without duplicates',
+        () async {
+      final externalCal = service.addCalendar(
+        id: 'ext-work',
+        name: 'Work',
+        isLocal: false,
+      );
+      final externalEvent = service.addEvent(
+        eventId: 'ext-evt-1',
+        calendarId: externalCal.id,
+        title: 'External Meeting',
+        start: now.add(const Duration(hours: 2)),
+        end: now.add(const Duration(hours: 3)),
+        location: 'HQ',
+        notes: 'Do not touch',
+      );
+      for (var i = 0; i < 120; i++) {
+        await createEvent(
+          summary: 'Item $i',
+          start: now.add(Duration(hours: 1 + i)),
+          end: now.add(Duration(hours: 2 + i)),
+        );
+      }
+      service.failCreateTitles.addAll({'Item 15', 'Item 105'});
+
+      await engine.syncNow();
+
+      expect(engine.status.failures, hasLength(2));
+      expect(await links(), hasLength(118));
+      expect(service.eventsInCalendar(config.calendarId!), hasLength(118));
+      expect(service.createCalls, 120);
+
+      service.failCreateTitles.clear();
+      await engine.syncNow();
+
+      expect(engine.status.failures, isEmpty);
+      expect(await links(), hasLength(120));
+      expect(service.eventsInCalendar(config.calendarId!), hasLength(120));
+      // Only the 2 previously failed items were retried.
+      expect(service.createCalls, 122);
+
+      // External non-DaySpark calendar and its events are untouched.
+      expect(service.events[externalEvent.eventId]?.title, 'External Meeting');
+      expect(service.events[externalEvent.eventId]?.location, 'HQ');
+      expect(service.events[externalEvent.eventId]?.notes, 'Do not touch');
+      expect(service.eventsInCalendar(externalCal.id), hasLength(1));
+      expect(
+        service.targetedWriteCalendarIds.contains(externalCal.id),
+        isFalse,
+      );
+      expect(
+        service.targetedDeleteEventIds.contains(externalEvent.eventId),
+        isFalse,
+      );
+    });
+
+    test('bulk import pauses auto-mirror and coalesces into one post-import sync',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'system_calendar_sync_enabled': true,
+      });
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          systemCalendarServiceProvider.overrideWithValue(service),
+          systemCalendarMirrorDisabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var syncRuns = 0;
+      container.listen<SystemCalendarSyncStatus>(
+        systemCalendarSyncStatusProvider,
+        (prev, next) {
+          if (next.running && prev?.running != true) {
+            syncRuns++;
+          }
+        },
+      );
+      final gateEvents = <SystemCalendarGateEvent>[];
+      final gateSub = SystemCalendarSyncGate.of(db).events.listen(
+        gateEvents.add,
+      );
+      addTearDown(gateSub.cancel);
+
+      container.read(systemCalendarSyncRuntimeProvider);
+      await pumpEventQueue();
+      // Wait for prefs load + initial sync.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      syncRuns = 0;
+      gateEvents.clear();
+
+      // 1) Tabular CSV import (5 todos -> 5 per-row RecordScope commits).
+      final csv = utf8.encode(
+        '标题,日期\n'
+        'Row 1,2026-06-20\n'
+        'Row 2,2026-06-21\n'
+        'Row 3,2026-06-22\n'
+        'Row 4,2026-06-23\n'
+        'Row 5,2026-06-24\n',
+      );
+      await TabularImportService(db).importBytes(csv, calendarId: calendarId);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(gateEvents, [
+        SystemCalendarGateEvent.paused,
+        SystemCalendarGateEvent.resumedDirty,
+      ]);
+      expect(syncRuns, 1);
+
+      // Duplicate re-import writes 0 rows -> triggers 0 syncs.
+      syncRuns = 0;
+      gateEvents.clear();
+      await TabularImportService(db).importBytes(csv, calendarId: calendarId);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(gateEvents, [
+        SystemCalendarGateEvent.paused,
+        SystemCalendarGateEvent.resumedClean,
+      ]);
+      expect(syncRuns, 0);
+
+      // 2) Backup restore with 120 future events coalesces into 1 full sync.
+      final realNow = DateTime.now();
+      syncRuns = 0;
+      gateEvents.clear();
+      final backupData = await BackupService(db).exportData();
+      final eventList = (backupData['events'] as List<dynamic>);
+      for (var i = 0; i < 120; i++) {
+        eventList.add({
+          'id': 1000 + i,
+          'calendarId': calendarId,
+          'summary': 'Restored $i',
+          'description': null,
+          'startDt': realNow.add(Duration(hours: 2 + i)).toUtc().toIso8601String(),
+          'endDt': realNow.add(Duration(hours: 3 + i)).toUtc().toIso8601String(),
+          'isAllDay': false,
+          'location': null,
+          'rrule': null,
+          'exdates': null,
+          'deletedAt': null,
+          'syncId': 'restore-sync-$i',
+          'icsUid': null,
+        });
+      }
+      await BackupService(db).restoreData(backupData);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(gateEvents, [
+        SystemCalendarGateEvent.paused,
+        SystemCalendarGateEvent.resumedDirty,
+      ]);
+      expect(syncRuns, 1);
+      final dedicatedId =
+          container.read(systemCalendarSyncPrefsProvider).calendarId!;
+      expect(service.eventsInCalendar(dedicatedId), hasLength(120));
+      expect(await links(), hasLength(120));
+
+      // 3) ICS import with 5 future events coalesces into 1 sync.
+      syncRuns = 0;
+      gateEvents.clear();
+      final icsBuffer = StringBuffer()
+        ..writeln('BEGIN:VCALENDAR')
+        ..writeln('VERSION:2.0')
+        ..writeln('PRODID:-//DaySpark//Test//EN');
+      for (var i = 0; i < 5; i++) {
+        final start = realNow.add(Duration(days: 20, hours: i));
+        final end = start.add(const Duration(hours: 1));
+        String fmt(DateTime d) =>
+            '${d.year.toString().padLeft(4, '0')}'
+            '${d.month.toString().padLeft(2, '0')}'
+            '${d.day.toString().padLeft(2, '0')}T'
+            '${d.hour.toString().padLeft(2, '0')}0000';
+        icsBuffer
+          ..writeln('BEGIN:VEVENT')
+          ..writeln('UID:batch-ics-$i@dayspark')
+          ..writeln('DTSTAMP:${fmt(realNow)}Z')
+          ..writeln('SUMMARY:ICS $i')
+          ..writeln('DTSTART:${fmt(start)}')
+          ..writeln('DTEND:${fmt(end)}')
+          ..writeln('END:VEVENT');
+      }
+      icsBuffer.writeln('END:VCALENDAR');
+      final icsResult = await IcsService(db).importIcs(
+        icsBuffer.toString(),
+        calendarId,
+      );
+      expect(icsResult.events, 5);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(gateEvents, [
+        SystemCalendarGateEvent.paused,
+        SystemCalendarGateEvent.resumedDirty,
+      ]);
+      expect(syncRuns, 1);
+      expect(service.eventsInCalendar(dedicatedId), hasLength(125));
+      expect(await links(), hasLength(125));
+    });
+
+    test('rolled-back restore does not trigger a mirror sync', () async {
+      final gate = SystemCalendarSyncGate.of(db);
+      final gateEvents = <SystemCalendarGateEvent>[];
+      final sub = gate.events.listen(gateEvents.add);
+      addTearDown(sub.cancel);
+
+      await expectLater(
+        BackupService(db).restoreData({
+          'events': [
+            {'id': 1, 'calendarId': 'bad-type'},
+          ],
+        }),
+        throwsA(anything),
+      );
+      await pumpEventQueue();
+      expect(gate.isPaused, isFalse);
+      expect(gateEvents, [
+        SystemCalendarGateEvent.paused,
+        SystemCalendarGateEvent.resumedClean,
+      ]);
+    });
+
+    test('mid-sync import pause stops at batch boundary and marks gate dirty',
+        () async {
+      final gate = SystemCalendarSyncGate.of(db);
+      final releaseImport = Completer<void>();
+      Future<void>? activeImport;
+      final pausableEngine = SystemCalendarSyncEngine(
+        db: db,
+        service: service,
+        readConfig: () => config,
+        onCalendarIdChanged: (id) async {
+          config = makeConfig(
+            config.mode,
+            calendarId: id,
+            enabled: config.enabled,
+          );
+        },
+        onStatusChanged: (_) {},
+        clock: () => now,
+        yieldFn: () async {
+          if (activeImport == null) {
+            activeImport = gate.runPaused(
+              () => releaseImport.future,
+              requestSyncOnComplete: false,
+            );
+            // Allow runPaused to enter synchronously before returning.
+            await Future<void>.microtask(() {});
+          }
+        },
+      );
+      for (var i = 0; i < 150; i++) {
+        await createEvent(
+          summary: 'Pause $i',
+          start: now.add(Duration(hours: 1 + i)),
+          end: now.add(Duration(hours: 2 + i)),
+        );
+      }
+
+      await pausableEngine.syncNow();
+      expect(pausableEngine.status.interrupted, isTrue);
+      expect(pausableEngine.status.syncedCount, 100);
+      expect(pausableEngine.status.pendingCount, 50);
+      expect(gate.isPaused, isTrue);
+      expect(gate.hasPendingSync, isTrue);
+      expect(service.createCalls, 100);
+      expect(await links(), hasLength(100));
+
+      releaseImport.complete();
+      await activeImport;
+      expect(gate.isPaused, isFalse);
+
+      // Resuming finishes the remaining 50 items with zero duplicates.
+      await pausableEngine.syncNow();
+      expect(pausableEngine.status.interrupted, isFalse);
+      expect(pausableEngine.status.syncedCount, 50);
+      expect(service.createCalls, 150);
+      expect(await links(), hasLength(150));
+    });
   });
 }

@@ -114,9 +114,16 @@ class SystemCalendarEventDraft {
 /// target the dedicated local “DaySpark” calendar.
 class SystemCalendarService {
   const SystemCalendarService({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel('com.dayspark.app/system_calendar');
+    : _customChannel = channel,
+      _channel = channel ?? const MethodChannel('com.dayspark.app/system_calendar');
 
+  final MethodChannel? _customChannel;
   final MethodChannel _channel;
+
+  /// True when this instance targets the real OS CalendarContract / EventKit
+  /// channel rather than an injected mock channel or test fake subclass.
+  bool get isDefaultPlatformChannel =>
+      _customChannel == null && runtimeType == SystemCalendarService;
 
   /// Only the Android/iOS hosts register this channel. Desktop, web and VM
   /// tests have no handler, so answer `unsupported` without a round trip

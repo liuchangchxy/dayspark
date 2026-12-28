@@ -6,6 +6,7 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
+import 'package:dayspark/domain/services/system_calendar_sync.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
 import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark/domain/utils/effort.dart';
@@ -121,95 +122,101 @@ class TabularImportService {
     final checkpointRow = checkpoint;
     final syncEntries = _decodeSyncIds(checkpointRow.syncIdsJson);
 
-    for (var index = startRowEnd; index < parsed.rows.length; index++) {
-      final row = parsed.rows[index];
-      final outcome = await RecordScope.run(_db, (tx) async {
-        final existing = await _todoByUid(row.importUidFor(calendarId));
-        if (existing != null) {
-          syncEntries.add(<String, Object?>{
+    // Pause automatic system-calendar mirroring during the row-by-row import
+    // loop so committed rows coalesce into a single reconcile after finish.
+    final gate = SystemCalendarSyncGate.of(_db);
+    await gate.runPaused(() async {
+      for (var index = startRowEnd; index < parsed.rows.length; index++) {
+        final row = parsed.rows[index];
+        final outcome = await RecordScope.run(_db, (tx) async {
+          final existing = await _todoByUid(row.importUidFor(calendarId));
+          if (existing != null) {
+            syncEntries.add(<String, Object?>{
+              'row': row.row,
+              'todoSyncId': existing.syncId,
+              'subtaskSyncIds': const <String>[],
+              'reminderSyncIds': const <String>[],
+            });
+            await _advanceCheckpoint(
+              checkpointRow,
+              rowEnd: index + 1,
+              totalRows: parsed.rows.length,
+              syncIdsJson: jsonEncode(syncEntries),
+            );
+            return _RowWrite.duplicate();
+          }
+          final parentId = await _writeRow(tx, row, calendarId);
+          final parent = await _todoById(parentId);
+          final subtaskIds = <int>[];
+          for (final subtask in row.subtasks) {
+            final childId = await TodoWriter.create(
+              _db,
+              tx,
+              TodosCompanion.insert(
+                calendarId: calendarId,
+                summary: subtask.summary,
+                priority: const Value(0),
+                status: Value(
+                  subtask.completed ? 'COMPLETED' : 'NEEDS-ACTION',
+                ),
+                parentId: Value(parentId),
+              ),
+            );
+            if (subtask.completed) {
+              await TodoWriter.setCompletion(_db, tx, childId, isCompleted: true);
+            }
+            subtaskIds.add(childId);
+          }
+          final reminderIds = <int>[];
+          for (final trigger in row.reminders) {
+            final reminderId = await ReminderWriter.add(
+              _db,
+              tx,
+              parentType: 'todo',
+              parentId: parentId,
+              triggerTime: trigger,
+            );
+            reminderIds.add(reminderId);
+          }
+          await _attachTags(tx, parentId, row.tags);
+
+          final todoSyncId = parent?.syncId;
+          final childSyncIds = <String>[];
+          for (final childId in subtaskIds) {
+            final child = await _todoById(childId);
+            if (child?.syncId != null) childSyncIds.add(child!.syncId!);
+          }
+          final reminderSyncIds = <String>[];
+          for (final reminderId in reminderIds) {
+            final reminder = await (_db.select(
+              _db.reminders,
+            )..where((t) => t.id.equals(reminderId))).getSingleOrNull();
+            if (reminder?.syncId != null) reminderSyncIds.add(reminder!.syncId!);
+          }
+          final entries = syncEntries;
+          entries.add(<String, Object?>{
             'row': row.row,
-            'todoSyncId': existing.syncId,
-            'subtaskSyncIds': const <String>[],
-            'reminderSyncIds': const <String>[],
+            'todoSyncId': todoSyncId,
+            'subtaskSyncIds': childSyncIds,
+            'reminderSyncIds': reminderSyncIds,
           });
           await _advanceCheckpoint(
             checkpointRow,
             rowEnd: index + 1,
             totalRows: parsed.rows.length,
-            syncIdsJson: jsonEncode(syncEntries),
+            syncIdsJson: jsonEncode(entries),
           );
-          return _RowWrite.duplicate();
-        }
-        final parentId = await _writeRow(tx, row, calendarId);
-        final parent = await _todoById(parentId);
-        final subtaskIds = <int>[];
-        for (final subtask in row.subtasks) {
-          final childId = await TodoWriter.create(
-            _db,
-            tx,
-            TodosCompanion.insert(
-              calendarId: calendarId,
-              summary: subtask.summary,
-              priority: const Value(0),
-              status: Value(
-                subtask.completed ? 'COMPLETED' : 'NEEDS-ACTION',
-              ),
-              parentId: Value(parentId),
-            ),
-          );
-          if (subtask.completed) {
-            await TodoWriter.setCompletion(_db, tx, childId, isCompleted: true);
-          }
-          subtaskIds.add(childId);
-        }
-        final reminderIds = <int>[];
-        for (final trigger in row.reminders) {
-          final reminderId = await ReminderWriter.add(
-            _db,
-            tx,
-            parentType: 'todo',
-            parentId: parentId,
-            triggerTime: trigger,
-          );
-          reminderIds.add(reminderId);
-        }
-        await _attachTags(tx, parentId, row.tags);
-
-        final todoSyncId = parent?.syncId;
-        final childSyncIds = <String>[];
-        for (final childId in subtaskIds) {
-          final child = await _todoById(childId);
-          if (child?.syncId != null) childSyncIds.add(child!.syncId!);
-        }
-        final reminderSyncIds = <String>[];
-        for (final reminderId in reminderIds) {
-          final reminder = await (_db.select(
-            _db.reminders,
-          )..where((t) => t.id.equals(reminderId))).getSingleOrNull();
-          if (reminder?.syncId != null) reminderSyncIds.add(reminder!.syncId!);
-        }
-        final entries = syncEntries;
-        entries.add(<String, Object?>{
-          'row': row.row,
-          'todoSyncId': todoSyncId,
-          'subtaskSyncIds': childSyncIds,
-          'reminderSyncIds': reminderSyncIds,
+          return _RowWrite.written(subtaskIds.length);
         });
-        await _advanceCheckpoint(
-          checkpointRow,
-          rowEnd: index + 1,
-          totalRows: parsed.rows.length,
-          syncIdsJson: jsonEncode(entries),
-        );
-        return _RowWrite.written(subtaskIds.length);
-      });
-      if (outcome.duplicate) {
-        duplicates++;
-      } else {
-        imported++;
-        subtasks += outcome.subtasks;
+        if (outcome.duplicate) {
+          duplicates++;
+        } else {
+          imported++;
+          subtasks += outcome.subtasks;
+          gate.markDirty();
+        }
       }
-    }
+    }, requestSyncOnComplete: false);
 
     final finalCheckpoint = await _checkpoint(parsed.sourceHash, calendarId);
     final completed =

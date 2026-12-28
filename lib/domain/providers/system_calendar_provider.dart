@@ -278,6 +278,16 @@ final systemCalendarSyncEngineProvider = Provider<SystemCalendarSyncEngine>((
   );
 });
 
+/// Whether automatic system-calendar mirroring is disabled for the active
+/// database.
+///
+/// Defaults to `true` for `AppDatabase.forTesting` databases so automated
+/// tests never mirror rows into the host's real CalendarContract / EventKit
+/// calendar unless explicitly overridden (for example with a fake service).
+final systemCalendarMirrorDisabledProvider = Provider<bool>(
+  (ref) => ref.watch(databaseProvider).isTesting,
+);
+
 /// Bumped whenever the system calendar contents or mappings may have changed,
 /// so the read-only overlay re-reads the platform calendar.
 final systemCalendarOverlayRevisionProvider = StateProvider<int>((ref) => 0);
@@ -288,16 +298,44 @@ class SystemCalendarSyncRuntime {
   final Ref _ref;
   Timer? _debounce;
   StreamSubscription<List<RecordChange>>? _subscription;
+  StreamSubscription<SystemCalendarGateEvent>? _gateSubscription;
   AppLifecycleListener? _lifecycle;
   bool _disposed = false;
 
+  SystemCalendarSyncGate get _gate =>
+      SystemCalendarSyncGate.of(_ref.read(databaseProvider));
+
+  bool get _mirrorDisabled => _ref.read(systemCalendarMirrorDisabledProvider);
+
   void start() {
+    _gateSubscription = _gate.events.listen((event) {
+      if (_disposed) return;
+      switch (event) {
+        case SystemCalendarGateEvent.paused:
+          _debounce?.cancel();
+          break;
+        case SystemCalendarGateEvent.resumedDirty:
+          _bumpRevision();
+          requestSync(immediate: true);
+          break;
+        case SystemCalendarGateEvent.resumedClean:
+          break;
+      }
+    });
     _subscription = _ref.read(recordBusProvider).changes.listen((batch) {
+      if (_gate.isPaused) {
+        if (_relevant(batch)) _gate.markDirty();
+        return;
+      }
       _bumpRevision();
       if (_relevant(batch)) requestSync();
     });
     _lifecycle = AppLifecycleListener(
       onResume: () {
+        if (_gate.isPaused) {
+          _gate.markDirty();
+          return;
+        }
         _bumpRevision();
         _ref.invalidate(systemCalendarSnapshotProvider);
         requestSync(immediate: true);
@@ -366,7 +404,13 @@ class SystemCalendarSyncRuntime {
 
   void requestSync({bool immediate = false}) {
     if (_disposed) return;
+    if (_mirrorDisabled) return;
     if (!_ref.read(systemCalendarSyncPrefsProvider).enabled) return;
+    if (_gate.isPaused) {
+      _debounce?.cancel();
+      _gate.markDirty();
+      return;
+    }
     _debounce?.cancel();
     if (immediate) {
       unawaited(_runSync());
@@ -378,7 +422,11 @@ class SystemCalendarSyncRuntime {
   }
 
   Future<void> _runSync() async {
-    if (_disposed) return;
+    if (_disposed || _mirrorDisabled) return;
+    if (_gate.isPaused) {
+      _gate.markDirty();
+      return;
+    }
     try {
       await _ref.read(systemCalendarSyncEngineProvider).syncNow();
     } catch (_) {
@@ -393,6 +441,7 @@ class SystemCalendarSyncRuntime {
     _disposed = true;
     _debounce?.cancel();
     _subscription?.cancel();
+    _gateSubscription?.cancel();
     _lifecycle?.dispose();
   }
 }

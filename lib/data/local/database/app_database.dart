@@ -108,11 +108,17 @@ class AppDatabase extends _$AppDatabase {
   ///   - Flutter app via [openFlutterDatabase] from `connect_flutter.dart`
   ///   - CLI via [AppDatabase.forFile] from `app_database_file.dart`
   ///   - Tests via [AppDatabase.forTesting]
-  AppDatabase(super.executor);
+  AppDatabase(super.executor) : isTesting = false;
 
-  AppDatabase.forExecutor(super.executor);
+  AppDatabase.forExecutor(super.executor) : isTesting = false;
 
-  AppDatabase.forTesting(super.executor);
+  AppDatabase.forTesting(super.executor) : isTesting = true;
+
+  /// True only for databases constructed with [AppDatabase.forTesting].
+  ///
+  /// Used to isolate tests from host side effects such as mirroring rows into
+  /// the device's real CalendarContract / EventKit calendar.
+  final bool isTesting;
 
   @override
   int get schemaVersion => 26;

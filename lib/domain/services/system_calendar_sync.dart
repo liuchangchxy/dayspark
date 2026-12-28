@@ -88,6 +88,71 @@ class SystemCalendarConflict {
   String get entityKey => '$entityType:$entityId';
 }
 
+enum SystemCalendarGateEvent { paused, resumedDirty, resumedClean }
+
+/// Coordinates deferring automatic system-calendar mirroring while a bulk
+/// import or backup restore is writing to an [AppDatabase].
+///
+/// Keyed per database instance (matching `RecordBus.of`) so nested or
+/// concurrent bulk operations reference-count cleanly without leaking state
+/// across independent databases or tests.
+final class SystemCalendarSyncGate {
+  SystemCalendarSyncGate._();
+
+  static final Expando<SystemCalendarSyncGate> _gates =
+      Expando<SystemCalendarSyncGate>();
+
+  static SystemCalendarSyncGate of(AppDatabase db) =>
+      _gates[db] ??= SystemCalendarSyncGate._();
+
+  int _pauseDepth = 0;
+  bool _dirtyWhilePaused = false;
+  final StreamController<SystemCalendarGateEvent> _eventsController =
+      StreamController<SystemCalendarGateEvent>.broadcast();
+
+  bool get isPaused => _pauseDepth > 0;
+  bool get hasPendingSync => _dirtyWhilePaused;
+  Stream<SystemCalendarGateEvent> get events => _eventsController.stream;
+
+  void markDirty() {
+    _dirtyWhilePaused = true;
+  }
+
+  /// Runs [body] with automatic system-calendar mirror triggers paused.
+  ///
+  /// When the outermost scope completes, drains queued microtasks (so
+  /// broadcast `RecordBus` notifications emitted inside [body] are observed
+  /// while [isPaused] is still true) and emits one resumed event.
+  Future<T> runPaused<T>(
+    Future<T> Function() body, {
+    bool requestSyncOnComplete = true,
+  }) async {
+    final wasPaused = _pauseDepth > 0;
+    _pauseDepth++;
+    if (!wasPaused) {
+      _eventsController.add(SystemCalendarGateEvent.paused);
+    }
+    try {
+      return await body();
+    } finally {
+      // Let broadcast stream listeners triggered by committed RecordScope
+      // batches run before clearing isPaused, preventing a duplicate
+      // post-import debounce sync.
+      await Future<void>.microtask(() {});
+      _pauseDepth--;
+      if (_pauseDepth == 0) {
+        final shouldSync = _dirtyWhilePaused || requestSyncOnComplete;
+        _dirtyWhilePaused = false;
+        _eventsController.add(
+          shouldSync
+              ? SystemCalendarGateEvent.resumedDirty
+              : SystemCalendarGateEvent.resumedClean,
+        );
+      }
+    }
+  }
+}
+
 class SystemCalendarSyncStatus {
   const SystemCalendarSyncStatus({
     this.running = false,
@@ -96,6 +161,9 @@ class SystemCalendarSyncStatus {
     this.conflicts = const [],
     this.error,
     this.needsWritePermission = false,
+    this.interrupted = false,
+    this.syncedCount = 0,
+    this.pendingCount = 0,
   });
 
   final bool running;
@@ -104,6 +172,18 @@ class SystemCalendarSyncStatus {
   final List<SystemCalendarConflict> conflicts;
   final String? error;
   final bool needsWritePermission;
+
+  /// True when a batch sync stopped early (stop request, sync disabled, or a
+  /// bulk import started mid-sync) and can resume from persisted links on the
+  /// next run.
+  final bool interrupted;
+
+  /// Number of write operations (create/update/delete) committed in the most
+  /// recent run.
+  final int syncedCount;
+
+  /// Number of remaining entities when [interrupted] is true.
+  final int pendingCount;
 }
 
 class _State {
@@ -234,6 +314,58 @@ bool _sameState(_State a, _State b) {
   return true;
 }
 
+class _BatchController {
+  _BatchController({
+    required this.batchSize,
+    required this.yieldFn,
+    required this.shouldStop,
+  });
+
+  final int batchSize;
+  final Future<void> Function() yieldFn;
+  final bool Function() shouldStop;
+
+  int writesInBatch = 0;
+  int totalWrites = 0;
+  int yieldCount = 0;
+  bool _pendingYield = false;
+  bool interrupted = false;
+
+  bool get stopRequested {
+    if (shouldStop()) {
+      interrupted = true;
+      return true;
+    }
+    return false;
+  }
+
+  /// Yields between write batches when a new write is about to start, and
+  /// checks whether the run should stop cleanly before performing that write.
+  Future<bool> beforeWrite() async {
+    if (stopRequested) return false;
+    if (_pendingYield) {
+      _pendingYield = false;
+      writesInBatch = 0;
+      yieldCount++;
+      await yieldFn();
+      if (stopRequested) return false;
+    }
+    return true;
+  }
+
+  void afterWrite() {
+    writesInBatch++;
+    totalWrites++;
+    if (writesInBatch >= batchSize) {
+      _pendingYield = true;
+    }
+  }
+}
+
+class _StopBatchSignal implements Exception {
+  const _StopBatchSignal();
+}
+
 /// Local-only two-way sync between DaySpark and the dedicated “DaySpark”
 /// calendar in Android CalendarContract / iOS EventKit.
 ///
@@ -242,6 +374,9 @@ bool _sameState(_State a, _State b) {
 /// - Local changes are pushed through the native bridge; system changes are
 ///   applied through the existing domain writers so outbox, trash, Undo and
 ///   reminders keep working.
+/// - Large writes are processed in batches of [batchSize] (default 100),
+///   yielding between batches; persisted links allow interrupted runs to
+///   resume without duplicating events.
 class SystemCalendarSyncEngine {
   SystemCalendarSyncEngine({
     required AppDatabase db,
@@ -252,17 +387,26 @@ class SystemCalendarSyncEngine {
     DateTime Function()? clock,
     String dedicatedCalendarName = 'DaySpark',
     int dedicatedCalendarColor = 0xFF3F6F8F,
-  }) : _db = db,
+    int batchSize = syncBatchSize,
+    Future<void> Function()? yieldFn,
+  }) : assert(batchSize > 0, 'batchSize must be positive'),
+       _db = db,
        _service = service,
        _readConfig = readConfig,
        _onCalendarIdChanged = onCalendarIdChanged,
        _onStatusChanged = onStatusChanged,
        _clock = clock ?? DateTime.now,
        _dedicatedCalendarName = dedicatedCalendarName,
-       _dedicatedCalendarColor = dedicatedCalendarColor;
+       _dedicatedCalendarColor = dedicatedCalendarColor,
+       _batchSize = batchSize,
+       _yieldFn = yieldFn ?? _defaultYield,
+       _gate = SystemCalendarSyncGate.of(db);
 
   static const int syncWindowDays = 90;
   static const int maxRecurringOccurrences = 60;
+  static const int syncBatchSize = 100;
+
+  static Future<void> _defaultYield() => Future<void>.delayed(Duration.zero);
 
   final AppDatabase _db;
   final SystemCalendarService _service;
@@ -272,14 +416,21 @@ class SystemCalendarSyncEngine {
   final DateTime Function() _clock;
   final String _dedicatedCalendarName;
   final int _dedicatedCalendarColor;
+  final int _batchSize;
+  final Future<void> Function() _yieldFn;
+  final SystemCalendarSyncGate _gate;
 
   Future<void> _queue = Future<void>.value();
   bool _running = false;
+  bool _stopRequested = false;
   DateTime? _lastSyncedAt;
   List<SystemCalendarSyncFailure> _failures = const [];
   List<SystemCalendarConflict> _conflicts = const [];
   String? _error;
   bool _needsWritePermission = false;
+  bool _interrupted = false;
+  int _syncedCount = 0;
+  int _pendingCount = 0;
 
   SystemCalendarSyncStatus get status => SystemCalendarSyncStatus(
     running: _running,
@@ -288,7 +439,16 @@ class SystemCalendarSyncEngine {
     conflicts: _conflicts,
     error: _error,
     needsWritePermission: _needsWritePermission,
+    interrupted: _interrupted,
+    syncedCount: _syncedCount,
+    pendingCount: _pendingCount,
   );
+
+  /// Requests that an in-flight batch sync stop cleanly before its next write
+  /// batch. Committed links are kept so the next [syncNow] resumes from there.
+  void requestStop() {
+    _stopRequested = true;
+  }
 
   Future<T> _serial<T>(Future<T> Function() body) {
     final completer = Completer<T>();
@@ -309,6 +469,21 @@ class SystemCalendarSyncEngine {
   Future<void> syncNow() => _serial(_syncNow);
 
   Future<void> _syncNow() async {
+    _stopRequested = false;
+    // Test isolation: an AppDatabase.forTesting database must never mirror
+    // into the host's real platform calendar channel.
+    if (_db.isTesting && _service.isDefaultPlatformChannel) {
+      _running = false;
+      _conflicts = const [];
+      _failures = const [];
+      _error = null;
+      _needsWritePermission = false;
+      _interrupted = false;
+      _syncedCount = 0;
+      _pendingCount = 0;
+      _emit();
+      return;
+    }
     final cfg = _readConfig();
     if (!cfg.enabled) {
       _running = false;
@@ -316,12 +491,19 @@ class SystemCalendarSyncEngine {
       _failures = const [];
       _error = null;
       _needsWritePermission = false;
+      _interrupted = false;
+      _syncedCount = 0;
+      _pendingCount = 0;
       _emit();
       return;
     }
+    final startedWhilePaused = _gate.isPaused;
     _running = true;
     _error = null;
     _needsWritePermission = false;
+    _interrupted = false;
+    _syncedCount = 0;
+    _pendingCount = 0;
     _emit();
     try {
       final access = await _service.checkWriteAccess();
@@ -356,8 +538,26 @@ class SystemCalendarSyncEngine {
         }
         await _onCalendarIdChanged(calendar.id);
       }
-      await _reconcile(cfg, calendar.id);
-      _lastSyncedAt = _clock();
+      final batch = _BatchController(
+        batchSize: _batchSize,
+        yieldFn: _yieldFn,
+        shouldStop: () =>
+            _stopRequested ||
+            !_readConfig().enabled ||
+            (!startedWhilePaused && _gate.isPaused),
+      );
+      await _reconcile(cfg, calendar.id, batch);
+      _syncedCount = batch.totalWrites;
+      if (batch.interrupted) {
+        _interrupted = true;
+        if (_gate.isPaused) {
+          _gate.markDirty();
+        }
+      } else {
+        _interrupted = false;
+        _pendingCount = 0;
+        _lastSyncedAt = _clock();
+      }
       _error = null;
     } catch (error) {
       _error = '$error';
@@ -370,18 +570,27 @@ class SystemCalendarSyncEngine {
   Future<void> _reconcile(
     SystemCalendarSyncConfig cfg,
     String calendarId,
+    _BatchController batch,
   ) async {
     final now = _clock();
     final local = await _loadLocalState(now, cfg);
     final links = await (_db.select(
       _db.systemCalendarLinks,
     )..where((row) => row.systemCalendarId.equals(calendarId))).get();
-    final systemEvents = await _service.getEventsByIds(
-      links.map((link) => link.systemEventId),
-    );
-    final systemById = <String, ExternalCalendarEvent>{
-      for (final event in systemEvents) event.eventId: event,
-    };
+    final systemById = <String, ExternalCalendarEvent>{};
+    final linkEventIds = [
+      for (final link in links)
+        if (link.systemEventId.isNotEmpty) link.systemEventId,
+    ];
+    for (var i = 0; i < linkEventIds.length; i += _batchSize) {
+      final end = i + _batchSize < linkEventIds.length
+          ? i + _batchSize
+          : linkEventIds.length;
+      final chunk = await _service.getEventsByIds(linkEventIds.sublist(i, end));
+      for (final event in chunk) {
+        systemById[event.eventId] = event;
+      }
+    }
 
     final linksByEntity = <String, List<SystemCalendarLink>>{};
     for (final link in links) {
@@ -397,8 +606,13 @@ class SystemCalendarSyncEngine {
     final entityKeys = <String>{
       ...linksByEntity.keys,
       ...local.entries.keys,
-    };
-    for (final entityKey in entityKeys) {
+    }.toList();
+    for (var index = 0; index < entityKeys.length; index++) {
+      if (batch.stopRequested) {
+        _pendingCount = entityKeys.length - index;
+        break;
+      }
+      final entityKey = entityKeys[index];
       final entityLinks = linksByEntity[entityKey] ?? const <SystemCalendarLink>[];
       final desired = [...(local.entries[entityKey] ?? const <_LocalEntry>[])];
       final isLive = local.activeEntities.contains(entityKey);
@@ -410,6 +624,7 @@ class SystemCalendarSyncEngine {
             entityLinks: entityLinks,
             systemById: systemById,
             conflicts: conflicts,
+            batch: batch,
           );
           continue;
         }
@@ -423,7 +638,11 @@ class SystemCalendarSyncEngine {
           entityLinks: entityLinks,
           systemById: systemById,
           conflicts: conflicts,
+          batch: batch,
         );
+      } on _StopBatchSignal {
+        _pendingCount = entityKeys.length - index;
+        break;
       } catch (error) {
         failures.add(
           SystemCalendarSyncFailure(entityKey: entityKey, message: '$error'),
@@ -440,6 +659,7 @@ class SystemCalendarSyncEngine {
     required List<SystemCalendarLink> entityLinks,
     required Map<String, ExternalCalendarEvent> systemById,
     required List<SystemCalendarConflict> conflicts,
+    _BatchController? batch,
   }) async {
     for (final link in entityLinks) {
       final sys = systemById[link.systemEventId];
@@ -447,19 +667,27 @@ class SystemCalendarSyncEngine {
           sys != null && !_sameState(_State.fromSystem(sys), _State.fromLink(link));
       if (!systemChanged) {
         if (sys != null) {
+          if (batch != null && !await batch.beforeWrite()) {
+            throw const _StopBatchSignal();
+          }
           final deleted = await _service.deleteEvent(link.systemEventId);
           if (!deleted) {
             throw StateError('system calendar delete failed');
           }
+          batch?.afterWrite();
         }
         await _deleteLink(link);
         continue;
       }
       if (cfg.mode == SystemCalendarSyncMode.writeOnly) {
+        if (batch != null && !await batch.beforeWrite()) {
+          throw const _StopBatchSignal();
+        }
         final deleted = await _service.deleteEvent(link.systemEventId);
         if (!deleted) {
           throw StateError('system calendar delete failed');
         }
+        batch?.afterWrite();
         await _deleteLink(link);
         continue;
       }
@@ -471,7 +699,7 @@ class SystemCalendarSyncEngine {
       // both sides changed, system wins.
       final result = await _applySystemToLocal(link, sys);
       if (result.removeLink) {
-        await _dropLinkAndSystemEvent(link);
+        await _dropLinkAndSystemEvent(link, batch: batch);
       } else {
         await _updateLinkSnapshot(
           link,
@@ -495,6 +723,7 @@ class SystemCalendarSyncEngine {
     required List<SystemCalendarLink> entityLinks,
     required Map<String, ExternalCalendarEvent> systemById,
     required List<SystemCalendarConflict> conflicts,
+    _BatchController? batch,
   }) async {
     final relevantLinks = [
       for (final link in entityLinks)
@@ -546,7 +775,7 @@ class SystemCalendarSyncEngine {
       if (!localChanged && !systemChanged) continue;
 
       if (localChanged && !systemChanged) {
-        await _pushUpdate(link, entry, nowMs);
+        await _pushUpdate(link, entry, nowMs, batch: batch);
         continue;
       }
       if (!localChanged && systemChanged) {
@@ -559,7 +788,7 @@ class SystemCalendarSyncEngine {
         } else {
           final result = await _applySystemToLocal(link, sys);
           if (result.removeLink) {
-            await _dropLinkAndSystemEvent(link);
+            await _dropLinkAndSystemEvent(link, batch: batch);
           } else {
             await _updateLinkSnapshot(
               link,
@@ -582,7 +811,7 @@ class SystemCalendarSyncEngine {
           } else {
             final result = await _applySystemToLocal(link, sys);
             if (result.removeLink) {
-              await _dropLinkAndSystemEvent(link);
+              await _dropLinkAndSystemEvent(link, batch: batch);
             } else {
               await _updateLinkSnapshot(
                 link,
@@ -597,9 +826,9 @@ class SystemCalendarSyncEngine {
           break;
         case SystemCalendarSyncMode.writeOnly:
           if (sys == null) {
-            await _recreateForLink(link, entry, nowMs);
+            await _recreateForLink(link, entry, nowMs, batch: batch);
           } else {
-            await _pushUpdate(link, entry, nowMs);
+            await _pushUpdate(link, entry, nowMs, batch: batch);
           }
           break;
         case SystemCalendarSyncMode.askOnConflict:
@@ -626,7 +855,7 @@ class SystemCalendarSyncEngine {
     }
 
     for (final entry in unmatchedDesired) {
-      await _createLink(calendarId, entry, nowMs);
+      await _createLink(calendarId, entry, nowMs, batch: batch);
     }
 
     for (final link in pool) {
@@ -643,7 +872,7 @@ class SystemCalendarSyncEngine {
       if (systemChanged && cfg.mode == SystemCalendarSyncMode.sourceOfTruth) {
         final result = await _applySystemToLocal(link, sys);
         if (result.removeLink) {
-          await _dropLinkAndSystemEvent(link);
+          await _dropLinkAndSystemEvent(link, batch: batch);
         } else {
           await _updateLinkSnapshot(
             link,
@@ -657,10 +886,14 @@ class SystemCalendarSyncEngine {
         continue;
       }
       if (sys != null) {
+        if (batch != null && !await batch.beforeWrite()) {
+          throw const _StopBatchSignal();
+        }
         final deleted = await _service.deleteEvent(link.systemEventId);
         if (!deleted) {
           throw StateError('system calendar delete failed');
         }
+        batch?.afterWrite();
       }
       await _deleteLink(link);
     }
@@ -692,8 +925,12 @@ class SystemCalendarSyncEngine {
   Future<void> _pushUpdate(
     SystemCalendarLink link,
     _LocalEntry entry,
-    int nowMs,
-  ) async {
+    int nowMs, {
+    _BatchController? batch,
+  }) async {
+    if (batch != null && !await batch.beforeWrite()) {
+      throw const _StopBatchSignal();
+    }
     final sys = await _service.updateEvent(
       link.systemEventId,
       link.systemCalendarId,
@@ -702,6 +939,7 @@ class SystemCalendarSyncEngine {
     if (sys == null) {
       throw StateError('system calendar update failed');
     }
+    batch?.afterWrite();
     await _updateLinkSnapshot(
       link,
       _State.fromLocal(entry),
@@ -714,8 +952,12 @@ class SystemCalendarSyncEngine {
   Future<void> _recreateForLink(
     SystemCalendarLink link,
     _LocalEntry entry,
-    int nowMs,
-  ) async {
+    int nowMs, {
+    _BatchController? batch,
+  }) async {
+    if (batch != null && !await batch.beforeWrite()) {
+      throw const _StopBatchSignal();
+    }
     final sys = await _service.createEvent(
       link.systemCalendarId,
       _draftFromEntry(entry),
@@ -723,6 +965,7 @@ class SystemCalendarSyncEngine {
     if (sys == null) {
       throw StateError('system calendar create failed');
     }
+    batch?.afterWrite();
     await _updateLinkSnapshot(
       link,
       _State.fromLocal(entry),
@@ -735,8 +978,12 @@ class SystemCalendarSyncEngine {
   Future<void> _createLink(
     String calendarId,
     _LocalEntry entry,
-    int nowMs,
-  ) async {
+    int nowMs, {
+    _BatchController? batch,
+  }) async {
+    if (batch != null && !await batch.beforeWrite()) {
+      throw const _StopBatchSignal();
+    }
     final sys = await _service.createEvent(
       calendarId,
       _draftFromEntry(entry),
@@ -744,23 +991,33 @@ class SystemCalendarSyncEngine {
     if (sys == null) {
       throw StateError('system calendar create failed');
     }
+    batch?.afterWrite();
     final state = _State.fromLocal(entry);
-    await _db.into(_db.systemCalendarLinks).insert(
-      SystemCalendarLinksCompanion.insert(
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        occurrenceStartMs: Value(entry.occurrenceStartMs),
-        systemCalendarId: calendarId,
-        systemEventId: sys.eventId,
-        snapshotTitle: Value(state.title),
-        snapshotStartMs: state.startMs,
-        snapshotEndMs: state.endMs,
-        snapshotAllDay: Value(state.allDay),
-        snapshotNotes: Value(_nullableText(state.notes)),
-        snapshotLocation: Value(_nullableText(state.location)),
-        lastSyncedAt: nowMs,
-      ),
-    );
+    try {
+      await _db.into(_db.systemCalendarLinks).insert(
+        SystemCalendarLinksCompanion.insert(
+          entityType: entry.entityType,
+          entityId: entry.entityId,
+          occurrenceStartMs: Value(entry.occurrenceStartMs),
+          systemCalendarId: calendarId,
+          systemEventId: sys.eventId,
+          snapshotTitle: Value(state.title),
+          snapshotStartMs: state.startMs,
+          snapshotEndMs: state.endMs,
+          snapshotAllDay: Value(state.allDay),
+          snapshotNotes: Value(_nullableText(state.notes)),
+          snapshotLocation: Value(_nullableText(state.location)),
+          lastSyncedAt: nowMs,
+        ),
+      );
+    } catch (_) {
+      // Avoid leaving an unmapped orphan event in the dedicated calendar if
+      // persisting the link row fails.
+      try {
+        await _service.deleteEvent(sys.eventId);
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<void> _updateLinkSnapshot(
@@ -799,11 +1056,18 @@ class SystemCalendarSyncEngine {
 
   /// Removes a link whose DaySpark entity can no longer be restored, together
   /// with the mapped system event so the dedicated calendar has no orphan copy.
-  Future<void> _dropLinkAndSystemEvent(SystemCalendarLink link) async {
+  Future<void> _dropLinkAndSystemEvent(
+    SystemCalendarLink link, {
+    _BatchController? batch,
+  }) async {
+    if (batch != null && !await batch.beforeWrite()) {
+      throw const _StopBatchSignal();
+    }
     final deleted = await _service.deleteEvent(link.systemEventId);
     if (!deleted) {
       throw StateError('system calendar delete failed');
     }
+    batch?.afterWrite();
     await _deleteLink(link);
   }
 
