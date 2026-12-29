@@ -721,9 +721,7 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
+    return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -888,7 +886,6 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                   ),
           ),
         ],
-      ),
     );
   }
 }

@@ -991,8 +991,12 @@ class _RepeatDialogState extends State<_RepeatDialog> {
           count: _endMode == R9RepeatEndMode.afterCount ? count : null,
           skipWeekend: _supportsSkipFilters && _skipWeekend,
           skipHoliday: _supportsSkipFilters && _skipHoliday,
-          nthOrdinal: _nthOrdinal,
-          nthWeekday: _nthWeekday,
+          nthOrdinal: _frequency == R9RepeatFrequency.monthlyNthWeekday
+              ? _nthOrdinal
+              : 1,
+          nthWeekday: _frequency == R9RepeatFrequency.monthlyNthWeekday
+              ? _nthWeekday
+              : null,
         ),
       ),
     );
@@ -1317,6 +1321,7 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
   late final Set<int> _selected;
   final TextEditingController _query = TextEditingController();
   bool _creating = false;
+  String? _error;
 
   @override
   void initState() {
@@ -1387,7 +1392,7 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
                 const SizedBox(height: 14),
                 TextField(
                   controller: _query,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => setState(() => _error = null),
                   style: R9Type.body.copyWith(color: ds.ink),
                   decoration: InputDecoration(
                     isDense: true,
@@ -1403,6 +1408,13 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
                     ),
                   ),
                 ),
+                if (_error != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _error!,
+                    style: R9Type.meta.copyWith(color: ds.danger),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   l.availableTags,
@@ -1448,7 +1460,10 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
 
   Future<void> _create(String name) async {
     if (_creating || name.isEmpty) return;
-    setState(() => _creating = true);
+    setState(() {
+      _creating = true;
+      _error = null;
+    });
     try {
       final id = await ref.read(createTagProvider)(name: name);
       if (!mounted) return;
@@ -1459,7 +1474,12 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
       });
     } catch (error) {
       debugPrint('r9 editor: create tag failed: $error');
-      if (mounted) setState(() => _creating = false);
+      if (mounted) {
+        setState(() {
+          _creating = false;
+          _error = widget.l.saveFailed;
+        });
+      }
     }
   }
 }

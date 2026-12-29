@@ -327,7 +327,7 @@ class _EditorHeader extends StatelessWidget {
 /// Leaving an editor with unsaved work asks first. A sheet that silently
 /// throws edits away on Escape, a barrier tap or Cancel is the reason people
 /// stop trusting the close button.
-Future<bool> _confirmEditorDiscard(BuildContext context) async {
+Future<bool> confirmR9EditorDiscard(BuildContext context) async {
   final l = R9EditorStrings.of(context);
   final result = await showDialog<bool>(
     context: context,

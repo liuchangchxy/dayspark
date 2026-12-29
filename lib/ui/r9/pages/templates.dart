@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -344,6 +345,7 @@ Future<String?> showR9TemplateEditorSheet(
   return showR9Sheet<String>(
     context,
     desktopDialog: true,
+    enableDrag: false,
     builder: (_) => _TemplateEditorSheet(template: template),
   );
 }
@@ -359,20 +361,17 @@ class _TemplateEditorSheet extends ConsumerStatefulWidget {
 }
 
 class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
-  late final TextEditingController _title = TextEditingController(
-    text: widget.template?.title ?? '',
-  );
-  late final TextEditingController _notes = TextEditingController(
-    text: widget.template?.notes ?? '',
-  );
-  late final TextEditingController _tagInput = TextEditingController();
-  late int _priority = widget.template?.priority ?? 0;
-  late int? _effortMinutes = normalizeEffortMinutes(
+  late final String _initialTitle = widget.template?.title ?? '';
+  late final String _initialNotes = widget.template?.notes ?? '';
+  late final int _initialPriority = widget.template?.priority ?? 0;
+  late final int? _initialEffortMinutes = normalizeEffortMinutes(
     widget.template?.effortMinutes,
   );
-  late int? _calendarId = widget.template?.calendarId;
-  late List<String> _tagNames = decodeTemplateTags(widget.template?.tagsJson);
-  late List<R9DraftSubtask> _subtasks = [
+  late final int? _initialCalendarId = widget.template?.calendarId;
+  late final List<String> _initialTagNames = decodeTemplateTags(
+    widget.template?.tagsJson,
+  );
+  late final List<R9DraftSubtask> _initialSubtasks = [
     for (final s in decodeTemplateSubtasks(widget.template?.subtasksJson))
       R9DraftSubtask(
         title: s.title,
@@ -380,12 +379,84 @@ class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
         effortMinutes: s.effortMinutes,
       ),
   ];
+
+  late final TextEditingController _title = TextEditingController(
+    text: _initialTitle,
+  );
+  late final TextEditingController _notes = TextEditingController(
+    text: _initialNotes,
+  );
+  late final TextEditingController _tagInput = TextEditingController();
+  late int _priority = _initialPriority;
+  late int? _effortMinutes = _initialEffortMinutes;
+  late int? _calendarId = _initialCalendarId;
+  late List<String> _tagNames = [..._initialTagNames];
+  late List<R9DraftSubtask> _subtasks = [..._initialSubtasks];
   String? _tagError;
   String? _error;
   bool _saving = false;
+  bool _lastDirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _title.addListener(_onTextChanged);
+    _notes.addListener(_onTextChanged);
+    _tagInput.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    final dirty = _isDirty;
+    if (dirty == _lastDirty) return;
+    _lastDirty = dirty;
+    if (mounted) setState(() {});
+  }
+
+  bool get _isDirty {
+    if (_title.text.trim() != _initialTitle.trim()) return true;
+    if (_notes.text.trim() != _initialNotes.trim()) return true;
+    if (_tagInput.text.trim().isNotEmpty) return true;
+    if (_priority != _initialPriority) return true;
+    if (normalizeEffortMinutes(_effortMinutes) != _initialEffortMinutes) {
+      return true;
+    }
+    if (_calendarId != _initialCalendarId) return true;
+    if (!listEquals(_tagNames, _initialTagNames)) return true;
+    if (!_sameSubtasks(_subtasks, _initialSubtasks)) return true;
+    return false;
+  }
+
+  static bool _sameSubtasks(
+    List<R9DraftSubtask> a,
+    List<R9DraftSubtask> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].title.trim() != b[i].title.trim() ||
+          a[i].priority != b[i].priority ||
+          normalizeEffortMinutes(a[i].effortMinutes) !=
+              normalizeEffortMinutes(b[i].effortMinutes)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _requestClose() async {
+    if (_saving) return;
+    if (!_isDirty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final discard = await confirmR9EditorDiscard(context);
+    if (discard && mounted) Navigator.of(context).pop();
+  }
 
   @override
   void dispose() {
+    _title.removeListener(_onTextChanged);
+    _notes.removeListener(_onTextChanged);
+    _tagInput.removeListener(_onTextChanged);
     _title.dispose();
     _notes.dispose();
     _tagInput.dispose();
@@ -430,6 +501,7 @@ class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final l = R9EditorStrings.of(context);
     final title = _title.text.trim();
     if (title.isEmpty) {
@@ -505,16 +577,23 @@ class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
         if (!_tagNames.contains(tag.name)) tag.name,
     ];
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SheetHead(
-          title: widget.template == null
-              ? l.templateNewTitle
-              : l.templateEditTitle,
-          onClose: () => Navigator.of(context).pop(),
-        ),
+    final isDirty = _isDirty;
+    _lastDirty = isDirty;
+    return PopScope(
+      canPop: !_saving && !isDirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_saving) _requestClose();
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SheetHead(
+            title: widget.template == null
+                ? l.templateNewTitle
+                : l.templateEditTitle,
+            onClose: _requestClose,
+          ),
         Flexible(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
@@ -710,7 +789,7 @@ class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
             R9Button(
               label: l.cancel,
               variant: R9ButtonVariant.ghost,
-              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              onPressed: _saving ? null : _requestClose,
             ),
             R9Button(
               label: _saving ? l.saving : l.save,
@@ -720,6 +799,7 @@ class _TemplateEditorSheetState extends ConsumerState<_TemplateEditorSheet> {
           ],
         ),
       ],
+      ),
     );
   }
 }
@@ -733,6 +813,7 @@ Future<List<R9DraftSubtask>?> showR9DraftSubtaskSheet(
   return showR9Sheet<List<R9DraftSubtask>>(
     context,
     desktopDialog: true,
+    enableDrag: false,
     builder: (_) => _SubtaskEditorSheet(initial: initial),
   );
 }
@@ -761,22 +842,64 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
   late final List<_SubtaskRowState> _rows = [
     for (final s in widget.initial) _SubtaskRowState(s),
   ];
+  bool _lastDirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final row in _rows) {
+      row.controller.addListener(_onRowChanged);
+    }
+  }
+
+  void _onRowChanged() {
+    final dirty = _isDirty;
+    if (dirty == _lastDirty) return;
+    _lastDirty = dirty;
+    if (mounted) setState(() {});
+  }
+
+  bool get _isDirty {
+    if (_rows.length != widget.initial.length) return true;
+    for (var i = 0; i < _rows.length; i++) {
+      final row = _rows[i];
+      final initial = widget.initial[i];
+      if (row.controller.text.trim() != initial.title.trim() ||
+          row.priority != initial.priority ||
+          normalizeEffortMinutes(row.effortMinutes) !=
+              normalizeEffortMinutes(initial.effortMinutes)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _requestClose() async {
+    if (!_isDirty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final discard = await confirmR9EditorDiscard(context);
+    if (discard && mounted) Navigator.of(context).pop();
+  }
 
   @override
   void dispose() {
     for (final row in _rows) {
+      row.controller.removeListener(_onRowChanged);
       row.controller.dispose();
     }
     super.dispose();
   }
 
   void _addRow() {
-    setState(
-      () => _rows.add(_SubtaskRowState(const R9DraftSubtask(title: ''))),
-    );
+    final row = _SubtaskRowState(const R9DraftSubtask(title: ''));
+    row.controller.addListener(_onRowChanged);
+    setState(() => _rows.add(row));
   }
 
   void _removeRow(_SubtaskRowState row) {
+    row.controller.removeListener(_onRowChanged);
     setState(() => _rows.remove(row));
     row.controller.dispose();
   }
@@ -806,14 +929,21 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
   Widget build(BuildContext context) {
     final ds = context.r9;
     final l = R9EditorStrings.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SheetHead(
-          title: l.templateSubtaskSheetTitle,
-          onClose: () => Navigator.of(context).pop(),
-        ),
+    final isDirty = _isDirty;
+    _lastDirty = isDirty;
+    return PopScope(
+      canPop: !isDirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _requestClose();
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SheetHead(
+            title: l.templateSubtaskSheetTitle,
+            onClose: _requestClose,
+          ),
         Flexible(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
@@ -916,7 +1046,7 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
             R9Button(
               label: l.cancel,
               variant: R9ButtonVariant.ghost,
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: _requestClose,
             ),
             R9Button(
               label: l.done,
@@ -926,6 +1056,7 @@ class _SubtaskEditorSheetState extends State<_SubtaskEditorSheet> {
           ],
         ),
       ],
+      ),
     );
   }
 }

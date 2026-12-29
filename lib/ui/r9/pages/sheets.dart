@@ -28,11 +28,7 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
     context,
     desktopDialog: true,
     builder: (sheetContext) => StatefulBuilder(
-      builder: (sheetContext, setState) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-        ),
-        child: Column(
+      builder: (sheetContext, setState) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -155,7 +151,6 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
               ],
             ),
           ],
-        ),
       ),
     ),
   );
@@ -315,11 +310,7 @@ Future<void> showSearchFilterSheet(BuildContext context, WidgetRef ref) async {
             : '${value.year}-${value.month.toString().padLeft(2, '0')}-'
                   '${value.day.toString().padLeft(2, '0')}';
 
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-          ),
-          child: Column(
+        return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -497,7 +488,6 @@ Future<void> showSearchFilterSheet(BuildContext context, WidgetRef ref) async {
                 ],
               ),
             ],
-          ),
         );
       },
     ),

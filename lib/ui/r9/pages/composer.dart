@@ -122,49 +122,69 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(
               onInvoke: (_) {
+                if (isImeComposingActive()) return null;
                 _minimize();
                 return null;
               },
             ),
           },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _head(context, draft),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 2),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = widget.mobile && constraints.maxHeight < 172;
+              final scrollBody = Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _titleField(context, draft),
+                  if (_voiceHint)
+                    R9VoiceHint(
+                      mobile: widget.mobile,
+                      onDismiss: () => setState(() => _voiceHint = false),
+                    ),
+                  R9InlineTagRow(
+                    controller: _title,
+                    draftTitle: draft.title,
+                    mobile: widget.mobile,
+                    onTitleChanged: (value) {
+                      _syncedTitle = value;
+                      _notifier.setTitle(value);
+                    },
+                  ),
+                  if (draft.suggestions.isNotEmpty)
+                    _suggestions(context, draft),
+                  _chips(context, draft),
+                  if (draft.more) _more(context, draft),
+                  _moreOptionsRow(context, draft),
+                ],
+              );
+              if (widget.mobile && constraints.maxHeight < 136) {
+                return SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _titleField(context, draft),
-                      if (_voiceHint)
-                        R9VoiceHint(
-                          mobile: widget.mobile,
-                          onDismiss: () => setState(() => _voiceHint = false),
-                        ),
-                      R9InlineTagRow(
-                        controller: _title,
-                        draftTitle: draft.title,
-                        mobile: widget.mobile,
-                        onTitleChanged: (value) {
-                          _syncedTitle = value;
-                          _notifier.setTitle(value);
-                        },
-                      ),
-                      if (draft.suggestions.isNotEmpty)
-                        _suggestions(context, draft),
-                      _chips(context, draft),
-                      if (draft.more) _more(context, draft),
+                      _head(context, draft, compact: true),
+                      scrollBody,
+                      _foot(context, draft, compact: true),
                     ],
                   ),
-                ),
-              ),
-              _moreOptionsRow(context, draft),
-              _foot(context, draft),
-            ],
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _head(context, draft, compact: compact),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: scrollBody,
+                    ),
+                  ),
+                  _foot(context, draft, compact: compact),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -200,7 +220,11 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     );
   }
 
-  Widget _head(BuildContext context, R9ComposerDraft draft) {
+  Widget _head(
+    BuildContext context,
+    R9ComposerDraft draft, {
+    bool compact = false,
+  }) {
     return Padding(
       // `.m-cdraft .cd-top{padding:2px 16px 6px}` on the phone. Desktop
       // `composer.js` leaves `.cd-top` flush (its 8px track radius then rubs the
@@ -208,9 +232,9 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
       // track sits inside the radius.
       padding: EdgeInsets.fromLTRB(
         widget.mobile ? 16 : 12,
-        widget.mobile ? 2 : 8,
+        compact ? 0 : (widget.mobile ? 2 : 8),
         widget.mobile ? 8 : 6,
-        widget.mobile ? 6 : 2,
+        compact ? 0 : (widget.mobile ? 6 : 2),
       ),
       child: Row(
         children: [
@@ -1094,14 +1118,21 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
     return InkWell(onTap: onTap, child: row);
   }
 
-  Widget _foot(BuildContext context, R9ComposerDraft draft) {
+  Widget _foot(
+    BuildContext context,
+    R9ComposerDraft draft, {
+    bool compact = false,
+  }) {
     final ds = context.r9;
+    final bottomSafe = compact || MediaQuery.viewInsetsOf(context).bottom > 0
+        ? 0.0
+        : MediaQuery.paddingOf(context).bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(
         widget.mobile ? 16 : 12,
-        widget.mobile ? 10 : 9,
+        compact ? 4 : (widget.mobile ? 10 : 9),
         widget.mobile ? 16 : 12,
-        widget.mobile ? 10 + MediaQuery.paddingOf(context).bottom : 9,
+        compact ? 4 : (widget.mobile ? 10 + bottomSafe : 9),
       ),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: ds.lineSoft)),
@@ -1295,6 +1326,9 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         _applyTemplate(context, template);
       },
       onManage: () {
+        ref
+            .read(r9ComposerReturnSectionProvider.notifier)
+            .mark(R9SettingsSection.templates.name);
         ref.read(r9ComposerOpenProvider.notifier).state = false;
         ref
             .read(r9WorkspaceProvider.notifier)

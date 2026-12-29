@@ -32,6 +32,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
   bool _loading = true;
   bool _saving = false;
   bool _aiBusy = false;
+  bool _lastDirty = false;
   String? _loadError;
 
   CalendaEventAdapter get _event => widget.event;
@@ -53,11 +54,24 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
     );
     _initialRepeat = _repeat;
     _repeatUnsupported = _repeat.isUnsupported;
+    _title.addListener(_onTextChanged);
+    _notes.addListener(_onTextChanged);
+    _location.addListener(_onTextChanged);
     _loadAssociations();
+  }
+
+  void _onTextChanged() {
+    final dirty = _isDirty;
+    if (dirty == _lastDirty) return;
+    _lastDirty = dirty;
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _title.removeListener(_onTextChanged);
+    _notes.removeListener(_onTextChanged);
+    _location.removeListener(_onTextChanged);
     _title.dispose();
     _notes.dispose();
     _location.dispose();
@@ -140,10 +154,12 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
             retryLabel: l.retry,
             onRetry: _retryAssociations,
           )
-        : _buildForm(context, l);
+        : _buildForm(context, l, desktop: desktop);
     final hasAi = ref.watch(aiConfigProvider).valueOrNull != null;
+    final isDirty = _isDirty;
+    _lastDirty = isDirty;
     return PopScope(
-      canPop: !_isDirty,
+      canPop: !isDirty && !_saving,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _requestClose();
       },
@@ -167,7 +183,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
                     size: R9Size.touchTarget,
                     iconSize: 16,
                     tooltip: l.aiParse,
-                    onPressed: _aiParse,
+                    onPressed: (_saving || _loading) ? null : _aiParse,
                   ),
         ],
         footer: _EditorFooter(
@@ -231,7 +247,11 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
       a.until?.millisecondsSinceEpoch == b.until?.millisecondsSinceEpoch &&
       a.count == b.count &&
       a.unsupportedRule == b.unsupportedRule &&
-      a.explicitWeekdays == b.explicitWeekdays;
+      a.explicitWeekdays == b.explicitWeekdays &&
+      a.skipWeekend == b.skipWeekend &&
+      a.skipHoliday == b.skipHoliday &&
+      a.nthOrdinal == b.nthOrdinal &&
+      a.nthWeekday == b.nthWeekday;
 
   Future<void> _requestClose() async {
     if (_saving) return;
@@ -239,12 +259,12 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
       if (mounted) Navigator.of(context).pop();
       return;
     }
-    final discard = await _confirmEditorDiscard(context);
+    final discard = await confirmR9EditorDiscard(context);
     if (discard && mounted) Navigator.of(context).pop();
   }
 
   Future<void> _aiParse() async {
-    if (_aiBusy) return;
+    if (_aiBusy || _saving || _loading) return;
     final l = R9EditorStrings.of(context);
     final text = _title.text.trim();
     if (text.isEmpty) {
@@ -322,7 +342,11 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
     }
   }
 
-  Widget _buildForm(BuildContext context, R9EditorStrings l) {
+  Widget _buildForm(
+    BuildContext context,
+    R9EditorStrings l, {
+    required bool desktop,
+  }) {
     final ds = context.r9;
     final tags = ref.watch(r9TagsProvider);
     final tagById = {for (final tag in tags) tag.id: tag};
@@ -342,7 +366,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
             hint: l.titleHintEvent,
             style: R9Type.sectionTitle.copyWith(fontSize: 19),
             maxLines: 2,
-            autofocus: false,
+            autofocus: desktop,
           ),
           _EditorSection(
             title: l.timeSection,

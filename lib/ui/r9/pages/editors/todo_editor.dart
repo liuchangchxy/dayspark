@@ -38,6 +38,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   bool _loading = true;
   bool _saving = false;
   bool _aiBusy = false;
+  bool _lastDirty = false;
   bool _hasActiveParent = false;
   bool _hasActiveChildren = false;
   String? _loadError;
@@ -69,11 +70,24 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       fallbackStart: todo.dueDate ?? todo.startDate,
     );
     _initialRepeat = _repeat;
+    _title.addListener(_onTextChanged);
+    _notes.addListener(_onTextChanged);
+    _aiAutonomyReason.addListener(_onTextChanged);
     _loadAssociations();
+  }
+
+  void _onTextChanged() {
+    final dirty = _isDirty;
+    if (dirty == _lastDirty) return;
+    _lastDirty = dirty;
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _title.removeListener(_onTextChanged);
+    _notes.removeListener(_onTextChanged);
+    _aiAutonomyReason.removeListener(_onTextChanged);
     _title.dispose();
     _notes.dispose();
     _aiAutonomyReason.dispose();
@@ -251,10 +265,12 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
             retryLabel: l.retry,
             onRetry: _retryAssociations,
           )
-        : _buildForm(context, l);
+        : _buildForm(context, l, desktop: desktop);
     final hasAi = ref.watch(aiConfigProvider).valueOrNull != null;
+    final isDirty = _isDirty;
+    _lastDirty = isDirty;
     return PopScope(
-      canPop: !_isDirty,
+      canPop: !isDirty && !_saving,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _requestClose();
       },
@@ -278,7 +294,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                     size: R9Size.touchTarget,
                     iconSize: 16,
                     tooltip: l.aiParse,
-                    onPressed: _aiParse,
+                    onPressed: (_saving || _loading) ? null : _aiParse,
                   ),
         ],
         footer: _EditorFooter(
@@ -349,7 +365,11 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       a.until?.millisecondsSinceEpoch == b.until?.millisecondsSinceEpoch &&
       a.count == b.count &&
       a.unsupportedRule == b.unsupportedRule &&
-      a.explicitWeekdays == b.explicitWeekdays;
+      a.explicitWeekdays == b.explicitWeekdays &&
+      a.skipWeekend == b.skipWeekend &&
+      a.skipHoliday == b.skipHoliday &&
+      a.nthOrdinal == b.nthOrdinal &&
+      a.nthWeekday == b.nthWeekday;
 
   Future<void> _requestClose() async {
     if (_saving) return;
@@ -357,7 +377,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       if (mounted) Navigator.of(context).pop();
       return;
     }
-    final discard = await _confirmEditorDiscard(context);
+    final discard = await confirmR9EditorDiscard(context);
     if (discard && mounted) Navigator.of(context).pop();
   }
 
@@ -388,7 +408,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   }
 
   Future<void> _aiParse() async {
-    if (_aiBusy) return;
+    if (_aiBusy || _saving || _loading) return;
     final l = R9EditorStrings.of(context);
     final text = _title.text.trim();
     if (text.isEmpty) {
@@ -447,7 +467,11 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     }
   }
 
-  Widget _buildForm(BuildContext context, R9EditorStrings l) {
+  Widget _buildForm(
+    BuildContext context,
+    R9EditorStrings l, {
+    required bool desktop,
+  }) {
     final ds = context.r9;
     final tags = ref.watch(r9TagsProvider);
     final tagById = {for (final tag in tags) tag.id: tag};
@@ -471,7 +495,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
             hint: l.titleHintTodo,
             style: R9Type.sectionTitle.copyWith(fontSize: 19),
             maxLines: 2,
-            autofocus: false,
+            autofocus: desktop,
           ),
           const SizedBox(height: 10),
           _EditorSection(
@@ -655,7 +679,6 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
                   controller: _aiAutonomyReason,
                   hint: l.autonomyReasonHint,
                   maxLength: aiAutonomyReasonMaxLength,
-                  onChanged: (_) => setState(() {}),
                 ),
               const SizedBox(height: 8),
               Row(
@@ -1771,14 +1794,12 @@ class _AutonomyReasonInput extends StatelessWidget {
     required this.controller,
     required this.hint,
     required this.maxLength,
-    this.onChanged,
   });
 
   final String label;
   final TextEditingController controller;
   final String hint;
   final int maxLength;
-  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1795,7 +1816,6 @@ class _AutonomyReasonInput extends StatelessWidget {
             minLines: 1,
             maxLines: 2,
             maxLength: maxLength,
-            onChanged: onChanged,
             style: R9Type.body.copyWith(color: ds.ink),
             decoration: InputDecoration(
               isCollapsed: true,
