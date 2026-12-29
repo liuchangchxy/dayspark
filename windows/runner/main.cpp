@@ -67,6 +67,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
+  // Opt-in switch for automated UIA inspection (maps Semantics(identifier:)
+  // to AutomationId). Disabled by default to preserve normal runtime behavior.
+  constexpr DWORD kAccessibilityModeBufferSize = 32;
+  wchar_t accessibility_mode[kAccessibilityModeBufferSize];
+  const DWORD accessibility_mode_length = ::GetEnvironmentVariableW(
+      L"DAYSPARK_WINDOWS_ACCESSIBILITY", accessibility_mode,
+      kAccessibilityModeBufferSize);
+  if (accessibility_mode_length > 0 &&
+      accessibility_mode_length < kAccessibilityModeBufferSize &&
+      std::wstring(accessibility_mode, accessibility_mode_length) ==
+          L"ia2-ex") {
+    project.set_accessibility_mode(flutter::AccessibilityMode::IAccessibleEx);
+  }
+
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
