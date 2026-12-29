@@ -2,6 +2,7 @@ import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../domain/records/todo_hierarchy.dart';
 import '../../l10n/r9_strings.dart';
 import 'tokens.dart';
 
@@ -903,6 +904,70 @@ class R9Badge extends StatelessWidget {
 }
 
 enum R9BadgeTone { due, plan, series }
+
+/// Weak meta badge showing the aggregated progress of all non-deleted
+/// descendants across every depth (excluding the todo itself). Childless todos
+/// render nothing. Tapping [onTap] (when provided) opens the todo's subtask
+/// section instead of expanding inline.
+class R9DescendantBadge extends StatelessWidget {
+  const R9DescendantBadge({
+    super.key,
+    required this.stats,
+    this.onTap,
+    this.compact = false,
+  });
+
+  final TodoDescendantStats stats;
+  final VoidCallback? onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!stats.hasChildren) return const SizedBox.shrink();
+    final ds = context.r9;
+    final label = stats.incomplete > 0
+        ? r9s.descendantOpen(stats.incomplete)
+        : r9s.descendantAllDone;
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.account_tree_outlined,
+          size: 11,
+          color: ds.muted,
+        ),
+        const SizedBox(width: 3),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: compact ? 110 : 150),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: R9Type.micro.copyWith(fontSize: 10.5, color: ds.muted),
+          ),
+        ),
+      ],
+    );
+    final content = Tooltip(
+      message: r9s.descendantScopeHint,
+      child: onTap == null
+          ? row
+          : Semantics(
+              button: true,
+              label: '$label · ${r9s.descendantScopeHint}',
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: row,
+                ),
+              ),
+            ),
+    );
+    return content;
+  }
+}
 
 class R9Dot extends StatelessWidget {
   const R9Dot({super.key, required this.color, this.size = 7});

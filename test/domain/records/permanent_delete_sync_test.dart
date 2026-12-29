@@ -90,6 +90,52 @@ void main() {
     );
   });
 
+  test('soft and permanent delete terminate on a legacy parent cycle',
+      () async {
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    final a = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calId,
+            summary: 'Cycle A',
+            syncId: const Value('cycle-a'),
+          ),
+        );
+    final b = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calId,
+            summary: 'Cycle B',
+            parentId: Value(a),
+            syncId: const Value('cycle-b'),
+          ),
+        );
+    await (db.update(db.todos)..where((t) => t.id.equals(a))).write(
+      TodosCompanion(parentId: Value(b)),
+    );
+
+    await RecordScope.run(
+      db,
+      (tx) => TodoWriter.softDelete(db, tx, a),
+    );
+    final softRows = await db.select(db.todos).get();
+    expect(softRows, hasLength(2));
+    expect(softRows.every((row) => row.deletedAt != null), isTrue);
+
+    await RecordScope.run(
+      db,
+      (tx) => TodoWriter.permanentDelete(db, tx, a),
+    );
+    expect(await db.select(db.todos).get(), isEmpty);
+    final ops = await outboxByRecord();
+    expect(ops['cycle-a']!.op, OpType.delete.name);
+    expect(ops['cycle-b']!.op, OpType.delete.name);
+  });
+
   test('permanent event delete enqueues child delete facts', () async {
     final calId = await db
         .into(db.calendars)

@@ -354,6 +354,7 @@ void main() {
               RecurrenceSpec? recurrenceSpec,
               int? parentId,
               int? effortMinutes,
+              String? spaceId,
             }) async {
               attempts++;
               if (attempts == 1) throw StateError('offline');

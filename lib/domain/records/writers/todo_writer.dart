@@ -22,6 +22,29 @@ final class TodoWriter {
   }) async {
     final existing = await _row(db, id);
     if (existing == null) throw StateError('Todo $id does not exist.');
+    if (data.spaceId.present) {
+      final nextSpace = _normalizedSpace(data.spaceId.value);
+      final oldSpace = _normalizedSpace(existing.spaceId);
+      if (nextSpace != oldSpace) {
+        final parent = existing.parentId == null
+            ? null
+            : await _activeRow(db, existing.parentId!);
+        if (parent != null &&
+            _normalizedSpace(parent.spaceId) != nextSpace) {
+          throw ArgumentError(
+            "A subtask must stay in its parent's space.",
+          );
+        }
+        final children = await _activeChildren(db, id);
+        for (final child in children) {
+          if (_normalizedSpace(child.spaceId) != nextSpace) {
+            throw ArgumentError(
+              "A todo's space must match its children's space.",
+            );
+          }
+        }
+      }
+    }
     if (existing.rrule != null &&
         data.status.present &&
         data.status.value == 'COMPLETED') {
@@ -126,10 +149,24 @@ final class TodoWriter {
         'Recurring Todo creation requires a complete RecurrenceSpec.',
       );
     }
+    String? inheritedSpace;
+    if (data.parentId.present && data.parentId.value != null) {
+      final parent = await _activeRow(db, data.parentId.value!);
+      if (parent != null) {
+        inheritedSpace = _normalizedSpace(parent.spaceId);
+        if (data.spaceId.present &&
+            _normalizedSpace(data.spaceId.value) != inheritedSpace) {
+          throw ArgumentError(
+            "A subtask must stay in its parent's space.",
+          );
+        }
+      }
+    }
+    final requestedSpace = data.spaceId.present
+        ? _normalizedSpace(data.spaceId.value)
+        : (inheritedSpace ?? personalSpaceSlug);
     final normalized = data.copyWith(
-      spaceId: data.spaceId.present
-          ? data.spaceId
-          : const Value(personalSpaceSlug),
+      spaceId: Value(requestedSpace),
       createdBy: data.createdBy.present ? data.createdBy : const Value('human'),
       lastModifiedBy: data.lastModifiedBy.present
           ? data.lastModifiedBy
@@ -895,6 +932,25 @@ final class TodoWriter {
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
+  static Future<Todo?> _activeRow(AppDatabase db, int id) {
+    return (db.select(
+      db.todos,
+    )..where((t) => t.id.equals(id) & t.deletedAt.isNull())).getSingleOrNull();
+  }
+
+  static Future<List<Todo>> _activeChildren(AppDatabase db, int parentId) {
+    return (db.select(
+      db.todos,
+    )..where((t) => t.parentId.equals(parentId) & t.deletedAt.isNull())).get();
+  }
+
+  static String _normalizedSpace(String? raw) {
+    final trimmed = raw?.trim();
+    return (trimmed == null || trimmed.isEmpty)
+        ? personalSpaceSlug
+        : trimmed;
+  }
+
   static Future<Map<int, DateTime?>> _dueDates(
     AppDatabase db,
     List<int> ids,
@@ -1029,14 +1085,20 @@ final class TodoWriter {
 
   static Future<List<int>> _allDescendantIds(AppDatabase db, int rootId) async {
     final result = <int>[];
+    final visited = <int>{rootId};
     var currentParents = [rootId];
     while (currentParents.isNotEmpty) {
       final children = await (db.select(
         db.todos,
       )..where((t) => t.parentId.isIn(currentParents))).get();
       if (children.isEmpty) break;
-      final childIds = children.map((c) => c.id).toList();
-      result.addAll(childIds);
+      final childIds = <int>[];
+      for (final child in children) {
+        if (visited.add(child.id)) {
+          result.add(child.id);
+          childIds.add(child.id);
+        }
+      }
       currentParents = childIds;
     }
     return result;

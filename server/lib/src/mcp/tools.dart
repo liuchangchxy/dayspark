@@ -153,6 +153,34 @@ Future<RecordRow?> _findRow(
       .getSingleOrNull();
 }
 
+/// Rejects a parent chain that reaches `taskId` (self-reference or any deeper
+/// descendant), including chains broken by deleted or missing rows. The
+/// `visited` set bounds traversal on legacy cyclic data.
+Future<void> _rejectTaskParentCycle(
+  McpToolContext ctx, {
+  required String taskId,
+  required String parentId,
+}) async {
+  final visited = <String>{parentId};
+  var cursor = parentId;
+  while (true) {
+    if (cursor == taskId) {
+      throw McpToolException(
+        mcpCodeTaskCycle,
+        'parent task $parentId would create a cycle with task $taskId',
+        hintTaskCycle,
+        details: {'task_id': taskId, 'parent_id': parentId},
+      );
+    }
+    final row = await _findTodoBySyncId(ctx, cursor);
+    if (row == null || _trashed(row)) break;
+    final next =
+        (jsonDecode(row.payloadJson) as Map<String, dynamic>)['parentSyncId'];
+    if (next is! String || next.isEmpty || !visited.add(next)) break;
+    cursor = next;
+  }
+}
+
 Future<RecordRow?> _findTodoBySyncId(McpToolContext ctx, String syncId) async {
   if (syncId.isEmpty) return null;
   return (ctx.db.select(ctx.db.records)..where(
@@ -2467,6 +2495,11 @@ final List<McpTool> mcpTools = <McpTool>[
           spaceCtx.registry,
           subject: 'parent task $parentId',
         );
+        await _rejectTaskParentCycle(
+          ctx,
+          taskId: newOpId(),
+          parentId: parentId,
+        );
       }
       final calendar = args['calendar'];
       final calendarSyncId = await resolveCalendarSyncId(
@@ -2691,6 +2724,11 @@ final List<McpTool> mcpTools = <McpTool>[
               details: {'task_space': targetSpace, 'parent_space': parentSpace},
             );
           }
+          await _rejectTaskParentCycle(
+            ctx,
+            taskId: row.id,
+            parentId: parentId,
+          );
         }
         fields['parentSyncId'] = parentId;
       }

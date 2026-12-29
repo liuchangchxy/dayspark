@@ -205,6 +205,45 @@ void main() {
         .map((link) => link.todoId)
         .toSet();
     expect(linkedTodoIds, containsAll(<int>[parentRow.id, childRow.id]));
+
+    final grandchild = await callTool('create_task', <String, Object?>{
+      'title': 'Check specs',
+      'parent_id': childId,
+    });
+    final grandchildId = (grandchild['task'] as Map)['task_id'] as String;
+    expect((grandchild['task'] as Map)['parent_id'], childId);
+
+    final selfError = await callToolError('update_task', <String, Object?>{
+      'task_id': parentId,
+      'parent_id': parentId,
+    });
+    expect(selfError['code'], 'TASK_CYCLE');
+    expect(selfError['hint'], contains('acyclic'));
+
+    final descendantError = await callToolError(
+      'update_task',
+      <String, Object?>{
+        'task_id': parentId,
+        'parent_id': grandchildId,
+      },
+    );
+    expect(descendantError['code'], 'TASK_CYCLE');
+    expect(descendantError['hint'], contains('descendants'));
+
+    final unchanged = await callTool('get_task', <String, Object?>{
+      'task_id': parentId,
+    });
+    expect((unchanged['task'] as Map)['parent_id'], isNull);
+
+    final sibling = await callTool('create_task', <String, Object?>{
+      'title': 'Review docs',
+    });
+    final siblingId = (sibling['task'] as Map)['task_id'] as String;
+    final moved = await callTool('update_task', <String, Object?>{
+      'task_id': childId,
+      'parent_id': siblingId,
+    });
+    expect((moved['task'] as Map)['parent_id'], siblingId);
   });
 
   test('spaces scope tasks, keep shared visible, and record provenance',

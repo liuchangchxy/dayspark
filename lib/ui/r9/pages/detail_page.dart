@@ -1597,6 +1597,7 @@ class _TodoDetailBody extends ConsumerWidget {
             priority: 0,
             status: 'NEEDS-ACTION',
             parentId: todo.id,
+            spaceId: _normalizedSubtaskSpace(todo),
           );
         }
       });
@@ -3382,6 +3383,11 @@ void _showUndoSnack(
     );
 }
 
+String _normalizedSubtaskSpace(Todo parent) {
+  final raw = parent.spaceId?.trim();
+  return (raw == null || raw.isEmpty) ? personalSpaceSlug : raw;
+}
+
 Future<void> _addSubtask(
   BuildContext context,
   WidgetRef ref,
@@ -3402,6 +3408,7 @@ Future<void> _addSubtask(
       priority: 0,
       status: 'NEEDS-ACTION',
       parentId: parent.id,
+      spaceId: _normalizedSubtaskSpace(parent),
     );
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)
@@ -3687,6 +3694,8 @@ class _SubtasksSection extends ConsumerWidget {
     final subtasks =
         ref.watch(subtasksProvider(parent.id)).valueOrNull ?? const <Todo>[];
     if (subtasks.isEmpty) return _EmptyHint(l.noSubtasks);
+    // Shared hierarchy index: no per-row `watchSubtasks()` subscriptions.
+    final hierarchy = ref.watch(todoHierarchyProvider).valueOrNull;
     // `.sub-row{min-height:42px}` on desktop; `.m-scroll .sub-row` lifts the
     // phone row to 48px. `.sub-row` rows carry a bottom hairline.
     final mobile = MediaQuery.sizeOf(context).width < R9Size.desktopBreakpoint;
@@ -3694,11 +3703,13 @@ class _SubtasksSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final subtask in subtasks)
-          Container(
-            constraints: BoxConstraints(minHeight: mobile ? 48 : 42),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: ds.lineSoft)),
-            ),
+          Semantics(
+            identifier: 'r9-todo-row-${subtask.id}',
+            child: Container(
+              constraints: BoxConstraints(minHeight: mobile ? 48 : 42),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: ds.lineSoft)),
+              ),
             child: Row(
               children: [
                 R9Check(
@@ -3767,6 +3778,14 @@ class _SubtasksSection extends ConsumerWidget {
                               color: ds.faint,
                             ),
                           ),
+                          if (hierarchy != null &&
+                              hierarchy.statsFor(subtask.id).hasChildren) ...[
+                            const SizedBox(height: 2),
+                            R9DescendantBadge(
+                              stats: hierarchy.statsFor(subtask.id),
+                              compact: mobile,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -3779,6 +3798,7 @@ class _SubtasksSection extends ConsumerWidget {
                   onPressed: () => _removeSubtask(context, ref, subtask),
                 ),
               ],
+            ),
             ),
           ),
         // detail.js `.ok-note` after the list: what a subtask does and does not

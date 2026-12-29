@@ -142,6 +142,15 @@ class R9Strings {
   String get rolloverFailed => zh ? '移动失败，请重试' : 'Could not move; try again';
   String nowAt(String clock) => zh ? '现在 $clock' : 'Now $clock';
   String openItems(int count) => zh ? '$count 项未完成' : '$count open';
+  String get includeSubtasks => zh ? '包含子任务' : 'Include subtasks';
+  String get onlyTopLevel => zh ? '仅顶层' : 'Top level only';
+  String openItemsTopLevel(int count) =>
+      zh ? '$count 项顶层未完成' : '$count top-level open';
+  String descendantOpen(int count) => zh ? '$count 项未完成' : '$count open';
+  String get descendantAllDone => zh ? '已全部结束' : 'All finished';
+  String get descendantScopeHint =>
+      zh ? '含所有层级的子任务' : 'Includes subtasks at every level';
+  String get parentPathSeparator => ' › ';
   String dueOn(String date) => zh ? '$date 截止' : 'Due $date';
   String moreItems(int count) => zh ? '还有 $count 项' : '$count more';
 

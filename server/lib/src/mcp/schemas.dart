@@ -25,6 +25,7 @@ const String mcpCodeValidation = 'VALIDATION';
 const String mcpCodeWindowTooLarge = 'WINDOW_TOO_LARGE';
 const String mcpCodeEventNotFound = 'EVENT_NOT_FOUND';
 const String mcpCodeTaskNotFound = 'TASK_NOT_FOUND';
+const String mcpCodeTaskCycle = 'TASK_CYCLE';
 const String mcpCodeResourceNotFound = 'RESOURCE_NOT_FOUND';
 const String mcpCodeForbiddenScope = 'FORBIDDEN_SCOPE';
 const String mcpCodeUnknownTool = 'UNKNOWN_TOOL';
@@ -50,6 +51,9 @@ const String hintEventNotFound =
     'No visible event with that id — list windows with get_events or browse trash with list_trash(kind: event).';
 const String hintTaskNotFound =
     'No visible task with that id — find it with list_tasks or browse trash with list_trash(kind: task).';
+const String hintTaskCycle =
+    'Parent-child relations must be acyclic. Choose a parent that is not this '
+    'task and not one of its descendants (pass parent_id: null to clear).';
 const String hintAllocationNotFound =
     'No visible task allocation with that id — find it with list_task_allocations.';
 const String hintForbiddenScope =
@@ -107,6 +111,7 @@ String defaultHint(String code) => switch (code) {
       mcpCodeWindowTooLarge => hintWindowTooLarge,
       mcpCodeEventNotFound => hintEventNotFound,
       mcpCodeTaskNotFound => hintTaskNotFound,
+      mcpCodeTaskCycle => hintTaskCycle,
       mcpCodeAllocationNotFound => hintAllocationNotFound,
       mcpCodeForbiddenScope => hintForbiddenScope,
       mcpCodeUnknownTool => hintUnknownTool,
