@@ -196,7 +196,7 @@ Future<T?> _showEditorModal<T>(
               maxWidth: maxWidth,
               maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.92,
             ),
-            child: builder(dialogContext),
+            child: ScaffoldMessenger(child: builder(dialogContext)),
           ),
         ),
       ),
@@ -219,7 +219,7 @@ Future<T?> _showEditorModal<T>(
       ),
       child: SizedBox(
         height: MediaQuery.sizeOf(sheetContext).height * 0.94,
-        child: builder(sheetContext),
+        child: ScaffoldMessenger(child: builder(sheetContext)),
       ),
     ),
   );
@@ -259,14 +259,25 @@ class _EditorShell extends StatelessWidget {
         ),
         side: BorderSide(color: ds.line),
       ),
-      child: Column(
-        children: [
-          _EditorHeader(title: title, onClose: onClose, actions: actions),
-          Expanded(child: child),
-          // The phone sheet runs under the gesture/navigation bar; keep its
-          // actions inside the surface but above the system inset.
-          SafeArea(top: false, left: false, right: false, child: footer),
-        ],
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: Column(
+          children: [
+            _EditorHeader(title: title, onClose: onClose, actions: actions),
+            Expanded(child: child),
+          ],
+        ),
+        // The phone sheet runs under the gesture/navigation bar; keep its
+        // actions inside the surface but above the system inset. Keeping the
+        // footer in bottomNavigationBar also keeps in-sheet SnackBars above
+        // Cancel/Save instead of covering them or hiding behind the sheet.
+        bottomNavigationBar: SafeArea(
+          top: false,
+          left: false,
+          right: false,
+          child: footer,
+        ),
       ),
     );
   }
