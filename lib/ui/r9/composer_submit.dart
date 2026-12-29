@@ -43,6 +43,7 @@ enum R9ComposerSubmitFailure {
   titleRequired,
   noCalendar,
   eventEndAfterStart,
+  reminderInPast,
   cancelled,
   writeFailed,
 }
@@ -77,6 +78,17 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
   if (title.isEmpty) {
     return const R9ComposerSubmitResult.failed(
       R9ComposerSubmitFailure.titleRequired,
+    );
+  }
+  final isRecurring = (draft.repeatRule ?? '').trim().isNotEmpty;
+  if (findPastOneTimeReminder(
+        draft.reminders,
+        isRecurring: isRecurring,
+        now: ref.read(reminderNowProvider)(),
+      ) !=
+      null) {
+    return const R9ComposerSubmitResult.failed(
+      R9ComposerSubmitFailure.reminderInPast,
     );
   }
   draft = await _withInlineTagIds(ref, draft, inline.names);
@@ -133,6 +145,12 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
     }
     final created = await _createEvent(ref, draft, title, calendarId);
     return R9ComposerSubmitResult.created(created);
+  } on PastReminderTriggerException catch (error) {
+    debugPrint('r9 composer: reminder in past: $error');
+    return R9ComposerSubmitResult.failed(
+      R9ComposerSubmitFailure.reminderInPast,
+      error: error,
+    );
   } catch (error) {
     debugPrint('r9 composer: write failed: $error');
     return R9ComposerSubmitResult.failed(
@@ -282,7 +300,7 @@ Future<R9ComposerCreated> _createTodo(
       ? defaultReminderFor(
           anchor: draft.due ?? draft.planStart ?? r9Day(DateTime.now()),
           minutesOfDay: await readDefaultReminderMinutes(),
-          now: DateTime.now(),
+          now: ref.read(reminderNowProvider)(),
         )
       : null;
   final due = draft.due == null
@@ -374,7 +392,7 @@ Future<R9ComposerCreated> _createEvent(
       ? defaultReminderFor(
           anchor: draft.eventStart,
           minutesOfDay: await readDefaultReminderMinutes(),
-          now: DateTime.now(),
+          now: ref.read(reminderNowProvider)(),
         )
       : null;
   final bytes = await _resolveAttachmentBytes(ref, draft);

@@ -1,6 +1,7 @@
 import 'package:dayspark/core/router/app_router.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
+import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/domain/providers/home_widget_provider.dart';
 import 'package:dayspark/domain/providers/todos_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
@@ -631,12 +632,17 @@ void main() {
     r9TestWidgets('L1 -> L2 fill -> collapse shows summary and submits all', (
       tester,
     ) async {
+      final today = r9Day(DateTime.now());
       final db = await pumpR9App(
         tester,
         desktop: true,
         initialQuery: const {'composer': 'todo'},
+        overrides: [
+          reminderNowProvider.overrideWithValue(
+            () => DateTime(today.year, today.month, today.day, 8, 0),
+          ),
+        ],
       );
-      final today = r9Day(DateTime.now());
 
       await tester.enterText(find.byType(TextField).first, '整理报告');
       await tester.pump();

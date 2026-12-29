@@ -693,6 +693,8 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
           setState(() => _error = r9s.noCalendarYet);
         case R9ComposerSubmitFailure.eventEndAfterStart:
           setState(() => _error = r9s.eventEndAfterStart);
+        case R9ComposerSubmitFailure.reminderInPast:
+          setState(() => _error = r9s.reminderInPast);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:

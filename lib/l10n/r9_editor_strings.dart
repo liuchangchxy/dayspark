@@ -27,6 +27,12 @@ final class R9EditorStrings {
   String get spacePickerTitle => zh ? '选择空间' : 'Choose space';
   String get spacePersonal => zh ? '日常' : 'Personal';
   String get spaceShared => zh ? '共享收件箱' : 'Shared inbox';
+  String get spaceLockedSubtask => zh
+      ? '子任务须与父任务同空间'
+      : 'Subtasks must stay in the same space as their parent';
+  String get spaceLockedHasSubtasks => zh
+      ? '含子任务的待办不可直接更改空间'
+      : 'To-dos with subtasks cannot change space directly';
   String get createdBy => zh ? '创建者' : 'Created by';
   String get lastModifiedBy => zh ? '最近修改' : 'Last modified by';
   String get actorHuman => zh ? '你' : 'You';
@@ -918,6 +924,9 @@ final class R9EditorStrings {
   String get reminderNoAnchor => zh
       ? '这个对象没有定时截止或开始时间，只提供绝对提醒。'
       : 'This object has no timed anchor, so only absolute reminders are offered.';
+  String get reminderInPast => zh
+      ? '提醒时间已过，请选择未来时间或移除提醒'
+      : 'Reminder time has passed; choose a future time or remove it';
   String get tagEditorTitle => zh ? '标签' : 'Tags';
   String get tagSearchHint => zh ? '搜索或新建标签' : 'Search or create a tag';
   String createTagNamed(String name) => zh ? '新建「$name」' : 'Create “$name”';

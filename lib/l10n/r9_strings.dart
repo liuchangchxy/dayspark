@@ -393,6 +393,9 @@ class R9Strings {
   String get viewAction => zh ? '查看' : 'View';
   String get eventEndAfterStart =>
       zh ? '日程结束需要晚于开始' : 'An event must end after it starts';
+  String get reminderInPast => zh
+      ? '提醒时间已过，请选择未来时间或移除提醒'
+      : 'Reminder time has passed; choose a future time or remove it';
   String get planOutsideRule => zh
       ? '这段计划不在当前重复规则的任何实例上；请调整计划日期或重复规则后再创建。'
       : 'That plan does not fall on any instance of the repeat rule. Adjust the date or the rule, then create.';
