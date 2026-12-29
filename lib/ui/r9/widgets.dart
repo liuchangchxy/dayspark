@@ -513,32 +513,35 @@ class R9TodoRow extends ConsumerWidget {
       ],
     );
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onSecondaryTapUp: (details) =>
-          _showContextMenu(context, details.globalPosition),
-      child: Container(
-        constraints: BoxConstraints(
-          minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
-        ),
-        margin: EdgeInsets.zero,
-        decoration: BoxDecoration(
-          color: selectionMode && selected
-              ? ds.primary.withValues(alpha: 0.07)
-              : Colors.transparent,
-          border: Border(bottom: BorderSide(color: ds.lineSoft)),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            hoverColor: ds.free,
-            onTap: null,
-            onLongPress: selectionMode
-                ? null
-                : (selectable ? onLongPress : null),
-            child: Padding(
-              padding: EdgeInsets.only(right: compact ? 0 : 4),
-              child: content,
+    return Semantics(
+      identifier: 'r9-todo-row-${todo.id}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapUp: (details) =>
+            _showContextMenu(context, details.globalPosition),
+        child: Container(
+          constraints: BoxConstraints(
+            minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
+          ),
+          margin: EdgeInsets.zero,
+          decoration: BoxDecoration(
+            color: selectionMode && selected
+                ? ds.primary.withValues(alpha: 0.07)
+                : Colors.transparent,
+            border: Border(bottom: BorderSide(color: ds.lineSoft)),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              hoverColor: ds.free,
+              onTap: null,
+              onLongPress: selectionMode
+                  ? null
+                  : (selectable ? onLongPress : null),
+              child: Padding(
+                padding: EdgeInsets.only(right: compact ? 0 : 4),
+                child: content,
+              ),
             ),
           ),
         ),

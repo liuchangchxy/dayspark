@@ -3703,11 +3703,13 @@ class _SubtasksSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final subtask in subtasks)
-          Container(
-            constraints: BoxConstraints(minHeight: mobile ? 48 : 42),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: ds.lineSoft)),
-            ),
+          Semantics(
+            identifier: 'r9-todo-row-${subtask.id}',
+            child: Container(
+              constraints: BoxConstraints(minHeight: mobile ? 48 : 42),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: ds.lineSoft)),
+              ),
             child: Row(
               children: [
                 R9Check(
@@ -3796,6 +3798,7 @@ class _SubtasksSection extends ConsumerWidget {
                   onPressed: () => _removeSubtask(context, ref, subtask),
                 ),
               ],
+            ),
             ),
           ),
         // detail.js `.ok-note` after the list: what a subtask does and does not
