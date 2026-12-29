@@ -384,12 +384,24 @@ bool isEditingFocusActive() {
   return focus?.context?.findAncestorStateOfType<EditableTextState>() != null;
 }
 
+/// True while an active text field has an unfinished IME composition (e.g.
+/// pinyin/kana candidate selection). Shell shortcuts should yield to the IME
+/// so they never dismiss overlays or steal keystrokes mid-word.
+bool isImeComposingActive() {
+  final focus = FocusManager.instance.primaryFocus;
+  final editable = focus?.context
+      ?.findAncestorStateOfType<EditableTextState>();
+  if (editable == null) return false;
+  final composing = editable.textEditingValue.composing;
+  return composing.isValid && !composing.isCollapsed;
+}
+
 /// Whether [binding] triggers [action] for [event].
 ///
-/// The factory defaults keep the original fixed handler's loose modifier
-/// handling: Ctrl/Cmd+K ignores Shift/Alt, and Esc/N/E fire with any modifier
-/// held. A customized binding matches its exact modifiers so, for example,
-/// Ctrl+Shift+J never masquerades as a recorded Ctrl+J.
+/// The default Search binding (Ctrl/Cmd+K) keeps its loose Shift/Alt handling;
+/// the default single-key bindings (N/E/Esc) require no Ctrl/Meta/Alt so
+/// chords like Ctrl+N, Alt+E or Ctrl+Esc never fire them by accident. A
+/// customized binding always matches its exact modifiers.
 bool shortcutMatches(
   ShortcutAction action,
   ShortcutBinding binding,
@@ -403,19 +415,22 @@ bool shortcutMatches(
       return (state.isControlPressed || state.isMetaPressed) &&
           event.logicalKey == binding.key;
     }
-    return event.logicalKey == binding.key;
+    return !state.isControlPressed &&
+        !state.isMetaPressed &&
+        !state.isAltPressed &&
+        event.logicalKey == binding.key;
   }
   return binding.matches(event, state);
 }
 
 /// Resolves which shell action (if any) [event] triggers under [bindings].
 ///
-/// Priority and guards mirror the original shell handler: Search and Close are
-/// recognised first (Close even while typing), while New to-do/event only fire
-/// in a real desktop workspace with no text field focused, no composer, no
-/// auxiliary overlay, no detail and not on the Me hub. The caller still owns
-/// the action bodies (toggling Search, closing the topmost layer, opening the
-/// composer).
+/// Priority and guards mirror the original shell handler: IME composition is
+/// ignored first, Search and Close are recognised next (Close even while
+/// typing), while New to-do/event only fire in a real desktop workspace with no
+/// text field focused, no composer, no auxiliary overlay, no detail and not on
+/// the Me hub. The caller still owns the action bodies (toggling Search,
+/// closing the topmost layer, opening the composer).
 ShortcutAction? matchShellShortcut(
   Map<ShortcutAction, ShortcutBinding> bindings,
   KeyEvent event,
@@ -426,8 +441,10 @@ ShortcutAction? matchShellShortcut(
   required bool auxSurface,
   required bool hasDetail,
   required bool onMe,
+  bool? composing,
 }) {
   if (event is! KeyDownEvent) return null;
+  if (composing ?? isImeComposingActive()) return null;
   if (shortcutMatches(
     ShortcutAction.search,
     bindings[ShortcutAction.search]!,

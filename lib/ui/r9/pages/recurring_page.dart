@@ -183,11 +183,10 @@ class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
 
   void _openDetail(RecurringSeriesItem item) {
     final workspace = ref.read(r9WorkspaceProvider.notifier);
-    workspace.closeOverlay();
     if (item.kind == RecurringKind.todo) {
-      workspace.openTodo(item.id);
+      workspace.openTodo(item.id, returnOverlay: R9Overlay.recurring);
     } else {
-      workspace.openEvent(item.id);
+      workspace.openEvent(item.id, returnOverlay: R9Overlay.recurring);
     }
   }
 

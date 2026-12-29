@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../domain/providers/reminder_diagnostics_provider.dart';
+import '../../../../domain/providers/shortcuts_provider.dart';
 import '../../../../domain/records/reminder_reconciler.dart';
 import '../../../../infrastructure/platform/notification_service.dart';
 import '../../../../l10n/r9_settings_strings.dart';
@@ -64,7 +66,25 @@ class _R9ReminderDiagnosticsPageState
 
     return Scaffold(
       backgroundColor: ds.bg,
-      body: SafeArea(
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          if (isImeComposingActive()) return KeyEventResult.ignored;
+          final close =
+              ref.read(shortcutBindingsProvider)[ShortcutAction.close]!;
+          if (shortcutMatches(
+            ShortcutAction.close,
+            close,
+            event,
+            HardwareKeyboard.instance,
+          )) {
+            Navigator.of(context).maybePop();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: SafeArea(
         child: R9SettingsScroll(
           children: [
             Row(
@@ -196,6 +216,7 @@ class _R9ReminderDiagnosticsPageState
             ],
           ],
         ),
+      ),
       ),
     );
   }

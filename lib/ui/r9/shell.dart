@@ -67,6 +67,7 @@ class R9AppShell extends ConsumerStatefulWidget {
 
 class _R9AppShellState extends ConsumerState<R9AppShell>
     with WidgetsBindingObserver {
+  final FocusNode _shellFocus = FocusNode(debugLabel: 'r9-shell');
   Timer? _ticker;
   bool _applied = false;
   SharedTextIntake? _sharedIntake;
@@ -140,6 +141,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
   @override
   void dispose() {
     _ticker?.cancel();
+    _shellFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     // Only clear the singleton if this shell is still its owner; a newer
     // shell may already have replaced the callbacks.
@@ -225,6 +227,16 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         ref.read(r9ComposerProvider) != null &&
         ref.read(r9ComposerOpenProvider)) {
       ref.read(r9ComposerOpenProvider.notifier).state = false;
+    }
+    if (query['composer'] == null &&
+        (query['tab'] != null ||
+            (query['open'] != null && query['open'] != 'search') ||
+            query['view'] != null ||
+            query['date'] != null ||
+            query['calview'] != null)) {
+      if (ref.read(r9SearchProvider).returnPending) {
+        ref.read(r9SearchProvider.notifier).consumeReturn();
+      }
     }
     final workspace = ref.read(r9WorkspaceProvider.notifier);
 
@@ -312,6 +324,16 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         _ => null,
       };
       if (overlay != null) {
+        if (overlay == R9Overlay.search) {
+          final linkQuery = (query['q'] ?? '').trim();
+          if (linkQuery.isNotEmpty) {
+            _launchSearchQuery = linkQuery;
+            ref
+                .read(r9SearchProvider.notifier)
+                .open(ref.read(r9WorkspaceProvider).view);
+            ref.read(r9SearchProvider.notifier).setQuery(linkQuery);
+          }
+        }
         workspace.openOverlay(overlay, settingsSection: query['section']);
       }
     }
@@ -353,6 +375,13 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         (parentId, parentType, {occurrenceId}) async {
           await ref.read(privacyLockProvider.notifier).waitUntilUnlocked();
           if (!mounted) return;
+          if (ref.read(r9ComposerProvider) != null &&
+              ref.read(r9ComposerOpenProvider)) {
+            ref.read(r9ComposerOpenProvider.notifier).state = false;
+          }
+          if (ref.read(r9SearchProvider).returnPending) {
+            ref.read(r9SearchProvider.notifier).consumeReturn();
+          }
           final workspace = ref.read(r9WorkspaceProvider.notifier);
           if (parentType == 'event') {
             workspace.setView(R9View.calendar);
@@ -531,6 +560,57 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         ref.read(systemCalendarSyncRuntimeProvider).requestSync();
         ref.invalidate(systemCalendarOverlayRevisionProvider);
       }
+      // Collapse an open composer (preserving its draft) when navigation moves
+      // to a surface where it should not remain open underneath.
+      final size = MediaQuery.sizeOf(context);
+      final isDesktop = size.width >= R9Size.desktopBreakpoint;
+      final enteredOverlay =
+          previous?.overlay != next.overlay && next.overlay != R9Overlay.none;
+      final enteredMe = previous?.view != R9View.me && next.view == R9View.me;
+      final enteredNarrowDetail =
+          isDesktop &&
+          size.width < R9Size.narrowDesktop &&
+          !(previous?.hasDetail ?? false) &&
+          next.hasDetail;
+      if ((enteredOverlay || enteredMe || enteredNarrowDetail) &&
+          !ref.read(r9DesktopCaptureModeProvider) &&
+          ref.read(r9ComposerProvider) != null &&
+          ref.read(r9ComposerOpenProvider)) {
+        ref.read(r9ComposerOpenProvider.notifier).state = false;
+      }
+      // Return keyboard focus to the shell after an overlay or detail closes
+      // so single-key shortcuts and Escape keep working immediately.
+      final closedOverlay =
+          previous != null &&
+          previous.overlay != R9Overlay.none &&
+          next.overlay == R9Overlay.none;
+      final closedDetail = (previous?.hasDetail ?? false) && !next.hasDetail;
+      if (closedOverlay || closedDetail) {
+        _restoreShellFocusIfIdle();
+      }
+    });
+    ref.listen<bool>(r9ComposerOpenProvider, (previous, next) {
+      if (previous == true && !next) {
+        _restoreShellFocusIfIdle();
+      }
+    });
+    ref.listen<R9ComposerDraft?>(r9ComposerProvider, (previous, next) {
+      if (previous != null && next == null) {
+        if (previous.fromSearch) {
+          // A discard path calls reopenSearch() synchronously right after
+          // close(); check in a microtask so only a successful submit (which
+          // leaves returnPending stranded) consumes it.
+          Future.microtask(() {
+            if (!mounted) return;
+            if (ref.read(r9ComposerProvider) == null &&
+                ref.read(r9WorkspaceProvider).overlay != R9Overlay.search &&
+                ref.read(r9SearchProvider).returnPending) {
+              ref.read(r9SearchProvider.notifier).consumeReturn();
+            }
+          });
+        }
+        _restoreShellFocusIfIdle();
+      }
     });
     R9Locale.code = Localizations.localeOf(context).languageCode;
     final workspace = ref.watch(r9WorkspaceProvider);
@@ -548,9 +628,16 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     final ds = context.r9;
     final draft = ref.watch(r9ComposerProvider);
     final open = ref.watch(r9ComposerOpenProvider);
-    final composerVisible = draft != null && open;
-    final captureVisible = composerVisible && draft.capture;
-    final fullComposerVisible = composerVisible && !draft.capture;
+    final composerVisible = _isComposerVisible(
+      workspace,
+      draft,
+      open,
+      desktop: desktop,
+      width: width,
+    );
+    final captureVisible = draft != null && open && draft.capture;
+    final fullComposerVisible =
+        composerVisible && draft != null && !draft.capture;
     final desktopCapture = ref.watch(r9DesktopCaptureModeProvider);
     final onboardingSeen = ref.watch(onboardingSeenProvider);
     // First-run guide (R12 B3.5): shown once over the shell, never over an
@@ -574,6 +661,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
           backgroundColor: ds.bg,
           body: SafeArea(
             child: Focus(
+              focusNode: _shellFocus,
               autofocus: true,
               onKeyEvent: _onKey,
               child: const Stack(
@@ -611,24 +699,48 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     // can hold three columns. Below that it replaces the page, with a back
     // affordance, instead of squeezing the timeline into a strip.
     final detailAsPane = desktop && width >= R9Size.narrowDesktop;
+    final detailKey = _detailKey(workspace);
+    final showDesktopSplit =
+        desktop &&
+        workspace.overlay == R9Overlay.none &&
+        workspace.hasDetail &&
+        detailAsPane;
+    final showNarrowDesktopDetail =
+        desktop &&
+        workspace.overlay == R9Overlay.none &&
+        workspace.hasDetail &&
+        !detailAsPane;
     final desktopBody =
-        workspace.overlay == R9Overlay.none && workspace.hasDetail
-        ? detailAsPane
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: workspaceView),
-                    const R9DetailPane(mobile: false),
-                  ],
-                )
-              : const R9DetailPane(mobile: true)
-        : workspace.overlay == R9Overlay.search
-        // Prototype `.search-ov` is `position:fixed;inset:0` — it dims the top
-        // bar too and centres the panel at 12% of the *viewport*. The live
-        // workspace stays mounted underneath, so Esc returns exactly where the
-        // user was; the dimming layer itself is mounted at the root Stack.
-        ? _workspaceView(context, ref, workspace)
-        : workspaceView;
+        workspace.overlay != R9Overlay.none &&
+            workspace.overlay != R9Overlay.search
+        ? workspaceView
+        : showNarrowDesktopDetail
+        ? const R9DetailPane(mobile: true)
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Keep the desktop workspace inside one stable Row/KeyedSubtree
+              // so opening, switching or closing the right detail pane never
+              // unmounts or resets the left page.
+              Expanded(
+                child: KeyedSubtree(
+                  key: ValueKey('view-${workspace.view.name}'),
+                  child: workspace.overlay == R9Overlay.search
+                      // Prototype `.search-ov` is `position:fixed;inset:0` —
+                      // it dims the top bar too and centres the panel at 12%
+                      // of the viewport. The live workspace stays mounted
+                      // underneath so Esc returns exactly where the user was.
+                      ? _workspaceView(context, ref, workspace)
+                      : workspaceView,
+                ),
+              ),
+              if (showDesktopSplit)
+                R9DetailPane(
+                  key: ValueKey('detail-$detailKey'),
+                  mobile: false,
+                ),
+            ],
+          );
 
     final mobileBody = workspace.overlay != R9Overlay.none
         ? workspaceView
@@ -641,7 +753,11 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
             R9View.me => const R9MePage(),
           };
 
-    final bodyKey = _bodyKey(workspace, desktop: desktop);
+    final bodyKey = _bodyKey(
+      workspace,
+      desktop: desktop,
+      detailAsPane: detailAsPane,
+    );
     final bodyChild = KeyedSubtree(
       key: ValueKey(bodyKey),
       child: desktop ? desktopBody : mobileBody,
@@ -691,6 +807,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         backgroundColor: ds.bg,
         body: SafeArea(
           child: Focus(
+            focusNode: _shellFocus,
             autofocus: true,
             onKeyEvent: _onKey,
             child: Stack(
@@ -730,20 +847,74 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     );
   }
 
+  String _detailKey(R9Workspace workspace) => workspace.todoDetailId != null
+      ? 'todo-${workspace.todoDetailId}-${workspace.todoOccurrence ?? ''}'
+      : 'event-${workspace.eventDetailId}-'
+            '${workspace.eventOccurrenceStart?.millisecondsSinceEpoch ?? ''}';
+
+  /// True when the composer surface is actually mounted and visible to the
+  /// user, preventing an off-screen inline composer from swallowing Escape or
+  /// shortcuts on overlays, Me or narrow-desktop details.
+  bool _isComposerVisible(
+    R9Workspace workspace,
+    R9ComposerDraft? draft,
+    bool open, {
+    required bool desktop,
+    required double width,
+  }) {
+    if (draft == null || !open) return false;
+    if (draft.capture) return true;
+    if (!desktop) return true;
+    if (workspace.overlay != R9Overlay.none) return false;
+    if (workspace.view == R9View.me) return false;
+    if (width < R9Size.narrowDesktop && workspace.hasDetail) return false;
+    return true;
+  }
+
+  void _restoreShellFocusIfIdle() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) return;
+      if (isEditingFocusActive()) return;
+      final workspace = ref.read(r9WorkspaceProvider);
+      if (workspace.overlay == R9Overlay.search) return;
+      final size = MediaQuery.sizeOf(context);
+      final isDesktop = size.width >= R9Size.desktopBreakpoint;
+      if (_isComposerVisible(
+        workspace,
+        ref.read(r9ComposerProvider),
+        ref.read(r9ComposerOpenProvider),
+        desktop: isDesktop,
+        width: size.width,
+      )) {
+        return;
+      }
+      if (!_shellFocus.hasFocus) {
+        _shellFocus.requestFocus();
+      }
+    });
+  }
+
   /// A stable identity for the page currently shown in the shell body.
   /// Settings sub-sections and view filters keep the same key so only real
-  /// page changes cross-fade.
-  String _bodyKey(R9Workspace workspace, {required bool desktop}) {
-    final detailKey = workspace.todoDetailId != null
-        ? 'todo-${workspace.todoDetailId}-${workspace.todoOccurrence ?? ''}'
-        : 'event-${workspace.eventDetailId}-'
-              '${workspace.eventOccurrenceStart?.millisecondsSinceEpoch ?? ''}';
+  /// page changes cross-fade. Wide desktop keeps `'view-${view.name}'` while
+  /// opening, switching or closing the side detail pane or Search overlay.
+  String _bodyKey(
+    R9Workspace workspace, {
+    required bool desktop,
+    required bool detailAsPane,
+  }) {
+    final detailKey = _detailKey(workspace);
     if (desktop) {
-      if (workspace.overlay == R9Overlay.none && workspace.hasDetail) {
-        return 'detail-$detailKey';
-      }
-      if (workspace.overlay != R9Overlay.none) {
+      if (workspace.overlay != R9Overlay.none &&
+          workspace.overlay != R9Overlay.search) {
         return 'overlay-${workspace.overlay.name}';
+      }
+      if (workspace.overlay == R9Overlay.none &&
+          workspace.hasDetail &&
+          !detailAsPane) {
+        return 'detail-$detailKey';
       }
       return 'view-${workspace.view.name}';
     }
@@ -758,8 +929,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     final workspace = ref.read(r9WorkspaceProvider);
     final notifier = ref.read(r9WorkspaceProvider.notifier);
     final draft = ref.read(r9ComposerProvider);
-    final composerOpen = draft != null && ref.read(r9ComposerOpenProvider);
-    if (composerOpen) {
+    final size = MediaQuery.sizeOf(context);
+    final composerOpen = _isComposerVisible(
+      workspace,
+      draft,
+      ref.read(r9ComposerOpenProvider),
+      desktop: size.width >= R9Size.desktopBreakpoint,
+      width: size.width,
+    );
+    if (composerOpen && draft != null) {
       if (draft.capture) {
         // Capture cancel keeps a resumed live draft and discards an untouched
         // L0 draft; the surface closes either way.
@@ -901,11 +1079,21 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
           ),
           _SearchButton(
             onTap: () {
+              final current = ref.read(r9WorkspaceProvider);
               final notifier = ref.read(r9WorkspaceProvider.notifier);
-              if (workspace.overlay == R9Overlay.search) {
+              final size = MediaQuery.sizeOf(context);
+              final composerOpen = _isComposerVisible(
+                current,
+                ref.read(r9ComposerProvider),
+                ref.read(r9ComposerOpenProvider),
+                desktop: size.width >= R9Size.desktopBreakpoint,
+                width: size.width,
+              );
+              if (composerOpen) return;
+              if (current.overlay == R9Overlay.search) {
                 notifier.closeOverlay();
-              } else {
-                ref.read(r9SearchProvider.notifier).open(workspace.view);
+              } else if (current.overlay == R9Overlay.none) {
+                ref.read(r9SearchProvider.notifier).open(current.view);
                 notifier.openOverlay(R9Overlay.search);
               }
             },
@@ -1049,13 +1237,19 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     final workspace = ref.read(r9WorkspaceProvider);
     final notifier = ref.read(r9WorkspaceProvider.notifier);
     final hardware = HardwareKeyboard.instance;
-    final desktop =
-        MediaQuery.sizeOf(context).width >= R9Size.desktopBreakpoint;
+    final size = MediaQuery.sizeOf(context);
+    final desktop = size.width >= R9Size.desktopBreakpoint;
     // An auxiliary surface (Settings / Account / AI / Search) is not a
     // workspace: N/E there would create a draft the user cannot see.
     final auxSurface = workspace.overlay != R9Overlay.none;
     final draft = ref.read(r9ComposerProvider);
-    final composerOpen = draft != null && ref.read(r9ComposerOpenProvider);
+    final composerOpen = _isComposerVisible(
+      workspace,
+      draft,
+      ref.read(r9ComposerOpenProvider),
+      desktop: desktop,
+      width: size.width,
+    );
     final action = matchShellShortcut(
       ref.read(shortcutBindingsProvider),
       event,
