@@ -4,14 +4,16 @@
 # build image's glibc (it is NOT a fully static ELF — the build prints
 # `ldd` output below), so the runtime base must be the same-or-newer
 # Debian release as dart:stable. Stage 2 therefore matches it, and
-# provides libsqlite3-0: package:sqlite3 loads the system libsqlite3.so.0
-# at runtime (no bundled copy on native targets) — distro SQLite is
-# audited and patched, costs ~1 MB, and beats carrying our own build.
+# provides libsqlite3-0 plus a libsqlite3.so symlink: package:sqlite3 2.9.4
+# dlopens libsqlite3.so at runtime (no bundled copy on native targets) —
+# distro SQLite is audited and patched, costs ~1 MB, and beats carrying
+# our own build.
 # Keep the two FROM lines in sync: the build-stage `head /etc/os-release`
 # line tells you which Debian release dart:stable currently tracks.
 FROM dart:stable AS build
 WORKDIR /app
 COPY packages/dayspark_contracts packages/dayspark_contracts
+COPY packages/dayspark_recurrence packages/dayspark_recurrence
 COPY server/pubspec.yaml server/pubspec.lock server/
 WORKDIR /app/server
 RUN dart pub get
@@ -27,6 +29,9 @@ FROM debian:trixie-slim
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       ca-certificates curl libsqlite3-0 && \
+    find /usr/lib -maxdepth 2 -name 'libsqlite3.so.0' \
+      -exec sh -c 'ln -sf "$1" "$(dirname "$1")/libsqlite3.so"' _ {} \; && \
+    find /usr/lib -maxdepth 2 -name 'libsqlite3.so' | grep -q . && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/dayspark_server /usr/local/bin/dayspark_server
 

@@ -16,11 +16,14 @@ class _FakeDav {
   final HttpServer server;
   final Map<String, ({String body, String etag})> files = {};
   final List<String> mkcolPaths = [];
+  final List<String> methods = [];
   int etagCounter = 0;
   String? lastAuthorization;
+  String? lastIfMatch;
   bool etagOnHeadOnly = false;
   bool exposeEtag = true;
   int mkcolStatus = 405;
+  int? headStatusOverride;
 
   String get baseUrl => 'http://127.0.0.1:${server.port}';
 
@@ -35,6 +38,7 @@ class _FakeDav {
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
+    methods.add(request.method);
     lastAuthorization = request.headers.value('authorization');
     final path = request.uri.path;
     switch (request.method) {
@@ -75,8 +79,11 @@ class _FakeDav {
           response.write(file.body);
         }
       case 'HEAD':
+        final overrideStatus = headStatusOverride;
         final file = files[path];
-        if (file == null) {
+        if (overrideStatus != null) {
+          response.statusCode = overrideStatus;
+        } else if (file == null) {
           response.statusCode = 404;
         } else {
           response.statusCode = 200;
@@ -85,12 +92,16 @@ class _FakeDav {
       case 'PUT':
         final body = await utf8.decoder.bind(request).join();
         final ifMatch = request.headers.value('if-match');
+        lastIfMatch = ifMatch;
         final ifNone = request.headers.value('if-none-match');
         final existing = files[path];
         if (ifNone == '*' && existing != null) {
           response.statusCode = 412;
         } else if (ifMatch != null &&
-            (existing == null || existing.etag != ifMatch)) {
+            (existing == null ||
+                ifMatch.startsWith('W/') ||
+                ifMatch.startsWith('w/') ||
+                existing.etag != ifMatch)) {
           response.statusCode = 412;
         } else {
           final etag = 'v${++etagCounter}';
@@ -101,9 +112,13 @@ class _FakeDav {
       case 'DELETE':
         final existing = files[path];
         final ifMatch = request.headers.value('if-match');
+        lastIfMatch = ifMatch;
         if (existing == null) {
           response.statusCode = 404;
-        } else if (ifMatch != null && existing.etag != ifMatch) {
+        } else if (ifMatch != null &&
+            (ifMatch.startsWith('W/') ||
+                ifMatch.startsWith('w/') ||
+                existing.etag != ifMatch)) {
           response.statusCode = 412;
         } else {
           files.remove(path);
@@ -132,12 +147,14 @@ void main() {
     Map<String, String> headers = const {},
     String? username,
     String? password,
+    Future<void> Function(Duration duration)? delay,
   }) => WebDavBackend(
     baseUrl: dav.baseUrl,
     documentPath: documentPath,
     username: username,
     password: password,
     extraHeaders: headers,
+    delay: delay,
   );
 
   test('a missing document reads as null rather than an error', () async {
@@ -326,6 +343,126 @@ void main() {
         ).isComplete,
         isTrue,
       );
+    });
+  });
+
+  group('weak ETag conditional request handling', () {
+    test('write upgrades matching weak ETag after waiting and succeeds', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (
+        body: 'old',
+        etag: '"d-663c7ed8e481f"',
+      );
+      final etag = await backend(
+        delay: (d) async => delays.add(d),
+      ).write(body: 'new', ifMatch: 'W/"d-663c7ed8e481f"');
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD', 'PUT']);
+      expect(dav.lastIfMatch, '"d-663c7ed8e481f"');
+      expect(etag, 'v1');
+      expect(dav.files['/dayspark/state.json']!.body, 'new');
+    });
+
+    test('delete upgrades matching lowercase weak ETag after waiting and succeeds', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (
+        body: 'old',
+        etag: '"d-663c7ed8e481f"',
+      );
+      await backend(
+        delay: (d) async => delays.add(d),
+      ).delete(ifMatch: 'w/"d-663c7ed8e481f"');
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD', 'DELETE']);
+      expect(dav.lastIfMatch, '"d-663c7ed8e481f"');
+      expect(dav.files['/dayspark/state.json'], isNull);
+    });
+
+    test('write throws CloudPreconditionFailed when ETag changes during wait', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (
+        body: 'peer',
+        etag: '"other-etag"',
+      );
+      await expectLater(
+        () => backend(
+          delay: (d) async => delays.add(d),
+        ).write(body: 'mine', ifMatch: 'W/"d-663c7ed8e481f"'),
+        throwsA(isA<CloudPreconditionFailed>()),
+      );
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD']);
+      expect(dav.files['/dayspark/state.json']!.body, 'peer');
+    });
+
+    test('delete throws CloudPreconditionFailed when ETag changes during wait', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (
+        body: 'peer',
+        etag: '"other-etag"',
+      );
+      await expectLater(
+        () => backend(
+          delay: (d) async => delays.add(d),
+        ).delete(ifMatch: 'W/"d-663c7ed8e481f"'),
+        throwsA(isA<CloudPreconditionFailed>()),
+      );
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD']);
+      expect(dav.files['/dayspark/state.json']!.body, 'peer');
+    });
+
+    test('write throws CloudPreconditionFailed when remote returns 404 after wait', () async {
+      final delays = <Duration>[];
+      dav.headStatusOverride = 404;
+      await expectLater(
+        () => backend(
+          delay: (d) async => delays.add(d),
+        ).write(body: 'mine', ifMatch: 'W/"d-663c7ed8e481f"'),
+        throwsA(isA<CloudPreconditionFailed>()),
+      );
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD']);
+      expect(dav.files['/dayspark/state.json'], isNull);
+    });
+
+    test('write fails cleanly when server still returns weak ETag after wait', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (
+        body: 'old',
+        etag: 'W/"d-663c7ed8e481f"',
+      );
+      await expectLater(
+        () => backend(
+          delay: (d) async => delays.add(d),
+        ).write(body: 'new', ifMatch: 'W/"d-663c7ed8e481f"'),
+        throwsA(isA<CloudBackendException>()),
+      );
+
+      expect(delays, [WebDavBackend.weakEtagWaitDuration]);
+      expect(dav.methods, ['HEAD']);
+      expect(dav.files['/dayspark/state.json']!.body, 'old');
+    });
+
+    test('strong ETag write and delete perform zero delay and no pre-HEAD', () async {
+      final delays = <Duration>[];
+      dav.files['/dayspark/state.json'] = (body: 'old', etag: '"v0"');
+      final davBackend = backend(delay: (d) async => delays.add(d));
+
+      final next = await davBackend.write(body: 'new', ifMatch: '"v0"');
+      expect(delays, isEmpty);
+      expect(dav.methods, ['PUT']);
+      expect(dav.lastIfMatch, '"v0"');
+
+      await davBackend.delete(ifMatch: next);
+      expect(delays, isEmpty);
+      expect(dav.methods, ['PUT', 'DELETE']);
+      expect(dav.files['/dayspark/state.json'], isNull);
     });
   });
 }
