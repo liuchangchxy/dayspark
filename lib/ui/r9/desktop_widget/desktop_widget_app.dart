@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -55,6 +56,38 @@ abstract interface class DesktopWidgetController implements Listenable {
   Future<void> startResize(DesktopWidgetResizeEdge edge);
 }
 
+/// Snapshot of appearance and language settings mirrored from the main engine
+/// to the floating widget engine.
+@immutable
+class DesktopWidgetAppearance {
+  const DesktopWidgetAppearance({
+    required this.locale,
+    required this.themeMode,
+    required this.accent,
+    required this.style,
+    required this.textScale,
+  });
+
+  final Locale locale;
+  final ThemeMode themeMode;
+  final AppAccent accent;
+  final AppThemeStyle style;
+  final double textScale;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesktopWidgetAppearance &&
+          locale == other.locale &&
+          themeMode == other.themeMode &&
+          accent == other.accent &&
+          style == other.style &&
+          textScale == other.textScale;
+
+  @override
+  int get hashCode => Object.hash(locale, themeMode, accent, style, textScale);
+}
+
 /// The widget's whole application: a compact MaterialApp styled with the same
 /// R9 tokens as the main window.
 class DesktopWidgetApp extends StatelessWidget {
@@ -66,6 +99,7 @@ class DesktopWidgetApp extends StatelessWidget {
     this.accent = AppAccent.terracotta,
     this.style = AppThemeStyle.paper,
     this.textScale = 1.0,
+    this.appearanceListenable,
   });
 
   final DesktopWidgetController controller;
@@ -74,13 +108,33 @@ class DesktopWidgetApp extends StatelessWidget {
   final AppAccent accent;
   final AppThemeStyle style;
   final double textScale;
+  final ValueListenable<DesktopWidgetAppearance>? appearanceListenable;
 
   @override
   Widget build(BuildContext context) {
+    final listenable = appearanceListenable;
+    if (listenable == null) {
+      return _buildMaterialApp(
+        DesktopWidgetAppearance(
+          locale: locale,
+          themeMode: themeMode,
+          accent: accent,
+          style: style,
+          textScale: textScale,
+        ),
+      );
+    }
+    return ValueListenableBuilder<DesktopWidgetAppearance>(
+      valueListenable: listenable,
+      builder: (context, current, _) => _buildMaterialApp(current),
+    );
+  }
+
+  Widget _buildMaterialApp(DesktopWidgetAppearance current) {
     return MaterialApp(
       title: 'DaySpark',
       debugShowCheckedModeBanner: false,
-      locale: locale,
+      locale: current.locale,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -88,20 +142,21 @@ class DesktopWidgetApp extends StatelessWidget {
       ],
       supportedLocales: const [Locale('zh'), Locale('en')],
       theme: AppTheme.light(
-        accent: accent.light,
-        palette: style.palette(Brightness.light),
+        accent: current.accent.light,
+        palette: current.style.palette(Brightness.light),
       ),
       darkTheme: AppTheme.dark(
-        accent: accent.dark,
-        palette: style.palette(Brightness.dark),
+        accent: current.accent.dark,
+        palette: current.style.palette(Brightness.dark),
       ),
-      themeMode: themeMode,
+      themeMode: current.themeMode,
       builder: (context, child) {
         final media = MediaQuery.of(context);
         return MediaQuery(
           data: media.copyWith(
             textScaler: TextScaler.linear(
-              (media.textScaler.scale(14) / 14 * textScale).clamp(0.8, 1.4),
+              (media.textScaler.scale(14) / 14 * current.textScale)
+                  .clamp(0.8, 1.4),
             ),
           ),
           child: child ?? const SizedBox.shrink(),
@@ -637,21 +692,21 @@ void setDesktopWidgetLocale(Locale locale) {
   R9Locale.code = locale.languageCode;
 }
 
-/// Reads the persisted appearance preferences once for the widget engine. The
-/// second engine does not watch SharedPreferences for later changes.
+/// Reads the persisted appearance preferences for the widget engine. Pass
+/// [prefs] after calling `prefs.reload()` when refreshing from the main engine.
 Future<
   ({ThemeMode mode, AppAccent accent, AppThemeStyle style, double textScale})
 >
-readDesktopWidgetAppearance() async {
-  final prefs = await SharedPreferences.getInstance();
-  final modeName = prefs.getString(themeModePrefKey);
+readDesktopWidgetAppearance({SharedPreferences? prefs}) async {
+  final store = prefs ?? await SharedPreferences.getInstance();
+  final modeName = store.getString(themeModePrefKey);
   final mode = ThemeMode.values.firstWhere(
     (m) => m.name == modeName,
     orElse: () => ThemeMode.system,
   );
-  final style = AppThemeStyle.fromId(prefs.getString('theme_style'));
-  final accent = readStoredAccent(prefs);
-  final scale = switch (prefs.getString('text_scale')) {
+  final style = AppThemeStyle.fromId(store.getString('theme_style'));
+  final accent = readStoredAccent(store);
+  final scale = switch (store.getString('text_scale')) {
     'large' => 1.12,
     'xlarge' => 1.25,
     _ => 1.0,

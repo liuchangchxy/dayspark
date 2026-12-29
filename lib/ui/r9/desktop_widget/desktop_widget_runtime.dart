@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/widgets.dart' show Rect;
+import 'package:flutter/material.dart' show Locale, Rect, ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/desktop_widget_provider.dart';
+import '../../../domain/providers/locale_provider.dart';
 import '../../../domain/providers/privacy_lock_provider.dart';
 import '../../../domain/providers/record_bus_provider.dart';
+import '../../../domain/providers/theme_provider.dart';
 import '../../../infrastructure/platform/desktop_shell_service.dart';
 import '../../../infrastructure/platform/desktop_widget_service.dart';
 import '../../../infrastructure/platform/home_widget_interactivity.dart'
@@ -88,6 +91,27 @@ class DesktopWidgetRuntime {
       _ref.listen<PrivacyLockState>(privacyLockProvider, (_, next) {
         unawaited(host.setLocked(next.locked));
       }),
+    );
+    _subscriptions.add(
+      _ref.listen<ThemeMode>(themeModeProvider, (_, _) => _scheduleRefresh()),
+    );
+    _subscriptions.add(
+      _ref.listen<AppAccent>(themeColorProvider, (_, _) => _scheduleRefresh()),
+    );
+    _subscriptions.add(
+      _ref.listen<AppThemeStyle>(
+        themeStyleProvider,
+        (_, _) => _scheduleRefresh(),
+      ),
+    );
+    _subscriptions.add(
+      _ref.listen<TextScaleOption>(
+        textScaleOptionProvider,
+        (_, _) => _scheduleRefresh(),
+      ),
+    );
+    _subscriptions.add(
+      _ref.listen<Locale?>(localeProvider, (_, _) => _scheduleRefresh()),
     );
     _busSubscription = _ref
         .watch(recordBusProvider)
@@ -426,8 +450,20 @@ class DesktopWidgetRuntime {
 
   void _onDataChanged() {
     // The widget engine wrote through the domain writers on its own
-    // connection. The main engine's reminder reconciler only listens to its
-    // own record bus, so converge notifications explicitly.
+    // connection. Mark the touched tables updated on the main engine's Drift
+    // instance so Today/Todo/Calendar/Planning streams refresh immediately,
+    // and converge notifications since the reminder reconciler only listens
+    // to the main engine's record bus.
+    final db = _ref.read(databaseProvider);
+    db.markTablesUpdated({
+      db.todos,
+      db.events,
+      db.taskInstanceStates,
+      db.taskAllocations,
+      db.tags,
+      db.todoTags,
+      db.reminders,
+    });
     final reconciler = _ref.read(reminderReconcilerProvider);
     unawaited(reconciler.reconcileAll());
     _scheduleRefresh();

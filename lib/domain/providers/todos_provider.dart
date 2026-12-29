@@ -95,7 +95,8 @@ final liveTodoProvider = StreamProvider.autoDispose.family<Todo?, int>((
   final db = ref.watch(databaseProvider);
   return (db.select(
     db.todos,
-  )..where((row) => row.id.equals(id))).watchSingleOrNull();
+  )..where((row) => row.id.equals(id) & row.deletedAt.isNull()))
+      .watchSingleOrNull();
 });
 
 final createTodoProvider =

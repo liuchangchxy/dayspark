@@ -6,6 +6,7 @@ import '../../../../domain/providers/calendar_view_provider.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../primitives.dart';
+import '../../state.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 import 'settings_undo.dart';
@@ -367,7 +368,9 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
   }
 
   Future<void> _setDefault(Calendar calendar) async {
+    if (_busy) return;
     final s = context.r9s;
+    setState(() => _busy = true);
     try {
       await ref.read(setDefaultCalendarProvider)(calendar.id);
       if (!mounted) return;
@@ -376,6 +379,7 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
     } catch (error) {
       debugPrint('settings: set default calendar failed: $error');
       if (!mounted) return;
+      setState(() => _busy = false);
       r9Toast(context, s.error);
     }
   }
@@ -482,6 +486,20 @@ class _CalendarEditorState extends ConsumerState<_CalendarEditor> {
         moveContentsTo: moveTo,
         deleteContents: trash,
       );
+      final workspace = ref.read(r9WorkspaceProvider);
+      if (workspace.calendarFilterId == calendar.id) {
+        ref.read(r9WorkspaceProvider.notifier).setFilter(
+              calendarId: null,
+              tagId: workspace.tagFilterId,
+              autonomy: workspace.autonomyFilter,
+            );
+      }
+      final hidden = ref.read(hiddenCalendarIdsProvider);
+      if (hidden.contains(calendar.id)) {
+        ref
+            .read(hiddenCalendarIdsProvider.notifier)
+            .replace({...hidden}..remove(calendar.id));
+      }
       if (!mounted) return;
       Navigator.of(context).pop();
       if (messenger != null) {
