@@ -50,16 +50,16 @@ test('completes a to-do and undoes it from the toast', async ({ page }) => {
   await closeToast(page, TASK);
   await goToTab(page, 'To-dos');
 
-  const complete = page.getByRole('button', { name: `Complete ${TASK}`, exact: true });
+  const complete = page.getByRole('checkbox', { name: `Complete ${TASK}`, exact: true });
   await expect(complete).toBeVisible();
   await complete.click();
 
-  await expect(page.getByRole('button', { name: `Mark ${TASK} incomplete`, exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: `Mark ${TASK} incomplete`, exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: `Completed “${TASK}”` })).toBeVisible();
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(complete).toBeVisible();
-  await expect(page.getByRole('button', { name: `Mark ${TASK} incomplete`, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: `Mark ${TASK} incomplete`, exact: true })).toHaveCount(0);
 });
 
 test('search finds the saved to-do', async ({ page }) => {

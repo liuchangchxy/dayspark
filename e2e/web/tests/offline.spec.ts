@@ -85,10 +85,10 @@ test('service worker precaches static assets and supports offline reload and wri
 
   // Complete the to-do offline and verify completion survives another offline reload.
   await goToTab(page, 'To-dos');
-  const completeBtn = page.getByRole('button', { name: `Complete ${OFFLINE_TASK}`, exact: true });
+  const completeBtn = page.getByRole('checkbox', { name: `Complete ${OFFLINE_TASK}`, exact: true });
   await expect(completeBtn).toBeVisible();
   await completeBtn.click();
-  await expect(page.getByRole('button', { name: `Mark ${OFFLINE_TASK} incomplete`, exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: `Mark ${OFFLINE_TASK} incomplete`, exact: true })).toBeVisible();
   await maybeScreenshot(page, `${browserName}-3-offline-completed.png`);
 
   await page.reload({ waitUntil: 'load' });
@@ -96,7 +96,7 @@ test('service worker precaches static assets and supports offline reload and wri
   await goToTab(page, 'To-dos');
   const doneToggle = page.getByRole('button', { name: /^Done\s+1$/ });
   await expect(doneToggle).toBeVisible();
-  const incompleteBtn = page.getByRole('button', { name: `Mark ${OFFLINE_TASK} incomplete`, exact: true });
+  const incompleteBtn = page.getByRole('checkbox', { name: `Mark ${OFFLINE_TASK} incomplete`, exact: true });
   if ((await incompleteBtn.count()) === 0) {
     await doneToggle.click();
   }
