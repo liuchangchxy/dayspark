@@ -183,6 +183,23 @@ CloudMergeOutcome mergeCloudOps({
       continue;
     }
     if (op.op == OpType.delete) {
+      if (existing != null &&
+          !existing.record.deleted &&
+          op.baseRev < existing.record.rev) {
+        final deleteOpTs = op.clientTs != null
+            ? truncateToSecond(op.clientTs!)
+            : opTs;
+        final decision = decideTombstoneVsUpsert(
+          recordServerTs: existing.record.serverTs,
+          opTs: deleteOpTs,
+          recordLastOpId: existing.lastOpId,
+          incomingOpId: op.opId,
+        );
+        if (decision == TombstoneUpsertDecision.conflict) {
+          results.add(CloudOpResult(op.opId, CloudOpStatus.conflict));
+          continue;
+        }
+      }
       records[op.recordId] = CloudRecordEntry(
         record: SyncRecord(
           id: op.recordId,

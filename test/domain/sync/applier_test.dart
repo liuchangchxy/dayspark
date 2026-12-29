@@ -1073,4 +1073,302 @@ void main() {
       expect(dueHasClock(timed.dueDate, explicit: timed.dueHasTime), isTrue);
     },
   );
+
+  test(
+    'SB-02: child todo arriving before parent todo re-links when parent lands',
+    () async {
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-grandchild',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Grandchild',
+            'parentSyncId': 'todo-child',
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-child',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Child',
+            'parentSyncId': 'todo-parent',
+          },
+        ),
+      );
+
+      final childBeforeParent = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-child'))).getSingle();
+      final grandchildAfterChild = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-grandchild'))).getSingle();
+      expect(childBeforeParent.parentId, isNull);
+      expect(grandchildAfterChild.parentId, childBeforeParent.id);
+
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-parent',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 2),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Parent',
+            'parentSyncId': null,
+          },
+        ),
+      );
+
+      final parent = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-parent'))).getSingle();
+      final childAfterParent = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-child'))).getSingle();
+      expect(childAfterParent.parentId, parent.id);
+    },
+  );
+
+  test(
+    'SB-02: attachment arriving before parent event/todo re-links when parent lands',
+    () async {
+      await applyRecord(
+        SyncRecord(
+          id: 'att-todo',
+          type: RecordType.attachment,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: const <String, Object?>{
+            'parentType': 'todo',
+            'parentSyncId': 'late-todo',
+            'fileName': 'note.txt',
+            'fileSize': 12,
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'att-event',
+          type: RecordType.attachment,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: const <String, Object?>{
+            'parentType': 'event',
+            'parentSyncId': 'late-event',
+            'fileName': 'agenda.pdf',
+            'fileSize': 200,
+          },
+        ),
+      );
+      expect(
+        (await (db.select(
+          db.attachments,
+        )..where((a) => a.syncId.equals('att-todo'))).getSingle()).parentId,
+        0,
+      );
+      expect(
+        (await (db.select(
+          db.attachments,
+        )..where((a) => a.syncId.equals('att-event'))).getSingle()).parentId,
+        0,
+      );
+
+      await applyRecord(
+        SyncRecord(
+          id: 'late-todo',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Late todo',
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'late-event',
+          type: RecordType.event,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: eventPayload(summary: 'Late event', calendarId: calendarId),
+        ),
+      );
+
+      final todo = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('late-todo'))).getSingle();
+      final event = await (db.select(
+        db.events,
+      )..where((e) => e.syncId.equals('late-event'))).getSingle();
+      expect(
+        (await (db.select(
+          db.attachments,
+        )..where((a) => a.syncId.equals('att-todo'))).getSingle()).parentId,
+        todo.id,
+      );
+      expect(
+        (await (db.select(
+          db.attachments,
+        )..where((a) => a.syncId.equals('att-event'))).getSingle()).parentId,
+        event.id,
+      );
+    },
+  );
+
+  test(
+    'SB-08: malformed dueHasTime does not throw TypeError or abort apply',
+    () async {
+      final applied = await applyRecord(
+        SyncRecord(
+          id: 'todo-bad-due-has-time',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Malformed bool',
+            'dueDate': '2026-10-06T09:00:00.000Z',
+            'dueHasTime': 'true',
+          },
+        ),
+      );
+      expect(applied, isTrue);
+      final row = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-bad-due-has-time'))).getSingle();
+      expect(row.dueHasTime, isNull);
+    },
+  );
+
+  test(
+    'SB-13: remote self-loop and ancestor cycles are rejected without looping',
+    () async {
+      await applyRecord(
+        SyncRecord(
+          id: 'cycle-a',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'A',
+            'parentSyncId': 'cycle-a',
+          },
+        ),
+      );
+      var a = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('cycle-a'))).getSingle();
+      expect(a.parentId, isNull);
+
+      await applyRecord(
+        SyncRecord(
+          id: 'cycle-b',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'B',
+            'parentSyncId': 'cycle-a',
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'cycle-c',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 2),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'C',
+            'parentSyncId': 'cycle-b',
+          },
+        ),
+      );
+      // Attempt to make A a child of C (A -> C -> B -> A).
+      await applyRecord(
+        SyncRecord(
+          id: 'cycle-a',
+          type: RecordType.todo,
+          rev: 2,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 3),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'A updated',
+            'parentSyncId': 'cycle-c',
+          },
+        ),
+      );
+      a = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('cycle-a'))).getSingle();
+      expect(a.parentId, isNull);
+      expect(a.summary, 'A updated');
+    },
+  );
+
+  test(
+    'SB-13: out-of-order mutual parent links do not form a cycle',
+    () async {
+      await applyRecord(
+        SyncRecord(
+          id: 'mutual-a',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Mutual A',
+            'parentSyncId': 'mutual-b',
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'mutual-b',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Mutual B',
+            'parentSyncId': 'mutual-a',
+          },
+        ),
+      );
+      final a = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('mutual-a'))).getSingle();
+      final b = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('mutual-b'))).getSingle();
+      expect(b.parentId, a.id);
+      expect(a.parentId, isNull);
+    },
+  );
 }

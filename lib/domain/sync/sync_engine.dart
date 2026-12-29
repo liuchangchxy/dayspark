@@ -161,7 +161,9 @@ class SyncEngine {
   /// SSE / connectivity seam: run a round when the remote head moved past
   /// our stored watermark.
   Future<void> notifyRemoteCursor(int cursor) async {
+    if (_stopped) return;
     final stored = await cursorStore.read() ?? 0;
+    if (_stopped) return;
     if (cursor > stored) await requestRound();
   }
 
@@ -174,9 +176,11 @@ class SyncEngine {
   /// Later signals are forward advances and must never rewind — only the
   /// initial head of a connection may.
   Future<void> adoptServerHead(int serverHead) async {
+    if (_stopped) return;
     final stored = await cursorStore.read();
-    if (stored == null || serverHead >= stored) return;
+    if (_stopped || stored == null || serverHead >= stored) return;
     await cursorStore.write(serverHead);
+    if (_stopped) return;
     await requestRound();
   }
 
@@ -193,7 +197,7 @@ class SyncEngine {
       do {
         _roundQueued = false;
         final ok = await _runRound();
-        if (!ok) break;
+        if (!ok || _stopped) break;
       } while (_roundQueued && !_stopped);
     } finally {
       _roundRunning = false;
@@ -208,11 +212,13 @@ class SyncEngine {
     _outboxKickTimer = Timer(const Duration(milliseconds: 50), () async {
       if (_stopped || !_started) return;
       final pending = await (db.select(db.syncOutbox)).get();
+      if (_stopped || !_started) return;
       if (pending.isNotEmpty) await requestRound();
     });
   }
 
   Future<bool> _runRound() async {
+    if (_stopped) return false;
     try {
       final beforeRound = _beforeRound;
       if (beforeRound != null) {
@@ -221,6 +227,7 @@ class SyncEngine {
         } catch (e) {
           debugPrint('sync: pre-round work failed: $e');
         }
+        if (_stopped) return false;
       }
 
       _emit(
@@ -232,16 +239,19 @@ class SyncEngine {
       );
 
       final storedCursor = await cursorStore.read();
+      if (_stopped) return false;
       if (storedCursor == null) {
         // First configure: give pre-existing rows an identity + op so
         // local history reaches the server at least once.
         await _baselineSweep();
+        if (_stopped) return false;
       }
       final cursor = storedCursor ?? 0;
 
       final serverCapabilities = (await api.fetchServerCapabilities())
           .capabilities
           .toSet();
+      if (_stopped) return false;
       final taskAllocationEnabled = serverCapabilities.contains(
         SyncCapability.taskAllocationV1,
       );
@@ -305,17 +315,21 @@ class SyncEngine {
           : cursor;
 
       // --- push ---
+      if (_stopped) return false;
       final entries = await (db.select(
         db.syncOutbox,
       )..orderBy([(t) => OrderingTerm.asc(t.createdAt)])).get();
+      if (_stopped) return false;
       final (ops, converged) = await _buildOps(
         entries,
         serverCapabilities: serverCapabilities,
       );
+      if (_stopped) return false;
       if (converged.isNotEmpty) {
         // Local row already equals the last-known server truth — nothing
         // to send (an empty upsert would be rejected by the server).
         await _dropOps(converged);
+        if (_stopped) return false;
       }
       final push = await api.push(
         PushRequest(
@@ -334,9 +348,11 @@ class SyncEngine {
           ],
         ),
       );
+      if (_stopped) return false;
 
       final rejected = <String>[];
       await RecordScope.run(db, (tx) async {
+        if (_stopped) throw const _SyncStopped();
         final recordIdByOp = {for (final e in entries) e.opId: e.recordId};
         // Results are applied in two passes: the duplicate parent first, so a
         // child op answered `applied` in the same round (e.g. the guest's tag
@@ -354,6 +370,7 @@ class SyncEngine {
               r.serverRecord!.id: r.serverRecord!.rev,
         };
         for (final result in ordered) {
+          if (_stopped) throw const _SyncStopped();
           switch (result.status) {
             case OpStatus.applied:
             case OpStatus.duplicate:
@@ -395,10 +412,13 @@ class SyncEngine {
         // Watermark rule: piggyback covers everything (oldCursor, push.cursor];
         // applying it and adopting push.cursor together keeps no gap.
         for (final record in push.piggyback) {
+          if (_stopped) throw const _SyncStopped();
           await _applyRemote(record, tx);
         }
+        if (_stopped) throw const _SyncStopped();
         await cursorStore.write(push.cursor);
       });
+      if (_stopped) return false;
 
       // --- pull ---
       _emit(
@@ -409,14 +429,21 @@ class SyncEngine {
         ),
       );
       while (true) {
+        if (_stopped) return false;
         final before = await cursorStore.read() ?? 0;
+        if (_stopped) return false;
         final pull = await api.pull(before);
+        if (_stopped) return false;
         await RecordScope.run(db, (tx) async {
+          if (_stopped) throw const _SyncStopped();
           for (final change in pull.changes) {
+            if (_stopped) throw const _SyncStopped();
             await _applyRemote(change, tx);
           }
+          if (_stopped) throw const _SyncStopped();
           await cursorStore.write(pull.nextCursor);
         });
+        if (_stopped) return false;
         if (!pull.hasMore) break;
         if (pull.nextCursor <= before) {
           debugPrint('sync: pull cursor did not advance, stopping');
@@ -427,6 +454,7 @@ class SyncEngine {
       // Commit only after the complete push/pull round succeeds. If the
       // capability was newly enabled, the round started at zero and scanned
       // the server's current snapshot (including tombstones).
+      if (_stopped) return false;
       await cursorStore.writeTaskAllocationCapabilityState(
         taskAllocationEnabled,
       );
@@ -441,6 +469,7 @@ class SyncEngine {
       );
       await cursorStore.writeCalendarEntityState(calendarEntityEnabled);
       await cursorStore.writeEventTimezoneBackfillState(true);
+      if (_stopped) return false;
 
       _backoff.reset();
       _emit(
@@ -451,7 +480,10 @@ class SyncEngine {
         ),
       );
       return true;
+    } on _SyncStopped {
+      return false;
     } catch (e) {
+      if (_stopped) return false;
       _emit(
         SyncStatus(
           phase: SyncPhase.error,
@@ -558,8 +590,10 @@ class SyncEngine {
     RecordScope tx, {
     Map<String, int>? acknowledged,
   }) async {
+    if (_stopped) throw const _SyncStopped();
     final applied = await _applier.applyDetailed(record, tx);
     if (applied == null) return;
+    if (_stopped) throw const _SyncStopped();
     if (record.deleted) {
       await snapshots.remove(record.id);
       return;
@@ -860,3 +894,7 @@ const _reminderTagAttachmentTypes = {
   RecordType.tagAssociation,
   RecordType.attachment,
 };
+
+class _SyncStopped implements Exception {
+  const _SyncStopped();
+}

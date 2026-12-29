@@ -1,6 +1,97 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Validates and normalizes a WebDAV base URL.
+///
+/// Rejects empty values, non-http(s) schemes, query (`?`) or fragment (`#`)
+/// delimiters, backslashes, and `..` path traversal segments.
+String normalizeWebDavBaseUrl(String rawBaseUrl) {
+  final trimmed = rawBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  if (trimmed.isEmpty) {
+    throw const FormatException('WebDAV base URL must not be empty.');
+  }
+  if (trimmed.contains('?') || trimmed.contains('#')) {
+    throw const FormatException(
+      'WebDAV base URL must not contain "?" or "#".',
+    );
+  }
+  if (trimmed.contains('\\')) {
+    throw const FormatException(
+      'WebDAV base URL must not contain backslashes.',
+    );
+  }
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      (!uri.isScheme('http') && !uri.isScheme('https'))) {
+    throw const FormatException(
+      'WebDAV base URL must be an absolute http or https URL.',
+    );
+  }
+  // Inspect the raw path before Uri normalizes dot segments like "/dav/../other".
+  final schemeEnd = trimmed.indexOf('://');
+  final pathStart = trimmed.indexOf('/', schemeEnd + 3);
+  if (pathStart >= 0) {
+    final rawPath = trimmed.substring(pathStart);
+    for (final segment in rawPath.split('/')) {
+      if (segment.isEmpty) continue;
+      _validateWebDavPathSegment(segment, label: 'base URL');
+    }
+  }
+  return trimmed;
+}
+
+/// Validates and normalizes a WebDAV document path.
+///
+/// Rejects empty paths, query (`?`) or fragment (`#`) delimiters, backslashes,
+/// invalid percent-encoding, and `..` traversal segments (raw or encoded).
+String normalizeWebDavDocumentPath(String rawPath) {
+  final trimmed = rawPath.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('WebDAV document path must not be empty.');
+  }
+  if (trimmed.contains('?') || trimmed.contains('#')) {
+    throw const FormatException(
+      'WebDAV document path must not contain "?" or "#".',
+    );
+  }
+  if (trimmed.contains('\\')) {
+    throw const FormatException(
+      'WebDAV document path must not contain backslashes.',
+    );
+  }
+  final normalized = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+  for (final segment in normalized.split('/')) {
+    if (segment.isEmpty) continue;
+    _validateWebDavPathSegment(segment, label: 'document path');
+  }
+  return normalized;
+}
+
+void _validateWebDavPathSegment(String segment, {required String label}) {
+  final String decoded;
+  try {
+    decoded = Uri.decodeComponent(segment);
+  } on ArgumentError {
+    throw FormatException(
+      'WebDAV $label contains invalid percent-encoding.',
+    );
+  }
+  if (segment == '..' || decoded == '..') {
+    throw FormatException(
+      'WebDAV $label must not contain ".." traversal segments.',
+    );
+  }
+  if (decoded.contains('?') ||
+      decoded.contains('#') ||
+      decoded.contains('/') ||
+      decoded.contains('\\')) {
+    throw FormatException(
+      'WebDAV $label contains disallowed characters.',
+    );
+  }
+}
+
 /// WebDAV destination and optional E2E encryption secret.
 ///
 /// Passwords and encryption passphrases stay in platform secure storage and
@@ -25,8 +116,16 @@ class CloudWebDavConfig {
   /// key (`base64:...` / `hex:...`) for end-to-end AES-256-GCM encryption.
   final String? passphrase;
 
-  bool get isComplete =>
-      baseUrl.trim().isNotEmpty && documentPath.trim().isNotEmpty;
+  bool get isComplete {
+    if (baseUrl.trim().isEmpty || documentPath.trim().isEmpty) return false;
+    try {
+      normalizeWebDavBaseUrl(baseUrl);
+      normalizeWebDavDocumentPath(documentPath);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
 
   bool get isEncrypted => passphrase != null && passphrase!.isNotEmpty;
 
@@ -96,13 +195,13 @@ class PrefsCloudWebDavConfigStore implements CloudWebDavConfigStore {
 
   @override
   Future<void> save(CloudWebDavConfig config) async {
-    await _prefs.setString(_baseUrlKey, config.baseUrl.trim());
-    await _prefs.setString(
-      _documentPathKey,
-      config.documentPath.trim().isEmpty
-          ? CloudWebDavConfig.defaultDocumentPath
-          : config.documentPath.trim(),
-    );
+    final normalizedBaseUrl = normalizeWebDavBaseUrl(config.baseUrl);
+    final rawPath = config.documentPath.trim().isEmpty
+        ? CloudWebDavConfig.defaultDocumentPath
+        : config.documentPath;
+    final normalizedPath = normalizeWebDavDocumentPath(rawPath);
+    await _prefs.setString(_baseUrlKey, normalizedBaseUrl);
+    await _prefs.setString(_documentPathKey, normalizedPath);
     final username = config.username?.trim();
     if (username == null || username.isEmpty) {
       await _prefs.remove(_usernameKey);

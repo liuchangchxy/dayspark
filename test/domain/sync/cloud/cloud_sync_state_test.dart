@@ -22,13 +22,16 @@ CloudOp _delete({
   String opId = 'op-del',
   String recordId = 'todo-1',
   RecordType type = RecordType.todo,
+  int baseRev = 0,
+  DateTime? clientTs,
 }) => CloudOp(
   opId: opId,
   recordId: recordId,
   type: type,
   op: OpType.delete,
   fields: null,
-  baseRev: 0,
+  baseRev: baseRev,
+  clientTs: clientTs,
 );
 
 CloudSyncState _stateWith(CloudRecordEntry entry) => CloudSyncState(
@@ -348,4 +351,152 @@ void main() {
       ['op-n'],
     );
   });
+
+  test('SB-05: a stale offline delete conflicts against a newer remote edit', () {
+    final editedAt = DateTime.utc(2026, 11, 14, 10, 0, 20);
+    final state = CloudSyncState(
+      seq: 3,
+      mergedAt: editedAt,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {'summary': 'fresh remote edit'},
+            rev: 3,
+            deleted: false,
+            serverTs: editedAt,
+          ),
+          lastOpId: 'op-edit',
+        ),
+      },
+    );
+    final staleDelete = mergeCloudOps(
+      state: state,
+      ops: [
+        _delete(
+          opId: 'op-z-stale-del',
+          clientTs: DateTime.utc(2026, 11, 14, 10, 0, 10),
+        ),
+      ],
+      now: DateTime.utc(2026, 11, 14, 10, 5),
+    );
+    expect(staleDelete.conflictedOpIds, ['op-z-stale-del']);
+    expect(staleDelete.state.records['todo-1']!.record.deleted, isFalse);
+    expect(staleDelete.state.records['todo-1']!.record.rev, 3);
+    expect(
+      staleDelete.state.records['todo-1']!.record.payload['summary'],
+      'fresh remote edit',
+    );
+  });
+
+  test('SB-05: delete vs live edit tie in same second uses opId rule', () {
+    final at = DateTime.utc(2026, 11, 14, 10, 0, 10);
+    final state = CloudSyncState(
+      seq: 2,
+      mergedAt: at,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {'summary': 'live'},
+            rev: 2,
+            deleted: false,
+            serverTs: at,
+          ),
+          lastOpId: 'op-m',
+        ),
+      },
+    );
+    final laterNow = DateTime.utc(2026, 11, 14, 10, 5);
+    expect(
+      mergeCloudOps(
+        state: state,
+        ops: [_delete(opId: 'op-a', clientTs: at)],
+        now: laterNow,
+      ).conflictedOpIds,
+      ['op-a'],
+    );
+    expect(
+      mergeCloudOps(
+        state: state,
+        ops: [_delete(opId: 'op-z', clientTs: at)],
+        now: laterNow,
+      ).appliedOpIds,
+      ['op-z'],
+    );
+  });
+
+  test('SB-05: a newer offline delete applies over an older live record', () {
+    final editedAt = DateTime.utc(2026, 11, 14, 10, 0, 10);
+    final state = CloudSyncState(
+      seq: 2,
+      mergedAt: editedAt,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {'summary': 'old'},
+            rev: 2,
+            deleted: false,
+            serverTs: editedAt,
+          ),
+          lastOpId: 'op-edit',
+        ),
+      },
+    );
+    final outcome = mergeCloudOps(
+      state: state,
+      ops: [
+        _delete(
+          opId: 'op-a-del',
+          clientTs: DateTime.utc(2026, 11, 14, 10, 0, 15),
+        ),
+      ],
+      now: DateTime.utc(2026, 11, 14, 10, 5),
+    );
+    expect(outcome.appliedOpIds, ['op-a-del']);
+    expect(outcome.state.records['todo-1']!.record.deleted, isTrue);
+    expect(outcome.state.records['todo-1']!.record.rev, 3);
+  });
+
+  test(
+    'SB-05: causal delete observing latest rev applies even if serverTs was bumped ahead by nextCloudWriteTime',
+    () {
+      final bumpedServerTs = DateTime.utc(2026, 11, 14, 10, 0, 24);
+      final state = CloudSyncState(
+        seq: 5,
+        mergedAt: bumpedServerTs,
+        records: {
+          'todo-1': CloudRecordEntry(
+            record: SyncRecord(
+              id: 'todo-1',
+              type: RecordType.todo,
+              payload: const {'summary': 'seen by deleter'},
+              rev: 5,
+              deleted: false,
+              serverTs: bumpedServerTs,
+            ),
+            lastOpId: 'op-edit',
+          ),
+        },
+      );
+      final outcome = mergeCloudOps(
+        state: state,
+        ops: [
+          _delete(
+            opId: 'op-causal-del',
+            baseRev: 5,
+            clientTs: DateTime.utc(2026, 11, 14, 10, 0, 20),
+          ),
+        ],
+        now: DateTime.utc(2026, 11, 14, 10, 0, 20),
+      );
+      expect(outcome.appliedOpIds, ['op-causal-del']);
+      expect(outcome.state.records['todo-1']!.record.deleted, isTrue);
+      expect(outcome.state.records['todo-1']!.record.rev, 6);
+    },
+  );
 }
