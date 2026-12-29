@@ -1658,4 +1658,103 @@ void main() {
       expect(dueHasClock(timed.dueDate, explicit: timed.dueHasTime), isTrue);
     },
   );
+
+  test('exportZip skips attachment paths outside the attachment store',
+      () async {
+    final storeDir = Directory.systemTemp.createTempSync('dayspark_bk_owned');
+    final extDir = Directory.systemTemp.createTempSync('dayspark_bk_ext');
+    addTearDown(() {
+      if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
+      if (extDir.existsSync()) extDir.deleteSync(recursive: true);
+    });
+    final outsideFile = File(p.join(extDir.path, 'secret.txt'))
+      ..writeAsStringSync('outside-secret');
+
+    final calId = await db
+        .into(db.calendars)
+        .insert(CalendarsCompanion.insert(name: 'Personal'));
+    final todoId = await db
+        .into(db.todos)
+        .insert(TodosCompanion.insert(calendarId: calId, summary: 'Task'));
+    await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            parentType: 'todo',
+            parentId: todoId,
+            filePath: outsideFile.path,
+            fileName: 'secret.txt',
+          ),
+        );
+
+    final svc = BackupService(
+      db,
+      files: AttachmentFileStore(root: () async => storeDir),
+    );
+    final zipBytes = await svc.exportZip();
+    final archive = ZipDecoder().decodeBytes(zipBytes);
+    final attachmentEntries = archive.files
+        .where((f) => f.name.startsWith('${BackupService.attachmentDir}/'))
+        .toList();
+    expect(attachmentEntries, isEmpty);
+  });
+
+  test('malformed backup fields raise FormatException instead of TypeError',
+      () async {
+    expect(
+      () => BackupService.inspect({'version': 'two'}),
+      throwsFormatException,
+    );
+    expect(
+      () => BackupService.inspect({'todos': 'not-a-list'}),
+      throwsFormatException,
+    );
+    expect(
+      () => BackupService.inspect({'events': [123]}),
+      throwsFormatException,
+    );
+    await expectLater(
+      service.restoreData({
+        'version': 2,
+        'calendars': [
+          {'id': 'bad', 'name': 'Personal'},
+        ],
+      }),
+      throwsFormatException,
+    );
+    await expectLater(
+      service.restoreData({
+        'version': 2,
+        'calendars': [
+          {'id': 1, 'name': 'Personal'},
+        ],
+        'todos': [
+          {
+            'id': 1,
+            'calendarId': 1,
+            'summary': 'Bad due',
+            'dueDate': 'not-a-date',
+          },
+        ],
+      }),
+      throwsFormatException,
+    );
+    await expectLater(
+      service.restoreData({
+        'version': 2,
+        'calendars': [
+          {'id': 1, 'name': 'Personal'},
+        ],
+        'todos': [
+          {
+            'id': 1,
+            'calendarId': 1,
+            'summary': 'Bad flag',
+            'dueHasTime': 'yes',
+          },
+        ],
+      }),
+      throwsFormatException,
+    );
+  });
 }

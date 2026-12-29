@@ -127,6 +127,28 @@ void main() {
         TodoRollover.movedDueDate(rows[timedId]!, today),
         DateTime(2026, 12, 21, 9, 45),
       );
+
+      final legacyTimedId = await insertTodo(
+        summary: 'Legacy timed',
+        dueDate: DateTime(2026, 12, 18, 14, 30),
+        dueHasTime: null,
+      );
+      final legacyDateOnlyId = await insertTodo(
+        summary: 'Legacy date only',
+        dueDate: DateTime(2026, 12, 18),
+        dueHasTime: null,
+      );
+      final legacyRows = {
+        for (final row in await db.select(db.todos).get()) row.id: row,
+      };
+      expect(
+        TodoRollover.movedDueDate(legacyRows[legacyTimedId]!, today),
+        DateTime(2026, 12, 21, 14, 30),
+      );
+      expect(
+        TodoRollover.movedDueDate(legacyRows[legacyDateOnlyId]!, today),
+        DateTime(2026, 12, 21),
+      );
     });
   });
 

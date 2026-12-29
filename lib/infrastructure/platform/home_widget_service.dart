@@ -565,7 +565,7 @@ class HomeWidgetService {
   static Map<String, dynamic> _todoActionRow(Todo todo) {
     final due = todo.dueDate;
     final local = due?.toLocal();
-    final hasTime = local != null && (local.hour != 0 || local.minute != 0);
+    final hasTime = dueHasClock(due, explicit: todo.dueHasTime);
     return {
       'kind': 'todoDeadline',
       'target': 'todo',
@@ -577,7 +577,7 @@ class HomeWidgetService {
       if (due != null) 'dueEpochMs': due.millisecondsSinceEpoch,
       if (local != null) 'dueDate': _isoDate(local),
       'completed': todo.status == 'COMPLETED',
-      'displayTime': hasTime ? _formatTime(local) : '',
+      'displayTime': hasTime ? _formatTime(local!) : '',
     };
   }
 
@@ -683,7 +683,7 @@ class HomeWidgetService {
     Map<String, Object?> item(Todo todo) {
       final due = todo.dueDate;
       final local = due?.toLocal();
-      final hasTime = local != null && (local.hour != 0 || local.minute != 0);
+      final hasTime = dueHasClock(due, explicit: todo.dueHasTime);
       final recurring =
           (todo.rrule != null && todo.rrule!.isNotEmpty) ||
           (todo.recurrenceRule != null && todo.recurrenceRule!.isNotEmpty);

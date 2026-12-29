@@ -115,7 +115,48 @@ void main() {
       final todos = await testDb.select(testDb.todos).get();
       final ical = converter.todoToIcal(todos.first);
 
-      expect(ical, contains('DUE:'));
+      expect(ical, contains('DUE;VALUE=DATE:20260515'));
+    });
+
+    test('exports all-day event and date-only todo with VALUE=DATE', () async {
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      await testDb
+          .into(testDb.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calId,
+              summary: 'Holiday',
+              startDt: DateTime(2026, 5, 1),
+              endDt: DateTime(2026, 5, 2),
+              isAllDay: const Value(true),
+            ),
+          );
+      final event = await testDb.select(testDb.events).getSingle();
+      final eventIcal = converter.eventToIcal(event);
+      expect(eventIcal, contains('DTSTART;VALUE=DATE:20260501'));
+      expect(eventIcal, contains('DTEND;VALUE=DATE:20260502'));
+
+      final parsedEvent = converter.icalToEventCompanion(eventIcal, calId);
+      expect(parsedEvent.isAllDay.value, isTrue);
+
+      await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Midnight timed',
+              dueDate: Value(DateTime.utc(2026, 5, 15, 0, 0)),
+              dueHasTime: const Value(true),
+            ),
+          );
+      final timedTodo = await testDb.select(testDb.todos).getSingle();
+      final timedIcal = converter.todoToIcal(timedTodo);
+      expect(timedIcal, contains('DUE:20260515T000000Z'));
+
+      final parsedTimed = converter.icalToTodoCompanion(timedIcal, calId);
+      expect(parsedTimed.dueHasTime.value, isTrue);
     });
   });
 
@@ -184,6 +225,25 @@ void main() {
       expect(companion.summary.value, 'Parsed Todo');
       expect(companion.priority.value, 5);
       expect(companion.status.value, 'IN-PROCESS');
+      expect(companion.dueHasTime.value, isTrue);
+    });
+
+    test('sets dueHasTime false for VALUE=DATE VTODO', () {
+      const icalData =
+          'BEGIN:VCALENDAR\r\n'
+          'VERSION:2.0\r\n'
+          'PRODID:-//Test//EN\r\n'
+          'BEGIN:VTODO\r\n'
+          'UID:todo-date-only\r\n'
+          'DTSTAMP:20260501T000000Z\r\n'
+          'SUMMARY:Date Only\r\n'
+          'DUE;VALUE=DATE:20260515\r\n'
+          'END:VTODO\r\n'
+          'END:VCALENDAR';
+
+      final companion = converter.icalToTodoCompanion(icalData, 1);
+
+      expect(companion.dueHasTime.value, isFalse);
     });
   });
 

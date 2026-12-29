@@ -307,6 +307,22 @@ void main() {
       expect(result.skippedFor(TodoBatchSkipReason.alreadyDeleted), 1);
       expect(result.skippedFor(TodoBatchSkipReason.notFound), 1);
     });
+
+    test('delete terminates safely when parent links form a cycle', () async {
+      final a = await seed(summary: 'A');
+      final b = await seed(summary: 'B', parentId: a);
+      final c = await seed(summary: 'C', parentId: b);
+      // Simulate corrupted cyclic parent pointers in the database.
+      await (db.update(db.todos)..where((t) => t.id.equals(a))).write(
+        TodosCompanion(parentId: Value(c)),
+      );
+
+      final result = await runDelete([a]);
+      expect(result.changedIds, [a]);
+      for (final id in [a, b, c]) {
+        expect((await readTodo(id)).deletedAt, isNotNull);
+      }
+    });
   });
 
   group('TodoBatchWriter.setDue', () {

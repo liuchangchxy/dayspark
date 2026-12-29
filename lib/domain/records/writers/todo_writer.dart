@@ -22,26 +22,44 @@ final class TodoWriter {
   }) async {
     final existing = await _row(db, id);
     if (existing == null) throw StateError('Todo $id does not exist.');
-    if (data.spaceId.present) {
-      final nextSpace = _normalizedSpace(data.spaceId.value);
-      final oldSpace = _normalizedSpace(existing.spaceId);
-      if (nextSpace != oldSpace) {
-        final parent = existing.parentId == null
-            ? null
-            : await _activeRow(db, existing.parentId!);
+    final nextSpace = data.spaceId.present
+        ? _normalizedSpace(data.spaceId.value)
+        : _normalizedSpace(existing.spaceId);
+    final oldSpace = _normalizedSpace(existing.spaceId);
+    if (data.parentId.present && data.parentId.value != null) {
+      final nextParentId = data.parentId.value!;
+      if (nextParentId == id) {
+        throw ArgumentError('A todo cannot be its own parent.');
+      }
+      if (await _hasAncestor(db, nextParentId, id)) {
+        throw ArgumentError(
+          'A todo cannot be moved under its own descendant.',
+        );
+      }
+      final nextParent = await _activeRow(db, nextParentId);
+      if (nextParent != null &&
+          _normalizedSpace(nextParent.spaceId) != nextSpace) {
+        throw ArgumentError(
+          "A subtask must stay in its parent's space.",
+        );
+      }
+    }
+    if (data.spaceId.present && nextSpace != oldSpace) {
+      if (!data.parentId.present && existing.parentId != null) {
+        final parent = await _activeRow(db, existing.parentId!);
         if (parent != null &&
             _normalizedSpace(parent.spaceId) != nextSpace) {
           throw ArgumentError(
             "A subtask must stay in its parent's space.",
           );
         }
-        final children = await _activeChildren(db, id);
-        for (final child in children) {
-          if (_normalizedSpace(child.spaceId) != nextSpace) {
-            throw ArgumentError(
-              "A todo's space must match its children's space.",
-            );
-          }
+      }
+      final children = await _activeChildren(db, id);
+      for (final child in children) {
+        if (_normalizedSpace(child.spaceId) != nextSpace) {
+          throw ArgumentError(
+            "A todo's space must match its children's space.",
+          );
         }
       }
     }
@@ -511,21 +529,27 @@ final class TodoWriter {
     int id,
   ) async {
     final row = await _row(db, id);
-    // Restoring a child under a still-trashed parent would hide it in the
-    // active lists — untrash the parent too.
-    final parentRefId = row?.parentId;
-    int? trashedParentId;
-    if (parentRefId != null) {
+    // Restoring a child under still-trashed ancestors would hide it in the
+    // active lists — walk up and untrash the whole deleted ancestor chain,
+    // guarding against corrupted parent cycles.
+    final trashedAncestorIds = <int>[];
+    final visitedAncestors = <int>{id};
+    var parentRefId = row?.parentId;
+    while (parentRefId != null && visitedAncestors.add(parentRefId)) {
       final parent = await _row(db, parentRefId);
-      if (parent != null && parent.deletedAt != null) {
-        trashedParentId = parent.id;
+      if (parent == null) break;
+      if (parent.deletedAt != null) {
+        trashedAncestorIds.add(parent.id);
       }
+      parentRefId = parent.parentId;
     }
     final descendants = await _allDescendantIds(db, id);
+    final seen = <int>{id, ...trashedAncestorIds};
     final restored = <int>[
       id,
-      if (trashedParentId != null) trashedParentId,
-      ...descendants,
+      ...trashedAncestorIds,
+      for (final descendant in descendants)
+        if (seen.add(descendant)) descendant,
     ];
     final previous = await _dueDates(db, restored);
     final now = DateTime.now();
@@ -536,11 +560,10 @@ final class TodoWriter {
         lastModifiedBy: const Value('human'),
       ),
     );
-    if (trashedParentId != null) {
-      final untrashParentId = trashedParentId;
+    if (trashedAncestorIds.isNotEmpty) {
       await (db.update(
         db.todos,
-      )..where((t) => t.id.equals(untrashParentId))).write(
+      )..where((t) => t.id.isIn(trashedAncestorIds))).write(
         TodosCompanion(deletedAt: const Value(null), updatedAt: Value(now)),
       );
     }
@@ -1081,6 +1104,21 @@ final class TodoWriter {
       released.add(allocation.id);
     }
     return released;
+  }
+
+  static Future<bool> _hasAncestor(
+    AppDatabase db,
+    int startId,
+    int targetId,
+  ) async {
+    final visited = <int>{};
+    int? current = startId;
+    while (current != null && visited.add(current)) {
+      if (current == targetId) return true;
+      final row = await _row(db, current);
+      current = row?.parentId;
+    }
+    return false;
   }
 
   static Future<List<int>> _allDescendantIds(AppDatabase db, int rootId) async {

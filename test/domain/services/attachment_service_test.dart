@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -228,4 +229,93 @@ void main() {
       '${dir.path}/never-written.txt',
     ]);
   });
+
+  test('out-of-root paths are never read or deleted', () async {
+    final outsideDir = Directory.systemTemp.createTempSync('dayspark_att_ext');
+    addTearDown(() {
+      if (outsideDir.existsSync()) outsideDir.deleteSync(recursive: true);
+    });
+    final secret = File('${outsideDir.path}/secret.txt')
+      ..writeAsStringSync('do not touch');
+
+    final id = await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            parentType: 'todo',
+            parentId: todoId,
+            filePath: secret.path,
+            fileName: 'secret.txt',
+          ),
+        );
+
+    expect(await service.loadBytes(id), isNull);
+    await service.uploadPending();
+    expect(transport.blobs, isEmpty);
+
+    await service.delete(id);
+    expect(secret.existsSync(), isTrue);
+    expect(secret.readAsStringSync(), 'do not touch');
+    expect(await service.rowOf(id), isNull);
+  });
+
+  test('loadBytes drops downloaded bytes when row is deleted during fetch',
+      () async {
+    final downloadStarted = Completer<void>();
+    final releaseDownload = Completer<List<int>>();
+    final tokens = MemoryTokenStore(access: 'access-1', refresh: 'refresh-1');
+    final gatedService = AttachmentService(
+      db: db,
+      api: _GatedDownloadApi(
+        AuthSyncApiClient(transport: transport, tokens: tokens),
+        onDownload: (ref) {
+          if (!downloadStarted.isCompleted) downloadStarted.complete();
+          return releaseDownload.future;
+        },
+      ),
+      files: AttachmentFileStore(root: () async => dir),
+    );
+
+    final id = await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            parentType: 'todo',
+            parentId: todoId,
+            filePath: '',
+            fileName: 'race.bin',
+            syncId: const Value('att-race'),
+            serverFileRef: const Value('blob-race'),
+          ),
+        );
+
+    final loadFuture = gatedService.loadBytes(id);
+    await downloadStarted.future;
+    await gatedService.delete(id);
+    releaseDownload.complete(const <int>[1, 2, 3, 4]);
+
+    expect(await loadFuture, isNull);
+    expect(await gatedService.rowOf(id), isNull);
+    expect(dir.listSync(), isEmpty);
+  });
+}
+
+class _GatedDownloadApi implements AttachmentApi {
+  _GatedDownloadApi(this._delegate, {required this.onDownload});
+
+  final AttachmentApi _delegate;
+  final Future<List<int>> Function(String serverFileRef) onDownload;
+
+  @override
+  Future<AttachmentUploadResponse> uploadAttachment({
+    required List<int> bytes,
+  }) => _delegate.uploadAttachment(bytes: bytes);
+
+  @override
+  Future<List<int>> downloadAttachment(String serverFileRef) =>
+      onDownload(serverFileRef);
+
+  @override
+  Future<void> deleteAttachment(String serverFileRef) =>
+      _delegate.deleteAttachment(serverFileRef);
 }

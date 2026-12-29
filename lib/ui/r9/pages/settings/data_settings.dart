@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../data/file_downloader.dart';
+import '../../../../domain/providers/cloud_sync_provider.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../../../domain/providers/record_bus_provider.dart';
@@ -20,6 +21,7 @@ import '../../../../domain/services/ics_service.dart';
 import '../../../../domain/services/tabular_import/tabular_export_service.dart';
 import '../../../../domain/services/tabular_import/tabular_import_model.dart';
 import '../../../../domain/services/tabular_import/tabular_import_service.dart';
+import '../../../../domain/sync/cloud/cloud_sync_settings.dart';
 import '../../../../domain/utils/default_calendar.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
@@ -227,17 +229,33 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
   Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
     final s = context.r9s;
     // Restore writes tables directly and never passes through the sync
-    // outbox. On a signed-in client the local sync snapshot still describes
-    // pre-restore server truth, so restored edits would never upload and the
-    // next pull would overwrite them. Require signing out first.
-    var signedIn = false;
-    try {
-      signedIn =
-          await ref.read(syncTokenStoreProvider).readRefreshToken() != null;
-    } catch (_) {
-      signedIn = false;
+    // outbox. While any sync transport (self-hosted server, WebDAV or S3) is
+    // configured, the local sync snapshot still describes pre-restore remote
+    // truth, so restored edits would never upload and the next pull would
+    // overwrite them. Require signing out / disconnecting first.
+    var syncActive = ref.read(syncConfiguredProvider);
+    if (!syncActive) {
+      try {
+        final settings = await ref.read(syncSettingsProvider.future);
+        syncActive = switch (settings.source) {
+          CloudSyncSource.webdav =>
+            (await ref.read(cloudWebDavConfigProvider.future))?.isComplete ??
+                false,
+          CloudSyncSource.s3 =>
+            (await ref.read(cloudS3ConfigProvider.future))?.isComplete ?? false,
+          _ =>
+            await ref.read(syncTokenStoreProvider).readRefreshToken() != null,
+        };
+      } catch (_) {
+        try {
+          syncActive =
+              await ref.read(syncTokenStoreProvider).readRefreshToken() != null;
+        } catch (_) {
+          syncActive = false;
+        }
+      }
     }
-    if (signedIn) {
+    if (syncActive) {
       if (context.mounted) r9Toast(context, s.restoreSignOutFirst);
       return;
     }

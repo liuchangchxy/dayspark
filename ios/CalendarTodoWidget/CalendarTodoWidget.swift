@@ -459,6 +459,18 @@ enum WidgetDates {
     }
 
     static func monthTitle(year: Int, month: Int) -> String {
+        monthTitle(year: year, month: month, template: "MMMMyyyy")
+    }
+
+    static func shortMonthTitle(year: Int, month: Int) -> String {
+        monthTitle(year: year, month: month, template: "MMMyyyy")
+    }
+
+    static func compactMonthTitle(year: Int, month: Int) -> String {
+        String(format: "%04d-%02d", year, month)
+    }
+
+    private static func monthTitle(year: Int, month: Int, template: String) -> String {
         var components = DateComponents()
         components.year = year
         components.month = month
@@ -466,7 +478,7 @@ enum WidgetDates {
         guard let date = Calendar.current.date(from: components) else { return "\(year)-\(month)" }
         let formatter = DateFormatter()
         formatter.locale = .current
-        formatter.setLocalizedDateFormatFromTemplate("MMMMyyyy")
+        formatter.setLocalizedDateFormatFromTemplate(template)
         return formatter.string(from: date)
     }
 
@@ -1525,10 +1537,18 @@ struct CalendarWidgetView: View {
                 return " · \(ui?.stale ?? WidgetCopy.openToUpdate)"
             }()
             Link(destination: WidgetLinks.calendar(selectedIso)) {
-                Text(WidgetDates.monthTitle(year: model.year, month: model.month) + staleSuffix)
-                    .font(large ? .subheadline.weight(.semibold) : .footnote.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(WidgetDates.monthTitle(year: model.year, month: model.month) + staleSuffix)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(WidgetDates.shortMonthTitle(year: model.year, month: model.month) + staleSuffix)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(WidgetDates.compactMonthTitle(year: model.year, month: model.month) + staleSuffix)
+                        .lineLimit(1)
+                }
+                .font(large ? .subheadline.weight(.semibold) : .footnote.weight(.semibold))
+                .foregroundStyle(palette.accent)
             }
             Spacer(minLength: 2)
             if selectedIso != WidgetDates.iso(Date()) {

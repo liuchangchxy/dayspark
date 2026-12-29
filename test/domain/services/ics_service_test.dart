@@ -914,5 +914,40 @@ END:VCALENDAR''';
       expect(locator, 'x.ics');
       expect(calls, isEmpty, reason: 'the web branch must not ask for a dir');
     });
+
+    test('exportCalendar writes VALUE=DATE for all-day events and date-only todos',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final calId = await db
+          .into(db.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Dates'));
+      await db
+          .into(db.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calId,
+              summary: 'All Day',
+              startDt: DateTime(2026, 12, 1),
+              endDt: DateTime(2026, 12, 2),
+              isAllDay: const Value(true),
+            ),
+          );
+      await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Date Only Todo',
+              dueDate: Value(DateTime(2026, 12, 5)),
+              dueHasTime: const Value(false),
+            ),
+          );
+
+      final ics = await IcsService(db).exportCalendar(calId);
+      expect(ics, contains('DTSTART;VALUE=DATE:20261201'));
+      expect(ics, contains('DTEND;VALUE=DATE:20261202'));
+      expect(ics, contains('DUE;VALUE=DATE:20261205'));
+    });
   });
 }

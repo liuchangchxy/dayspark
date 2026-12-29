@@ -61,8 +61,17 @@ class IcsService {
       // Events have no uid column since schema v8; synthesize a stable UID for export.
       vevent.uid = 'dayspark-event-${event.id}@dayspark';
       vevent.summary = event.summary;
-      vevent.start = event.startDt;
-      vevent.end = event.endDt;
+      if (event.isAllDay) {
+        vevent.setProperty(
+          DateTimeProperty('DTSTART;VALUE=DATE:${_icsDate(event.startDt)}'),
+        );
+        vevent.setProperty(
+          DateTimeProperty('DTEND;VALUE=DATE:${_icsDate(event.endDt)}'),
+        );
+      } else {
+        vevent.start = event.startDt;
+        vevent.end = event.endDt;
+      }
       vevent.timeStamp = event.updatedAt;
       if (event.description != null) vevent.description = event.description;
       if (event.location != null) vevent.location = event.location;
@@ -104,7 +113,9 @@ class IcsService {
             ),
           );
         } else {
-          vtodo.due = todo.dueDate;
+          vtodo.setProperty(
+            DateTimeProperty('DUE;VALUE=DATE:${_icsDate(todo.dueDate!)}'),
+          );
         }
       }
       if (todo.startDate != null) vtodo.start = todo.startDate;
@@ -637,6 +648,11 @@ class IcsService {
     return null;
   }
 }
+
+String _icsDate(DateTime value) =>
+    '${value.year.toString().padLeft(4, '0')}'
+    '${value.month.toString().padLeft(2, '0')}'
+    '${value.day.toString().padLeft(2, '0')}';
 
 String _icsDateTime(LocalDateTime value) =>
     '${value.year.toString().padLeft(4, '0')}'

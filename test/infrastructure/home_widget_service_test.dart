@@ -770,6 +770,54 @@ void main() {
       expect(item['dueDate'], isNull);
       expect(item['status'], isNull);
     });
+
+    test('explicit 00:00 deadline stays timed in action and todos blocks', () async {
+      final now = DateTime(2026, 10, 7, 10, 0);
+      final timedMidnightId = await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Midnight deadline',
+              dueDate: Value(DateTime(2026, 10, 7, 0, 0)),
+              dueHasTime: const Value(true),
+            ),
+          );
+      final dateOnlyId = await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Date only deadline',
+              dueDate: Value(DateTime(2026, 10, 7, 0, 0)),
+              dueHasTime: const Value(false),
+            ),
+          );
+
+      final projection = await ActionProjectionQuery.fetch(db, date: now);
+      final action = HomeWidgetService.buildActionBlock(projection, date: now);
+      final dueToday = action['dueToday'] as List;
+      final actionTimed =
+          dueToday.firstWhere((r) => r['todoId'] == timedMidnightId) as Map;
+      final actionDateOnly =
+          dueToday.firstWhere((r) => r['todoId'] == dateOnlyId) as Map;
+      expect(actionTimed['displayTime'], '00:00');
+      expect(actionDateOnly['displayTime'], '');
+
+      final todosBlock = await HomeWidgetService.buildTodosBlock(
+        db,
+        now: now,
+        sixThingsEnabled: false,
+        completedCount: 0,
+      );
+      final items = (todosBlock['today'] as Map)['items'] as List;
+      final itemTimed =
+          items.firstWhere((r) => r['todoId'] == timedMidnightId) as Map;
+      final itemDateOnly =
+          items.firstWhere((r) => r['todoId'] == dateOnlyId) as Map;
+      expect(itemTimed['hasTime'], isTrue);
+      expect(itemDateOnly['hasTime'], isFalse);
+    });
   });
 
   group('Month block', () {

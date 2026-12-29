@@ -186,4 +186,91 @@ void main() {
     expect((await read(childId)).spaceId, personalSpaceSlug);
     expect((await read(parentId)).spaceId, 'work');
   });
+
+  test('updateTodo validates space and prevents cycles when only parentId changes',
+      () async {
+    final workParent = await seed(summary: 'Work parent', spaceId: 'work');
+    final personalTask =
+        await seed(summary: 'Personal task', spaceId: personalSpaceSlug);
+    final child =
+        await seed(summary: 'Child', spaceId: 'work', parentId: workParent);
+    final grandchild =
+        await seed(summary: 'Grandchild', spaceId: 'work', parentId: child);
+
+    // Cross-space reparent rejected.
+    await expectArgumentError(
+      () => RecordScope.run(
+        db,
+        (tx) => TodoWriter.updateTodo(
+          db,
+          tx,
+          personalTask,
+          TodosCompanion(parentId: Value(workParent)),
+        ),
+      ),
+    );
+    expect((await read(personalTask)).parentId, isNull);
+
+    // Self-parent rejected.
+    await expectArgumentError(
+      () => RecordScope.run(
+        db,
+        (tx) => TodoWriter.updateTodo(
+          db,
+          tx,
+          workParent,
+          TodosCompanion(parentId: Value(workParent)),
+        ),
+      ),
+    );
+
+    // Reparenting under own descendant rejected.
+    await expectArgumentError(
+      () => RecordScope.run(
+        db,
+        (tx) => TodoWriter.updateTodo(
+          db,
+          tx,
+          workParent,
+          TodosCompanion(parentId: Value(grandchild)),
+        ),
+      ),
+    );
+    expect((await read(workParent)).parentId, isNull);
+  });
+
+  test('restore recovers entire trashed ancestor chain and handles cycles',
+      () async {
+    final root = await seed(summary: 'Root', spaceId: 'work');
+    final mid = await seed(summary: 'Mid', spaceId: 'work', parentId: root);
+    final leaf = await seed(summary: 'Leaf', spaceId: 'work', parentId: mid);
+    final deletedAt = DateTime(2026, 12, 29);
+
+    await (db.update(db.todos)..where((t) => t.id.isIn([root, mid, leaf])))
+        .write(TodosCompanion(deletedAt: Value(deletedAt)));
+
+    final restored = await RecordScope.run(
+      db,
+      (tx) => TodoWriter.restore(db, tx, leaf),
+    );
+    expect(restored.toSet(), {root, mid, leaf});
+    expect(restored.length, 3);
+    for (final id in [root, mid, leaf]) {
+      expect((await read(id)).deletedAt, isNull);
+    }
+
+    // Corrupted cycle: restore must terminate with no duplicate ids.
+    await (db.update(db.todos)..where((t) => t.id.equals(root))).write(
+      TodosCompanion(parentId: Value(leaf)),
+    );
+    await (db.update(db.todos)..where((t) => t.id.isIn([root, mid, leaf])))
+        .write(TodosCompanion(deletedAt: Value(deletedAt)));
+
+    final cycleRestored = await RecordScope.run(
+      db,
+      (tx) => TodoWriter.restore(db, tx, leaf),
+    );
+    expect(cycleRestored.toSet(), {root, mid, leaf});
+    expect(cycleRestored.length, 3);
+  });
 }
