@@ -1079,10 +1079,14 @@ class R9ComposerReturnSectionNotifier extends Notifier<String?> {
       if (previous?.overlay == R9Overlay.settings &&
           next.overlay == R9Overlay.none) {
         state = null;
+        if (next.hasDetail || next.view == R9View.me) return;
         Future.microtask(() {
           if (_disposed) return;
+          final ws = ref.read(r9WorkspaceProvider);
           if (ref.read(r9ComposerProvider) != null &&
-              ref.read(r9WorkspaceProvider).overlay == R9Overlay.none) {
+              ws.overlay == R9Overlay.none &&
+              !ws.hasDetail &&
+              ws.view != R9View.me) {
             ref.read(r9ComposerOpenProvider.notifier).state = true;
           }
         });
