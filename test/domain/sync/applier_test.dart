@@ -10,6 +10,7 @@ import 'package:dayspark/domain/records/record_change.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/sync/sync_applier.dart';
 import 'package:dayspark/domain/sync/sync_outbox.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 
 import 'sync_test_support.dart';
@@ -991,4 +992,85 @@ void main() {
       },
     );
   });
+
+  test(
+    'legacy date-only due date in non-UTC sync payload applies without a clock or day shift',
+    () async {
+      final legacyLocalMidnightUtc = DateTime(2026, 10, 5).toUtc();
+
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-legacy-date-only',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 5),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Legacy date-only',
+            'dueDate': legacyLocalMidnightUtc.toIso8601String(),
+            'dueHasTime': null,
+            'createdAt': '2026-10-01T00:00:00.000Z',
+            'updatedAt': '2026-10-05T00:00:00.000Z',
+          },
+        ),
+      );
+
+      final legacy = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(legacy.dueHasTime, isNull);
+      expect(legacy.dueDate, DateTime(2026, 10, 5));
+      expect(dueHasClock(legacy.dueDate, explicit: legacy.dueHasTime), isFalse);
+
+      // Explicit civil-day (dueHasTime: false) uses UTC calendar day.
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-legacy-date-only',
+          type: RecordType.todo,
+          rev: 2,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 5, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Explicit civil-day',
+            'dueDate': DateTime.utc(2026, 10, 5).toIso8601String(),
+            'dueHasTime': false,
+            'createdAt': '2026-10-01T00:00:00.000Z',
+            'updatedAt': '2026-10-05T01:00:00.000Z',
+          },
+        ),
+      );
+      final civil = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(civil.dueHasTime, isFalse);
+      expect(civil.dueDate, DateTime(2026, 10, 5));
+
+      // Explicit timed midnight (dueHasTime: true) preserves the exact instant.
+      await applyRecord(
+        SyncRecord(
+          id: 'todo-legacy-date-only',
+          type: RecordType.todo,
+          rev: 3,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 5, 2),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Explicit timed midnight',
+            'dueDate': legacyLocalMidnightUtc.toIso8601String(),
+            'dueHasTime': true,
+            'createdAt': '2026-10-01T00:00:00.000Z',
+            'updatedAt': '2026-10-05T02:00:00.000Z',
+          },
+        ),
+      );
+      final timed = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(timed.dueHasTime, isTrue);
+      expect(timed.dueDate?.toUtc(), legacyLocalMidnightUtc);
+      expect(dueHasClock(timed.dueDate, explicit: timed.dueHasTime), isTrue);
+    },
+  );
 }
