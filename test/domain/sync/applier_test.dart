@@ -1371,4 +1371,183 @@ void main() {
       expect(a.parentId, isNull);
     },
   );
+
+  test(
+    'delayed relink preserves local reparenting and pending outbox edits',
+    () async {
+      final otherParentId = await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calendarId,
+              summary: 'Local parent',
+              syncId: const Value('local-parent'),
+            ),
+          );
+
+      // Child 1 arrives before remote-parent, then gets reparented locally.
+      await applyRecord(
+        SyncRecord(
+          id: 'child-reparented',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Reparented child',
+            'parentSyncId': 'delayed-parent',
+          },
+        ),
+      );
+      await (db.update(db.todos)
+            ..where((t) => t.syncId.equals('child-reparented')))
+          .write(TodosCompanion(parentId: Value(otherParentId)));
+
+      // Child 2 arrives before remote-parent, then gets an uncommitted local edit.
+      await applyRecord(
+        SyncRecord(
+          id: 'child-outbox',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Outbox child',
+            'parentSyncId': 'delayed-parent',
+          },
+        ),
+      );
+      await db.into(db.syncOutbox).insert(
+        SyncOutboxCompanion.insert(
+          opId: 'pending-op-child-outbox',
+          type: RecordType.todo.wireName,
+          recordId: 'child-outbox',
+          op: 'upsert',
+          createdAt: DateTime.utc(2026, 10, 6, 0, 1),
+        ),
+      );
+
+      // Delayed parent lands now: neither child should be overwritten.
+      await applyRecord(
+        SyncRecord(
+          id: 'delayed-parent',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 2),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Delayed parent',
+          },
+        ),
+      );
+
+      final child1 = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('child-reparented'))).getSingle();
+      final child2 = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('child-outbox'))).getSingle();
+      expect(child1.parentId, otherParentId);
+      expect(child2.parentId, isNull);
+
+      // Pending entry must have been cleared: clearing outbox and re-applying
+      // the parent must not resurrect the stale link.
+      await db.delete(db.syncOutbox).go();
+      await applyRecord(
+        SyncRecord(
+          id: 'delayed-parent',
+          type: RecordType.todo,
+          rev: 2,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 3),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Delayed parent v2',
+          },
+        ),
+      );
+      final child2After = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('child-outbox'))).getSingle();
+      expect(child2After.parentId, isNull);
+    },
+  );
+
+  test(
+    'cross-space parent links are rejected on both direct apply and delayed relink',
+    () async {
+      await applyRecord(
+        SyncRecord(
+          id: 'space-a-parent',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Parent A',
+            'spaceId': 'work',
+          },
+        ),
+      );
+      // Direct cross-space link.
+      await applyRecord(
+        SyncRecord(
+          id: 'space-b-direct-child',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 1),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Child B direct',
+            'spaceId': 'personal',
+            'parentSyncId': 'space-a-parent',
+          },
+        ),
+      );
+      final directChild = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('space-b-direct-child'))).getSingle();
+      expect(directChild.parentId, isNull);
+
+      // Delayed cross-space link.
+      await applyRecord(
+        SyncRecord(
+          id: 'space-b-late-child',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 2),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Child B late',
+            'spaceId': 'personal',
+            'parentSyncId': 'space-a-late-parent',
+          },
+        ),
+      );
+      await applyRecord(
+        SyncRecord(
+          id: 'space-a-late-parent',
+          type: RecordType.todo,
+          rev: 1,
+          deleted: false,
+          serverTs: DateTime.utc(2026, 10, 6, 0, 3),
+          payload: <String, Object?>{
+            'calendarId': calendarId,
+            'summary': 'Parent A late',
+            'spaceId': 'work',
+          },
+        ),
+      );
+      final lateChild = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('space-b-late-child'))).getSingle();
+      expect(lateChild.parentId, isNull);
+    },
+  );
 }

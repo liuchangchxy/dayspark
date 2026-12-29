@@ -407,6 +407,11 @@ class SyncApplier {
       }
     }
 
+    final spaceId = _normalizedTodoSpace(
+      optionalString(payload['spaceId']) ??
+          existing?.spaceId ??
+          personalSpaceSlug,
+    );
     var parentId = existing?.parentId;
     if (existing != null && parentId == existing.id) {
       parentId = null;
@@ -435,7 +440,12 @@ class SyncApplier {
           // duplicate fold) until the parent lands.
           if (parent != null) {
             _pendingTodoParentMap().remove(record.id);
-            if (await _wouldCreateTodoCycle(existing?.id, parent.id)) {
+            if (_normalizedTodoSpace(parent.spaceId) != spaceId) {
+              debugPrint(
+                'sync applier: ignore cross-space parent link '
+                '${record.id} ($spaceId) -> $raw (${parent.spaceId})',
+              );
+            } else if (await _wouldCreateTodoCycle(existing?.id, parent.id)) {
               debugPrint(
                 'sync applier: ignore cyclic parent link ${record.id} -> $raw',
               );
@@ -509,11 +519,7 @@ class SyncApplier {
       updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),
       sortOrder: Value(optionalInt(payload['sortOrder']) ?? 0),
       parentId: Value(parentId),
-      spaceId: Value(
-        optionalString(payload['spaceId']) ??
-            existing?.spaceId ??
-            personalSpaceSlug,
-      ),
+      spaceId: Value(spaceId),
       createdBy: Value(
         optionalString(payload['createdBy']) ??
             existing?.createdBy ??
@@ -552,7 +558,11 @@ class SyncApplier {
           ..where((row) => row.todoSyncId.equals(record.id)))
         .write(TaskInstanceStatesCompanion(todoId: Value(appliedTodo?.id)));
     if (appliedTodo != null) {
-      await _relinkChildTodos(record.id, appliedTodo.id);
+      await _relinkChildTodos(
+        record.id,
+        appliedTodo.id,
+        parentSpaceId: _normalizedTodoSpace(appliedTodo.spaceId),
+      );
     }
     await _relinkReminders('todo', record.id);
     await _relinkAttachments('todo', record.id);
@@ -696,13 +706,22 @@ class SyncApplier {
     return false;
   }
 
+  String _normalizedTodoSpace(String? raw) {
+    final trimmed = raw?.trim();
+    return (trimmed == null || trimmed.isEmpty)
+        ? personalSpaceSlug
+        : trimmed;
+  }
+
   /// Re-links child todos that arrived before this parent todo.
   Future<void> _relinkChildTodos(
     String parentSyncId,
-    int parentLocalId,
-  ) async {
+    int parentLocalId, {
+    required String parentSpaceId,
+  }) async {
     final pending = _pendingTodoParentMap();
     if (pending.isEmpty) return;
+    final normalizedParentSpace = _normalizedTodoSpace(parentSpaceId);
     final childSyncIds = [
       for (final entry in pending.entries)
         if (entry.value == parentSyncId) entry.key,
@@ -712,6 +731,31 @@ class SyncApplier {
         db.todos,
       )..where((row) => row.syncId.equals(childSyncId))).getSingleOrNull();
       if (child == null) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      // Do not overwrite a local re-parenting or an uncommitted local edit.
+      if (child.parentId != null && child.parentId != parentLocalId) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      final pendingLocalEdit = await (db.select(db.syncOutbox)
+            ..where(
+              (row) =>
+                  row.type.equals(RecordType.todo.wireName) &
+                  row.recordId.equals(childSyncId),
+            )
+            ..limit(1))
+          .getSingleOrNull();
+      if (pendingLocalEdit != null) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      if (_normalizedTodoSpace(child.spaceId) != normalizedParentSpace) {
+        debugPrint(
+          'sync applier: skip cross-space parent link '
+          '$childSyncId (${child.spaceId}) -> $parentSyncId ($normalizedParentSpace)',
+        );
         pending.remove(childSyncId);
         continue;
       }

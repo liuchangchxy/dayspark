@@ -344,6 +344,7 @@ class CloudSyncEngine {
         if (result.status == CloudOpStatus.conflict)
           if (recordIdByOp[result.opId] != null) recordIdByOp[result.opId]!,
     };
+    final snapshotOps = <({String id, SyncSnapshot? snapshot})>[];
     await RecordScope.run(db, (tx) async {
       for (final entry in outcome.state.records.values) {
         if (_stopped) throw const _CloudSyncStopped();
@@ -357,17 +358,29 @@ class CloudSyncEngine {
         final applied = await _applier.apply(record, tx);
         if (_stopped) throw const _CloudSyncStopped();
         if (record.deleted) {
-          await snapshots.remove(record.id);
+          snapshotOps.add((id: record.id, snapshot: null));
         } else if (applied || forced) {
-          await snapshots.write(
-            record.id,
-            SyncSnapshot(rev: record.rev, payload: record.payload),
-          );
+          snapshotOps.add((
+            id: record.id,
+            snapshot: SyncSnapshot(rev: record.rev, payload: record.payload),
+          ));
         }
       }
       if (_stopped) throw const _CloudSyncStopped();
       await _dropOps([for (final result in outcome.results) result.opId]);
     });
+    if (_stopped) return false;
+    // SharedPreferences is outside SQLite's transaction, so only persist
+    // snapshot changes after RecordScope.run commits and we are still active.
+    for (final op in snapshotOps) {
+      if (_stopped) return false;
+      final snapshot = op.snapshot;
+      if (snapshot == null) {
+        await snapshots.remove(op.id);
+      } else {
+        await snapshots.write(op.id, snapshot);
+      }
+    }
     if (_stopped) return false;
     await stateStore.writeEtag(etag);
     if (_stopped) return false;

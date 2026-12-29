@@ -3933,6 +3933,87 @@ void main() {
       expect(payload['rrule'], isNull);
       expect(payload['recurrenceLegacyState'], isNull);
     });
+
+    test(
+      'create_task, update_task and snooze_task write explicit dueHasTime for timed midnight and date-only inputs',
+      () async {
+        // Explicit timezone midnight (+08:00) is a timed instant, never date-only.
+        final timedCreated = await _toolData(app, token, 'create_task', {
+          'title': 'Midnight Shanghai',
+          'due': '2026-12-30T00:00:00+08:00',
+        });
+        final timedId = (timedCreated['task'] as Map)['task_id'] as String;
+        var timedRow = await _row(app, userId, timedId);
+        var timedPayload =
+            jsonDecode(timedRow!.payloadJson) as Map<String, dynamic>;
+        expect(timedPayload['dueDate'], '2026-12-29T16:00:00.000000Z');
+        expect(timedPayload['dueHasTime'], isTrue);
+
+        // Date-only creation writes dueHasTime=false explicitly.
+        final dateOnlyCreated = await _toolData(app, token, 'create_task', {
+          'title': 'Date only task',
+          'due': '2026-12-30',
+        });
+        final dateOnlyId =
+            (dateOnlyCreated['task'] as Map)['task_id'] as String;
+        var dateOnlyRow = await _row(app, userId, dateOnlyId);
+        var dateOnlyPayload =
+            jsonDecode(dateOnlyRow!.payloadJson) as Map<String, dynamic>;
+        expect(dateOnlyPayload['dueDate'], '2026-12-30T00:00:00.000000Z');
+        expect(dateOnlyPayload['dueHasTime'], isFalse);
+
+        // update_task flips between timed midnight (UTC & +08:00), date-only, and null.
+        await _toolData(app, token, 'update_task', {
+          'task_id': dateOnlyId,
+          'due': '2026-12-31T00:00:00Z',
+        });
+        dateOnlyRow = await _row(app, userId, dateOnlyId);
+        dateOnlyPayload =
+            jsonDecode(dateOnlyRow!.payloadJson) as Map<String, dynamic>;
+        expect(dateOnlyPayload['dueDate'], '2026-12-31T00:00:00.000000Z');
+        expect(dateOnlyPayload['dueHasTime'], isTrue);
+
+        await _toolData(app, token, 'update_task', {
+          'task_id': dateOnlyId,
+          'due': '2026-12-31',
+        });
+        dateOnlyRow = await _row(app, userId, dateOnlyId);
+        dateOnlyPayload =
+            jsonDecode(dateOnlyRow!.payloadJson) as Map<String, dynamic>;
+        expect(dateOnlyPayload['dueHasTime'], isFalse);
+
+        await _toolData(app, token, 'update_task', {
+          'task_id': dateOnlyId,
+          'due': null,
+        });
+        dateOnlyRow = await _row(app, userId, dateOnlyId);
+        dateOnlyPayload =
+            jsonDecode(dateOnlyRow!.payloadJson) as Map<String, dynamic>;
+        expect(dateOnlyPayload['dueDate'], isNull);
+        expect(dateOnlyPayload['dueHasTime'], isNull);
+
+        // snooze_task keeps the same explicit dueHasTime contract.
+        await _toolData(app, token, 'snooze_task', {
+          'task_id': timedId,
+          'until': '2027-01-02',
+        });
+        timedRow = await _row(app, userId, timedId);
+        timedPayload =
+            jsonDecode(timedRow!.payloadJson) as Map<String, dynamic>;
+        expect(timedPayload['dueDate'], '2027-01-02T00:00:00.000000Z');
+        expect(timedPayload['dueHasTime'], isFalse);
+
+        await _toolData(app, token, 'snooze_task', {
+          'task_id': timedId,
+          'until': '2027-01-02T00:00:00+08:00',
+        });
+        timedRow = await _row(app, userId, timedId);
+        timedPayload =
+            jsonDecode(timedRow!.payloadJson) as Map<String, dynamic>;
+        expect(timedPayload['dueDate'], '2027-01-01T16:00:00.000000Z');
+        expect(timedPayload['dueHasTime'], isTrue);
+      },
+    );
   });
 
   group('SB-15 space-first pagination in search and list_trash', () {

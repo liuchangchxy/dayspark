@@ -141,6 +141,29 @@ DateTime? _payloadInstant(Object? raw) {
   return DateTime.tryParse(raw);
 }
 
+final RegExp _isoDateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+/// Parses a task due/until input, distinguishing date-only (`YYYY-MM-DD`) from
+/// explicit timezone-qualified timestamps so clients never misinterpret
+/// `00:00+08:00` or `00:00Z` as a date-only deadline.
+({DateTime instant, bool hasTime}) _parseTaskDue(Object? raw, String field) {
+  if (raw is String && _isoDateOnly.hasMatch(raw)) {
+    final parts = raw.split('-');
+    final year = int.parse(parts[0]);
+    final month = int.parse(parts[1]);
+    final day = int.parse(parts[2]);
+    final utc = DateTime.utc(year, month, day);
+    if (utc.year != year || utc.month != month || utc.day != day) {
+      throw mcpValidation(
+        '$field must be a valid calendar date (YYYY-MM-DD)',
+        hint: hintDatetime,
+      );
+    }
+    return (instant: utc, hasTime: false);
+  }
+  return (instant: parseStrictUtc(raw, field), hasTime: true);
+}
+
 bool _hasClockTime(DateTime utc) =>
     utc.hour != 0 ||
     utc.minute != 0 ||
@@ -244,9 +267,14 @@ void _syncRecurrenceForTodoUpdate({
             fields.containsKey('dueDate')) ||
         (source == RecurrenceAnchorSource.start &&
             fields.containsKey('startDate'));
+    final dueHasTime = fields['dueHasTime'];
+    final hasTime = source == RecurrenceAnchorSource.due &&
+            fields.containsKey('dueHasTime')
+        ? (dueHasTime is bool ? dueHasTime : _hasClockTime(utc))
+        : _hasClockTime(utc);
     final useDate =
         spec.anchor.valueType == RecurrenceValueType.date &&
-        !(sourceUpdated && _hasClockTime(utc));
+        !(sourceUpdated && hasTime);
     if (useDate) {
       return RecurrenceAnchor(
         source: source,
@@ -1016,6 +1044,7 @@ Map<String, Object?> _taskPayloadCreate({
   required String title,
   required DateTime now,
   DateTime? due,
+  bool? dueHasTime,
   DateTime? startDate,
   int? priority,
   Object? description,
@@ -1032,6 +1061,10 @@ Map<String, Object?> _taskPayloadCreate({
     'summary': title,
     'description': description is String ? description : null,
     'dueDate': due == null ? null : isoZ(due),
+    if (due == null)
+      'dueHasTime': null
+    else if (dueHasTime != null)
+      'dueHasTime': dueHasTime,
     'startDate': startDate == null ? null : isoZ(startDate),
     'priority': priority ?? 0,
     'status': 'NEEDS-ACTION',
@@ -2803,9 +2836,10 @@ final List<McpTool> mcpTools = <McpTool>[
       final title = _requireTitle(args['title'], 'title');
       final spaceCtx = await _spaceContextFor(ctx, args, allowAll: false);
       final targetSpace = spaceCtx.scope.explicitSpace ?? ctx.space;
-      final due = args['due'] == null
+      final parsedDue = args['due'] == null
           ? null
-          : parseStrictUtc(args['due'], 'due');
+          : _parseTaskDue(args['due'], 'due');
+      final due = parsedDue?.instant;
       final startDate = args['start_date'] == null
           ? null
           : parseStrictUtc(args['start_date'], 'start_date');
@@ -2866,6 +2900,7 @@ final List<McpTool> mcpTools = <McpTool>[
         title: title,
         now: now,
         due: due,
+        dueHasTime: parsedDue?.hasTime,
         startDate: startDate,
         priority: args['priority'] as int?,
         description: args['description'],
@@ -3006,11 +3041,9 @@ final List<McpTool> mcpTools = <McpTool>[
           fields['dueDate'] = null;
           fields['dueHasTime'] = null;
         } else {
-          final parsedDue = parseStrictUtc(args['due'], 'due');
-          fields['dueDate'] = isoZ(parsedDue);
-          if (_hasClockTime(parsedDue)) {
-            fields['dueHasTime'] = true;
-          }
+          final parsedDue = _parseTaskDue(args['due'], 'due');
+          fields['dueDate'] = isoZ(parsedDue.instant);
+          fields['dueHasTime'] = parsedDue.hasTime;
         }
       }
       if (args.containsKey('start_date')) {
@@ -3340,11 +3373,11 @@ final List<McpTool> mcpTools = <McpTool>[
       );
       final currentPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
       _guardHumanEdit(args, currentPayload, row.rev);
-      final until = parseStrictUtc(args['until'], 'until');
+      final until = _parseTaskDue(args['until'], 'until');
       final now = ctx.now.toUtc();
       final fields = <String, Object?>{
-        'dueDate': isoZ(until),
-        if (_hasClockTime(until)) 'dueHasTime': true,
+        'dueDate': isoZ(until.instant),
+        'dueHasTime': until.hasTime,
         'updatedAt': isoZ(now),
         'lastModifiedBy': 'agent',
       };

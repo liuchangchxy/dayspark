@@ -461,7 +461,8 @@ void main() {
         ),
       ).called(1);
 
-      // Hierarchy 2: restore stops at one level — grandparent stays trashed.
+      // Hierarchy 2: restore walks up the entire deleted ancestor chain
+      // without touching unrelated trashed branches.
       final grandparentId = await testDb
           .into(testDb.todos)
           .insert(
@@ -497,6 +498,17 @@ void main() {
               deletedAt: Value(DateTime.now()),
             ),
           );
+      final unrelatedTrashedId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Unrelated trashed branch',
+              priority: const Value(1),
+              status: const Value('NEEDS-ACTION'),
+              deletedAt: Value(DateTime.now()),
+            ),
+          );
 
       await container.read(restoreTodoProvider).call(leafId);
 
@@ -504,9 +516,13 @@ void main() {
       final grandparent = rows2.firstWhere((t) => t.id == grandparentId);
       final middle = rows2.firstWhere((t) => t.id == middleId);
       final leaf = rows2.firstWhere((t) => t.id == leafId);
+      final unrelatedTrashed = rows2.firstWhere(
+        (t) => t.id == unrelatedTrashedId,
+      );
+      expect(grandparent.deletedAt == null, true);
       expect(middle.deletedAt == null, true);
       expect(leaf.deletedAt == null, true);
-      expect(grandparent.deletedAt != null, true);
+      expect(unrelatedTrashed.deletedAt != null, true);
       },
     );
 

@@ -63,6 +63,31 @@ class _GatedCloudBackend implements CloudSyncBackend {
   Future<void> delete({String? ifMatch}) async {}
 }
 
+class _HookedSnapshotStore implements SyncSnapshotStore {
+  _HookedSnapshotStore(this.inner, {this.onRead});
+
+  final MemorySnapshotStore inner;
+  final Future<void> Function(int readIndex, String recordId)? onRead;
+  int reads = 0;
+
+  @override
+  Future<SyncSnapshot?> read(String recordId) async {
+    reads++;
+    if (onRead != null) await onRead!(reads, recordId);
+    return inner.read(recordId);
+  }
+
+  @override
+  Future<void> write(String recordId, SyncSnapshot snapshot) =>
+      inner.write(recordId, snapshot);
+
+  @override
+  Future<void> remove(String recordId) => inner.remove(recordId);
+
+  @override
+  Future<void> clear() => inner.clear();
+}
+
 class _Device {
   _Device(this.db, this.snapshots, this.states, this.backend, {this.cipher});
 
@@ -824,6 +849,91 @@ void main() {
 
       expect(await first, isFalse);
       expect(await second, isFalse);
+    },
+  );
+
+  test(
+    'P1: stop() after applying first remote record rolls back without writing premature snapshots',
+    () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final backingSnapshots = MemorySnapshotStore();
+      final states = MemoryCloudStateStore();
+
+      final remoteDoc = mergeCloudOps(
+        state: CloudSyncState.empty(),
+        ops: const [
+          CloudOp(
+            opId: 'op-1',
+            recordId: 'todo-remote-1',
+            type: RecordType.todo,
+            op: OpType.upsert,
+            fields: {'calendarId': 1, 'summary': 'Remote one'},
+            baseRev: 0,
+          ),
+          CloudOp(
+            opId: 'op-2',
+            recordId: 'todo-remote-2',
+            type: RecordType.todo,
+            op: OpType.upsert,
+            fields: {'calendarId': 1, 'summary': 'Remote two'},
+            baseRev: 0,
+          ),
+        ],
+        now: DateTime.utc(2026, 11, 14, 9),
+      ).state;
+      backend.body = jsonEncode(remoteDoc.toJson());
+      backend.etag = 'etag-initial';
+
+      late final CloudSyncEngine stoppedEngine;
+      var stopTriggered = false;
+      final hooked = _HookedSnapshotStore(
+        backingSnapshots,
+        onRead: (readIndex, recordId) async {
+          // Trigger stop() right after the first remote record has been
+          // applied inside RecordScope.run (on the second record's read).
+          // Note: pre-commit _buildOps reads snapshots only when outbox has
+          // local rows, which is empty after marking provisioned.
+          if (!stopTriggered && readIndex == 2) {
+            stopTriggered = true;
+            await stoppedEngine.stop();
+          }
+        },
+      );
+      await states.markProvisioned();
+      stoppedEngine = CloudSyncEngine(
+        db: db,
+        backend: backend,
+        snapshots: hooked,
+        stateStore: states,
+        clock: () => DateTime.utc(2026, 11, 14, 10),
+      );
+
+      expect(await stoppedEngine.syncNow(), isFalse);
+      expect(stopTriggered, isTrue);
+      // Transaction rolled back and neither snapshot nor etag was persisted.
+      expect(await db.select(db.todos).get(), isEmpty);
+      expect(backingSnapshots.values, isEmpty);
+      expect(states.etag, isNull);
+
+      // Re-opening sync against the same source pulls both records cleanly.
+      final resumed = CloudSyncEngine(
+        db: db,
+        backend: backend,
+        snapshots: backingSnapshots,
+        stateStore: states,
+        clock: () => DateTime.utc(2026, 11, 14, 10, 1),
+      );
+      expect(await resumed.syncNow(), isTrue);
+      final todos = await db.select(db.todos).get();
+      expect(
+        todos.map((t) => t.summary),
+        containsAll(['Remote one', 'Remote two']),
+      );
+      expect(
+        backingSnapshots.values.keys,
+        containsAll(['todo-remote-1', 'todo-remote-2']),
+      );
     },
   );
 }

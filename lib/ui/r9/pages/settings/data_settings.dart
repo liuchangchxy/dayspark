@@ -226,6 +226,27 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
     }
   }
 
+  /// Returns `'active'` when a sync transport/token is configured, `'error'`
+  /// when reading sync state fails (fail-closed), or `null` when safe.
+  Future<String?> _checkSyncRestoreBlockReason(WidgetRef ref) async {
+    if (ref.read(syncConfiguredProvider)) return 'active';
+    try {
+      final settings = await ref.read(syncSettingsProvider.future);
+      final active = switch (settings.source) {
+        CloudSyncSource.webdav =>
+          (await ref.read(cloudWebDavConfigProvider.future))?.isComplete ??
+              false,
+        CloudSyncSource.s3 =>
+          (await ref.read(cloudS3ConfigProvider.future))?.isComplete ?? false,
+        _ => await ref.read(syncTokenStoreProvider).readRefreshToken() != null,
+      };
+      return active ? 'active' : null;
+    } catch (error) {
+      debugPrint('settings: sync state check before restore failed: $error');
+      return 'error';
+    }
+  }
+
   Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
     final s = context.r9s;
     // Restore writes tables directly and never passes through the sync
@@ -233,30 +254,16 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
     // configured, the local sync snapshot still describes pre-restore remote
     // truth, so restored edits would never upload and the next pull would
     // overwrite them. Require signing out / disconnecting first.
-    var syncActive = ref.read(syncConfiguredProvider);
-    if (!syncActive) {
-      try {
-        final settings = await ref.read(syncSettingsProvider.future);
-        syncActive = switch (settings.source) {
-          CloudSyncSource.webdav =>
-            (await ref.read(cloudWebDavConfigProvider.future))?.isComplete ??
-                false,
-          CloudSyncSource.s3 =>
-            (await ref.read(cloudS3ConfigProvider.future))?.isComplete ?? false,
-          _ =>
-            await ref.read(syncTokenStoreProvider).readRefreshToken() != null,
-        };
-      } catch (_) {
-        try {
-          syncActive =
-              await ref.read(syncTokenStoreProvider).readRefreshToken() != null;
-        } catch (_) {
-          syncActive = false;
-        }
+    final initialBlock = await _checkSyncRestoreBlockReason(ref);
+    if (initialBlock != null) {
+      if (context.mounted) {
+        r9Toast(
+          context,
+          initialBlock == 'error'
+              ? s.restoreSyncCheckFailed
+              : s.restoreSignOutFirst,
+        );
       }
-    }
-    if (syncActive) {
-      if (context.mounted) r9Toast(context, s.restoreSignOutFirst);
       return;
     }
     final result = await FilePicker.platform.pickFiles(
@@ -282,6 +289,20 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
     if (!context.mounted) return;
     final confirmed = await _confirmRestore(context, inspected.summary);
     if (!confirmed || !context.mounted) return;
+    // Re-check immediately before writing in case sync source or credentials
+    // changed while the confirmation sheet was open.
+    final recheckBlock = await _checkSyncRestoreBlockReason(ref);
+    if (recheckBlock != null) {
+      if (context.mounted) {
+        r9Toast(
+          context,
+          recheckBlock == 'error'
+              ? s.restoreSyncCheckFailed
+              : s.restoreSignOutFirst,
+        );
+      }
+      return;
+    }
     try {
       await service.restoreZip(inspected.bytes);
       // A restore writes tables directly, not through RecordScope, so no batch
