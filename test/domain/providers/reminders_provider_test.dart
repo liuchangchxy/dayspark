@@ -258,7 +258,7 @@ void main() {
       expect(strings.eventReminderTitle, '日程提醒');
       expect(strings.todoReminderTitle, '待办提醒');
       expect(strings.eventReminderBody, '日程即将开始');
-      expect(strings.todoReminderBody, '待办即将到期');
+      expect(strings.todoReminderBody, '待办即将截止');
     });
 
     test('returns en strings for en locale', () async {

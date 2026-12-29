@@ -39,8 +39,8 @@ class R9PrivacyStrings {
 
   String get notificationLockedTitle => _t('DaySpark 提醒', 'DaySpark reminder');
   String get notificationLockedBody => _t(
-    '你有 1 条待办提醒',
-    'You have 1 reminder',
+    '你有新提醒，解锁后查看',
+    'You have a reminder. Unlock to view.',
   );
 
   // ---------------------------------------------------------------- widget
@@ -119,7 +119,7 @@ class R9PrivacyStrings {
     'Biometric unlock turned off',
   );
   String get privacyNote => _t(
-    '锁定时应用切换界面会遮盖内容；Android 同时禁止截屏与录屏。通知只显示通用文案，但“完成 / 稍后”动作仍可用；桌面小组件显示已锁定占位。',
-    'The app switcher hides content while locked; Android also blocks screenshots and screen recording. Notifications show generic copy but keep their Complete / Snooze actions. Home widgets show a locked placeholder.',
+    '锁定时遮盖切换界面与桌面小组件，Android 同时禁止截屏。通知隐藏内容但保留「完成 / 稍后」操作。',
+    'Hides app switcher and widget content while locked; Android blocks screenshots. Notifications stay generic with actions.',
   );
 }

@@ -153,19 +153,19 @@ class R9SettingsStrings {
   );
   String get seriesCap => _t('每个系列最多显示', 'Rows per series');
   String get seriesCapDesc => _t(
-    '同一系列的遗漏发生最多显示几条，其余折成“还有 N 条”。只影响显示。',
+    '同一系列的遗漏记录最多显示几条，其余折成“还有 N 条”。只影响显示。',
     'How many missed occurrences of one series a list shows; the rest fold into “N more”. Display only.',
   );
   String get seriesCapAll => _t('全部', 'All');
   String get overdueLookback => _t('逾期回看', 'Overdue lookback');
   String get overdueLookbackDesc => _t(
-    '逾期待办和遗漏的重复发生最多回看几天；更早的仍保留在数据里，只是不在列表显示。',
+    '逾期待办和遗漏的重复待办最多回看几天；更早的仍保留在数据里，只是不在列表显示。',
     'How many days back overdue to-dos and missed occurrences are shown; older ones stay stored, just hidden from lists.',
   );
   String daysChoice(int days) => _t('$days 天', '$days d');
   String get upcomingWindow => _t('未来预览', 'Upcoming preview');
   String get upcomingWindowDesc => _t(
-    '打开重复系列的“选择发生”时，向前展开未来多少天。',
+    '打开重复系列的“选择日期”时，向前展开未来多少天。',
     'How many days ahead a series expands when choosing an occurrence.',
   );
   String get upcomingYear => _t('1 年', '1y');
@@ -185,7 +185,7 @@ class R9SettingsStrings {
   );
   String get newTodoDefaultsSection => _t('新建默认', 'New item defaults');
   String get autoCompleteParent =>
-      _t('子任务全部完成后自动完成父任务', 'Complete the parent when all subtasks are done');
+      _t('子任务全部完成后自动完成父待办', 'Complete the parent when all subtasks are done');
   String get autoCompleteParentDesc => _t(
     '打开后，最后一个子任务完成时父待办会一并完成；重新打开任一子任务时父待办自动恢复。',
     'When on, finishing the last subtask completes the parent to-do; reopening a subtask reopens the parent.',
@@ -374,8 +374,8 @@ class R9SettingsStrings {
   );
   String get restoreDone => _t('备份已恢复。', 'Backup restored.');
   String get restoreSignOutFirst => _t(
-    '恢复备份前请先退出同步账号，否则恢复内容不会上传并可能被云端覆盖。',
-    'Sign out of sync before restoring a backup; otherwise restored changes will not upload and may be overwritten by the server.',
+    '恢复前先断开同步，否则可能被服务器旧数据覆盖。',
+    'Disconnect sync before restoring; otherwise older server data may overwrite what you restore.',
   );
   String get restoreSyncCheckFailed => _t(
     '无法确认当前同步状态，已取消恢复，请稍后重试。',
@@ -387,10 +387,10 @@ class R9SettingsStrings {
   String get attachmentsLabel => _t('附件', 'Attachments');
   String get planningLabel => _t('计划执行', 'Planned blocks');
   String get templatesLabel => _t('待办模板', 'Todo templates');
-  String get instancesLabel => _t('重复实例', 'Recurring instances');
+  String get instancesLabel => _t('重复记录', 'Recurring instances');
   String get trashLabel => _t('回收站', 'Trash');
   String get olderPackageNote => _t(
-    '这是较旧的备份格式，不包含计划执行与每实例状态。',
+    '这是较旧的备份格式，不包含计划执行与每次重复的状态。',
     'This is an older backup format; it does not carry planning or per-occurrence state.',
   );
   String get importFailureNote =>
@@ -411,8 +411,8 @@ class R9SettingsStrings {
     'A previous run committed the rows before the breakpoint; this run continues from there without duplicates.',
   );
   String get tabularImportNote => _t(
-    '支持 .xlsx、.xls 与 .csv（UTF-8 或 GBK）。第一行表头需包含「标题」列；可选列：日期、时间、提醒、描述、优先级、状态/是否完成、工作量、标签、子任务。每行写入待办、子任务、提醒与标签，并进入同步队列；导入进度保存在本机，重复导入不会产生重复行。',
-    'Accepts .xlsx, .xls and .csv (UTF-8 or GBK). The first header row needs a Title column; optional columns: Date, Time, Reminder, Description, Priority, Status/Done, Effort, Tags, Subtasks. Each row is written as a to-do with its subtasks, reminders and tags and enters the sync queue; progress is stored locally, so re-importing never duplicates rows.',
+    '支持 .xlsx、.xls、.csv（UTF-8/GBK），表头需含「标题」，可选日期、时间、提醒、优先级、标签、子任务。进度存本机，重复导入不会重复创建。',
+    'Supports .xlsx, .xls and .csv (UTF-8/GBK). Header needs Title; Date, Time, Reminder, Priority, Tags and Subtasks are optional. Resumes locally without duplicates.',
   );
   String get tabularInvalidFile => _t(
     '无法读取这个表格：请确认文件是有效的 .xlsx、.xls 或 .csv，且表头包含「标题」列。',
@@ -500,50 +500,50 @@ class R9SettingsStrings {
   String get reminderDiagnostics => _t('提醒诊断', 'Reminder diagnostics');
   String get diagnosticsTitle => _t('提醒诊断', 'Reminder diagnostics');
   String get diagnosticsIntro => _t(
-    '对照提醒计划与系统实际持有的排程，用于排查提醒不响的问题。',
-    'Compare what the reminder plan expects with what the system actually holds, to troubleshoot reminders that do not fire.',
+    '对比应触发的提醒和系统当前排程，排查提醒不响的原因。',
+    'Compare expected reminders with the system schedule to troubleshoot missed alerts.',
   );
   String get diagnosticsRefresh => _t('刷新', 'Refresh');
   String get diagnosticsPermission => _t('通知权限', 'Notification permission');
-  String get diagnosticsDelivery => _t('实际可送达', 'Deliverable');
-  String get diagnosticsDeliveryOk => _t('可送达', 'Deliverable');
+  String get diagnosticsDelivery => _t('送达状态', 'Delivery status');
+  String get diagnosticsDeliveryOk => _t('正常', 'Ready');
   String get diagnosticsDeliveryInexact => _t(
-    '降级可送达（精确闹钟关闭，可能延迟）',
-    'Degraded (exact alarms off, may be delayed)',
+    '可能延迟（未开启精确闹钟）',
+    'May be delayed (exact alarms off)',
   );
   String get diagnosticsDeliveryBlockedPermission => _t(
-    '不可送达（通知权限未允许）',
-    'Not deliverable (permission denied)',
+    '无法提醒（通知权限未开启）',
+    'Blocked (notifications disabled)',
   );
   String get diagnosticsDeliveryBlockedChannel => _t(
-    '不可送达（通知渠道已关闭）',
-    'Not deliverable (channel disabled)',
+    '无法提醒（提醒渠道已关闭）',
+    'Blocked (reminder channel off)',
   );
   String get diagnosticsDeliveryUnsupported =>
       _t('当前平台不支持', 'Unsupported on this platform');
   String get diagnosticsTimezone => _t('时区', 'Time zone');
   String diagnosticsTimezoneValue(String name, String offset) =>
       _t('$name（UTC$offset）', '$name (UTC$offset)');
-  String get diagnosticsPlanner => _t('计划（planner）', 'Planned (planner)');
+  String get diagnosticsPlanner => _t('计划提醒', 'Planned reminders');
   String diagnosticsPlannerValue(int planned, String next) =>
       _t('计划 $planned 个提醒，下一次 $next', '$planned planned · next $next');
   String diagnosticsPlannerValueNone(int planned) =>
       _t('计划 $planned 个提醒，没有未来提醒', '$planned planned · none upcoming');
   String get diagnosticsHorizon => _t('已排到', 'Scheduled through');
-  String get diagnosticsPending => _t('平台待触发（pending）', 'Platform pending');
+  String get diagnosticsPending => _t('系统待触发', 'Scheduled on device');
   String diagnosticsPendingValue(int pending, int snoozes) =>
-      _t('平台持有 $pending 条，其中贪睡 $snoozes 条', '$pending held · $snoozes snoozed');
-  String get diagnosticsLastReconcile => _t('最近一次对账', 'Last reconcile');
+      _t('系统已排 $pending 条（含稍后提醒 $snoozes 条）', '$pending scheduled ($snoozes snoozed)');
+  String get diagnosticsLastReconcile => _t('上次刷新排程', 'Last schedule refresh');
   String get diagnosticsLastNone =>
-      _t('本次进程尚未完成对账。', 'No reconcile has completed in this process yet.');
+      _t('本次启动尚未刷新排程。', 'Schedule has not been refreshed in this session.');
   String diagnosticsLastValue(
     String at,
     int planned,
     int pending,
     String mode,
   ) => _t(
-    '$at · 计划 $planned / 待触发 $pending · $mode',
-    '$at · planned $planned / pending $pending · $mode',
+    '$at · 计划 $planned / 系统 $pending · $mode',
+    '$at · planned $planned / device $pending · $mode',
   );
   String get diagnosticsModeDenied =>
       _t('权限被拒，普通通知已清空', 'denied — ordinary notifications cleared');
@@ -551,10 +551,10 @@ class R9SettingsStrings {
       _t('提醒响铃接管', 'reminder ringing takes over');
   String get diagnosticsModeNormal => _t('普通通知', 'ordinary notifications');
   String get diagnosticsLastError =>
-      _t('最近一次对账失败。', 'The last reconcile failed.');
+      _t('上次刷新排程失败。', 'The last schedule refresh failed.');
   String get diagnosticsUnsupported => _t(
-    '当前环境不支持本地提醒，没有可供对账的计划。',
-    'Local reminders are not supported here, so there is no schedule to compare.',
+    '当前环境不支持本地提醒，无法刷新排程。',
+    'Local reminders are not supported here, so there is no schedule to check.',
   );
   String get diagnosticsError =>
       _t('暂时无法读取诊断信息。', 'Could not read diagnostics.');
@@ -606,8 +606,8 @@ class R9SettingsStrings {
   );
   String get remindersSection => _t('提醒', 'Reminders');
   String get remindersNote => _t(
-    '在待办或日程的新建/编辑页点「提醒 → 添加提醒」设置提前多久或指定时间；事项详情里的提醒行也可点击修改。默认规则：日程提前 5 分钟与 15 分钟，待办在截止前 1 小时与 1 天。提醒要送达，需先在上方允许通知权限；需要响铃时再打开「提醒响铃」。',
-    'Set reminders in a to-do or event editor via Reminder → Add reminder, or tap the reminder row in its detail view. Defaults: events 5 and 15 minutes before; todos 1 hour and 1 day before the deadline. Allow notifications above so reminders are delivered; turn on Reminder ringing if you want them to ring.',
+    '在编辑页点「提醒 → 添加提醒」设置；默认日程提前 5/15 分钟，待办提前 1 小时/1 天。需开启上方通知权限。',
+    'Set reminders in the editor via Reminder → Add reminder. Defaults: events 5 & 15 min before; to-dos 1 hr & 1 day before. Allow notifications above.',
   );
   String get notificationsPermissionNote => _t(
     '定时通知、稍后提醒与通知栏操作由系统提供，可用选项取决于当前设备。',
@@ -764,8 +764,8 @@ class R9SettingsStrings {
 
   String get syncSourceTitle => _t('同步源', 'Sync source');
   String get syncSourceNote => _t(
-    '一次只有一个同步源在运行。切换后会清理旧游标/快照/ETag 并在新位置重新登记本机数据，本机内容不会删除。',
-    'One source runs at a time. Switching clears the old cursor, snapshots and ETag, then re-registers local data at the new destination without deleting local content.',
+    '切换后会在新位置重新同步，本机内容不会删除。',
+    'Switching starts syncing at the new destination. Local content is not deleted.',
   );
   String get sourceServerTitle => _t('自托管 Server', 'Self-hosted Server');
   String get sourceServerSubtitle => _t(
@@ -830,8 +830,8 @@ class R9SettingsStrings {
       _t('文档路径需要以 / 开头。', 'The document path must start with /.');
   String get webDavTarget => _t('同步文件', 'Sync document');
   String get webDavNoEtag => _t(
-    '这个服务端没有提供 ETag，无法安全地条件写入。请换一个支持 ETag 的 WebDAV 服务。',
-    'This server exposes no ETag, so conditional writes cannot be safe. Use a WebDAV server that provides ETags.',
+    '这个服务不支持版本校验，无法安全写入，请更换其他 WebDAV 服务。',
+    'This server does not support version checks for safe writes. Use a compatible WebDAV server.',
   );
   String get webDavFolderFailed => _t(
     '无法创建同步目录，请检查地址与权限。',
@@ -858,8 +858,8 @@ class R9SettingsStrings {
     'Credentials and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
   );
   String get webDavScopeNote => _t(
-    '当前已接入自托管 Server、WebDAV 与 S3 兼容对象存储；托管云盘 OAuth 不在本次范围。',
-    'The self-hosted server, WebDAV and S3-compatible storage are wired today; hosted-drive OAuth is out of scope.',
+    '支持自托管 Server、WebDAV 与 S3 兼容对象存储，均可选端到端加密。',
+    'Supports self-hosted Server, WebDAV and S3-compatible storage, all with optional end-to-end encryption.',
   );
 
   String get s3Endpoint => _t('Endpoint 地址', 'Endpoint');
@@ -906,16 +906,16 @@ class R9SettingsStrings {
     'S3 rejected the credentials or denied access.',
   );
   String get s3NoEtag => _t(
-    '这个 S3 服务端没有提供 ETag，无法安全地条件写入。',
-    'This S3 server exposes no ETag, so conditional writes cannot be safe.',
+    '这个 S3 服务不支持版本校验，无法安全写入。',
+    'This S3 server does not support version checks for safe writes.',
   );
   String get s3SecurityNote => _t(
     'Access Key、Secret Key 与加密口令仅保存在系统安全存储中，不写入业务数据、云端对象、日志或仓库。',
     'Access keys, secret keys and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud object, logs or the repository.',
   );
   String get s3ConditionalNote => _t(
-    '默认使用路径样式访问并发送 If-Match / If-None-Match；部分兼容网关忽略条件头时会先通过 HEAD 比对 ETag 兜底。',
-    'Uses path-style addressing with If-Match / If-None-Match; a pre-write HEAD ETag check narrows races on gateways that ignore conditional headers.',
+    '写入前会自动校验远端版本，避免多设备同时修改时相互覆盖。',
+    'Remote versions are checked automatically before writing to prevent devices from overwriting each other.',
   );
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>
@@ -961,8 +961,8 @@ class R9SettingsStrings {
     'Local first: every feature works without an account; nothing is synced to other devices until you sign in.',
   );
   String get accountSignInNote => _t(
-    '首次登录的基线扫描仅覆盖本地新建、尚未绑定账号的记录；已带同步标识且无待传队列的历史记录不会自动或手动重扫上传，以免跨账号数据混入。切换账号后会重新开始同步，旧账号的内容不会出现在新账号里。',
-    'The initial sign-in scan only covers locally created records not yet bound to an account. Historical records that already carry a sync ID with no pending outbox entry are never re-scanned or re-uploaded (automatically or manually), to prevent cross-account data leaks. Switching accounts starts a fresh sync, so content from the old account never appears in the new one.',
+    '这里连接的是你自己搭建的 DaySpark 服务器，数据保存在你的自托管服务端。切换账号后会在新账号重新同步，不会混入旧账号内容。',
+    'This connects to your own DaySpark server, where your data is stored. Switching accounts starts a fresh sync without mixing in content from the previous account.',
   );
   String get invalidUrl => _t(
     '服务器地址需要是完整的 http(s) 地址。',
@@ -1037,8 +1037,8 @@ class R9SettingsStrings {
     'The saved key never leaves this device. Clearing the configuration removes the key, endpoint and model together.',
   );
   String get aiToggleNote => _t(
-    '本地规则提案始终可用，离线也能生成；关闭只停用云端生成与在线对话，桌面顶栏和手机页头的全局 AI 入口仍保留，可随时打开配置。保存配置会自动开启。',
-    'Local rule proposals always work, even offline; turning it off only stops cloud generation and online chat, and the global AI entry stays in the desktop top bar and mobile page headers so configuration is always reachable. Saving a configuration turns it on automatically.',
+    '本地规则提案始终可用；关闭只停用云端生成与在线对话。保存配置会自动开启。',
+    'Local rule proposals always work; turning this off stops cloud generation and chat only. Saving a configuration turns it on.',
   );
 
   // ------------------------------------------------------------------ spaces

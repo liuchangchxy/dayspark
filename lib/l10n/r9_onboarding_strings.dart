@@ -22,8 +22,8 @@ class R9OnboardingStrings {
 
   String get todayTitle => _t('今天，一眼看清', 'Today at a glance');
   String get todayBody => _t(
-    '打开就是今天的安排：到期的待办、安排到今天的任务和日程都在这里。点按圆圈即可完成，拖动可以改期。',
-    'Open the app and see today: due to-dos, tasks planned for today and events all in one place. Tap a circle to complete, drag to reschedule.',
+    '打开就是今天的安排：今天截止的待办、计划要做的事项和日程都在这里。点按圆圈即可完成，拖动可以改期。',
+    'Open the app and see today: due to-dos, planned items and events all in one place. Tap a circle to complete, drag to reschedule.',
   );
 
   String get createTitle => _t('随时记下一件事', 'Capture in a second');

@@ -128,7 +128,7 @@ void main() {
     await tester.tap(find.text('Generate proposal'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Review proposal'), findsOneWidget);
+    expect(find.text('Confirm proposal'), findsOneWidget);
     // Generating only proposes; nothing is written before Apply.
     expect(await db.select(db.todos).get(), isEmpty);
     expect(

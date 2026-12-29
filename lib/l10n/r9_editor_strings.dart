@@ -533,8 +533,8 @@ final class R9EditorStrings {
   /// `.scopeline` on an event occurrence: `本次日期 12 月 6 日`.
   String occurrenceDateLine(String day) => zh ? '本次日期 $day' : 'This date $day';
 
-  /// `dueLine`'s `本次派生` tag: an occurrence's deadline comes from the series.
-  String get derivedDueTag => zh ? '本次派生' : 'From series';
+  /// `dueLine`'s tag: an occurrence's deadline comes from the series.
+  String get derivedDueTag => zh ? '来自重复系列' : 'From series';
 
   /// detail.js `.lockhint` on an occurrence's title.
   String get seriesTitleLocked => zh ? '标题属于整个系列' : 'Title belongs to series';
@@ -552,7 +552,7 @@ final class R9EditorStrings {
   String get seriesContentCount => zh ? '整个系列' : 'Whole series';
 
   /// `.dp-foot` primary on a repeating to-do's series entry (U122).
-  String get chooseOccurrence => zh ? '选择实例' : 'Choose occurrence';
+  String get chooseOccurrence => zh ? '选择本次' : 'Choose occurrence';
 
   /// detail.js 计划执行 field on an occurrence: `本次 1 段 · 系列共 3 段`.
   String planOccurrenceField(int count, int seriesCount) => zh
@@ -648,17 +648,17 @@ final class R9EditorStrings {
   String subtaskCompleted(String title) =>
       zh ? '已完成子任务「$title」' : 'Completed subtask “$title”';
   String get subtaskEmptyTitle => zh ? '子任务需要标题' : 'A subtask needs a title';
-  String get carryOverSubtasks => zh ? '结转未完成' : 'Carry over unfinished';
-  String get carryOverTitle => zh ? '结转未完成子任务' : 'Carry over unfinished subtasks';
+  String get carryOverSubtasks => zh ? '移到新待办' : 'Move unfinished';
+  String get carryOverTitle => zh ? '未完成子任务移到新待办' : 'Move unfinished subtasks';
   String get carryOverNote => zh
-      ? '未完成的子任务会移到新父待办，已完成的留在原待办；原待办状态不变。'
-      : 'Unfinished subtasks move to a new parent; finished ones stay here. The original parent keeps its status.';
+      ? '未完成的子任务会移到新待办，已完成的留在原待办；原待办状态不变。'
+      : 'Unfinished subtasks move to a new to-do; finished ones stay here. The original keeps its status.';
   String get carryOverNoUnfinished => zh
-      ? '没有未完成的子任务可以结转'
-      : 'No unfinished subtasks to carry over';
+      ? '没有未完成的子任务可以移动'
+      : 'No unfinished subtasks to move';
   String carryOverDone(int count, String day) => zh
-      ? '已结转 $count 个未完成子任务到 $day'
-      : 'Carried over $count unfinished subtask(s) to $day';
+      ? '已将 $count 个未完成子任务移到 $day 的新待办'
+      : 'Moved $count unfinished subtask(s) to a new to-do on $day';
   String subtaskCheck(String title) =>
       zh ? '完成子任务 $title' : 'Complete subtask $title';
   String get location => zh ? '地点' : 'Location';
@@ -725,7 +725,7 @@ final class R9EditorStrings {
   String get deleteThisOccurrence => zh ? '删除本次' : 'Delete this occurrence';
   String get skipThisOccurrence => zh ? '跳过本次' : 'Skip this occurrence';
   String skippedThisOccurrence(String summary) =>
-      zh ? '已跳过本次：$summary' : 'Skipped this instance: $summary';
+      zh ? '已跳过本次：$summary' : 'Skipped this occurrence: $summary';
   String get movedToTrash => zh ? '已移到回收站' : 'Moved to trash';
   String movedToTrashNamed(String name) =>
       zh ? '已移到回收站：$name' : 'Moved to trash: $name';
@@ -770,19 +770,19 @@ final class R9EditorStrings {
       ? '重复待办需要指定完成的是哪一次。'
       : 'A repeating to-do needs to know which occurrence you mean.';
   String get noOccurrences =>
-      zh ? '这个窗口内没有可用的实例。' : 'No occurrences in this window.';
+      zh ? '这个时间段内没有可选项。' : 'No occurrences in this window.';
   String get loadEarlierOccurrences =>
-      zh ? '查看更早的实例' : 'Load earlier occurrences';
+      zh ? '查看更早的重复' : 'Load earlier occurrences';
   String get noEarlierOccurrences =>
-      zh ? '没有更早的实例了。' : 'No earlier occurrences.';
+      zh ? '没有更早的重复了。' : 'No earlier occurrences.';
   String get occurrenceLoadFailed =>
-      zh ? '实例读取失败' : 'Occurrences could not be loaded';
+      zh ? '重复列表读取失败' : 'Occurrences could not be loaded';
   String get unsupportedLegacyRecurrence => zh
-      ? '这条待办来自旧版重复规则，需要先确认它的时间语义才能编辑。'
-      : 'This to-do uses an imported repeat rule. Confirm its time semantics before editing.';
+      ? '这条待办的重复规则来自旧版导入，需要先确认规则与时区后才能编辑。'
+      : 'This to-do has an imported repeat rule. Confirm its rule and time zone before editing.';
   String get legacyRecurrenceLocked => zh
-      ? '旧版重复规则已锁定；日期与重复字段暂不可改。'
-      : 'The imported repeat rule is locked; date and repeat fields cannot be changed yet.';
+      ? '旧版重复规则已锁定，暂不支持修改日期与重复设置。'
+      : 'This imported repeat rule is locked; date and repeat settings cannot be changed yet.';
   String get unsupportedRepeatRule => zh
       ? '这条日程的重复规则包含当前编辑器不支持的写法，暂时只能保留原规则。'
       : 'This event uses repeat parts the editor cannot express yet; the original rule is preserved.';
@@ -803,7 +803,7 @@ final class R9EditorStrings {
       : 'From this occurrence onward uses the new settings; earlier dates stay as they are.';
   String get scopeEntireSeries => zh ? '整个系列' : 'Entire series';
   String get scopeEntireSeriesBody => zh
-      ? '每一次发生都一起修改。'
+      ? '整个重复系列都会一起修改。'
       : 'Every occurrence changes together.';
   String get scopeFollowingNeedsRepeat => zh
       ? '关闭重复只能作用于整个系列。'
@@ -812,13 +812,13 @@ final class R9EditorStrings {
       ? '这一次已完成，属于历史，不能单独修改。'
       : 'This occurrence is completed; its record is history and cannot be edited alone.';
   String get scopeFollowingLocked => zh
-      ? '之后有已完成的发生，新设置无法保留它们。'
+      ? '之后有已完成的记录，新设置无法保留它们。'
       : 'Completed occurrences after this date cannot be kept under the new settings.';
   String get repeatNotChangedForThis => zh
       ? '重复规则不能只修改一次；本次保存不会改动重复规则。'
       : 'The repeat rule cannot change for one occurrence; it was left unchanged.';
   String get seriesHistoryConflict => zh
-      ? '新设置无法保留已完成的发生，请选择「整个系列」。'
+      ? '新设置无法保留已完成的记录，请选择「整个系列」。'
       : 'The new settings cannot keep completed occurrences; choose “Entire series”.';
   String get deleteThisAndFollowing => zh
       ? '仅删除本次及以后'
@@ -834,17 +834,17 @@ final class R9EditorStrings {
       : 'This and every later occurrence is removed; earlier completions and misses stay. This cannot be undone.';
   String get endSeriesTitle => zh ? '结束这个系列？' : 'End this series?';
   String get endSeriesBody => zh
-      ? '系列停止产生新的发生，已经完成的记录保留。结束不可撤销，但之后可以编辑规则继续延长。'
-      : 'The series stops producing new occurrences and completed records stay. Ending cannot be undone, but the rule can be extended later.';
+      ? '重复系列将不再生成新待办，已完成记录保留。结束后不可撤销，但之后可编辑规则继续延长。'
+      : 'The repeating series stops creating new to-dos and completed records stay. Ending cannot be undone, but you can extend the rule later.';
   String get deletedThisAndFollowing => zh
-      ? '已删除本次及以后的发生'
+      ? '已删除本次及后续'
       : 'Deleted this and following occurrences';
   String get seriesEndedKept => zh
       ? '系列已结束；历史记录已保留'
       : 'Series ended; history kept';
   String get endSeriesDeleted => zh
-      ? '系列没有剩余发生，已移到回收站'
-      : 'No occurrences remained; series moved to Trash';
+      ? '重复系列没有剩余待办，已移到回收站'
+      : 'No upcoming items remained; series moved to Trash';
   String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
   String seriesRemaining(int count) => zh ? '还剩 $count 次' : '$count left';
   String get seriesHasEnded => zh ? '系列已结束' : 'Series ended';
@@ -922,8 +922,8 @@ final class R9EditorStrings {
   String reminderAt(String date, String clock) =>
       zh ? '$date $clock' : '$date at $clock';
   String get reminderNoAnchor => zh
-      ? '这个对象没有定时截止或开始时间，只提供绝对提醒。'
-      : 'This object has no timed anchor, so only absolute reminders are offered.';
+      ? '当前没有具体日期和时间，仅支持指定时间提醒。'
+      : 'No date and time set yet; only specific-time reminders are available.';
   String get reminderInPast => zh
       ? '提醒时间已过，请选择未来时间或移除提醒'
       : 'Reminder time has passed; choose a future time or remove it';

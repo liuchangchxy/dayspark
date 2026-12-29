@@ -199,7 +199,7 @@ void main() {
     await generate(tester, 'Write the paper tomorrow at 3pm');
 
     // Nothing is written by generating; the Review card owns the decision.
-    expect(find.text('Review proposal'), findsOneWidget);
+    expect(find.text('Confirm proposal'), findsOneWidget);
     expect(await db.select(db.todos).get(), isEmpty);
     expect(find.text('Write the paper'), findsWidgets);
 
@@ -215,7 +215,7 @@ void main() {
     final todos = await db.select(db.todos).get();
     expect(todos, hasLength(1));
     expect(todos.single.summary, 'Write the paper');
-    expect(find.text('Review proposal'), findsNothing);
+    expect(find.text('Confirm proposal'), findsNothing);
     // `section-h b` is uppercased in the prototype's CSS.
     expect(find.text('PROPOSAL HISTORY'), findsOneWidget);
   });
@@ -322,7 +322,7 @@ void main() {
     await openAi(tester);
     await generate(tester, 'Deep work');
 
-    expect(find.text('Review proposal'), findsOneWidget);
+    expect(find.text('Confirm proposal'), findsOneWidget);
     await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
@@ -397,7 +397,7 @@ void main() {
     await tester.tap(find.text('Apply all'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Review proposal'), findsOneWidget);
+    expect(find.text('Confirm proposal'), findsOneWidget);
     expect(find.textContaining('A title is required'), findsOneWidget);
     expect(await db.select(db.todos).get(), isEmpty);
   });
@@ -421,7 +421,7 @@ void main() {
     await tester.tap(find.text('Proposals'));
     await tester.pumpAndSettle();
     await generate(tester, 'Write the paper tomorrow at 3pm');
-    expect(find.text('Review proposal'), findsOneWidget);
+    expect(find.text('Confirm proposal'), findsOneWidget);
   });
 
   r9TestWidgets('one configure entry per mode, never two at once', (

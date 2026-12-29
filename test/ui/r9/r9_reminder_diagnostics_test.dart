@@ -100,8 +100,8 @@ void main() {
 
         final delivery = find.byKey(const ValueKey('diagnostics:delivery'));
         expect(
-          find.descendant(of: delivery, matching: find.text('Deliverable')),
-          findsNWidgets(2),
+          find.descendant(of: delivery, matching: find.text('Ready')),
+          findsOneWidget,
         );
 
         // Revoke permission while backgrounded and resume.
@@ -129,7 +129,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('Not deliverable (permission denied)'),
+            matching: find.text('Blocked (notifications disabled)'),
           ),
           findsOneWidget,
         );
@@ -160,7 +160,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('Degraded (exact alarms off, may be delayed)'),
+            matching: find.text('May be delayed (exact alarms off)'),
           ),
           findsOneWidget,
         );
@@ -199,7 +199,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('不可送达（通知渠道已关闭）'),
+            matching: find.text('无法提醒（提醒渠道已关闭）'),
           ),
           findsOneWidget,
         );

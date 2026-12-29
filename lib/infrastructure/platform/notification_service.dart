@@ -112,6 +112,7 @@ class NotificationService implements NotificationGateway {
     if (_initialized) return;
 
     await ensureTimeZoneInitialized();
+    final l = await _backgroundStrings();
 
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
@@ -132,14 +133,14 @@ class NotificationService implements NotificationGateway {
           actions: <DarwinNotificationAction>[
             DarwinNotificationAction.plain(
               NotificationActions.markComplete,
-              'Mark Complete',
+              l.markComplete,
               options: <DarwinNotificationActionOption>{
                 DarwinNotificationActionOption.foreground,
               },
             ),
             DarwinNotificationAction.plain(
               NotificationActions.snooze,
-              'Snooze 1h',
+              l.snoozeOneHour,
             ),
           ],
         ),
@@ -148,7 +149,7 @@ class NotificationService implements NotificationGateway {
           actions: <DarwinNotificationAction>[
             DarwinNotificationAction.plain(
               NotificationActions.snooze,
-              'Snooze 1h',
+              l.snoozeOneHour,
             ),
           ],
         ),
@@ -210,10 +211,10 @@ class NotificationService implements NotificationGateway {
       // cannot be asked again on Android 13+.
       // Create notification channel with action support
       await android?.createNotificationChannel(
-        const AndroidNotificationChannel(
+        AndroidNotificationChannel(
           reminderChannelId,
-          'Reminders',
-          description: 'Notifications for calendar events and todos',
+          l.reminders,
+          description: l.reminderChannelDescription,
           importance: Importance.high,
         ),
       );
@@ -747,7 +748,12 @@ class NotificationService implements NotificationGateway {
   }) async {
     if (!supportsScheduling) return;
     if (!_initialized) await init();
-    final details = _notificationDetails(withActions: true, payload: payload);
+    final strings = await _backgroundStrings();
+    final details = _notificationDetails(
+      withActions: true,
+      strings: strings,
+      payload: payload,
+    );
 
     final tzDateTime = tz.TZDateTime.from(scheduledTime, tz.local);
     if (tzDateTime.isBefore(tz.TZDateTime.now(tz.local))) return;
@@ -776,6 +782,7 @@ class NotificationService implements NotificationGateway {
   /// completed or snoozed again.
   NotificationDetails _notificationDetails({
     required bool withActions,
+    required AppLocalizations strings,
     String? payload,
   }) {
     // Events cannot be completed; only todos get the Mark Complete action.
@@ -783,22 +790,22 @@ class NotificationService implements NotificationGateway {
         NotificationPayload.tryParse(payload ?? '')?.parentType != 'event';
     final encodedPayload = payload ?? '';
     final androidDetails = AndroidNotificationDetails(
-      'calendar_todo_reminders',
-      'Reminders',
-      channelDescription: 'Notifications for calendar events and todos',
+      reminderChannelId,
+      strings.reminders,
+      channelDescription: strings.reminderChannelDescription,
       importance: Importance.high,
       priority: Priority.high,
       actions: withActions
           ? <AndroidNotificationAction>[
               if (canComplete)
-                const AndroidNotificationAction(
+                AndroidNotificationAction(
                   NotificationActions.markComplete,
-                  'Mark Complete',
+                  strings.markComplete,
                   showsUserInterface: true,
                 ),
-              const AndroidNotificationAction(
+              AndroidNotificationAction(
                 NotificationActions.snooze,
-                'Snooze 1h',
+                strings.snoozeOneHour,
                 showsUserInterface: true,
               ),
             ]
@@ -814,11 +821,11 @@ class NotificationService implements NotificationGateway {
       actions: [
         if (canComplete)
           WindowsAction(
-            content: 'Mark Complete',
+            content: strings.markComplete,
             arguments: '${NotificationActions.markComplete}|$encodedPayload',
           ),
         WindowsAction(
-          content: 'Snooze 1h',
+          content: strings.snoozeOneHour,
           arguments: '${NotificationActions.snooze}|$encodedPayload',
         ),
       ],
@@ -838,7 +845,12 @@ class NotificationService implements NotificationGateway {
     required DateTime scheduledTime,
     String? payload,
   }) async {
-    final details = _notificationDetails(withActions: true, payload: payload);
+    final strings = await _backgroundStrings();
+    final details = _notificationDetails(
+      withActions: true,
+      strings: strings,
+      payload: payload,
+    );
 
     final tzDateTime = tz.TZDateTime.from(scheduledTime, tz.local);
     if (tzDateTime.isBefore(tz.TZDateTime.now(tz.local))) return;

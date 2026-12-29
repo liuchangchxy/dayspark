@@ -47,7 +47,7 @@ void main() {
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       expect(find.text('2 selected'), findsOneWidget);
-      expect(find.textContaining('1 repeating instances'), findsOneWidget);
+      expect(find.textContaining('1 repeating items'), findsOneWidget);
 
       // Tapping the instance row cannot select it.
       await tester.tap(find.text('Daily'));

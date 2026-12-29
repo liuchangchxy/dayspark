@@ -12,7 +12,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get preview => '预览';
 
   @override
-  String get unsupportedLegacyRecurrence => '导入的重复规则语法无效或暂不支持，不能安排其实例。';
+  String get unsupportedLegacyRecurrence => '导入的重复规则语法无效或暂不支持，不能安排这次重复。';
 
   @override
   String get dateOnly => '仅日期';
@@ -21,7 +21,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recurrenceRule => '重复规则';
 
   @override
-  String get appName => '灵光';
+  String get appName => 'DaySpark';
 
   @override
   String get loadMore => '加载更多';
@@ -172,7 +172,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notifications => '通知';
 
   @override
-  String get appearance => '通用';
+  String get appearance => '外观';
 
   @override
   String get theme => '主题';
@@ -444,7 +444,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get markComplete => '标记完成';
 
   @override
-  String get snooze => '延后';
+  String get snooze => '稍后提醒';
+
+  @override
+  String get snoozeOneHour => '稍后提醒 1 小时';
+
+  @override
+  String get reminderChannelDescription => '日程与待办的提醒通知';
 
   @override
   String get feedback => '反馈';
@@ -465,7 +471,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoReminder => '待办提醒';
 
   @override
-  String get snoozedReminder => '已延后的提醒';
+  String get snoozedReminder => '已稍后提醒';
 
   @override
   String get eventStartingSoon => '日程即将开始';
@@ -474,7 +480,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get alarmStopButton => '停止';
 
   @override
-  String get taskDueSoon => '待办即将到期';
+  String get taskDueSoon => '待办即将截止';
 
   @override
   String get openAttachment => '打开附件';

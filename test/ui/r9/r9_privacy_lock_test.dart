@@ -635,7 +635,7 @@ void main() {
       );
       expect(masked.eventReminderTitle, 'DaySpark reminder');
       expect(masked.todoReminderTitle, 'DaySpark reminder');
-      expect(masked.todoReminderBody, 'You have 1 reminder');
+      expect(masked.todoReminderBody, 'You have a reminder. Unlock to view.');
       expect(masked.snoozedReminder, 'Snoozed reminder');
       expect(masked.alarmStopButton, isNotEmpty);
 
@@ -685,7 +685,7 @@ void main() {
       expect(entries, hasLength(1));
       final locked = entries.single;
       expect(locked.title, 'DaySpark reminder');
-      expect(locked.body, 'You have 1 reminder');
+      expect(locked.body, 'You have a reminder. Unlock to view.');
       expect(locked.title.contains('Top secret'), isFalse);
       expect(locked.body.contains('Top secret'), isFalse);
       final payload = locked.payload;
@@ -737,7 +737,7 @@ void main() {
       final snooze = delivered!;
       expect(snooze.id, snoozeSlotId(7));
       expect(snooze.title, 'DaySpark reminder');
-      expect(snooze.body, 'You have 1 reminder');
+      expect(snooze.body, 'You have a reminder. Unlock to view.');
       expect(snooze.title.contains('Top secret'), isFalse);
       expect(snooze.payload.parentType, 'todo');
       expect(snooze.payload.parentId, 3);

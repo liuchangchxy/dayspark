@@ -54,13 +54,13 @@ void main() {
         expect(tester.takeException(), isNull);
         final pendingField = tester.widget<R9Field>(
           find.ancestor(
-            of: find.textContaining('平台持有'),
+            of: find.textContaining('系统已排'),
             matching: find.byType(R9Field),
           ),
         );
         expect(pendingField.wrapValue, isTrue);
 
-        final textWidget = tester.widget<Text>(find.textContaining('平台持有'));
+        final textWidget = tester.widget<Text>(find.textContaining('系统已排'));
         expect(textWidget.softWrap, isTrue);
         expect(textWidget.maxLines, isNull);
       } finally {

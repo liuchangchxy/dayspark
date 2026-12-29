@@ -54,15 +54,15 @@ void main() {
     );
     await openParent(tester);
 
-    final action = find.text('结转未完成');
+    final action = find.text('移到新待办');
     expect(action, findsOneWidget);
     await tester.ensureVisible(action);
     await tester.tap(action);
     await tester.pumpAndSettle();
 
-    expect(find.text('结转未完成子任务'), findsOneWidget);
+    expect(find.text('未完成子任务移到新待办'), findsOneWidget);
     expect(find.text('明天'), findsOneWidget);
-    await tester.tap(find.text('结转未完成').last);
+    await tester.tap(find.text('移到新待办').last);
     await tester.pumpAndSettle();
 
     final todos = await db.select(db.todos).get();
@@ -91,7 +91,7 @@ void main() {
     // new parent.
     final original = todos.firstWhere((t) => t.id == parentId);
     expect(original.status, 'NEEDS-ACTION');
-    expect(find.textContaining('已结转 1 个未完成子任务'), findsOneWidget);
+    expect(find.textContaining('已将 1 个未完成子任务移到'), findsOneWidget);
     await tester.tap(find.text('查看'));
     await tester.pumpAndSettle();
     expect(find.text('写提纲'), findsOneWidget);
@@ -110,6 +110,6 @@ void main() {
       status: 'COMPLETED',
     );
     await openParent(tester);
-    expect(find.text('结转未完成'), findsNothing);
+    expect(find.text('移到新待办'), findsNothing);
   });
 }
