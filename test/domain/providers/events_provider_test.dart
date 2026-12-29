@@ -347,5 +347,35 @@ void main() {
       expect(events.map((e) => e.id), [activeId]);
       },
     );
+
+    test('liveEventProvider emits null after soft delete', () async {
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final eventId = await testDb
+          .into(testDb.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calId,
+              summary: 'Watch event',
+              startDt: DateTime(2026, 6, 1, 9),
+              endDt: DateTime(2026, 6, 1, 10),
+            ),
+          );
+
+      final sub = container.listen(
+        liveEventProvider(eventId),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final initial = await container.read(liveEventProvider(eventId).future);
+      expect(initial?.drifId, eventId);
+
+      await container.read(deleteEventProvider).call(eventId);
+      await waitUntil(() => sub.read().valueOrNull == null);
+
+      expect(sub.read().valueOrNull, isNull);
+    });
   });
 }

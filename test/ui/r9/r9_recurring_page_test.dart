@@ -485,7 +485,7 @@ void main() {
     expect(texts, contains('Needs confirmation'));
     expect(texts, contains('Raw rule: FREQ=DAILY;COUNT=3'));
     expect(
-      texts.any((text) => text.contains('never guessed')),
+      texts.any((text) => text.contains('needs confirmation')),
       isTrue,
     );
     // Only the healthy series offers Pause/End; the legacy row has neither.

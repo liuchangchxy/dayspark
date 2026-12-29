@@ -58,13 +58,14 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
 
   /// One key per painted row so keyboard selection can scroll it into view.
   final _rowKeys = <String, GlobalKey>{};
+  bool _scrollRestoreQueued = false;
 
   @override
   void initState() {
     super.initState();
     final saved = ref.read(r9SearchProvider);
     final initial = (widget.initialQuery ?? '').trim();
-    final seededFromLink = initial.isNotEmpty && saved.query.trim().isEmpty;
+    final seededFromLink = initial.isNotEmpty;
     if (seededFromLink) {
       _painted = initial;
       _controller.text = initial;
@@ -75,6 +76,11 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Search is mounted and watching `searchSessionProvider`; hand session
+      // lifetime back to the widget watch instead of the return-flow pin.
+      if (ref.read(searchKeepAliveProvider) != null) {
+        ref.read(searchKeepAliveProvider.notifier).state = null;
+      }
       // A provider may not be modified during initState; publish the linked
       // query now that the tree is settled.
       if (seededFromLink) {
@@ -86,6 +92,24 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
   }
 
   @override
+  void didUpdateWidget(covariant R9SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final initial = (widget.initialQuery ?? '').trim();
+    final oldInitial = (oldWidget.initialQuery ?? '').trim();
+    if (initial.isNotEmpty && initial != oldInitial) {
+      _timer?.cancel();
+      _painted = initial;
+      _controller.text = initial;
+      _rowKeys.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(r9SearchProvider.notifier).setQuery(initial);
+        _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
     _controller.dispose();
@@ -94,11 +118,24 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     super.dispose();
   }
 
+  void _scheduleRestoreScroll() {
+    if (_scrollRestoreQueued) return;
+    _scrollRestoreQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollRestoreQueued = false;
+      if (!mounted) return;
+      _restoreScroll();
+    });
+  }
+
   void _restoreScroll() {
     final pending = ref.read(r9SearchProvider).pendingScroll;
-    if (pending == null) return;
+    if (pending == null || _painted.isEmpty) return;
+    final results = ref
+        .read(searchSessionProvider(_keyFor(_painted)))
+        .valueOrNull;
+    if (results == null || !_scroll.hasClients) return;
     ref.read(r9SearchProvider.notifier).consumeScroll();
-    if (!_scroll.hasClients) return;
     _scroll.jumpTo(pending.clamp(0, _scroll.position.maxScrollExtent));
   }
 
@@ -151,7 +188,10 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     // U60: during an IME composition Enter/Escape belong to the candidate
     // window; acting here would close Search or open a row mid-word.
-    if (_controller.value.composing.isValid) return KeyEventResult.ignored;
+    final composing = _controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
 
     final close = ref.read(shortcutBindingsProvider)[ShortcutAction.close]!;
     if (shortcutMatches(
@@ -223,6 +263,9 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
   void _open(_SearchItem item) {
     final search = ref.read(r9SearchProvider);
     final scroll = _scroll.hasClients ? _scroll.offset : 0.0;
+    ref.read(searchKeepAliveProvider.notifier).state = _painted.isEmpty
+        ? null
+        : _keyFor(_painted);
     ref.read(r9SearchProvider.notifier)
       ..setSelected(item.index)
       ..remember(scroll: scroll);
@@ -258,10 +301,13 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
   }
 
   Future<void> _create(R9ComposerKind kind) async {
+    _timer?.cancel();
+    _syncPaint();
     final query = _painted;
     final search = ref.read(r9SearchProvider);
     final origin = search.origin;
     final scroll = _scroll.hasClients ? _scroll.offset : 0.0;
+    final keepKey = query.isEmpty ? null : _keyFor(query);
     final seed = R9ComposerSeed(
       kind: kind,
       origin: r9ComposerOriginFor(origin),
@@ -283,6 +329,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
       if (choice == null || !mounted) return;
       if (choice == R9DraftChoice.keep) {
         keepR9Draft(ref);
+        ref.read(searchKeepAliveProvider.notifier).state = keepKey;
         ref.read(r9SearchProvider.notifier)
           ..setQuery(query)
           ..remember(scroll: scroll);
@@ -296,6 +343,7 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     openR9Composer(ref, effectiveSeed);
     // `openR9Composer` closes the overlay, which resets Search. Restore the
     // session so closing the draft (or a detail it opens) comes back here.
+    ref.read(searchKeepAliveProvider.notifier).state = keepKey;
     ref.read(r9SearchProvider.notifier)
       ..setQuery(query)
       ..remember(scroll: scroll);
@@ -318,6 +366,9 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     final loading = async != null && async.isLoading && results == null;
     final failed = async?.hasError ?? false;
     final items = query.isEmpty ? const <_SearchItem>[] : _items();
+    if (results != null && search.pendingScroll != null) {
+      _scheduleRestoreScroll();
+    }
 
     final body = _resultsBody(
       context,

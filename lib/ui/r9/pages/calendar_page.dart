@@ -916,6 +916,8 @@ class CalendarPage extends ConsumerWidget {
                     movedToEnd: endDt,
                     previousStart: previousStart,
                     previousEnd: previousEnd,
+                    messenger: messenger,
+                    errorMessage: strings.moveFailed,
                   ),
                 ),
               ),
@@ -956,6 +958,8 @@ class CalendarPage extends ConsumerWidget {
                     movedToEnd: nextEnd,
                     previousStart: previousStart,
                     previousEnd: previousEnd,
+                    messenger: messenger,
+                    errorMessage: strings.moveFailed,
                   ),
                 ),
               ),
@@ -1075,6 +1079,8 @@ class CalendarPage extends ConsumerWidget {
                   event.drifId,
                   resizedTo: newEnd,
                   previousEnd: previousEnd,
+                  messenger: messenger,
+                  errorMessage: strings.moveFailed,
                 ),
               ),
             ),
@@ -1114,6 +1120,8 @@ class CalendarPage extends ConsumerWidget {
                 startAt: item.allocation.startAt,
                 resizedTo: newEnd,
                 previousEnd: previousEnd,
+                messenger: messenger,
+                errorMessage: strings.moveFailed,
               ),
             ),
           ),
@@ -1131,19 +1139,28 @@ class CalendarPage extends ConsumerWidget {
     int eventId, {
     required DateTime resizedTo,
     required DateTime previousEnd,
+    ScaffoldMessengerState? messenger,
+    String? errorMessage,
   }) async {
-    final db = container.read(databaseProvider);
-    final row = await (db.select(
-      db.events,
-    )..where((e) => e.id.equals(eventId))).getSingleOrNull();
-    if (row == null || !_sameInstant(row.endDt, resizedTo)) return;
-    await container.read(updateEventProvider)(
-      eventId,
-      EventsCompanion(
-        endDt: Value(previousEnd),
-        updatedAt: Value(DateTime.now()),
-      ),
-    );
+    try {
+      final db = container.read(databaseProvider);
+      final row = await (db.select(
+        db.events,
+      )..where((e) => e.id.equals(eventId))).getSingleOrNull();
+      if (row == null || !_sameInstant(row.endDt, resizedTo)) return;
+      await container.read(updateEventProvider)(
+        eventId,
+        EventsCompanion(
+          endDt: Value(previousEnd),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 calendar: undo event resize failed: $error');
+      if (errorMessage != null) {
+        messenger?.showR9SnackBar(SnackBar(content: Text(errorMessage)));
+      }
+    }
   }
 
   static Future<void> _undoAllocationResize(
@@ -1152,17 +1169,26 @@ class CalendarPage extends ConsumerWidget {
     required DateTime startAt,
     required DateTime resizedTo,
     required DateTime previousEnd,
+    ScaffoldMessengerState? messenger,
+    String? errorMessage,
   }) async {
-    final db = container.read(databaseProvider);
-    final row = await (db.select(
-      db.taskAllocations,
-    )..where((a) => a.id.equals(allocationId))).getSingleOrNull();
-    if (row == null || !_sameInstant(row.endAt, resizedTo)) return;
-    await container.read(rescheduleTaskAllocationProvider)(
-      id: allocationId,
-      startAt: startAt,
-      endAt: previousEnd,
-    );
+    try {
+      final db = container.read(databaseProvider);
+      final row = await (db.select(
+        db.taskAllocations,
+      )..where((a) => a.id.equals(allocationId))).getSingleOrNull();
+      if (row == null || !_sameInstant(row.endAt, resizedTo)) return;
+      await container.read(rescheduleTaskAllocationProvider)(
+        id: allocationId,
+        startAt: startAt,
+        endAt: previousEnd,
+      );
+    } catch (error) {
+      debugPrint('r9 calendar: undo allocation resize failed: $error');
+      if (errorMessage != null) {
+        messenger?.showR9SnackBar(SnackBar(content: Text(errorMessage)));
+      }
+    }
   }
 
   /// Undo a drag only if the record still holds the interval this move wrote;
@@ -1174,24 +1200,33 @@ class CalendarPage extends ConsumerWidget {
     required DateTime movedToEnd,
     required DateTime previousStart,
     required DateTime previousEnd,
+    ScaffoldMessengerState? messenger,
+    String? errorMessage,
   }) async {
-    final db = container.read(databaseProvider);
-    final row = await (db.select(
-      db.events,
-    )..where((e) => e.id.equals(eventId))).getSingleOrNull();
-    if (row == null) return;
-    if (!_sameInstant(row.startDt, movedToStart) ||
-        !_sameInstant(row.endDt, movedToEnd)) {
-      return;
+    try {
+      final db = container.read(databaseProvider);
+      final row = await (db.select(
+        db.events,
+      )..where((e) => e.id.equals(eventId))).getSingleOrNull();
+      if (row == null) return;
+      if (!_sameInstant(row.startDt, movedToStart) ||
+          !_sameInstant(row.endDt, movedToEnd)) {
+        return;
+      }
+      await container.read(updateEventProvider)(
+        eventId,
+        EventsCompanion(
+          startDt: Value(previousStart),
+          endDt: Value(previousEnd),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    } catch (error) {
+      debugPrint('r9 calendar: undo event move failed: $error');
+      if (errorMessage != null) {
+        messenger?.showR9SnackBar(SnackBar(content: Text(errorMessage)));
+      }
     }
-    await container.read(updateEventProvider)(
-      eventId,
-      EventsCompanion(
-        startDt: Value(previousStart),
-        endDt: Value(previousEnd),
-        updatedAt: Value(DateTime.now()),
-      ),
-    );
   }
 
   static Future<void> _undoAllocationMove(
@@ -1201,21 +1236,30 @@ class CalendarPage extends ConsumerWidget {
     required DateTime movedToEnd,
     required DateTime previousStart,
     required DateTime previousEnd,
+    ScaffoldMessengerState? messenger,
+    String? errorMessage,
   }) async {
-    final db = container.read(databaseProvider);
-    final row = await (db.select(
-      db.taskAllocations,
-    )..where((a) => a.id.equals(allocationId))).getSingleOrNull();
-    if (row == null) return;
-    if (!_sameInstant(row.startAt, movedToStart) ||
-        !_sameInstant(row.endAt, movedToEnd)) {
-      return;
+    try {
+      final db = container.read(databaseProvider);
+      final row = await (db.select(
+        db.taskAllocations,
+      )..where((a) => a.id.equals(allocationId))).getSingleOrNull();
+      if (row == null) return;
+      if (!_sameInstant(row.startAt, movedToStart) ||
+          !_sameInstant(row.endAt, movedToEnd)) {
+        return;
+      }
+      await container.read(rescheduleTaskAllocationProvider)(
+        id: allocationId,
+        startAt: previousStart,
+        endAt: previousEnd,
+      );
+    } catch (error) {
+      debugPrint('r9 calendar: undo allocation move failed: $error');
+      if (errorMessage != null) {
+        messenger?.showR9SnackBar(SnackBar(content: Text(errorMessage)));
+      }
     }
-    await container.read(rescheduleTaskAllocationProvider)(
-      id: allocationId,
-      startAt: previousStart,
-      endAt: previousEnd,
-    );
   }
 
   static bool _sameInstant(DateTime a, DateTime b) =>
@@ -1540,9 +1584,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
           );
         }
         return ListView(
-          key: PageStorageKey(
-            'calendar-month-${browse.millisecondsSinceEpoch}',
-          ),
+          key: PageStorageKey('calendar-month-${browse.year}-${browse.month}'),
           padding: EdgeInsets.zero,
           children: [
             board,
@@ -4792,7 +4834,7 @@ class _MobileWeekOverview extends StatelessWidget {
     final ds = context.r9;
     return ListView(
       key: PageStorageKey(
-        'calendar-week-overview-${browse.millisecondsSinceEpoch}',
+        'calendar-week-overview-${days.first.millisecondsSinceEpoch}',
       ),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       children: [
@@ -5289,6 +5331,18 @@ class _DrawerDismissHostState extends State<_DrawerDismissHost> {
     super.dispose();
   }
 
+  bool _isImeComposing() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    final editable =
+        ctx is StatefulElement && ctx.state is EditableTextState
+        ? ctx.state as EditableTextState
+        : ctx.findAncestorStateOfType<EditableTextState>();
+    if (editable == null) return false;
+    final composing = editable.textEditingValue.composing;
+    return composing.isValid && !composing.isCollapsed;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Focus(
@@ -5296,6 +5350,7 @@ class _DrawerDismissHostState extends State<_DrawerDismissHost> {
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
+          if (_isImeComposing()) return KeyEventResult.ignored;
           widget.onDismiss();
           return KeyEventResult.handled;
         }

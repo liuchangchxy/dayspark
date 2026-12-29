@@ -53,7 +53,9 @@ final liveEventProvider = StreamProvider.autoDispose
       final db = ref.watch(databaseProvider);
       return (db.select(
         db.events,
-      )..where((row) => row.id.equals(id))).watchSingleOrNull().map((row) {
+      )..where((row) => row.id.equals(id) & row.deletedAt.isNull()))
+          .watchSingleOrNull()
+          .map((row) {
         if (row == null) return null;
         return CalendaEventAdapter.fromDrift(row);
       });

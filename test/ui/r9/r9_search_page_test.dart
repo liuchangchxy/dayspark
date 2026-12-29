@@ -3,8 +3,10 @@ import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/search_provider.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
 import 'package:dayspark/ui/r9/pages/search_page.dart';
+import 'package:dayspark/ui/r9/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -349,4 +351,177 @@ void main() {
     expect(padding.bottom, greaterThanOrEqualTo(4));
     expect(tester.takeException(), isNull);
   });
+
+  r9TestWidgets(
+    'search keeps scroll offset and live-refreshes rows across detail return',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        desktop: true,
+      );
+      var targetId = -1;
+      for (var i = 0; i < 40; i++) {
+        final id = await seedTodo(db, summary: 'ScrollItem $i');
+        if (i == 25) targetId = id;
+      }
+      await tester.pumpAndSettle();
+
+      await openSearch(tester);
+      await type(tester, 'ScrollItem');
+
+      final listViewFinder = find.descendant(
+        of: find.byType(R9SearchPage),
+        matching: find.byType(ListView),
+      );
+      final listFinder = find.descendant(
+        of: listViewFinder,
+        matching: find.byType(Scrollable),
+      );
+      await tester.drag(listViewFinder, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      final scrollableState = tester.state<ScrollableState>(listFinder);
+      final savedOffset = scrollableState.position.pixels;
+      expect(savedOffset, greaterThan(0));
+
+      final rowFinder = find.textContaining('ScrollItem 25');
+      await tester.scrollUntilVisible(
+        rowFinder,
+        200,
+        scrollable: listFinder,
+      );
+      await tester.pumpAndSettle();
+      final offsetAtOpen =
+          tester.state<ScrollableState>(listFinder).position.pixels;
+      await tester.tap(rowFinder.first);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9DetailPane), findsOneWidget);
+
+      // Update the opened row while Detail is visible; live tableUpdates should
+      // refresh the pinned search session.
+      await (db.update(db.todos)..where((t) => t.id.equals(targetId))).write(
+        const TodosCompanion(summary: Value('ScrollItem 25 updated')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(R9SearchPage), findsOneWidget);
+      final restoredList = find.descendant(
+        of: find.descendant(
+          of: find.byType(R9SearchPage),
+          matching: find.byType(ListView),
+        ),
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(restoredList).position.pixels,
+        closeTo(offsetAtOpen, 2.0),
+      );
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(R9SearchPage)),
+        ).read(r9SearchProvider).pendingScroll,
+        isNull,
+      );
+      expect(find.textContaining('ScrollItem 25 updated'), findsWidgets);
+    },
+  );
+
+  r9TestWidgets('deep link search query overwrites previous query', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      desktop: true,
+    );
+    await seedTodo(db, summary: 'OldQueryTask');
+    await seedTodo(db, summary: 'NewLinkTask');
+    await tester.pumpAndSettle();
+
+    await openSearch(tester);
+    await type(tester, 'OldQueryTask');
+    expect(find.textContaining('OldQueryTask'), findsWidgets);
+
+    await updateR9Query(
+      tester,
+      db,
+      const {'open': 'search', 'q': 'NewLinkTask'},
+      locale: const Locale('en'),
+    );
+
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, 'NewLinkTask');
+    expect(find.textContaining('NewLinkTask'), findsWidgets);
+    expect(find.textContaining('OldQueryTask'), findsNothing);
+  });
+
+  r9TestWidgets('create button flushes pending debounce before seeding title', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+    await openSearch(tester);
+    await type(tester, 'alpha');
+
+    // Type a new query and immediately tap New to-do before 120ms debounce.
+    await tester.enterText(find.byType(TextField).first, 'fresh brand new');
+    await tester.pump();
+    // Only visible in empty/no-results states; use empty -> typed flow.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Nothing found for “fresh brand new”'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(find.byType(TextField).first, 'flushed title');
+    await tester.pump();
+    await tester.tap(find.text('New to-do').last);
+    await tester.pumpAndSettle();
+
+    final title = tester.widget<TextField>(find.byType(TextField).first);
+    expect(title.controller?.text, 'flushed title');
+  });
+
+  r9TestWidgets(
+    'submitting search-created to-do clears returnPending so closing detail does not reopen search',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+      await openSearch(tester);
+      await type(tester, 'created from search');
+      await tester.tap(find.text('New to-do').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create to-do').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Added: created from search'), findsOneWidget);
+      await tester.tap(find.text('View'));
+      await tester.pumpAndSettle();
+      expect(find.byType(R9DetailPane), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9DetailPane), findsNothing);
+      expect(find.byType(R9SearchPage), findsNothing);
+    },
+  );
 }

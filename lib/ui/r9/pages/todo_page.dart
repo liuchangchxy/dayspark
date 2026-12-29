@@ -15,6 +15,7 @@ import '../../../domain/records/todo_hierarchy.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/records/writers/todo_batch_writer.dart';
 import '../../../l10n/r9_calendar_strings.dart';
+import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import '../ai_entry.dart';
@@ -42,6 +43,7 @@ class TodoPage extends ConsumerStatefulWidget {
 class _TodoPageState extends ConsumerState<TodoPage> {
   /// R12 #4: long-press / header-button multi-selection over this page.
   bool _selectionMode = false;
+  bool _batchBusy = false;
   final Set<int> _selected = <int>{};
 
   /// The selectable todo ids in the current mode/list; virtual recurring
@@ -162,8 +164,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     Future<TodoBatchResult> Function(ProviderContainer container) run, {
     required String Function(TodoBatchResult result) successMessage,
   }) async {
+    if (_batchBusy) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _batchBusy = true);
     try {
       final result = await run(container);
       if (!mounted) return;
@@ -177,11 +181,13 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     } catch (error) {
       debugPrint('r9 todo batch: action failed: $error');
       messenger?.showR9SnackBar(SnackBar(content: Text(r9s.batchFailed)));
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
     }
   }
 
   Future<void> _batchComplete(BuildContext context) async {
-    if (_selected.isEmpty) return;
+    if (_batchBusy || _selected.isEmpty) return;
     final ids = _selected.toList();
     await _runBatch(
       context,
@@ -191,7 +197,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   }
 
   Future<void> _batchDelete(BuildContext context) async {
-    if (_selected.isEmpty) return;
+    if (_batchBusy || _selected.isEmpty) return;
     final count = _selected.length;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -221,7 +227,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   }
 
   Future<void> _batchSetDue(BuildContext context) async {
-    if (_selected.isEmpty) return;
+    if (_batchBusy || _selected.isEmpty) return;
     final picked = await showR9DuePicker(
       context,
       initial: const R9DueValue.none(),
@@ -244,10 +250,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     BuildContext context,
     TodoPinPosition? position,
   ) async {
-    if (_selected.isEmpty) return;
+    if (_batchBusy || _selected.isEmpty) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final ids = _selected.toList();
+    setState(() => _batchBusy = true);
     try {
       await container.read(setTodosPinProvider)(ids, position);
       if (!mounted) return;
@@ -266,11 +273,13 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     } catch (error) {
       debugPrint('r9 todo batch pin: action failed: $error');
       messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
     }
   }
 
   Future<void> _batchSetCalendar(BuildContext context) async {
-    if (_selected.isEmpty) return;
+    if (_batchBusy || _selected.isEmpty) return;
     final picked = await showR9CalendarPicker(context, ref, selected: null);
     if (picked == null || !context.mounted) return;
     final ids = _selected.toList();
@@ -636,6 +645,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     final ds = context.r9;
     final count = _selected.length;
     final hasSelection = count > 0;
+    final canAct = hasSelection && !_batchBusy;
     final all = _allSelected;
     return Container(
       width: double.infinity,
@@ -659,7 +669,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 size: R9Size.touchTarget,
                 iconSize: 18,
                 tooltip: r9s.exitSelection,
-                onPressed: _exitSelection,
+                onPressed: _batchBusy ? null : _exitSelection,
               ),
               const SizedBox(width: 4),
               Expanded(
@@ -687,7 +697,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 label: all ? r9s.deselectAll : r9s.selectAll,
                 small: true,
                 variant: R9ButtonVariant.ghost,
-                onPressed: _selectableIds.isEmpty ? null : _toggleSelectAll,
+                onPressed: _batchBusy || _selectableIds.isEmpty
+                    ? null
+                    : _toggleSelectAll,
               ),
             ],
           ),
@@ -700,35 +712,33 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 label: r9s.batchComplete,
                 small: true,
                 icon: Icons.check,
-                onPressed: hasSelection ? () => _batchComplete(context) : null,
+                onPressed: canAct ? () => _batchComplete(context) : null,
               ),
               R9Button(
                 label: r9s.batchDelete,
                 small: true,
                 variant: R9ButtonVariant.danger,
                 icon: Icons.delete_outline,
-                onPressed: hasSelection ? () => _batchDelete(context) : null,
+                onPressed: canAct ? () => _batchDelete(context) : null,
               ),
               R9Button(
                 label: r9s.batchSetDue,
                 small: true,
                 icon: Icons.event_outlined,
-                onPressed: hasSelection ? () => _batchSetDue(context) : null,
+                onPressed: canAct ? () => _batchSetDue(context) : null,
               ),
               R9Button(
                 label: r9s.batchSetCalendar,
                 small: true,
                 icon: Icons.calendar_today_outlined,
-                onPressed: hasSelection
-                    ? () => _batchSetCalendar(context)
-                    : null,
+                onPressed: canAct ? () => _batchSetCalendar(context) : null,
               ),
               R9Button(
                 key: const ValueKey('todo-batch:pin-top'),
                 label: r9s.batchPinTop,
                 small: true,
                 icon: Icons.push_pin_outlined,
-                onPressed: hasSelection
+                onPressed: canAct
                     ? () => _batchPin(context, TodoPinPosition.top)
                     : null,
               ),
@@ -737,7 +747,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 label: r9s.batchPinBottom,
                 small: true,
                 icon: Icons.push_pin_outlined,
-                onPressed: hasSelection
+                onPressed: canAct
                     ? () => _batchPin(context, TodoPinPosition.bottom)
                     : null,
               ),
@@ -746,7 +756,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
                 label: r9s.batchUnpin,
                 small: true,
                 variant: R9ButtonVariant.ghost,
-                onPressed: hasSelection ? () => _batchPin(context, null) : null,
+                onPressed: canAct ? () => _batchPin(context, null) : null,
               ),
             ],
           ),
@@ -2375,22 +2385,29 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           action: SnackBarAction(
             label: r9s.undo,
             onPressed: () async {
-              await container.read(toggleTodoProvider)(
-                id: todo.id,
-                isCompleted: done,
-                occurrenceId: occurrenceId,
-                undo: true,
-              );
-              // A successful Undo removes the in-place row.
-              if (done) {
-                recent.mark(
-                  todoId: todo.id,
-                  occurrence: occurrenceId,
-                  surfaceDate: surfaceDate,
-                  group: surfaceGroup,
+              try {
+                await container.read(toggleTodoProvider)(
+                  id: todo.id,
+                  isCompleted: done,
+                  occurrenceId: occurrenceId,
+                  undo: true,
                 );
-              } else {
-                recent.drop(todo.id, occurrenceId);
+                // A successful Undo removes the in-place row.
+                if (done) {
+                  recent.mark(
+                    todoId: todo.id,
+                    occurrence: occurrenceId,
+                    surfaceDate: surfaceDate,
+                    group: surfaceGroup,
+                  );
+                } else {
+                  recent.drop(todo.id, occurrenceId);
+                }
+              } catch (error) {
+                debugPrint('r9 todo: undo completion failed: $error');
+                messenger.showR9SnackBar(
+                  SnackBar(content: Text(r9s.completionFailed)),
+                );
               }
             },
           ),
@@ -2450,16 +2467,31 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   Future<void> _delete(BuildContext context, WidgetRef ref, Todo todo) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    await container.read(deleteTodoProvider)(todo.id);
-    messenger?.showR9SnackBar(
-      SnackBar(
-        content: Text(r9s.movedToTrash(todo.summary)),
-        action: SnackBarAction(
-          label: r9s.undo,
-          onPressed: () => container.read(restoreTodoProvider)(todo.id),
+    final l = R9EditorStrings.of(context);
+    final deleteFailed = l.deleteFailed;
+    final actionFailed = l.actionFailed;
+    try {
+      await container.read(deleteTodoProvider)(todo.id);
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(r9s.movedToTrash(todo.summary)),
+          action: SnackBarAction(
+            label: r9s.undo,
+            onPressed: () async {
+              try {
+                await container.read(restoreTodoProvider)(todo.id);
+              } catch (error) {
+                debugPrint('r9 todo: undo delete failed: $error');
+                messenger.showR9SnackBar(SnackBar(content: Text(actionFailed)));
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      debugPrint('r9 todo: delete failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(deleteFailed)));
+    }
   }
 
   /// A row bound to one occurrence never deletes the series. Skipping writes
@@ -2480,11 +2512,20 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           content: Text(r9s.skippedInstance(todo.summary)),
           action: SnackBarAction(
             label: r9s.undo,
-            onPressed: () => skip(
-              todoId: todo.id,
-              occurrenceId: occurrenceId,
-              skipped: false,
-            ),
+            onPressed: () async {
+              try {
+                await skip(
+                  todoId: todo.id,
+                  occurrenceId: occurrenceId,
+                  skipped: false,
+                );
+              } catch (error) {
+                debugPrint('r9 todo: undo skip failed: $error');
+                messenger.showR9SnackBar(
+                  SnackBar(content: Text(r9s.skipFailed)),
+                );
+              }
+            },
           ),
         ),
       );

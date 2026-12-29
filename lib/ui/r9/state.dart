@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/navigation/r9_view.dart';
 import '../../domain/navigation/start_view.dart';
+import '../../domain/providers/calendar_view_provider.dart';
+import '../../domain/providers/search_provider.dart';
 import 'format.dart';
 import 'tokens.dart';
 
@@ -25,20 +27,74 @@ enum R9Overlay {
   recurring,
 }
 
+/// Snapshot of workspace view state captured when an in-page jump pushes a
+/// history entry so system back restores the origin page cleanly.
+class R9ViewSnapshot {
+  const R9ViewSnapshot({
+    required this.view,
+    required this.todoMode,
+    required this.browseDate,
+    required this.planOpen,
+    required this.calendarViewMode,
+  });
+
+  final R9View view;
+  final R9TodoMode todoMode;
+  final DateTime browseDate;
+  final bool planOpen;
+  final CalendarViewMode calendarViewMode;
+}
+
+/// One item in the detail back stack (parent → child → grandchild, or
+/// occurrence ↔ series).
+class R9DetailEntry {
+  const R9DetailEntry.todo(this.id, {this.occurrence})
+    : isTodo = true,
+      occurrenceStart = null;
+
+  const R9DetailEntry.event(this.id, {this.occurrenceStart})
+    : isTodo = false,
+      occurrence = null;
+
+  final bool isTodo;
+  final int id;
+  final String? occurrence;
+  final DateTime? occurrenceStart;
+
+  bool matches(R9DetailEntry other) =>
+      isTodo == other.isTodo &&
+      id == other.id &&
+      occurrence == other.occurrence &&
+      occurrenceStart == other.occurrenceStart;
+}
+
+/// Saved overlay origin so returning from a nested overlay (Settings → Stats)
+/// or from a detail opened inside an overlay (Recurring → Detail) goes back
+/// to where the user came from.
+class R9OverlayEntry {
+  const R9OverlayEntry(this.overlay, {this.settingsSection});
+
+  final R9Overlay overlay;
+  final String? settingsSection;
+}
+
 class R9Workspace {
   const R9Workspace({
     this.view = R9View.today,
-    this.viewStack = const [],
+    this.viewSnapshots = const [],
     this.dockOrder = defaultDockOrder,
     this.startView = R9View.today,
     required this.browseDate,
     this.todoMode = R9TodoMode.all,
     this.includeSubtasks = true,
     this.overlay = R9Overlay.none,
+    this.overlayStack = const [],
+    this.returnOverlay,
     this.todoDetailId,
     this.todoOccurrence,
     this.eventDetailId,
     this.eventOccurrenceStart,
+    this.detailStack = const [],
     this.lastEventOccurrence = const {},
     this.calendarFilterId,
     this.tagFilterId,
@@ -56,9 +112,13 @@ class R9Workspace {
   final R9View view;
 
   /// Origins of in-page jumps (Today → Todo unscheduled, Today → Calendar,
-  /// Todo → Calendar …). Direct tab clicks clear it; system back pops it
-  /// before leaving the app.
-  final List<R9View> viewStack;
+  /// Todo → Calendar …). Each entry remembers enough view state for system
+  /// back to restore the origin faithfully.
+  final List<R9ViewSnapshot> viewSnapshots;
+
+  /// Views in [viewSnapshots], oldest first.
+  List<R9View> get viewStack =>
+      List.unmodifiable([for (final entry in viewSnapshots) entry.view]);
 
   /// Mobile bottom-navigation order, persisted after a long-press drag.
   final List<R9View> dockOrder;
@@ -80,10 +140,22 @@ class R9Workspace {
   /// list (true by default) or shows only top-level to-dos.
   final bool includeSubtasks;
   final R9Overlay overlay;
+
+  /// Previous overlays to pop when closing the current one (e.g. Settings →
+  /// Stats or Settings → System Calendar).
+  final List<R9OverlayEntry> overlayStack;
+
+  /// Overlay to reopen once the detail stack finishes closing (e.g. Recurring →
+  /// Detail).
+  final R9OverlayEntry? returnOverlay;
+
   final int? todoDetailId;
   final String? todoOccurrence;
   final int? eventDetailId;
   final DateTime? eventOccurrenceStart;
+
+  /// Previous details to return to before closing the detail pane entirely.
+  final List<R9DetailEntry> detailStack;
 
   /// `detail.js S.lastOcc`: the instance each event was last viewed at, so
   /// 回到本次 returns to the same date rather than today's occurrence.
@@ -125,24 +197,40 @@ class R9Workspace {
 
   bool get hasDetail => todoDetailId != null || eventDetailId != null;
 
-  bool get hasViewHistory => viewStack.isNotEmpty;
+  R9DetailEntry? get currentDetail {
+    if (todoDetailId != null) {
+      return R9DetailEntry.todo(todoDetailId!, occurrence: todoOccurrence);
+    }
+    if (eventDetailId != null) {
+      return R9DetailEntry.event(
+        eventDetailId!,
+        occurrenceStart: eventOccurrenceStart,
+      );
+    }
+    return null;
+  }
+
+  bool get hasViewHistory => viewSnapshots.isNotEmpty;
 
   bool groupOpen(String key, {bool fallback = true}) =>
       expandedGroups[key] ?? fallback;
 
   R9Workspace copyWith({
     R9View? view,
-    List<R9View>? viewStack,
+    List<R9ViewSnapshot>? viewSnapshots,
     List<R9View>? dockOrder,
     R9View? startView,
     DateTime? browseDate,
     R9TodoMode? todoMode,
     bool? includeSubtasks,
     R9Overlay? overlay,
+    List<R9OverlayEntry>? overlayStack,
+    Object? returnOverlay = _unset,
     Object? todoDetailId = _unset,
     Object? todoOccurrence = _unset,
     Object? eventDetailId = _unset,
     Object? eventOccurrenceStart = _unset,
+    List<R9DetailEntry>? detailStack,
     Map<int, DateTime>? lastEventOccurrence,
     Object? calendarFilterId = _unset,
     Object? tagFilterId = _unset,
@@ -156,13 +244,17 @@ class R9Workspace {
   }) {
     return R9Workspace(
       view: view ?? this.view,
-      viewStack: viewStack ?? this.viewStack,
+      viewSnapshots: viewSnapshots ?? this.viewSnapshots,
       dockOrder: dockOrder ?? this.dockOrder,
       startView: startView ?? this.startView,
       browseDate: browseDate ?? this.browseDate,
       todoMode: todoMode ?? this.todoMode,
       includeSubtasks: includeSubtasks ?? this.includeSubtasks,
       overlay: overlay ?? this.overlay,
+      overlayStack: overlayStack ?? this.overlayStack,
+      returnOverlay: identical(returnOverlay, _unset)
+          ? this.returnOverlay
+          : returnOverlay as R9OverlayEntry?,
       todoDetailId: identical(todoDetailId, _unset)
           ? this.todoDetailId
           : todoDetailId as int?,
@@ -175,6 +267,7 @@ class R9Workspace {
       eventOccurrenceStart: identical(eventOccurrenceStart, _unset)
           ? this.eventOccurrenceStart
           : eventOccurrenceStart as DateTime?,
+      detailStack: detailStack ?? this.detailStack,
       lastEventOccurrence: lastEventOccurrence ?? this.lastEventOccurrence,
       calendarFilterId: identical(calendarFilterId, _unset)
           ? this.calendarFilterId
@@ -468,59 +561,119 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   void resetDetailPaneWidth() =>
       setDetailPaneWidth(R9Workspace.defaultDetailPaneWidth);
 
+  static const int _maxDetailStack = 20;
+
+  void _clearSearchReturn() {
+    if (ref.read(r9SearchProvider).returnPending) {
+      ref.read(r9SearchProvider.notifier).consumeReturn();
+    }
+  }
+
+  List<R9DetailEntry> _nextDetailStack(
+    R9DetailEntry? current,
+    R9DetailEntry next, {
+    required bool preserveCurrent,
+  }) {
+    if (!preserveCurrent || current == null) return const [];
+    if (current.matches(next)) return state.detailStack;
+    final stack = [...state.detailStack];
+    if (stack.isNotEmpty && stack.last.matches(next)) {
+      stack.removeLast();
+      return stack;
+    }
+    stack.add(current);
+    if (stack.length > _maxDetailStack) {
+      stack.removeAt(0);
+    }
+    return stack;
+  }
+
   /// Direct top-level navigation (dock / top-bar tabs / deep links). Clears
-  /// both any aux layer and the in-page back stack.
+  /// aux layers, pending search return, detail stack and in-page back stack.
   void setView(R9View view) {
+    _clearSearchReturn();
     state = state.copyWith(
       view: view,
-      viewStack: const [],
+      viewSnapshots: const [],
       overlay: R9Overlay.none,
+      overlayStack: const [],
+      returnOverlay: null,
       todoDetailId: null,
       todoOccurrence: null,
       eventDetailId: null,
       eventOccurrenceStart: null,
+      detailStack: const [],
     );
   }
 
   /// A jump from one workspace page to another (not a tab switch). Records
-  /// the origin so system back returns there instead of exiting the app.
+  /// the origin snapshot so system back returns there instead of exiting.
   void pushView(R9View view) {
+    _clearSearchReturn();
     if (view == state.view) {
       state = state.copyWith(
         overlay: R9Overlay.none,
+        overlayStack: const [],
+        returnOverlay: null,
         todoDetailId: null,
         todoOccurrence: null,
         eventDetailId: null,
         eventOccurrenceStart: null,
+        detailStack: const [],
       );
       return;
     }
+    final snapshot = R9ViewSnapshot(
+      view: state.view,
+      todoMode: state.todoMode,
+      browseDate: state.browseDate,
+      planOpen: state.planOpen,
+      calendarViewMode: ref.read(calendarViewModeProvider),
+    );
     state = state.copyWith(
       view: view,
-      viewStack: [...state.viewStack, state.view],
+      viewSnapshots: [...state.viewSnapshots, snapshot],
       overlay: R9Overlay.none,
+      overlayStack: const [],
+      returnOverlay: null,
       todoDetailId: null,
       todoOccurrence: null,
       eventDetailId: null,
       eventOccurrenceStart: null,
+      detailStack: const [],
     );
   }
 
-  /// Returns to the page that opened the current one. False when there is no
-  /// in-page history to pop.
+  /// Returns to the page that opened the current one, restoring its saved
+  /// snapshot. False when there is no in-page history to pop.
   bool popView() {
-    if (state.viewStack.isEmpty) return false;
-    final stack = [...state.viewStack];
+    if (state.viewSnapshots.isEmpty) return false;
+    _clearSearchReturn();
+    final stack = [...state.viewSnapshots];
     final previous = stack.removeLast();
     state = state.copyWith(
-      view: previous,
-      viewStack: stack,
+      view: previous.view,
+      viewSnapshots: stack,
+      todoMode: previous.todoMode,
+      browseDate: previous.browseDate,
+      planOpen: previous.planOpen,
       overlay: R9Overlay.none,
+      overlayStack: const [],
+      returnOverlay: null,
       todoDetailId: null,
       todoOccurrence: null,
       eventDetailId: null,
       eventOccurrenceStart: null,
+      detailStack: const [],
     );
+    if (ref.read(calendarViewModeProvider) != previous.calendarViewMode) {
+      unawaited(
+        ref
+            .read(calendarViewModeProvider.notifier)
+            .setViewMode(previous.calendarViewMode),
+      );
+    }
+    _persist();
     return true;
   }
 
@@ -552,7 +705,16 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   }
 
   void setTodoMode(R9TodoMode mode) {
-    state = state.copyWith(todoMode: mode, todoDetailId: null);
+    _clearSearchReturn();
+    state = state.copyWith(
+      todoMode: mode,
+      todoDetailId: null,
+      todoOccurrence: null,
+      eventDetailId: null,
+      eventOccurrenceStart: null,
+      detailStack: const [],
+      returnOverlay: null,
+    );
     _persist();
   }
 
@@ -567,17 +729,55 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     _persist();
   }
 
-  void openTodo(int id, {String? occurrence}) {
+  void openTodo(int id, {String? occurrence, R9Overlay? returnOverlay}) {
+    final current = state.currentDetail;
+    final next = R9DetailEntry.todo(id, occurrence: occurrence);
+    final preserveDetail =
+        returnOverlay == null &&
+        state.overlay == R9Overlay.none &&
+        current != null;
+    final nextReturnOverlay = returnOverlay != null
+        ? R9OverlayEntry(
+            returnOverlay,
+            settingsSection: state.overlay == returnOverlay
+                ? state.settingsSection
+                : null,
+          )
+        : (preserveDetail ? state.returnOverlay : null);
     state = state.copyWith(
       overlay: R9Overlay.none,
+      returnOverlay: nextReturnOverlay,
       todoDetailId: id,
       todoOccurrence: occurrence,
       eventDetailId: null,
       eventOccurrenceStart: null,
+      detailStack: _nextDetailStack(
+        current,
+        next,
+        preserveCurrent: preserveDetail,
+      ),
     );
   }
 
-  void openEvent(int id, {DateTime? occurrenceStart}) {
+  void openEvent(
+    int id, {
+    DateTime? occurrenceStart,
+    R9Overlay? returnOverlay,
+  }) {
+    final current = state.currentDetail;
+    final next = R9DetailEntry.event(id, occurrenceStart: occurrenceStart);
+    final preserveDetail =
+        returnOverlay == null &&
+        state.overlay == R9Overlay.none &&
+        current != null;
+    final nextReturnOverlay = returnOverlay != null
+        ? R9OverlayEntry(
+            returnOverlay,
+            settingsSection: state.overlay == returnOverlay
+                ? state.settingsSection
+                : null,
+          )
+        : (preserveDetail ? state.returnOverlay : null);
     // `detail.js S.lastOcc`: remember the instance this event was viewed at so
     // the note's 回到本次 can restore it after a detour through the series.
     final seen = {...state.lastEventOccurrence};
@@ -588,11 +788,17 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     }
     state = state.copyWith(
       overlay: R9Overlay.none,
+      returnOverlay: nextReturnOverlay,
       eventDetailId: id,
       eventOccurrenceStart: occurrenceStart,
       lastEventOccurrence: seen,
       todoDetailId: null,
       todoOccurrence: null,
+      detailStack: _nextDetailStack(
+        current,
+        next,
+        preserveCurrent: preserveDetail,
+      ),
     );
   }
 
@@ -601,7 +807,9 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   void toggleEventSeries(int id, {DateTime? fallbackOccurrence}) {
     final current = state.eventOccurrenceStart;
     final remembered = state.lastEventOccurrence[id] ?? fallbackOccurrence;
+    final currentEntry = state.currentDetail;
     if (current != null) {
+      final next = R9DetailEntry.event(id);
       // Leaving the occurrence keeps it in lastEventOccurrence (set by
       // openEvent), so 回到本次 returns to exactly this date.
       state = state.copyWith(
@@ -609,30 +817,73 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
         eventOccurrenceStart: null,
         todoDetailId: null,
         todoOccurrence: null,
+        detailStack: _nextDetailStack(
+          currentEntry,
+          next,
+          preserveCurrent: currentEntry != null,
+        ),
       );
       return;
     }
     if (remembered == null) return;
+    final next = R9DetailEntry.event(id, occurrenceStart: remembered);
     state = state.copyWith(
       eventDetailId: id,
       eventOccurrenceStart: remembered,
       todoDetailId: null,
       todoOccurrence: null,
+      detailStack: _nextDetailStack(
+        currentEntry,
+        next,
+        preserveCurrent: currentEntry != null,
+      ),
     );
   }
 
   void closeDetail() {
+    // Nested detail navigation (parent → subtask → grandchild, occurrence ↔
+    // series) unwinds one level at a time before leaving detail altogether.
+    if (state.detailStack.isNotEmpty) {
+      final stack = [...state.detailStack];
+      final previous = stack.removeLast();
+      state = state.copyWith(
+        todoDetailId: previous.isTodo ? previous.id : null,
+        todoOccurrence: previous.isTodo ? previous.occurrence : null,
+        eventDetailId: previous.isTodo ? null : previous.id,
+        eventOccurrenceStart: previous.isTodo
+            ? null
+            : previous.occurrenceStart,
+        detailStack: stack,
+      );
+      return;
+    }
     // S35/H01: a detail opened from Search returns to the same Search — query,
     // selection and scroll — instead of dropping the user into the workspace.
     final search = ref.read(r9SearchProvider);
     if (search.returnPending) {
-      ref.read(r9SearchProvider.notifier).consumeReturn();
+      ref.read(r9SearchProvider.notifier).consumeReturn(keepSession: true);
       state = state.copyWith(
         overlay: R9Overlay.search,
+        returnOverlay: null,
         todoDetailId: null,
         todoOccurrence: null,
         eventDetailId: null,
         eventOccurrenceStart: null,
+        detailStack: const [],
+      );
+      return;
+    }
+    final returnOverlay = state.returnOverlay;
+    if (returnOverlay != null) {
+      state = state.copyWith(
+        overlay: returnOverlay.overlay,
+        settingsSection: returnOverlay.settingsSection,
+        returnOverlay: null,
+        todoDetailId: null,
+        todoOccurrence: null,
+        eventDetailId: null,
+        eventOccurrenceStart: null,
+        detailStack: const [],
       );
       return;
     }
@@ -641,11 +892,37 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       todoOccurrence: null,
       eventDetailId: null,
       eventOccurrenceStart: null,
+      detailStack: const [],
+      returnOverlay: null,
     );
   }
 
-  void openOverlay(R9Overlay overlay, {String? settingsSection}) {
-    state = state.copyWith(overlay: overlay, settingsSection: settingsSection);
+  void openOverlay(
+    R9Overlay overlay, {
+    String? settingsSection,
+    bool pushCurrent = false,
+  }) {
+    if (overlay != R9Overlay.search) {
+      _clearSearchReturn();
+    }
+    final nextStack =
+        pushCurrent &&
+            state.overlay != R9Overlay.none &&
+            state.overlay != overlay
+        ? [
+            ...state.overlayStack,
+            R9OverlayEntry(
+              state.overlay,
+              settingsSection: state.settingsSection,
+            ),
+          ]
+        : const <R9OverlayEntry>[];
+    state = state.copyWith(
+      overlay: overlay,
+      overlayStack: nextStack,
+      returnOverlay: null,
+      settingsSection: settingsSection,
+    );
   }
 
   /// Keeps the current Settings section in workspace state so system back and
@@ -661,17 +938,35 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       // consumed by `closeDetail`, not here.
       ref.read(r9SearchProvider.notifier).reset();
     }
-    state = state.copyWith(overlay: R9Overlay.none);
+    if (state.overlayStack.isNotEmpty) {
+      final stack = [...state.overlayStack];
+      final previous = stack.removeLast();
+      state = state.copyWith(
+        overlay: previous.overlay,
+        settingsSection: previous.settingsSection,
+        overlayStack: stack,
+      );
+      return;
+    }
+    state = state.copyWith(
+      overlay: R9Overlay.none,
+      settingsSection: null,
+      overlayStack: const [],
+    );
   }
 
   /// Re-opens Search from a surface that came out of it (a search-created
   /// draft being closed, or a detail being closed). The query survives.
   void reopenSearch() {
-    ref.read(r9SearchProvider.notifier).consumeReturn();
+    ref.read(r9SearchProvider.notifier).consumeReturn(keepSession: true);
     state = state.copyWith(
       overlay: R9Overlay.search,
+      returnOverlay: null,
       todoDetailId: null,
+      todoOccurrence: null,
       eventDetailId: null,
+      eventOccurrenceStart: null,
+      detailStack: const [],
     );
   }
 
@@ -776,9 +1071,15 @@ class R9SearchNotifier extends Notifier<R9SearchState> {
   R9SearchState build() => const R9SearchState();
 
   /// Opening Search starts clean: no stale query, no stale selection.
-  void open(R9View origin) => state = R9SearchState(origin: origin);
+  void open(R9View origin) {
+    ref.read(searchKeepAliveProvider.notifier).state = null;
+    state = R9SearchState(origin: origin);
+  }
 
-  void reset() => state = R9SearchState(origin: state.origin);
+  void reset() {
+    ref.read(searchKeepAliveProvider.notifier).state = null;
+    state = R9SearchState(origin: state.origin);
+  }
 
   void setQuery(String query) =>
       state = state.copyWith(query: query, selected: -1, pendingScroll: null);
@@ -788,7 +1089,12 @@ class R9SearchNotifier extends Notifier<R9SearchState> {
   void remember({required double scroll}) =>
       state = state.copyWith(returnPending: true, pendingScroll: scroll);
 
-  void consumeReturn() => state = state.copyWith(returnPending: false);
+  void consumeReturn({bool keepSession = false}) {
+    if (!keepSession) {
+      ref.read(searchKeepAliveProvider.notifier).state = null;
+    }
+    state = state.copyWith(returnPending: false);
+  }
 
   void consumeScroll() => state = state.copyWith(pendingScroll: null);
 }

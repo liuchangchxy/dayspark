@@ -1,11 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/reminder_diagnostics_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/infrastructure/platform/notification_gateway.dart';
+import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/ui/r9/pages/settings/reminder_diagnostics_page.dart';
 
 import '../../support/fake_notification_os.dart';
 import '../../support/r9_harness.dart';
@@ -100,8 +104,8 @@ void main() {
 
         final delivery = find.byKey(const ValueKey('diagnostics:delivery'));
         expect(
-          find.descendant(of: delivery, matching: find.text('Deliverable')),
-          findsNWidgets(2),
+          find.descendant(of: delivery, matching: find.text('Ready')),
+          findsOneWidget,
         );
 
         // Revoke permission while backgrounded and resume.
@@ -129,7 +133,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('Not deliverable (permission denied)'),
+            matching: find.text('Blocked (notifications disabled)'),
           ),
           findsOneWidget,
         );
@@ -160,7 +164,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('Degraded (exact alarms off, may be delayed)'),
+            matching: find.text('May be delayed (exact alarms off)'),
           ),
           findsOneWidget,
         );
@@ -199,7 +203,7 @@ void main() {
         expect(
           find.descendant(
             of: delivery,
-            matching: find.text('不可送达（通知渠道已关闭）'),
+            matching: find.text('无法提醒（提醒渠道已关闭）'),
           ),
           findsOneWidget,
         );
@@ -208,4 +212,36 @@ void main() {
       }
     },
   );
+
+  testWidgets('Escape pops reminder diagnostics page', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const R9ReminderDiagnosticsPage(),
+                  ),
+                ),
+                child: const Text('Open diagnostics'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open diagnostics'));
+    await tester.pumpAndSettle();
+    expect(find.byType(R9ReminderDiagnosticsPage), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9ReminderDiagnosticsPage), findsNothing);
+    expect(find.text('Open diagnostics'), findsOneWidget);
+  });
 }

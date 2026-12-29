@@ -16,11 +16,24 @@ import 'settings_undo.dart';
 
 /// Settings · 回收站. Restore is guarded: a missing calendar asks for a live
 /// one, and an orphaned subtask can be restored independently.
-class R9TrashSettings extends ConsumerWidget {
+class R9TrashSettings extends ConsumerStatefulWidget {
   const R9TrashSettings({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<R9TrashSettings> createState() => _R9TrashSettingsState();
+}
+
+class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
+  bool _emptying = false;
+  final Set<String> _busyItemKeys = <String>{};
+
+  bool get _anyBusy => _emptying || _busyItemKeys.isNotEmpty;
+
+  String _todoKey(int id) => 'todo:$id';
+  String _eventKey(int id) => 'event:$id';
+
+  @override
+  Widget build(BuildContext context) {
     final s = context.r9s;
     final deletedTodos = ref.watch(deletedTodosProvider);
     final deletedEvents = ref.watch(deletedEventsProvider);
@@ -84,8 +97,10 @@ class R9TrashSettings extends ConsumerWidget {
                 label: s.emptyTrash,
                 variant: R9ButtonVariant.danger,
                 small: true,
-                onPressed: () =>
-                    _emptyTrash(context, ref, todos.length + events.length),
+                onPressed: _anyBusy
+                    ? null
+                    : () =>
+                          _emptyTrash(context, ref, todos.length + events.length),
               ),
             ],
           ),
@@ -95,18 +110,25 @@ class R9TrashSettings extends ConsumerWidget {
               children: [
                 for (var i = 0; i < todos.length; i++)
                   _TrashRow(
+                    key: ValueKey('trash-todo-${todos[i].id}'),
                     title: todos[i].summary,
                     meta: _todoMeta(s, names, todos[i]),
                     missingCalendar: !names.containsKey(todos[i].calendarId),
                     divider: i < todos.length - 1,
-                    onRestore: () async {
-                      await _restoreTodo(context, ref, todos[i]);
-                    },
-                    onDelete: () => _permanentDelete(
-                      context,
-                      ref,
-                      todos[i].summary,
-                      () => ref.read(permanentDeleteTodoProvider)(todos[i].id),
+                    busy: _emptying ||
+                        _busyItemKeys.contains(_todoKey(todos[i].id)),
+                    onRestore: () => _runItem(
+                      _todoKey(todos[i].id),
+                      () => _restoreTodo(context, ref, todos[i]),
+                    ),
+                    onDelete: () => _runItem(
+                      _todoKey(todos[i].id),
+                      () => _permanentDelete(
+                        context,
+                        ref,
+                        todos[i].summary,
+                        () => ref.read(permanentDeleteTodoProvider)(todos[i].id),
+                      ),
                     ),
                   ),
               ],
@@ -118,17 +140,26 @@ class R9TrashSettings extends ConsumerWidget {
               children: [
                 for (var i = 0; i < events.length; i++)
                   _TrashRow(
+                    key: ValueKey('trash-event-${events[i].id}'),
                     title: events[i].summary,
                     meta: _eventMeta(s, names, events[i]),
                     missingCalendar: !names.containsKey(events[i].calendarId),
                     divider: i < events.length - 1,
-                    onRestore: () => _restoreEvent(context, ref, events[i]),
-                    onDelete: () => _permanentDelete(
-                      context,
-                      ref,
-                      events[i].summary,
-                      () => ref.read(hardDeleteEventWithChildrenProvider)(
-                        events[i].id,
+                    busy: _emptying ||
+                        _busyItemKeys.contains(_eventKey(events[i].id)),
+                    onRestore: () => _runItem(
+                      _eventKey(events[i].id),
+                      () => _restoreEvent(context, ref, events[i]),
+                    ),
+                    onDelete: () => _runItem(
+                      _eventKey(events[i].id),
+                      () => _permanentDelete(
+                        context,
+                        ref,
+                        events[i].summary,
+                        () => ref.read(hardDeleteEventWithChildrenProvider)(
+                          events[i].id,
+                        ),
                       ),
                     ),
                   ),
@@ -138,6 +169,16 @@ class R9TrashSettings extends ConsumerWidget {
         ],
       ],
     );
+  }
+
+  Future<void> _runItem(String key, Future<void> Function() action) async {
+    if (_emptying || _busyItemKeys.contains(key)) return;
+    setState(() => _busyItemKeys.add(key));
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _busyItemKeys.remove(key));
+    }
   }
 
   Future<void> _setRetention(WidgetRef ref, int value) async {
@@ -213,7 +254,17 @@ class R9TrashSettings extends ConsumerWidget {
       );
       if (choice == null || !context.mounted) return false;
       if (choice == 'parent' && parent != null) {
-        final parentRestored = await _restoreTodo(context, ref, parent);
+        final parentKey = _todoKey(parent.id);
+        final parentAdded = _busyItemKeys.add(parentKey);
+        if (parentAdded && mounted) setState(() {});
+        bool parentRestored;
+        try {
+          parentRestored = await _restoreTodo(context, ref, parent);
+        } finally {
+          if (parentAdded && mounted) {
+            setState(() => _busyItemKeys.remove(parentKey));
+          }
+        }
         if (!parentRestored || !context.mounted) return false;
       } else if (choice == 'detach') {
         detach = true;
@@ -386,22 +437,26 @@ class R9TrashSettings extends ConsumerWidget {
     WidgetRef ref,
     int count,
   ) async {
+    if (_anyBusy) return;
     final s = context.r9s;
-    final confirmed = await r9Confirm(
-      context,
-      title: s.emptyTrash,
-      body: s.confirmEmptyTrash(count),
-      confirmLabel: s.emptyTrash,
-      danger: true,
-    );
-    if (!confirmed) return;
+    setState(() => _emptying = true);
     try {
+      final confirmed = await r9Confirm(
+        context,
+        title: s.emptyTrash,
+        body: s.confirmEmptyTrash(count),
+        confirmLabel: s.emptyTrash,
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
       await ref.read(emptyTrashProvider)();
       await ref.read(emptyEventTrashProvider)();
       if (context.mounted) r9Toast(context, s.trashEmptied);
     } catch (error) {
       debugPrint('settings: empty trash failed: $error');
       if (context.mounted) r9Toast(context, s.error);
+    } finally {
+      if (mounted) setState(() => _emptying = false);
     }
   }
 }
@@ -462,12 +517,14 @@ class _TrashRetentionRow extends StatelessWidget {
   }
 }
 
-class _TrashRow extends StatefulWidget {
+class _TrashRow extends StatelessWidget {
   const _TrashRow({
+    super.key,
     required this.title,
     required this.meta,
     required this.missingCalendar,
     required this.divider,
+    required this.busy,
     required this.onRestore,
     required this.onDelete,
   });
@@ -476,25 +533,9 @@ class _TrashRow extends StatefulWidget {
   final String meta;
   final bool missingCalendar;
   final bool divider;
-  final Future<void> Function() onRestore;
-  final Future<void> Function() onDelete;
-
-  @override
-  State<_TrashRow> createState() => _TrashRowState();
-}
-
-class _TrashRowState extends State<_TrashRow> {
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await action();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  final bool busy;
+  final VoidCallback onRestore;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -504,7 +545,7 @@ class _TrashRowState extends State<_TrashRow> {
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       decoration: BoxDecoration(
-        border: widget.divider
+        border: divider
             ? Border(bottom: BorderSide(color: ds.lineSoft))
             : null,
       ),
@@ -516,7 +557,7 @@ class _TrashRowState extends State<_TrashRow> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  widget.title,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: R9Type.fieldValue.copyWith(
@@ -526,9 +567,9 @@ class _TrashRowState extends State<_TrashRow> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  widget.meta,
+                  meta,
                   style: R9Type.micro.copyWith(
-                    color: widget.missingCalendar ? ds.warn : ds.muted,
+                    color: missingCalendar ? ds.warn : ds.muted,
                   ),
                 ),
               ],
@@ -538,13 +579,13 @@ class _TrashRowState extends State<_TrashRow> {
           R9Button(
             label: s.restore,
             small: true,
-            onPressed: _busy ? null : () => _run(widget.onRestore),
+            onPressed: busy ? null : onRestore,
           ),
           R9IconButton(
             icon: Icons.delete_outline,
             iconSize: 16,
             tooltip: s.permanentDelete,
-            onPressed: _busy ? null : () => _run(widget.onDelete),
+            onPressed: busy ? null : onDelete,
           ),
         ],
       ),

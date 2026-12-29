@@ -10,8 +10,8 @@ extension R9AiStrings on R9Strings {
   String get aiModeChat => zh ? '对话' : 'Chat';
   String get aiChatEmpty => zh ? '还没有对话' : 'No conversation yet';
   String get aiChatEmptyBody => zh
-      ? '问日程、让它帮你拆解任务，或直接描述你今天的安排。'
-      : 'Ask about your schedule, break a task down, or describe your day.';
+      ? '问日程、拆解待办，或直接描述今天的安排。'
+      : 'Ask about your schedule, break a to-do down, or describe your day.';
   String get aiChatPlaceholder => zh ? '问点什么…' : 'Ask anything…';
   String get aiChatSend => zh ? '发送' : 'Send';
   String get aiChatClear => zh ? '清空对话' : 'Clear chat';
@@ -19,8 +19,8 @@ extension R9AiStrings on R9Strings {
       ? '清空后本轮对话不可恢复。'
       : 'This conversation cannot be recovered after clearing.';
   String get aiChatNeedEnable => zh
-      ? '在线对话当前已关闭。到 AI 配置里打开「启用 AI 助手」开关（控制范围：在线生成与在线对话）并填写模型配置后即可对话；本地规则提案不受影响，始终可用。'
-      : 'Online chat is off. Turn on the “Enable AI assistant” switch in AI configuration (scope: online generation and online chat) and add a model configuration to chat; local rule proposals always work regardless.';
+      ? '在线对话已关闭。在 AI 设置中开启「启用 AI 助手」并填写模型配置即可使用；本地规则提案始终可用。'
+      : 'Online chat is off. Enable “AI assistant” in AI settings and add a model configuration to chat; local rule proposals always work.';
   String get aiChatNeedConfig => zh
       ? '还没有模型配置。填写 Base URL、API Key 与模型后即可对话。'
       : 'No model configured yet. Add a base URL, API key and model to start chatting.';
@@ -58,9 +58,9 @@ extension R9AiStrings on R9Strings {
   String get aiHistory => zh ? '提案记录' : 'Proposal history';
   String get aiNoProposals => zh ? '还没有提案' : 'No proposals yet';
   String get aiNoProposalsBody => zh
-      ? '输入一句话，例如「明天下午三点写论文，提醒我提前 15 分钟」。所有结果都先进入 Review，确认后才写入。'
-      : 'Type a sentence such as “Write the paper tomorrow at 3pm, remind me 15 minutes before”. Everything goes through Review before anything is written.';
-  String get aiReviewTitle => zh ? 'Review 提案' : 'Review proposal';
+      ? '输入一句话，例如「明天下午三点写论文，提醒我提前 15 分钟」。结果会先进入确认提案，确认后才写入。'
+      : 'Type a sentence such as “Write the paper tomorrow at 3pm, remind me 15 minutes before”. Results appear for confirmation before anything is written.';
+  String get aiReviewTitle => zh ? '确认提案' : 'Confirm proposal';
   String get aiApplyAll => zh ? '全部应用' : 'Apply all';
   String get aiItemSkipped => zh ? '跳过' : 'Skipped';
   String get aiItemFailed => zh ? '未写入' : 'Not written';
@@ -123,8 +123,8 @@ extension R9AiStrings on R9Strings {
   String get aiUndoGone =>
       zh ? '对应记录已不在最近历史中' : 'That record has left the recent history';
   String get aiUndoIdentityChanged => zh
-      ? '数据身份已经变化，这条历史不再对应当前数据，撤销已阻止'
-      : 'The data identity has changed, so this entry no longer belongs to the current data. Undo was blocked.';
+      ? '数据已发生变化，无法撤销'
+      : 'Data has changed, so this cannot be undone.';
   String get aiUnnamed => zh ? '未命名事项' : 'Untitled';
   String get aiKindEvent => zh ? '日程' : 'Event';
   String get aiKindTodoDue => zh ? '待办·截止' : 'To-do · due';
@@ -132,8 +132,8 @@ extension R9AiStrings on R9Strings {
   String get aiKindArrange => zh ? '安排' : 'Schedule';
   String get aiKindUnparsed => zh ? '无法解析' : 'Unparsed';
   String get aiReminderNoTarget => zh
-      ? '想为哪条待办提醒？没有找到匹配的待办，也没有可用的定时锚点；相对提醒需要一条带时刻截止的目标，也可以改用绝对时间的提醒。'
-      : 'Which to-do should be reminded? No matching to-do and no timed anchor were found; a relative reminder needs a target with a clock, or use an absolute reminder.';
+      ? '想为哪条待办加提醒？没有找到匹配的待办，也没有带具体时刻的目标；请先指定带时刻的待办，或改用指定日期时间的提醒。'
+      : 'Which to-do should be reminded? No matching to-do with a clock time was found; pick one with a time or set a specific date and time.';
   String get aiUnparsed => zh
       ? '没有找到匹配的待办，也没有识别到日期；请写明日期，或在下方选择目标对象。'
       : 'No matching to-do and no date were found. Name a date, or pick a target below.';
@@ -185,8 +185,8 @@ extension R9AiStrings on R9Strings {
   String get aiNoCalendar =>
       zh ? '还没有日历，无法写入。' : 'No calendar to write into yet.';
   String aiReminderNeedsTime(String title) => zh
-      ? '「$title」没有定时截止，相对提醒未写入；可改为绝对提醒。'
-      : '“$title” has no timed due, so the relative reminder was not written; use an absolute reminder.';
+      ? '「$title」没有具体截止时刻，未写入相对提前提醒；可改为指定时间。'
+      : '“$title” has no due time, so the advance reminder was not written; pick a specific time instead.';
   String get aiEventInvalid => zh
       ? '日程的开始或结束无效，未写入。'
       : 'The event start or end is invalid; nothing was written.';
@@ -200,11 +200,11 @@ extension R9AiStrings on R9Strings {
       ? '「$title」已完成，不能安排。'
       : '“$title” is finished and cannot be scheduled.';
   String aiOccurrenceRequired(String title) => zh
-      ? '「$title」是重复待办；请先在审核里选择这一次的日期，未写入。'
-      : '“$title” repeats; choose which occurrence in review first — nothing was written.';
+      ? '「$title」是重复待办；请先在确认提案中选择本次日期，未写入。'
+      : '“$title” repeats; choose which occurrence to confirm first — nothing was written.';
   String aiOccurrenceInvalid(String title) => zh
-      ? '「$title」选中的日期已不是这个系列的实例；请重新选择这一次。'
-      : 'The chosen date is no longer an instance of “$title”; choose again.';
+      ? '「$title」选中的日期已不在该重复系列中，请重新选择本次。'
+      : 'The chosen date is no longer part of “$title”; choose again.';
   String get aiReminderInvalid => zh
       ? '提醒缺少目标或提前量，未写入。'
       : 'The reminder is missing a target or lead time; nothing was written.';
@@ -212,6 +212,6 @@ extension R9AiStrings on R9Strings {
       ? '「$title」没有截止时间，无法换算提醒，未写入。'
       : '“$title” has no due, so the reminder cannot be computed; nothing was written.';
   String aiReminderDateOnly(String title) => zh
-      ? '「$title」的截止只有日期、没有时刻；相对提醒未写入，可改为绝对提醒。'
-      : '“$title” is due on a date without a clock; the relative reminder was not written — use an absolute reminder.';
+      ? '「$title」的截止只有日期、没有时刻；可改为指定时间提醒。'
+      : '“$title” has a due date without a time; pick a specific time reminder instead.';
 }

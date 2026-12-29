@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
@@ -136,6 +138,11 @@ final searchResultsProvider = FutureProvider.autoDispose
       );
     });
 
+/// Holds the search session key that must remain alive while a detail or
+/// draft opened from Search sits in front of it. Cleared once Search remounts
+/// or the user leaves the return flow.
+final searchKeepAliveProvider = StateProvider<SearchKey?>((ref) => null);
+
 /// One query's live result set.
 ///
 /// §14.4: "load more" appends a page, so it asks the database for the offset
@@ -143,20 +150,45 @@ final searchResultsProvider = FutureProvider.autoDispose
 /// still comes from [searchResultsProvider], which is what tests and any
 /// caller-level override already speak.
 ///
-/// §14.5: returning from Detail refreshes every already-loaded row in one
-/// query each, so an edit made in Detail is visible without collapsing the
-/// list back to the first page or losing the scroll position.
+/// §14.5: live `db.tableUpdates` refreshes already-loaded rows in one query per
+/// kind, so an edit made in Detail (or any background sync) is visible without
+/// collapsing the list back to the first page or losing the scroll position.
 class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
   SearchSession(this._ref, this.query, this.filter)
     : super(const AsyncValue.loading()) {
     _loadFirstPage();
+    _watchTableUpdates();
   }
 
   final Ref _ref;
   final String query;
   final SearchFilter filter;
+  StreamSubscription<Set<TableUpdate>>? _updatesSub;
+  bool _refreshing = false;
+  bool _refreshQueued = false;
 
   SearchKey get _key => (query: query, filter: filter);
+
+  void _watchTableUpdates() {
+    if (query.trim().isEmpty) return;
+    final db = _ref.read(databaseProvider);
+    _updatesSub = db
+        .tableUpdates(TableUpdateQuery.onAllTables([db.todos, db.events]))
+        .listen((_) {
+          if (!mounted) return;
+          // Wait until the first page has settled so overridden
+          // `searchResultsProvider` futures are never raced by a DB query.
+          if (state.valueOrNull == null) return;
+          unawaited(refresh());
+        });
+  }
+
+  @override
+  void dispose() {
+    _updatesSub?.cancel();
+    _updatesSub = null;
+    super.dispose();
+  }
 
   Future<void> _loadFirstPage() async {
     try {
@@ -166,6 +198,60 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
     } catch (error, stack) {
       if (!mounted) return;
       state = AsyncValue.error(error, stack);
+    }
+  }
+
+  /// Refreshes all currently loaded rows without collapsing loaded pages back
+  /// to the first page.
+  Future<void> refresh() async {
+    if (!mounted || query.trim().isEmpty) return;
+    if (_refreshing) {
+      _refreshQueued = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      do {
+        _refreshQueued = false;
+        final current = state.valueOrNull;
+        if (current == null) {
+          await _loadFirstPage();
+          continue;
+        }
+        final db = _ref.read(databaseProvider);
+        final eventLimit = current.events.length > kSearchPageSize
+            ? current.events.length
+            : kSearchPageSize;
+        final todoLimit = current.todos.length > kSearchPageSize
+            ? current.todos.length
+            : kSearchPageSize;
+        final events = await db.eventsDao.searchEvents(
+          query,
+          limit: eventLimit + 1,
+          filter: filter,
+        );
+        final todos = await db.todosDao.searchTodos(
+          query,
+          limit: todoLimit + 1,
+          filter: filter,
+        );
+        if (!mounted) return;
+        final hasMoreEvents = events.length > eventLimit;
+        final hasMoreTodos = todos.length > todoLimit;
+        state = AsyncValue.data(
+          SearchResults(
+            hasMoreEvents ? events.sublist(0, eventLimit) : events,
+            hasMoreTodos ? todos.sublist(0, todoLimit) : todos,
+            hasMoreEvents: hasMoreEvents,
+            hasMoreTodos: hasMoreTodos,
+            query: current.query,
+          ),
+        );
+      } while (_refreshQueued && mounted);
+    } catch (_) {
+      // Keep the rows already shown if a background refresh fails.
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -227,5 +313,26 @@ class SearchSession extends StateNotifier<AsyncValue<SearchResults>> {
 
 final searchSessionProvider = StateNotifierProvider.autoDispose
     .family<SearchSession, AsyncValue<SearchResults>, SearchKey>((ref, key) {
+      KeepAliveLink? keepAlive;
+      void syncKeepAlive() {
+        final active = ref.read(searchKeepAliveProvider);
+        final matches = active == key;
+        if (matches && keepAlive == null) {
+          keepAlive = ref.keepAlive();
+        } else if (!matches && keepAlive != null) {
+          keepAlive!.close();
+          keepAlive = null;
+        }
+      }
+
+      syncKeepAlive();
+      ref.listen<SearchKey?>(
+        searchKeepAliveProvider,
+        (_, __) => syncKeepAlive(),
+      );
+      ref.onDispose(() {
+        keepAlive?.close();
+        keepAlive = null;
+      });
       return SearchSession(ref, key.query.trim(), key.filter);
     });

@@ -1256,5 +1256,33 @@ void main() {
         expect(hierarchy.ancestorPath(leakedPersonalGrandchildId), isEmpty);
       },
     );
+
+    test('liveTodoProvider emits null after soft delete', () async {
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final todoId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Watch me',
+            ),
+          );
+
+      final sub = container.listen<AsyncValue<Todo?>>(
+        liveTodoProvider(todoId),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final initial = await container.read(liveTodoProvider(todoId).future);
+      expect(initial?.id, todoId);
+
+      await container.read(deleteTodoProvider).call(todoId);
+      await waitUntil(() => sub.read().valueOrNull == null);
+
+      expect(sub.read().valueOrNull == null, true);
+    });
   });
 }

@@ -259,6 +259,9 @@ class _R9PlanningPanelState extends ConsumerState<R9PlanningPanel> {
                     ),
                   )
                 : ListView(
+                    key: const PageStorageKey<String>(
+                      'calendar-planning-rail',
+                    ),
                     padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
                     children: [
                       for (final entry in groups.entries)
@@ -718,9 +721,7 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
+    return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -791,6 +792,9 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                     ),
                   )
                 : ListView(
+                    key: const PageStorageKey<String>(
+                      'calendar-planning-sheet',
+                    ),
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
                     children: [
@@ -882,7 +886,6 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                   ),
           ),
         ],
-      ),
     );
   }
 }

@@ -178,7 +178,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notifications => 'Notifications';
 
   @override
-  String get appearance => 'General';
+  String get appearance => 'Appearance';
 
   @override
   String get theme => 'Theme';
@@ -451,6 +451,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get snooze => 'Snooze';
+
+  @override
+  String get snoozeOneHour => 'Snooze 1h';
+
+  @override
+  String get reminderChannelDescription => 'Notifications for calendar events and to-dos';
 
   @override
   String get feedback => 'Feedback';

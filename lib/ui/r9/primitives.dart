@@ -141,7 +141,8 @@ class R9IconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
-    final button = SizedBox(
+    final disabled = onPressed == null;
+    final core = SizedBox(
       width: size,
       height: size,
       child: Material(
@@ -149,13 +150,21 @@ class R9IconButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: InkWell(
           borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
-          hoverColor: ds.surface2,
+          hoverColor: disabled ? Colors.transparent : ds.surface2,
           onTap: onPressed,
-          child: Icon(icon, size: iconSize, color: ds.muted),
+          child: Icon(
+            icon,
+            size: iconSize,
+            color: disabled ? ds.faint.withValues(alpha: 0.45) : ds.muted,
+          ),
         ),
       ),
     );
-    return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
+    return Semantics(
+      button: true,
+      enabled: !disabled,
+      child: tooltip == null ? core : Tooltip(message: tooltip!, child: core),
+    );
   }
 }
 
@@ -290,7 +299,11 @@ class R9Button extends StatelessWidget {
                   : MainAxisAlignment.start,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: small ? 12 : 13, color: fg),
+                  Icon(
+                    icon,
+                    size: small ? 12 : 13,
+                    color: disabled ? fg.withValues(alpha: 0.6) : fg,
+                  ),
                   const SizedBox(width: 5),
                 ],
                 Flexible(
@@ -583,20 +596,28 @@ class _Segment extends StatelessWidget {
 }
 
 class R9Switch extends StatelessWidget {
-  const R9Switch({super.key, required this.value, required this.onChanged});
+  const R9Switch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
 
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
+    final disabled = !enabled || onChanged == null;
     return Semantics(
       button: true,
       toggled: value,
+      enabled: !disabled,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => onChanged(!value),
+        onTap: disabled ? null : () => onChanged!(!value),
         // The visual track stays compact (38×22), but the touch target is the
         // phone minimum 44×44. Rows that already flip on a whole-row tap keep
         // doing so; this only makes standalone switches reachable.
@@ -604,31 +625,36 @@ class R9Switch extends StatelessWidget {
           width: 44,
           height: 44,
           child: Center(
-            child: AnimatedContainer(
-              duration: R9Motion.of(context, R9Motion.fast),
-              curve: R9Motion.enter,
-              // base.css `button.sw`: 38×22 track, 18px knob, accent when on. The
-              // prototype's every real toggle is a <button class="sw">, so it takes
-              // the accent fill — the ink variant only styled the 6px meta dot.
-              width: 38,
-              height: 22,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: value ? ds.primary : ds.surface3,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: value ? ds.primary : ds.line),
-              ),
-              child: AnimatedAlign(
+            child: Opacity(
+              opacity: disabled ? 0.45 : 1.0,
+              child: AnimatedContainer(
                 duration: R9Motion.of(context, R9Motion.fast),
                 curve: R9Motion.enter,
-                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: value ? ds.onPrimary : ds.surface,
-                    shape: BoxShape.circle,
-                    boxShadow: R9Shadows.one(context),
+                // base.css `button.sw`: 38×22 track, 18px knob, accent when on. The
+                // prototype's every real toggle is a <button class="sw">, so it takes
+                // the accent fill — the ink variant only styled the 6px meta dot.
+                width: 38,
+                height: 22,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: value ? ds.primary : ds.surface3,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: value ? ds.primary : ds.line),
+                ),
+                child: AnimatedAlign(
+                  duration: R9Motion.of(context, R9Motion.fast),
+                  curve: R9Motion.enter,
+                  alignment: value
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: value ? ds.onPrimary : ds.surface,
+                      shape: BoxShape.circle,
+                      boxShadow: R9Shadows.one(context),
+                    ),
                   ),
                 ),
               ),
@@ -1494,6 +1520,7 @@ Future<T?> showR9Sheet<T>(
   required WidgetBuilder builder,
   bool isScrollControlled = true,
   bool desktopDialog = false,
+  bool enableDrag = true,
 }) {
   final desktop = context.r9Desktop;
   if (desktop && desktopDialog) {
@@ -1518,6 +1545,7 @@ Future<T?> showR9Sheet<T>(
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
+    enableDrag: enableDrag,
     sheetAnimationStyle: R9Motion.sheetStyle(context),
     // Modal routes sit in the root Navigator, outside the shell's SafeArea.
     // Keep every shared sheet clear of the status bar and gesture/navigation
@@ -1532,12 +1560,18 @@ Future<T?> showR9Sheet<T>(
       ),
     ),
     // useSafeArea only clears the top and sides; the sheet itself runs under
-    // the gesture/navigation bar, so its content needs the bottom inset.
-    builder: (sheetContext) => SafeArea(
-      top: false,
-      left: false,
-      right: false,
-      child: Builder(builder: builder),
+    // the gesture/navigation bar and behind the soft keyboard, so wrap with
+    // viewInsets and bottom SafeArea here once for all callers.
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+      ),
+      child: SafeArea(
+        top: false,
+        left: false,
+        right: false,
+        child: Builder(builder: builder),
+      ),
     ),
   );
 }

@@ -55,6 +55,9 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   bool _s3Saving = false;
   bool _s3Testing = false;
   bool _switchingSource = false;
+  bool _syncing = false;
+  bool _clearing = false;
+  bool _confirmingClear = false;
   String? _davError;
   String? _davNotice;
   String? _s3Error;
@@ -178,7 +181,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     CloudSyncSource source,
   ) {
     final busy =
-        _switchingSource || _davSaving || _davTesting || _s3Saving || _s3Testing;
+        _switchingSource ||
+        _davSaving ||
+        _davTesting ||
+        _s3Saving ||
+        _s3Testing ||
+        _syncing ||
+        _clearing;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,7 +242,9 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
         _davSaving ||
         _davTesting ||
         _s3Saving ||
-        _s3Testing) {
+        _s3Testing ||
+        _syncing ||
+        _clearing) {
       return;
     }
     final current =
@@ -263,7 +274,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     R9SyncState syncState,
     CloudWebDavConfig? config,
   ) {
-    final busy = _davSaving || _davTesting;
+    final busy = _davSaving || _davTesting || _syncing || _clearing;
     final statusText = _statusText(s, syncState);
     final failure = _webDavFailure(s, sync);
     return Column(
@@ -427,6 +438,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _testWebDav() async {
+    if (_davTesting || _davSaving || _syncing || _clearing) return;
     final s = context.r9s;
     final config = _buildValidatedWebDavConfig(s);
     if (config == null) return;
@@ -461,7 +473,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     }
   }
 
-  Future<bool> _saveWebDav({required bool notify}) async {
+  Future<bool> _saveWebDav({
+    required bool notify,
+    bool ignoreSyncGuard = false,
+  }) async {
+    if (_davSaving || _davTesting || _clearing || (!ignoreSyncGuard && _syncing)) {
+      return false;
+    }
     final s = context.r9s;
     final config = _buildValidatedWebDavConfig(s);
     if (config == null) return false;
@@ -484,12 +502,25 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _syncWebDavNow() async {
+    if (_syncing || _davSaving || _davTesting || _clearing) return;
     final s = context.r9s;
-    if (!await _saveWebDav(notify: false)) return;
-    final ok = await ref.read(cloudSyncControllerProvider).syncNow();
-    if (!ok && mounted) {
-      final failure = _webDavFailure(s, ref.read(cloudSyncStatusProvider));
-      r9Toast(context, failure ?? s.error);
+    setState(() => _syncing = true);
+    try {
+      if (!await _saveWebDav(notify: false, ignoreSyncGuard: true)) return;
+      final ok = await ref.read(cloudSyncControllerProvider).syncNow();
+      if (!ok && mounted) {
+        final failure = _webDavFailure(s, ref.read(cloudSyncStatusProvider));
+        r9Toast(context, failure ?? s.error);
+      }
+    } catch (error) {
+      debugPrint('settings: sync WebDAV failed: $error');
+      if (mounted) {
+        final message = _webDavErrorMessage(s, '$error');
+        setState(() => _davError = message);
+        r9Toast(context, message);
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -497,27 +528,47 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     BuildContext context,
     R9SettingsStrings s,
   ) async {
-    final confirmed = await r9Confirm(
-      context,
-      title: s.webDavClearTitle,
-      body: s.webDavClearBody,
-      confirmLabel: s.webDavClear,
-      danger: true,
-    );
-    if (!confirmed) return;
-    await ref.read(cloudSyncControllerProvider).clearWebDav();
-    if (!mounted) return;
-    setState(() {
-      _davUrl.clear();
-      _davPath.text = CloudWebDavConfig.defaultDocumentPath;
-      _davUser.clear();
-      _davSecret.clear();
-      _davPassphrase.clear();
-      _davError = null;
-      _davNotice = null;
-      _davSeeded = false;
-    });
-    if (context.mounted) r9Toast(context, s.webDavCleared);
+    if (_confirmingClear || _clearing || _syncing || _davSaving || _davTesting) {
+      return;
+    }
+    _confirmingClear = true;
+    final bool confirmed;
+    try {
+      confirmed = await r9Confirm(
+        context,
+        title: s.webDavClearTitle,
+        body: s.webDavClearBody,
+        confirmLabel: s.webDavClear,
+        danger: true,
+      );
+    } finally {
+      _confirmingClear = false;
+    }
+    if (!confirmed || !mounted) return;
+    setState(() => _clearing = true);
+    try {
+      await ref.read(cloudSyncControllerProvider).clearWebDav();
+      if (!mounted) return;
+      setState(() {
+        _davUrl.clear();
+        _davPath.text = CloudWebDavConfig.defaultDocumentPath;
+        _davUser.clear();
+        _davSecret.clear();
+        _davPassphrase.clear();
+        _davError = null;
+        _davNotice = null;
+        _davSeeded = false;
+      });
+      if (context.mounted) r9Toast(context, s.webDavCleared);
+    } catch (error) {
+      debugPrint('settings: clear WebDAV config failed: $error');
+      if (mounted) {
+        setState(() => _davError = s.error);
+        if (context.mounted) r9Toast(context, s.error);
+      }
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
   }
 
   String? _webDavFailure(R9SettingsStrings s, SyncStatus sync) {
@@ -549,7 +600,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     R9SyncState syncState,
     CloudS3Config? config,
   ) {
-    final busy = _s3Saving || _s3Testing;
+    final busy = _s3Saving || _s3Testing || _syncing || _clearing;
     final statusText = _statusText(s, syncState);
     final failure = _s3Failure(s, sync);
     return Column(
@@ -736,6 +787,7 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _testS3() async {
+    if (_s3Testing || _s3Saving || _syncing || _clearing) return;
     final s = context.r9s;
     final config = _buildValidatedS3Config(s);
     if (config == null) return;
@@ -768,7 +820,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     }
   }
 
-  Future<bool> _saveS3({required bool notify}) async {
+  Future<bool> _saveS3({
+    required bool notify,
+    bool ignoreSyncGuard = false,
+  }) async {
+    if (_s3Saving || _s3Testing || _clearing || (!ignoreSyncGuard && _syncing)) {
+      return false;
+    }
     final s = context.r9s;
     final config = _buildValidatedS3Config(s);
     if (config == null) return false;
@@ -791,40 +849,73 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _syncS3Now() async {
+    if (_syncing || _s3Saving || _s3Testing || _clearing) return;
     final s = context.r9s;
-    if (!await _saveS3(notify: false)) return;
-    final ok = await ref.read(cloudSyncControllerProvider).syncNow();
-    if (!ok && mounted) {
-      final failure = _s3Failure(s, ref.read(cloudSyncStatusProvider));
-      r9Toast(context, failure ?? s.error);
+    setState(() => _syncing = true);
+    try {
+      if (!await _saveS3(notify: false, ignoreSyncGuard: true)) return;
+      final ok = await ref.read(cloudSyncControllerProvider).syncNow();
+      if (!ok && mounted) {
+        final failure = _s3Failure(s, ref.read(cloudSyncStatusProvider));
+        r9Toast(context, failure ?? s.error);
+      }
+    } catch (error) {
+      debugPrint('settings: sync S3 failed: $error');
+      if (mounted) {
+        final message = _s3ErrorMessage(s, '$error');
+        setState(() => _s3Error = message);
+        r9Toast(context, message);
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
   Future<void> _clearS3(BuildContext context, R9SettingsStrings s) async {
-    final confirmed = await r9Confirm(
-      context,
-      title: s.s3ClearTitle,
-      body: s.s3ClearBody,
-      confirmLabel: s.s3Clear,
-      danger: true,
-    );
-    if (!confirmed) return;
-    await ref.read(cloudSyncControllerProvider).clearS3();
-    if (!mounted) return;
-    setState(() {
-      _s3Endpoint.clear();
-      _s3Region.text = CloudS3Config.defaultRegion;
-      _s3Bucket.clear();
-      _s3Prefix.clear();
-      _s3AccessKey.clear();
-      _s3SecretKey.clear();
-      _s3Passphrase.clear();
-      _s3ForcePathStyle = true;
-      _s3Error = null;
-      _s3Notice = null;
-      _s3Seeded = false;
-    });
-    if (context.mounted) r9Toast(context, s.s3Cleared);
+    if (_confirmingClear || _clearing || _syncing || _s3Saving || _s3Testing) {
+      return;
+    }
+    _confirmingClear = true;
+    final bool confirmed;
+    try {
+      confirmed = await r9Confirm(
+        context,
+        title: s.s3ClearTitle,
+        body: s.s3ClearBody,
+        confirmLabel: s.s3Clear,
+        danger: true,
+      );
+    } finally {
+      _confirmingClear = false;
+    }
+    if (!confirmed || !mounted) return;
+    setState(() => _clearing = true);
+    try {
+      await ref.read(cloudSyncControllerProvider).clearS3();
+      if (!mounted) return;
+      setState(() {
+        _s3Endpoint.clear();
+        _s3Region.text = CloudS3Config.defaultRegion;
+        _s3Bucket.clear();
+        _s3Prefix.clear();
+        _s3AccessKey.clear();
+        _s3SecretKey.clear();
+        _s3Passphrase.clear();
+        _s3ForcePathStyle = true;
+        _s3Error = null;
+        _s3Notice = null;
+        _s3Seeded = false;
+      });
+      if (context.mounted) r9Toast(context, s.s3Cleared);
+    } catch (error) {
+      debugPrint('settings: clear S3 config failed: $error');
+      if (mounted) {
+        setState(() => _s3Error = s.error);
+        if (context.mounted) r9Toast(context, s.error);
+      }
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
   }
 
   String? _s3Failure(R9SettingsStrings s, SyncStatus sync) {
@@ -986,13 +1077,26 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
             R9Button(
               label: s.syncNow,
               icon: Icons.sync,
-              onPressed: () => _syncNow(context, s),
+              onPressed: _syncing || state.busy
+                  ? null
+                  : () => _syncNow(context, s),
             ),
             const SizedBox(width: 8),
             R9Button(
               label: s.devices,
               onPressed: () => _showDevices(context, s),
             ),
+            if (_syncing) ...[
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: ds.primary,
+                ),
+              ),
+            ],
           ],
         ),
         if (sync.lastFailure == SyncFailure.authRequired) ...[
@@ -1047,12 +1151,21 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   }
 
   Future<void> _syncNow(BuildContext context, R9SettingsStrings s) async {
+    if (_syncing) return;
     final engine = ref.read(syncEngineProvider);
     if (engine == null) {
       r9Toast(context, s.error);
       return;
     }
-    await engine.requestRound();
+    setState(() => _syncing = true);
+    try {
+      await engine.requestRound();
+    } catch (error) {
+      debugPrint('settings: server sync failed: $error');
+      if (context.mounted) r9Toast(context, s.error);
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
   }
 
   Future<void> _logout(BuildContext context, R9SettingsStrings s) async {

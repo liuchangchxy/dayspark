@@ -57,6 +57,7 @@ Future<R9ProposalApplyResult?> showR9ProposalReview(
   return showR9Sheet<R9ProposalApplyResult>(
     context,
     desktopDialog: true,
+    enableDrag: false,
     builder: (sheetContext) => _ReviewCard(sentence: sentence, items: items),
   );
 }
@@ -81,26 +82,73 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
   final _due = <int, TextEditingController>{};
   final _place = <int, TextEditingController>{};
   final _alloc = <int, TextEditingController>{};
+  final _initialSkips = <int, bool>{};
+  final _initialOccurrences = <int, DateTime?>{};
+  final _initialTexts = <TextEditingController, String>{};
   final _errors = <int, String>{};
   String? _applyError;
   bool _busy = false;
+  bool _lastDirty = false;
+
+  void _registerController(TextEditingController controller) {
+    _initialTexts[controller] = controller.text.trim();
+    controller.addListener(_onFieldChanged);
+  }
+
+  void _onFieldChanged() {
+    final dirty = _isDirty;
+    if (dirty == _lastDirty) return;
+    _lastDirty = dirty;
+    if (mounted) setState(() {});
+  }
+
+  bool get _isDirty {
+    for (var i = 0; i < _items.length; i++) {
+      if (_items[i].skip != _initialSkips[i]) return true;
+      if (_items[i].occurrenceDate?.millisecondsSinceEpoch !=
+          _initialOccurrences[i]?.millisecondsSinceEpoch) {
+        return true;
+      }
+    }
+    for (final entry in _initialTexts.entries) {
+      if (entry.key.text.trim() != entry.value) return true;
+    }
+    return false;
+  }
+
+  Future<void> _requestClose() async {
+    if (_busy) return;
+    if (!_isDirty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final discard = await confirmR9EditorDiscard(context);
+    if (discard && mounted) Navigator.of(context).pop();
+  }
 
   @override
   void initState() {
     super.initState();
     for (var i = 0; i < _items.length; i++) {
       final item = _items[i];
+      _initialSkips[i] = item.skip;
+      _initialOccurrences[i] = item.occurrenceDate;
       if (item.kind == R9ProposalKind.todo ||
           item.kind == R9ProposalKind.event) {
         _title[i] = TextEditingController(text: item.title);
+        _registerController(_title[i]!);
       }
       if (item.kind == R9ProposalKind.event) {
         _start[i] = TextEditingController(text: _stamp(item.eventStart));
         _end[i] = TextEditingController(text: _stamp(item.eventEnd));
         _place[i] = TextEditingController(text: item.location);
+        _registerController(_start[i]!);
+        _registerController(_end[i]!);
+        _registerController(_place[i]!);
       }
       if (item.kind == R9ProposalKind.todo) {
         _due[i] = TextEditingController(text: _dueText(item));
+        _registerController(_due[i]!);
       }
       if (item.kind == R9ProposalKind.allocation) {
         _alloc[i] = TextEditingController(
@@ -108,6 +156,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
               '${_stamp(item.allocStart)!.replaceFirst(' ', ' ')}'
               '–${_clock(item.allocEnd)}',
         );
+        _registerController(_alloc[i]!);
       }
     }
   }
@@ -116,6 +165,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
   void dispose() {
     for (final list in [_title, _start, _end, _due, _place, _alloc]) {
       for (final controller in list.values) {
+        controller.removeListener(_onFieldChanged);
         controller.dispose();
       }
     }
@@ -248,6 +298,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
   }
 
   Future<void> _pickOccurrence(int index) async {
+    if (_busy) return;
     final item = _items[index];
     final todoId = item.todoId;
     if (todoId == null) return;
@@ -344,8 +395,13 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
     // While the batch is writing, the card must not be dismissed by the close
     // button, the barrier or a back gesture: that would hide the only place
     // the result can be shown.
+    final isDirty = _isDirty;
+    _lastDirty = isDirty;
     return PopScope(
-      canPop: !_busy,
+      canPop: !_busy && !isDirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) _requestClose();
+      },
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -364,7 +420,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                   icon: Icons.close,
                   iconSize: 15,
                   tooltip: r9s.close,
-                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                  onPressed: _busy ? null : _requestClose,
                 ),
               ],
             ),
@@ -418,7 +474,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
               children: [
                 R9Button(
                   label: s.cancel,
-                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                  onPressed: _busy ? null : _requestClose,
                 ),
                 const Spacer(),
                 R9Button(
@@ -464,7 +520,9 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                 icon: item.skip ? Icons.add : Icons.close,
                 iconSize: 12,
                 tooltip: item.skip ? r9s.aiRestoreItem : r9s.aiSkipItem,
-                onPressed: () => setState(() => item.skip = !item.skip),
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => item.skip = !item.skip),
               ),
             ],
           ),
@@ -593,7 +651,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                           ? r9s.aiChooseOccurrence
                           : r9s.aiFieldTime,
                       small: true,
-                      onPressed: () => _pickOccurrence(index),
+                      onPressed: _busy ? null : () => _pickOccurrence(index),
                     ),
                   ],
                 ),
@@ -665,6 +723,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
     final ds = context.r9;
     return TextField(
       controller: controller,
+      enabled: !_busy,
       onChanged: onChanged,
       textAlign: TextAlign.right,
       style: R9Type.fieldValue.copyWith(color: ds.ink),

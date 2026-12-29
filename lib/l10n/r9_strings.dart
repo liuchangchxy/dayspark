@@ -129,7 +129,7 @@ class R9Strings {
   String rolloverTitle(int count) =>
       zh ? '有 $count 项昨日未完成' : '$count unfinished from earlier days';
   String get rolloverBody => zh
-      ? '可把截止日改到今天并置顶；重复任务请在「已遗漏」中补做本次。'
+      ? '可把截止日改到今天并置顶；重复待办请在「已遗漏」中补做本次。'
       : 'Move their deadline to today and pin them; make up recurring ones from Missed.';
   String get rolloverMoveAll => zh ? '全部移至今天' : 'Move all to today';
   String get rolloverChoose => zh ? '选择' : 'Choose';
@@ -165,7 +165,7 @@ class R9Strings {
   String deselectTodo(String summary) =>
       zh ? '取消选择 $summary' : 'Deselect $summary';
   String batchLockedHint(int count) =>
-      zh ? '$count 项重复实例不可选' : '$count repeating instances can’t be selected';
+      zh ? '$count 项重复待办不可选' : '$count repeating items can’t be selected';
   String get batchComplete => zh ? '完成' : 'Complete';
   String get batchDelete => zh ? '删除' : 'Delete';
   String get batchSetDue => zh ? '改截止日期' : 'Change due date';
@@ -209,8 +209,9 @@ class R9Strings {
       ? '部分重复待办无法展开，请打开待办检查重复设置'
       : 'Some repeating tasks could not be expanded. Open them to check their repeat settings.';
   String get todayLoadError => zh ? '今天暂时读不出来' : 'Today is unavailable';
-  String localDataError(Object error) =>
-      zh ? '本地数据打开失败。$error' : 'Local data could not be opened. $error';
+  String localDataError(Object error) => zh
+      ? '本地数据暂时无法打开，请重启应用后重试。'
+      : 'Local data could not be opened right now. Restart the app and try again.';
   String get nothingRunning =>
       zh ? '今天没有进行中的日程' : 'Nothing on the clock right now';
   String get blankPartOfToday =>
@@ -248,7 +249,7 @@ class R9Strings {
   String movedToTrash(String summary) =>
       zh ? '已移到回收站：$summary' : 'Moved to trash: $summary';
   String skippedInstance(String summary) =>
-      zh ? '已跳过本次：$summary' : 'Skipped this instance: $summary';
+      zh ? '已跳过本次：$summary' : 'Skipped this occurrence: $summary';
   String unplannedDoor(int count) =>
       zh ? '还有 $count 个未安排待办' : '$count unscheduled to-dos waiting';
   String get pickOneForToday => zh ? '挑一件安排到今天' : 'Pick one for today';
@@ -298,7 +299,7 @@ class R9Strings {
       zh ? '$date $start 已安排' : 'Planned $date $start';
   String missedTimesMobile(int count) => zh ? '遗漏 $count 次' : 'Missed $count';
   String get chooseOccurrenceToComplete =>
-      zh ? '选择要完成的实例' : 'Choose which occurrence to complete';
+      zh ? '选择要完成的本次' : 'Choose which occurrence to complete';
   String get seriesLastOne => zh ? '这是最后一次' : 'Last one';
   String seriesRemaining(int count) => zh ? '还剩 $count 次' : '$count left';
   String get seriesEnded => zh ? '系列已结束' : 'Series ended';
@@ -312,7 +313,7 @@ class R9Strings {
   String get add => zh ? '添加' : 'Add';
   String added(String summary) => zh ? '已添加：$summary' : 'Added: $summary';
   String saveFailed(Object error) =>
-      zh ? '保存失败：$error' : 'Could not save: $error';
+      zh ? '保存失败，请重试。' : 'Could not save. Please try again.';
   String get composerTodoHint => zh ? '要做什么？' : 'What needs doing?';
   String get composerEventHint => zh ? '日程标题' : 'Event title';
   String get createTodoAction => zh ? '创建待办' : 'Create to-do';
@@ -398,8 +399,8 @@ class R9Strings {
       ? '提醒时间已过，请选择未来时间或移除提醒'
       : 'Reminder time has passed; choose a future time or remove it';
   String get planOutsideRule => zh
-      ? '这段计划不在当前重复规则的任何实例上；请调整计划日期或重复规则后再创建。'
-      : 'That plan does not fall on any instance of the repeat rule. Adjust the date or the rule, then create.';
+      ? '这段计划不在当前重复规则的任何重复日期上；请调整计划日期或重复规则后再创建。'
+      : 'That plan does not fall on any occurrence of the repeat rule. Adjust the date or the rule, then create.';
   String get planRuleMismatchTitle =>
       zh ? '计划与重复规则不符' : 'Plan does not match the repeat rule';
   String get adjustPlan => zh ? '返回修改' : 'Adjust';
@@ -470,8 +471,8 @@ class R9Strings {
       zh ? '日程标题 · 备注 · 地点' : 'Event title · notes · place';
   String get searchHintTag => zh ? '日历名 · 标签名' : 'Calendar name · tag name';
   String get searchNoFakeRecent => zh
-      ? '空查询不会出现伪造的「最近搜索」；附件文件名不参与搜索。'
-      : 'An empty query shows no fake “recent searches”, and attachment file names are not searched.';
+      ? '输入关键词开始搜索标题、备注、地点或标签。'
+      : 'Type a keyword to search titles, notes, places or tags.';
   String get searchCreateTodo => zh ? '新建待办' : 'New to-do';
   String get searchCreateEvent => zh ? '新建日程' : 'New event';
   String searchCreateHint(String query) => zh
@@ -496,8 +497,8 @@ class R9Strings {
   String get searchFailed =>
       zh ? '搜索没有完成，请重试' : 'The search could not finish. Please retry.';
   String get searchFailedBody => zh
-      ? '这不是“没有结果”。数据仍在，只是这次查询失败了。'
-      : 'This is not “no results”. The data is still there — this query failed.';
+      ? '搜索失败，数据没有丢失，请重试。'
+      : 'Search failed. Your data is safe — please try again.';
 
   // ── Search filters (R12 B3.4) ────────────────────────────────────────────
   String get searchFilter => zh ? '筛选' : 'Filter';

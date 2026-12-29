@@ -1048,8 +1048,65 @@ void openR9Capture(WidgetRef ref, R9ComposerSeed seed) {
   openR9Composer(ref, seed);
 }
 
-/// R12 §6.8 L0 cancel: a resumed live draft survives; an untouched capture
-/// draft is discarded. Either way the surface closes.
+/// Tracks a Settings section opened directly from the live composer (for
+/// example "Manage templates") so leaving that screen restores the composer
+/// draft regardless of whether the user tapped Back, 返回工作区, or Escape.
+class R9ComposerReturnSectionNotifier extends Notifier<String?> {
+  bool _disposed = false;
+
+  @override
+  String? build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    ref.listen<R9Workspace>(r9WorkspaceProvider, (previous, next) {
+      final section = state;
+      if (section == null) return;
+      final wasOrigin =
+          previous?.overlay == R9Overlay.settings &&
+          previous?.settingsSection == section;
+      if (wasOrigin &&
+          next.overlay == R9Overlay.settings &&
+          next.settingsSection != section) {
+        state = null;
+        return;
+      }
+      if (wasOrigin &&
+          next.overlay != R9Overlay.settings &&
+          next.overlay != R9Overlay.none) {
+        state = null;
+        return;
+      }
+      if (previous?.overlay == R9Overlay.settings &&
+          next.overlay == R9Overlay.none) {
+        state = null;
+        if (next.hasDetail || next.view == R9View.me) return;
+        Future.microtask(() {
+          if (_disposed) return;
+          final ws = ref.read(r9WorkspaceProvider);
+          if (ref.read(r9ComposerProvider) != null &&
+              ws.overlay == R9Overlay.none &&
+              !ws.hasDetail &&
+              ws.view != R9View.me) {
+            ref.read(r9ComposerOpenProvider.notifier).state = true;
+          }
+        });
+      }
+    });
+    return null;
+  }
+
+  void mark(String settingsSection) => state = settingsSection;
+  void clear() => state = null;
+}
+
+final r9ComposerReturnSectionProvider =
+    NotifierProvider<R9ComposerReturnSectionNotifier, String?>(
+      R9ComposerReturnSectionNotifier.new,
+    );
+
+/// R12 §6.8 L0 cancel: a resumed live draft or a capture draft with user
+/// content survives (minimized); an untouched empty capture draft is discarded.
+/// Either way the surface closes.
 void cancelR9Capture(WidgetRef ref) => cancelR9CaptureWith(ref.read);
 
 /// Same as [cancelR9Capture] for callers that only hold a provider `read`
@@ -1057,7 +1114,7 @@ void cancelR9Capture(WidgetRef ref) => cancelR9CaptureWith(ref.read);
 void cancelR9CaptureWith(R9ProviderRead read) {
   if (!read(r9ComposerOpenProvider)) return;
   final draft = read(r9ComposerProvider);
-  if (draft != null && draft.captureResumed) {
+  if (draft != null && (draft.captureResumed || draft.hasContent)) {
     read(r9ComposerProvider.notifier).update(
       (d) =>
           d.copyWith(capture: false, captureResumed: false, captureDate: null),

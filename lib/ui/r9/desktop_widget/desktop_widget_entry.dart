@@ -57,12 +57,6 @@ Future<void> runDesktopWidgetEntry(List<String> args) async {
   final container = ProviderContainer(
     overrides: [databaseProvider.overrideWithValue(db)],
   );
-  final controller = WidgetEngineController(
-    instanceId: instanceId,
-    db: db,
-    container: container,
-  );
-  controller.attachChannel();
   var appearance = (
     mode: ThemeMode.system,
     accent: AppAccent.terracotta,
@@ -80,16 +74,34 @@ Future<void> runDesktopWidgetEntry(List<String> args) async {
   } on Object catch (error) {
     debugPrint('desktop_widget: appearance read failed: $error');
   }
+  final initialAppearance = DesktopWidgetAppearance(
+    locale: locale,
+    themeMode: appearance.mode,
+    accent: appearance.accent,
+    style: appearance.style,
+    textScale: appearance.textScale,
+  );
+  final appearanceNotifier = ValueNotifier<DesktopWidgetAppearance>(
+    initialAppearance,
+  );
+  final controller = WidgetEngineController(
+    instanceId: instanceId,
+    db: db,
+    container: container,
+    appearanceNotifier: appearanceNotifier,
+  );
+  controller.attachChannel();
   runApp(
     UncontrolledProviderScope(
       container: container,
       child: DesktopWidgetApp(
         controller: controller,
-        locale: locale,
-        themeMode: appearance.mode,
-        accent: appearance.accent,
-        style: appearance.style,
-        textScale: appearance.textScale,
+        locale: initialAppearance.locale,
+        themeMode: initialAppearance.themeMode,
+        accent: initialAppearance.accent,
+        style: initialAppearance.style,
+        textScale: initialAppearance.textScale,
+        appearanceListenable: appearanceNotifier,
       ),
     ),
   );
@@ -200,12 +212,14 @@ class WidgetEngineController extends ChangeNotifier
     required this.instanceId,
     required this.db,
     required this.container,
+    this.appearanceNotifier,
   }) : actions = DesktopWidgetActions(db: db, container: container);
 
   final String instanceId;
   final AppDatabase db;
   final ProviderContainer container;
   final DesktopWidgetActions actions;
+  final ValueNotifier<DesktopWidgetAppearance>? appearanceNotifier;
 
   bool _alwaysOnTop = true;
   bool _locked = false;
@@ -233,11 +247,44 @@ class WidgetEngineController extends ChangeNotifier
             _notify();
           }
         case 'refresh':
-          _notify();
+          unawaited(_reloadAndNotify());
       }
       return null;
     });
     unawaited(_invoke('ready'));
+  }
+
+  Future<void> _reloadAndNotify() async {
+    if (_disposed) return;
+    await _reloadAppearanceAndLocale();
+    _notify();
+  }
+
+  Future<void> _reloadAppearanceAndLocale() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final code = prefs.getString(appLocalePrefKey);
+      final locale = (code != null && code.isNotEmpty)
+          ? Locale(code)
+          : WidgetsBinding.instance.platformDispatcher.locale;
+      final read = await readDesktopWidgetAppearance(prefs: prefs);
+      if (_disposed) return;
+      setDesktopWidgetLocale(locale);
+      final notifier = appearanceNotifier;
+      final next = DesktopWidgetAppearance(
+        locale: locale,
+        themeMode: read.mode,
+        accent: read.accent,
+        style: read.style,
+        textScale: read.textScale,
+      );
+      if (notifier != null && notifier.value != next) {
+        notifier.value = next;
+      }
+    } on Object catch (error) {
+      debugPrint('desktop_widget: appearance reload failed: $error');
+    }
   }
 
   void _notify() {

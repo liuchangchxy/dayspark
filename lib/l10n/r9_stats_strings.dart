@@ -20,19 +20,19 @@ class R9StatsStrings {
   String completedDetail(int todos, int occurrences) => _en
       ? '$todos to-dos · $occurrences recurring'
       : '待办 $todos 项 · 重复 $occurrences 次';
-  String get dueTitle => _t('本期到期任务', 'Due this period');
+  String get dueTitle => _t('本期截止待办', 'Due this period');
   String dueDetail(int completed, int total) => _en
       ? '$completed of $total completed'
       : '已完成 $completed / $total 项';
-  String get rateTitle => _t('任务完成率', 'Completion rate');
-  String get noDue => _t('本期没有到期任务', 'No deadlines this period');
+  String get rateTitle => _t('待办完成率', 'Completion rate');
+  String get noDue => _t('本期没有截止待办', 'No deadlines this period');
   String get effortTitle => _t('完成工作量', 'Effort completed');
   String get effortNone => _t('未估算', 'Not estimated');
   String effortDetail(int estimated, int completed) => _en
       ? '$estimated of $completed with an estimate'
       : '$completed 项中 $estimated 项已估算';
   String get effortNoEstimate => _t(
-    '本期完成的任务都没有估算时长',
+    '本期完成的待办都没有估算时长',
     'No completed items had an estimate',
   );
   String effortValue(int minutes) {
@@ -58,7 +58,7 @@ class R9StatsStrings {
   String get overdueLegend => _t('逾期', 'Overdue');
   String get backlogLegend => _t('积压', 'Backlog');
   String get localNote => _t(
-    '仅在本机汇总，不上传服务器。完成率按截止日落在本期的非重复任务计算。',
+    '仅在本机汇总，不上传服务器。完成率按截止日落在本期的非重复待办计算。',
     'Aggregated on this device only. Completion rate uses non-recurring to-dos due in the period.',
   );
 }

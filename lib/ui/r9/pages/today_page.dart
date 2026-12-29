@@ -12,6 +12,7 @@ import '../../../domain/providers/todos_ui_prefs_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../domain/services/todo_rollover.dart';
 import '../../../domain/models/calendar_event_adapter.dart';
+import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../ai_entry.dart';
 import '../composer_draft.dart';
@@ -1636,13 +1637,20 @@ class TodayPage extends ConsumerWidget {
           action: SnackBarAction(
             label: r9s.undo,
             onPressed: () async {
-              await container.read(toggleTodoProvider)(
-                id: todo.id,
-                isCompleted: done,
-                occurrenceId: occurrenceId,
-                undo: true,
-              );
-              unpin();
+              try {
+                await container.read(toggleTodoProvider)(
+                  id: todo.id,
+                  isCompleted: done,
+                  occurrenceId: occurrenceId,
+                  undo: true,
+                );
+                unpin();
+              } catch (error) {
+                debugPrint('r9 today: undo completion failed: $error');
+                messenger.showR9SnackBar(
+                  SnackBar(content: Text(r9s.completionFailed)),
+                );
+              }
             },
           ),
         ),
@@ -1722,16 +1730,31 @@ class TodayPage extends ConsumerWidget {
   Future<void> _delete(BuildContext context, WidgetRef ref, Todo todo) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    await container.read(deleteTodoProvider)(todo.id);
-    messenger?.showR9SnackBar(
-      SnackBar(
-        content: Text(r9s.movedToTrash(todo.summary)),
-        action: SnackBarAction(
-          label: r9s.undo,
-          onPressed: () => container.read(restoreTodoProvider)(todo.id),
+    final l = R9EditorStrings.of(context);
+    final deleteFailed = l.deleteFailed;
+    final actionFailed = l.actionFailed;
+    try {
+      await container.read(deleteTodoProvider)(todo.id);
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(r9s.movedToTrash(todo.summary)),
+          action: SnackBarAction(
+            label: r9s.undo,
+            onPressed: () async {
+              try {
+                await container.read(restoreTodoProvider)(todo.id);
+              } catch (error) {
+                debugPrint('r9 today: undo delete failed: $error');
+                messenger.showR9SnackBar(SnackBar(content: Text(actionFailed)));
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      debugPrint('r9 today: delete failed: $error');
+      messenger?.showR9SnackBar(SnackBar(content: Text(deleteFailed)));
+    }
   }
 }
 

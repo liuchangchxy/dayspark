@@ -109,6 +109,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(
               onInvoke: (_) {
+                if (isImeComposingActive()) return null;
                 _cancel();
                 return null;
               },
@@ -197,6 +198,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(
               onInvoke: (_) {
+                if (isImeComposingActive()) return null;
                 _cancel();
                 return null;
               },

@@ -479,7 +479,7 @@ void main() {
     });
   });
 
-  testWidgets('isEditingFocusActive follows text-field focus', (tester) async {
+    testWidgets('isEditingFocusActive follows text-field focus', (tester) async {
     final focus = FocusNode();
     addTearDown(focus.dispose);
     await tester.pumpWidget(
@@ -497,6 +497,109 @@ void main() {
     focus.unfocus();
     await tester.pump();
     expect(isEditingFocusActive(), isFalse);
+  });
+
+  testWidgets('isImeComposingActive detects active composing range only', (
+    tester,
+  ) async {
+    final controller = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TextField(controller: controller, focusNode: focus),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(isImeComposingActive(), isFalse);
+
+    focus.requestFocus();
+    await tester.pump();
+    expect(isImeComposingActive(), isFalse);
+
+    controller.value = const TextEditingValue(
+      text: 'ni',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 0, end: 2),
+    );
+    await tester.pump();
+    expect(isImeComposingActive(), isTrue);
+
+    final keyboard = HardwareKeyboard.instance;
+    for (final key in [
+      LogicalKeyboardKey.escape,
+      LogicalKeyboardKey.keyN,
+      LogicalKeyboardKey.keyE,
+    ]) {
+      expect(
+        matchShellShortcut(
+          defaultShortcutBindings,
+          KeyDownEvent(
+            physicalKey: PhysicalKeyboardKey.keyA,
+            logicalKey: key,
+            timeStamp: Duration.zero,
+          ),
+          keyboard,
+          desktop: true,
+          typing: true,
+          composerOpen: false,
+          auxSurface: false,
+          hasDetail: false,
+          onMe: false,
+        ),
+        isNull,
+      );
+    }
+
+    // Collapsed range is not an active composition.
+    controller.value = const TextEditingValue(
+      text: '你',
+      selection: TextSelection.collapsed(offset: 1),
+      composing: TextRange.collapsed(1),
+    );
+    await tester.pump();
+    expect(isImeComposingActive(), isFalse);
+  });
+
+  testWidgets('default single-key shortcuts reject Ctrl/Meta/Alt chords', (
+    tester,
+  ) async {
+    final keyboard = HardwareKeyboard.instance;
+    KeyDownEvent down(LogicalKeyboardKey key) => KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.keyA,
+      logicalKey: key,
+      timeStamp: Duration.zero,
+    );
+    for (final modifier in [
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.metaLeft,
+      LogicalKeyboardKey.altLeft,
+    ]) {
+      await tester.sendKeyDownEvent(modifier);
+      try {
+        for (final (action, key) in [
+          (ShortcutAction.newTodo, LogicalKeyboardKey.keyN),
+          (ShortcutAction.newEvent, LogicalKeyboardKey.keyE),
+          (ShortcutAction.close, LogicalKeyboardKey.escape),
+        ]) {
+          expect(
+            shortcutMatches(
+              action,
+              defaultShortcutBindings[action]!,
+              down(key),
+              keyboard,
+            ),
+            isFalse,
+            reason: '${action.name} must ignore chord with $modifier',
+          );
+        }
+      } finally {
+        await tester.sendKeyUpEvent(modifier);
+      }
+    }
   });
 
   group('provider persistence', () {

@@ -2,12 +2,17 @@ import 'dart:async';
 
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/desktop_widget_provider.dart';
+import 'package:dayspark/domain/providers/locale_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
+import 'package:dayspark/domain/providers/theme_provider.dart';
 import 'package:dayspark/infrastructure/platform/desktop_shell_service_contract.dart';
 import 'package:dayspark/infrastructure/platform/desktop_widget_service.dart';
 import 'package:dayspark/l10n/app_localizations.dart';
+import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_app.dart';
+import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_data.dart';
 import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_runtime.dart';
-import 'package:flutter/material.dart' show Locale, Rect, Size;
+import 'package:flutter/material.dart'
+    show Locale, MaterialApp, Rect, Size, ThemeMode, ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +74,39 @@ class _FakeDesktopWidgetHost implements DesktopWidgetHostService {
 
 /// One work area big enough for three 320-wide panels to step left.
 const Rect _workArea = Rect.fromLTWH(0, 0, 1920, 1040);
+
+class _FakeWidgetController extends ValueNotifier<int>
+    implements DesktopWidgetController {
+  _FakeWidgetController() : super(0);
+
+  @override
+  bool get alwaysOnTop => true;
+
+  @override
+  Future<DesktopWidgetSnapshot> loadSnapshot() async =>
+      DesktopWidgetSnapshot(date: DateTime(2026, 12, 30));
+
+  @override
+  Future<bool> toggle(DesktopWidgetRow row) async => true;
+
+  @override
+  Future<bool> quickAdd(String text) async => true;
+
+  @override
+  Future<void> setAlwaysOnTop(bool value) async {}
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> openMain({String? location}) async {}
+
+  @override
+  Future<void> startDrag() async {}
+
+  @override
+  Future<void> startResize(DesktopWidgetResizeEdge edge) async {}
+}
 
 void main() {
   late _FakeDesktopWidgetHost host;
@@ -497,6 +535,138 @@ void main() {
         isTrue,
       );
     });
+
+    test('onDataChanged marks main-engine tables updated', () async {
+      await boot();
+      final db = container.read(databaseProvider);
+      var todoEmissions = 0;
+      var eventEmissions = 0;
+      var allocationEmissions = 0;
+      var instanceStateEmissions = 0;
+      final subs = [
+        db.select(db.todos).watch().listen((_) => todoEmissions++),
+        db.select(db.events).watch().listen((_) => eventEmissions++),
+        db
+            .select(db.taskAllocations)
+            .watch()
+            .listen((_) => allocationEmissions++),
+        db
+            .select(db.taskInstanceStates)
+            .watch()
+            .listen((_) => instanceStateEmissions++),
+      ];
+      addTearDown(() async {
+        for (final sub in subs) {
+          await sub.cancel();
+        }
+      });
+
+      // Wait for initial Drift stream emissions.
+      for (
+        var i = 0;
+        i < 50 &&
+            (todoEmissions == 0 ||
+                eventEmissions == 0 ||
+                allocationEmissions == 0 ||
+                instanceStateEmissions == 0);
+        i++
+      ) {
+        await pumpEventQueue(times: 5);
+      }
+      final beforeTodo = todoEmissions;
+      final beforeEvent = eventEmissions;
+      final beforeAlloc = allocationEmissions;
+      final beforeState = instanceStateEmissions;
+
+      host.callbacks!.onDataChanged!();
+      for (
+        var i = 0;
+        i < 50 &&
+            (todoEmissions <= beforeTodo ||
+                eventEmissions <= beforeEvent ||
+                allocationEmissions <= beforeAlloc ||
+                instanceStateEmissions <= beforeState);
+        i++
+      ) {
+        await pumpEventQueue(times: 5);
+      }
+
+      expect(todoEmissions, greaterThan(beforeTodo));
+      expect(eventEmissions, greaterThan(beforeEvent));
+      expect(allocationEmissions, greaterThan(beforeAlloc));
+      expect(instanceStateEmissions, greaterThan(beforeState));
+    });
+
+    test('appearance and locale changes schedule widget host refresh', () async {
+      final runtime = await boot();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+      host.refreshCalls = 0;
+
+      await container.read(themeModeProvider.notifier).setThemeMode(ThemeMode.dark);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(host.refreshCalls, 1);
+
+      await container.read(themeColorProvider.notifier).setAccent(AppAccent.blue);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(host.refreshCalls, 2);
+
+      await container.read(themeStyleProvider.notifier).setStyle(AppThemeStyle.mist);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(host.refreshCalls, 3);
+
+      await container
+          .read(textScaleOptionProvider.notifier)
+          .setOption(TextScaleOption.large);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(host.refreshCalls, 4);
+
+      await container.read(localeProvider.notifier).setLocale(const Locale('en'));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(host.refreshCalls, 5);
+    });
+  });
+
+  testWidgets('DesktopWidgetApp rebuilds on appearanceListenable updates', (
+    tester,
+  ) async {
+    final notifier = ValueNotifier<DesktopWidgetAppearance>(
+      const DesktopWidgetAppearance(
+        locale: Locale('zh'),
+        themeMode: ThemeMode.light,
+        accent: AppAccent.terracotta,
+        style: AppThemeStyle.paper,
+        textScale: 1.0,
+      ),
+    );
+    addTearDown(notifier.dispose);
+    final controller = _FakeWidgetController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      DesktopWidgetApp(
+        controller: controller,
+        appearanceListenable: notifier,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    var app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.locale, const Locale('zh'));
+    expect(app.themeMode, ThemeMode.light);
+
+    notifier.value = const DesktopWidgetAppearance(
+      locale: Locale('en'),
+      themeMode: ThemeMode.dark,
+      accent: AppAccent.blue,
+      style: AppThemeStyle.mist,
+      textScale: 1.12,
+    );
+    await tester.pumpAndSettle();
+
+    app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.locale, const Locale('en'));
+    expect(app.themeMode, ThemeMode.dark);
   });
 
   test('noop shell accepts the tray add-widget callback', () async {

@@ -19,8 +19,8 @@ class R9RecurringStrings {
     'Review every repeating to-do and event. Paused series stay out of Today, Calendar and reminders; ending keeps their history.',
   );
   String get loading => _t('加载中…', 'Loading…');
-  String get loadFailed => _t('重复任务加载失败', 'Could not load repeating items');
-  String get emptyTitle => _t('还没有重复任务', 'No repeating items yet');
+  String get loadFailed => _t('重复待办加载失败', 'Could not load repeating items');
+  String get emptyTitle => _t('还没有重复待办', 'No repeating items yet');
   String get emptyBody => _t(
     '在待办或日程中设置重复后，会集中显示在这里。',
     'Set a repeat rule on a to-do or event and it will appear here.',
@@ -48,8 +48,8 @@ class R9RecurringStrings {
   String endUntil(String date) => _t('至 $date', 'Until $date');
 
   String get legacyNote => _t(
-    '旧版重复规则尚未确认时间语义；这里不会猜测时区或规则，也不能暂停或结束。',
-    'This imported repeat rule has not been confirmed; its time zone and rule are never guessed here, and it cannot be paused or ended.',
+    '这是导入的旧版重复规则，暂未确认重复方式；不能猜测或调整，也不能暂停或结束。',
+    'This imported repeat rule needs confirmation before it can be adjusted, paused or ended.',
   );
   String get unsupportedNote => _t(
     '这条重复规则包含当前版本不支持的写法，只能查看。',
@@ -68,26 +68,26 @@ class R9RecurringStrings {
 
   String get endTodoTitle => _t('结束这个系列？', 'End this series?');
   String get endTodoBody => _t(
-    '系列停止产生新的发生，已经完成的记录保留。结束不可撤销，但之后可以编辑规则继续延长。',
-    'The series stops producing new occurrences and completed records stay. Ending cannot be undone, but the rule can be extended later.',
+    '重复系列将不再生成新待办，已完成记录保留。结束后不可撤销，但之后可编辑规则继续延长。',
+    'The repeating series stops creating new to-dos and completed records stay. Ending cannot be undone, but you can extend the rule later.',
   );
   String get endEventTitle => _t('结束这个日程系列？', 'End this event series?');
   String get endEventBody => _t(
-    '只保留到现在的发生，之后不再出现新的日程。此操作不能撤销。',
-    'Occurrences up to now stay; no new events will appear. This cannot be undone.',
+    '只保留截至目前的日程，之后不再生成新的重复日程。此操作不能撤销。',
+    'Events up to now stay; no new ones will be generated. This cannot be undone.',
   );
   String get confirmEnd => _t('结束系列', 'End series');
   String batchEndTitle(int count) =>
       _t('结束选中的 $count 个系列？', 'End $count selected series?');
   String get batchEndBody => _t(
-    '选中的待办与日程会停止产生新的发生；已完成的历史记录保留。此操作不能撤销。',
-    'Selected to-dos and events stop producing new occurrences; completed history stays. This cannot be undone.',
+    '选中的重复系列将不再生成新待办或日程，已完成的历史记录保留。此操作不能撤销。',
+    'Selected series stop generating new items; completed history stays. This cannot be undone.',
   );
 
   String get endedKept => _t('系列已结束；历史记录已保留', 'Series ended; history kept');
   String get endedDeleted => _t(
-    '系列没有剩余发生，已移到回收站',
-    'No occurrences remained; series moved to Trash',
+    '重复系列没有剩余待办，已移到回收站',
+    'No upcoming items remained; series moved to Trash',
   );
   String get pausedOne => _t('已暂停这个系列', 'Series paused');
   String get resumedOne => _t('已恢复这个系列', 'Series resumed');

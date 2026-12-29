@@ -24,7 +24,8 @@ test('boots on Today and navigates the four primary tabs', async ({ page }) => {
   ).toBeVisible();
 
   await goToTab(page, 'To-dos');
-  await expect(page.getByRole('group', { name: 'Select To-dos' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'To-dos', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Unscheduled', exact: true })).toBeVisible();
 
   await goToTab(page, 'Me');

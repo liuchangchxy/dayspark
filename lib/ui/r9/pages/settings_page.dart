@@ -71,12 +71,14 @@ class R9SettingsPage extends ConsumerWidget {
     // overlays Me opens), not Settings bodies; selecting them leaves Settings.
     switch (section) {
       case R9SettingsSection.stats:
-        ref.read(r9WorkspaceProvider.notifier).openOverlay(R9Overlay.stats);
+        ref
+            .read(r9WorkspaceProvider.notifier)
+            .openOverlay(R9Overlay.stats, pushCurrent: true);
         return;
       case R9SettingsSection.systemCalendar:
         ref
             .read(r9WorkspaceProvider.notifier)
-            .openOverlay(R9Overlay.systemCalendar);
+            .openOverlay(R9Overlay.systemCalendar, pushCurrent: true);
         return;
       default:
         break;

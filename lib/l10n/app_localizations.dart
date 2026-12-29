@@ -416,7 +416,7 @@ abstract class AppLocalizations {
   /// No description provided for @appearance.
   ///
   /// In en, this message translates to:
-  /// **'General'**
+  /// **'Appearance'**
   String get appearance;
 
   /// No description provided for @theme.
@@ -946,6 +946,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Snooze'**
   String get snooze;
+
+  /// No description provided for @snoozeOneHour.
+  ///
+  /// In en, this message translates to:
+  /// **'Snooze 1h'**
+  String get snoozeOneHour;
+
+  /// No description provided for @reminderChannelDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications for calendar events and to-dos'**
+  String get reminderChannelDescription;
 
   /// No description provided for @feedback.
   ///

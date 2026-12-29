@@ -432,11 +432,11 @@ void main() {
     await openAccount(tester);
 
     expect(
-      find.textContaining('only covers locally created records not yet bound'),
+      find.textContaining('your own DaySpark server'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('never re-scanned or re-uploaded'),
+      find.textContaining('without mixing in content from the previous account'),
       findsOneWidget,
     );
   });
@@ -453,11 +453,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('仅覆盖本地新建、尚未绑定账号的记录'),
+      find.textContaining('你自己搭建的 DaySpark 服务器'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('不会自动或手动重扫上传'),
+      find.textContaining('不会混入旧账号内容'),
       findsOneWidget,
     );
   });

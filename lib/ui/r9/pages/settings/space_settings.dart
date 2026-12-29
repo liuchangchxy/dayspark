@@ -7,6 +7,7 @@ import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/spaces_provider.dart';
 import '../../../../l10n/r9_settings_strings.dart';
 import '../../primitives.dart';
+import '../../state.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 
@@ -117,6 +118,10 @@ class R9SpaceSettings extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       await ref.read(deleteSpaceProvider)(space.id);
+      final workspace = ref.read(r9WorkspaceProvider);
+      if (workspace.spaceFilter == space.slug) {
+        ref.read(r9WorkspaceProvider.notifier).setSpaceFilter(null);
+      }
       if (!context.mounted) return;
       r9Toast(context, s.spaceDeleted(space.name));
     } catch (error) {

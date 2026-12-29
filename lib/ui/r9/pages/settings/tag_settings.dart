@@ -4,9 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../../../../domain/providers/tags_provider.dart';
 import '../../primitives.dart';
+import '../../state.dart';
 import '../../tokens.dart';
 import 'settings_common.dart';
 import 'settings_undo.dart';
+
+void _clearDeletedTagFilter(WidgetRef ref, int tagId) {
+  final workspace = ref.read(r9WorkspaceProvider);
+  if (workspace.tagFilterId == tagId) {
+    ref.read(r9WorkspaceProvider.notifier).setFilter(
+          calendarId: workspace.calendarFilterId,
+          tagId: null,
+          autonomy: workspace.autonomyFilter,
+        );
+  }
+}
 
 /// Settings · 标签. The list is the CRUD surface; the editor is the one shared
 /// by every surface that creates or edits a tag.
@@ -144,6 +156,7 @@ class R9TagSettings extends ConsumerWidget {
     final before = tag;
     try {
       await ref.read(deleteTagProvider)(tag.id);
+      _clearDeletedTagFilter(ref, tag.id);
       if (!context.mounted) return;
       if (messenger == null) return;
       r9UndoToastOn(
@@ -404,6 +417,7 @@ class _TagEditorState extends ConsumerState<_TagEditor> {
     setState(() => _busy = true);
     try {
       await ref.read(deleteTagProvider)(tag.id);
+      _clearDeletedTagFilter(ref, tag.id);
       if (!mounted) return;
       Navigator.of(context).pop();
       if (messenger == null) return;

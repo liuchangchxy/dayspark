@@ -256,7 +256,7 @@ void main() {
       expect(find.text('保存').hitTestable(), findsOneWidget);
     });
 
-    r9TestWidgets('blur dismisses compact capture without stealing focus back', (
+    r9TestWidgets('blur preserves typed capture draft without stealing focus back', (
       tester,
     ) async {
       final shell = _FakeDesktopShell();
@@ -284,7 +284,37 @@ void main() {
       expect(find.byType(R9CaptureSurface), findsNothing);
       expect(shell.exited, hasLength(1));
       expect(shell.exitRestoreFocus.single, isFalse);
-      // An untouched capture draft is discarded.
+      // A capture draft with user content survives minimized instead of being lost.
+      final kept = container.read(r9ComposerProvider);
+      expect(kept, isNotNull);
+      expect(kept!.title, '未提交的速记');
+      expect(kept.capture, isFalse);
+      expect(await db.select(db.todos).get(), isEmpty);
+    });
+
+    r9TestWidgets('blur discards an untouched empty capture draft', (
+      tester,
+    ) async {
+      final shell = _FakeDesktopShell();
+      final db = await pumpR9App(
+        tester,
+        desktop: true,
+        overrides: [desktopShellServiceProvider.overrideWithValue(shell)],
+      );
+      final container = containerOf(tester, find.byType(R9AppShell));
+      shell.onCaptureDismissed = () {
+        container.read(r9DesktopCaptureModeProvider.notifier).dismissByBlur();
+      };
+      await container
+          .read(r9DesktopCaptureModeProvider.notifier)
+          .requestCapture();
+      await tester.pumpAndSettle();
+
+      shell.onCaptureDismissed!.call();
+      await tester.pumpAndSettle();
+
+      expect(container.read(r9DesktopCaptureModeProvider), isFalse);
+      expect(find.byType(R9CaptureSurface), findsNothing);
       expect(container.read(r9ComposerProvider), isNull);
       expect(await db.select(db.todos).get(), isEmpty);
     });
