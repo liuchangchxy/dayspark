@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -215,15 +216,27 @@ Future<String> loadOrCreateDeviceId(
   SharedPreferences prefs, {
   String? accountIdentity,
 }) async {
-  final key = accountIdentity != null && accountIdentity.isNotEmpty
-      ? 'sync_device_id_${accountIdentity.hashCode.abs()}'
+  final hasIdentity = accountIdentity != null && accountIdentity.isNotEmpty;
+  final key = hasIdentity
+      ? 'sync_device_id_${_deviceIdKeyHash(accountIdentity)}'
       : 'sync_device_id';
   final existing = prefs.getString(key);
   if (existing != null) return existing;
+  if (hasIdentity) {
+    final legacyKey = 'sync_device_id_${accountIdentity.hashCode.abs()}';
+    final legacyExisting = prefs.getString(legacyKey);
+    if (legacyExisting != null) {
+      await prefs.setString(key, legacyExisting);
+      return legacyExisting;
+    }
+  }
   final id = const Uuid().v7();
   await prefs.setString(key, id);
   return id;
 }
+
+String _deviceIdKeyHash(String accountIdentity) =>
+    sha256.convert(utf8.encode(accountIdentity)).toString().substring(0, 16);
 
 /// Server payload of a record as of the last apply (push result /
 /// piggyback / pull) — the base the engine diffs local edits against.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/desktop_widget_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
@@ -298,6 +300,83 @@ void main() {
       await boot(prefs: {kDesktopWidgetEnabledPrefKey: true, kDesktopWidgetStatePrefKey: raw});
       expect(host.shown.map((call) => call.id), ['primary']);
       expect(host.hidden, isEmpty);
+    });
+
+    test('re-enabling with only a hidden instance shows it exactly once', () async {
+      final runtime = await boot();
+      await runtime.addInstance();
+      await runtime.settled;
+      expect(host.shown.map((call) => call.id), ['primary']);
+
+      host.callbacks!.onClose!('primary');
+      await runtime.settled;
+      expect(container.read(desktopWidgetEnabledProvider), isFalse);
+      expect(container.read(desktopWidgetStateProvider).byId('primary')!.visible, isFalse);
+
+      host.shown.clear();
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await runtime.settled;
+
+      expect(host.shown.map((call) => call.id), ['primary']);
+      expect(container.read(desktopWidgetStateProvider).visibleInstances.map((i) => i.id), [
+        'primary',
+      ]);
+    });
+
+    test('removeInstance waits for an in-flight sync before mutating and hiding', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      SharedPreferences.setMockInitialValues({'desktop_widget_enabled': false});
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _FakeDesktopWidgetHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(_workArea);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      final runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+
+      // Turn on while workArea is stalled inside _syncNow().
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      // Seed state with primary so removeInstance finds it, and verify
+      // removeInstance does not complete or call hide while _syncNow holds _syncTail.
+      var removeFinished = false;
+      final removeFuture = runtime.removeInstance('primary').then((_) {
+        removeFinished = true;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(removeFinished, isFalse);
+      expect(host.hidden, isEmpty);
+
+      // Release the stalled sync: _syncNow shows primary, then removeInstance
+      // runs next on _syncTail, removes it, hides it, and turns the switch off.
+      gateArmed = false;
+      workAreaGate.complete(_workArea);
+      await removeFuture;
+      await runtime.settled;
+
+      expect(removeFinished, isTrue);
+      expect(host.hidden, ['primary']);
+      expect(container.read(desktopWidgetStateProvider).instances, isEmpty);
+      expect(container.read(desktopWidgetEnabledProvider), isFalse);
     });
   });
 
