@@ -326,6 +326,69 @@ void main() {
     expect(utcDay, ['td-in-shanghai-morning', 'td-out-shanghai-end']);
   });
 
+  test('dueOn matches date-only 00:00Z tasks by civil date across timezones',
+      () async {
+    await _insert(
+      db,
+      id: 'td-dateonly-explicit',
+      type: 'todo',
+      payload: {
+        ..._todo(due: _utc(2026, 9, 23)),
+        'dueHasTime': false,
+      },
+    );
+    await _insert(
+      db,
+      id: 'td-dateonly-legacy',
+      type: 'todo',
+      payload: _todo(due: _utc(2026, 9, 23)),
+    );
+    await _insert(
+      db,
+      id: 'td-timed-utc-midnight',
+      type: 'todo',
+      payload: {
+        ..._todo(due: _utc(2026, 9, 23)),
+        'dueHasTime': true,
+      },
+    );
+
+    // Negative zone (UTC-4): 2026-09-23T00:00Z is Sep 22 20:00 local, yet
+    // date-only tasks stay on civil date Sep 23 while explicit timed midnight
+    // shifts to Sep 22.
+    expect(
+      await _ids(
+        db,
+        userId: 'user-1',
+        type: RecordType.todo,
+        dueOn: '2026-09-23',
+        timezone: 'America/New_York',
+      ),
+      ['td-dateonly-explicit', 'td-dateonly-legacy'],
+    );
+    expect(
+      await _ids(
+        db,
+        userId: 'user-1',
+        type: RecordType.todo,
+        dueOn: '2026-09-22',
+        timezone: 'America/New_York',
+      ),
+      ['td-timed-utc-midnight'],
+    );
+    // Positive zone (UTC+8): date-only Sep 23 matches Sep 23 only.
+    expect(
+      await _ids(
+        db,
+        userId: 'user-1',
+        type: RecordType.todo,
+        dueOn: '2026-09-23',
+        timezone: 'Asia/Shanghai',
+      ),
+      ['td-dateonly-explicit', 'td-dateonly-legacy', 'td-timed-utc-midnight'],
+    );
+  });
+
   test('dueFrom is inclusive and dueTo is exclusive on payload dueDate', () async {
     await _insert(db, id: 'td-a', type: 'todo', payload: _todo(due: _utc(2026, 9, 1)));
     await _insert(db, id: 'td-b', type: 'todo', payload: _todo(due: _utc(2026, 9, 15)));

@@ -3636,4 +3636,675 @@ void main() {
       expect(payload['code'], 'SPACE_NOT_FOUND');
     });
   });
+
+  group('Astra fcd5 reminder validation', () {
+    test(
+      'create_event rejects past or current one-shot reminder with zero writes',
+      () async {
+        final start = now().add(const Duration(days: 1));
+        final end = start.add(const Duration(hours: 1));
+        final past = now().subtract(const Duration(hours: 1));
+
+        final err = await _toolError(app, token, 'create_event', {
+          'title': 'Should not be created',
+          'start': iso(start),
+          'end': iso(end),
+          'reminder': iso(past),
+        });
+        expect(err['code'], 'invalid_params');
+        expect(err['message'], contains('reminder'));
+        expect(
+          await _liveIds(app.db, userId: userId, type: RecordType.event),
+          isEmpty,
+        );
+        expect(
+          await _liveIds(app.db, userId: userId, type: RecordType.reminder),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'update_event rejects past one-shot reminder with zero writes, allows null and untouched past reminder, allows recurring',
+      () async {
+        final start = now().add(const Duration(days: 2));
+        final end = start.add(const Duration(hours: 1));
+        final past = now().subtract(const Duration(hours: 2));
+
+        await _seed(
+          app,
+          userId,
+          'ev-past-rem',
+          type: RecordType.event,
+          fields: {
+            'summary': 'Original title',
+            'startDt': iso(start),
+            'endDt': iso(end),
+            'isAllDay': false,
+            'rrule': null,
+            'deletedAt': null,
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'rem-past-ev',
+          type: RecordType.reminder,
+          fields: {
+            'parentType': 'event',
+            'parentSyncId': 'ev-past-rem',
+            'triggerTime': iso(past),
+            'isTriggered': false,
+          },
+        );
+
+        // Editing unrelated field does not block existing past reminder.
+        final edited = await _toolData(app, token, 'update_event', {
+          'event_id': 'ev-past-rem',
+          'title': 'Renamed title',
+        });
+        expect((edited['event'] as Map)['title'], 'Renamed title');
+
+        // Explicitly passing a past one-shot reminder fails with zero writes.
+        final err = await _toolError(app, token, 'update_event', {
+          'event_id': 'ev-past-rem',
+          'title': 'Must not persist',
+          'reminder': iso(now().subtract(const Duration(minutes: 10))),
+        });
+        expect(err['code'], 'invalid_params');
+        expect(err['message'], contains('reminder'));
+        final row = await _row(app, userId, 'ev-past-rem');
+        expect(
+          (jsonDecode(row!.payloadJson) as Map<String, dynamic>)['summary'],
+          'Renamed title',
+        );
+
+        // Passing recurrence alongside past reminder is allowed.
+        final rec = await _toolData(app, token, 'update_event', {
+          'event_id': 'ev-past-rem',
+          'recurrence': {'freq': 'DAILY'},
+          'reminder': iso(past),
+        });
+        expect((rec['event'] as Map)['recurrence'], isNotNull);
+
+        // Passing null clears the reminder even on a non-recurring event.
+        final cleared = await _toolData(app, token, 'update_event', {
+          'event_id': 'ev-past-rem',
+          'recurrence': null,
+          'reminder': null,
+        });
+        expect((cleared['event'] as Map)['reminders'], isEmpty);
+      },
+    );
+
+    test(
+      'create_task and update_task enforce one-shot future reminder with zero writes',
+      () async {
+        final past = now().subtract(const Duration(hours: 1));
+        final err = await _toolError(app, token, 'create_task', {
+          'title': 'Past alarm task',
+          'reminder': iso(past),
+        });
+        expect(err['code'], 'invalid_params');
+        expect(err['message'], contains('reminder'));
+        expect(
+          await _liveIds(app.db, userId: userId, type: RecordType.todo),
+          isEmpty,
+        );
+        expect(
+          await _liveIds(app.db, userId: userId, type: RecordType.reminder),
+          isEmpty,
+        );
+
+        // Recurring task allows past first reminder trigger.
+        final recCreated = await _toolData(app, token, 'create_task', {
+          'title': 'Recurring task',
+          'recurrence': {'freq': 'DAILY'},
+          'reminder': iso(past),
+        });
+        final recId = (recCreated['task'] as Map)['task_id'] as String;
+        expect((recCreated['task'] as Map)['reminders'], hasLength(1));
+
+        // Clearing recurrence while passing past reminder rejects with zero writes.
+        final clearErr = await _toolError(app, token, 'update_task', {
+          'task_id': recId,
+          'title': 'Should not update',
+          'recurrence': null,
+          'reminder': iso(past),
+        });
+        expect(clearErr['code'], 'invalid_params');
+        expect(clearErr['message'], contains('reminder'));
+        final afterErr = await _row(app, userId, recId);
+        expect(
+          (jsonDecode(afterErr!.payloadJson) as Map<String, dynamic>)['summary'],
+          'Recurring task',
+        );
+
+        // Clearing reminder with null succeeds.
+        final cleared = await _toolData(app, token, 'update_task', {
+          'task_id': recId,
+          'recurrence': null,
+          'reminder': null,
+        });
+        expect((cleared['task'] as Map)['reminders'], isEmpty);
+
+        // Editing unrelated field on a task with an existing historical past
+        // reminder succeeds without blocking.
+        await _seed(
+          app,
+          userId,
+          'rem-past-td',
+          type: RecordType.reminder,
+          fields: {
+            'parentType': 'todo',
+            'parentSyncId': recId,
+            'triggerTime': iso(past),
+            'isTriggered': false,
+          },
+        );
+        final edited = await _toolData(app, token, 'update_task', {
+          'task_id': recId,
+          'title': 'Renamed with historical reminder',
+        });
+        expect(
+          (edited['task'] as Map)['title'],
+          'Renamed with historical reminder',
+        );
+      },
+    );
+  });
+
+  group('SB-09 recurrence group sync and dueHasTime', () {
+    test(
+      'update_task and snooze_task sync recurrenceSpec group and dueHasTime',
+      () async {
+        const taskId = 'td-sb09-rec';
+        await _seed(
+          app,
+          userId,
+          taskId,
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Standup prep',
+            'status': 'NEEDS-ACTION',
+            'dueDate': '2035-05-01T00:00:00.000000Z',
+            'dueHasTime': false,
+            'rrule': 'FREQ=DAILY;COUNT=5',
+            'recurrenceSpec': {
+              'anchor': {
+                'source': 'due',
+                'valueType': 'date',
+                'value': '2035-05-01',
+              },
+              'timeZone': 'Asia/Shanghai',
+              'rrule': 'FREQ=DAILY;COUNT=5',
+            },
+            'recurrenceRevision': 1,
+            'recurrenceLegacyState': 'knownZoned',
+            'createdBy': 'agent',
+            'lastModifiedBy': 'agent',
+          },
+        );
+
+        // Update timed due via update_task — no WRITE_CONFLICT, dueHasTime=true.
+        final updatedDue = await _toolData(app, token, 'update_task', {
+          'task_id': taskId,
+          'due': '2035-05-02T09:30:00Z',
+        });
+        expect(
+          (updatedDue['task'] as Map)['due'],
+          '2035-05-02T09:30:00.000000Z',
+        );
+        var row = await _row(app, userId, taskId);
+        var payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+        expect(payload['dueHasTime'], isTrue);
+        expect(payload['recurrenceRevision'], 2);
+        expect(
+          (payload['recurrenceSpec'] as Map)['anchor']['valueType'],
+          'dateTime',
+        );
+
+        // Snooze to a new timed instant — no WRITE_CONFLICT.
+        final snoozed = await _toolData(app, token, 'snooze_task', {
+          'task_id': taskId,
+          'until': '2035-05-03T14:15:00Z',
+        });
+        expect(
+          (snoozed['task'] as Map)['due'],
+          '2035-05-03T14:15:00.000000Z',
+        );
+        row = await _row(app, userId, taskId);
+        payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+        expect(payload['dueHasTime'], isTrue);
+        expect(payload['recurrenceRevision'], 3);
+
+        // Update recurrence rule — no WRITE_CONFLICT.
+        await _toolData(app, token, 'update_task', {
+          'task_id': taskId,
+          'recurrence': {'freq': 'WEEKLY', 'interval': 2},
+        });
+        row = await _row(app, userId, taskId);
+        payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+        expect(payload['rrule'], 'FREQ=WEEKLY;INTERVAL=2');
+        expect(payload['recurrenceRevision'], 4);
+        expect(
+          (payload['recurrenceSpec'] as Map)['rrule'],
+          'FREQ=WEEKLY;INTERVAL=2',
+        );
+
+        // Clear recurrence and due — clears recurrence group and dueHasTime.
+        await _toolData(app, token, 'update_task', {
+          'task_id': taskId,
+          'recurrence': null,
+          'due': null,
+        });
+        row = await _row(app, userId, taskId);
+        payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+        expect(payload['rrule'], isNull);
+        expect(payload['recurrenceSpec'], isNull);
+        expect(payload['recurrenceLegacyState'], isNull);
+        expect(payload['recurrenceRevision'], 5);
+        expect(payload['dueDate'], isNull);
+        expect(payload['dueHasTime'], isNull);
+      },
+    );
+
+    test('update_task clears unknownLegacy recurrence cleanly', () async {
+      const taskId = 'td-sb09-legacy';
+      await _seed(
+        app,
+        userId,
+        taskId,
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Legacy recurring',
+          'status': 'NEEDS-ACTION',
+          'rrule': 'FREQ=DAILY',
+          'createdBy': 'agent',
+          'lastModifiedBy': 'agent',
+        },
+      );
+      await _toolData(app, token, 'update_task', {
+        'task_id': taskId,
+        'recurrence': null,
+      });
+      final row = await _row(app, userId, taskId);
+      final payload = jsonDecode(row!.payloadJson) as Map<String, dynamic>;
+      expect(payload['rrule'], isNull);
+      expect(payload['recurrenceLegacyState'], isNull);
+    });
+  });
+
+  group('SB-15 space-first pagination in search and list_trash', () {
+    test(
+      'search and list_trash do not return empty pages due to cross-space rows',
+      () async {
+        await _seed(
+          app,
+          userId,
+          'sp-other',
+          type: RecordType.space,
+          fields: {'slug': 'other', 'name': 'Other'},
+        );
+        // Seed 60 tasks in "other" with lexically smaller IDs than "personal".
+        for (var i = 0; i < 60; i++) {
+          final id = 'a-other-${i.toString().padLeft(3, '0')}';
+          await _seed(
+            app,
+            userId,
+            id,
+            type: RecordType.todo,
+            fields: {
+              'summary': 'Needle item $i',
+              'status': 'NEEDS-ACTION',
+              'spaceId': 'other',
+              'deletedAt': i < 55 ? iso(now().subtract(const Duration(hours: 1))) : null,
+            },
+          );
+        }
+        await _seed(
+          app,
+          userId,
+          'z-personal-live',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Needle personal live',
+            'status': 'NEEDS-ACTION',
+            'spaceId': 'personal',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'z-personal-trash',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Needle personal trash',
+            'status': 'NEEDS-ACTION',
+            'spaceId': 'personal',
+            'deletedAt': iso(now().subtract(const Duration(hours: 1))),
+          },
+        );
+
+        final search = await _toolData(app, token, 'search', {
+          'query': 'Needle',
+          'limit': 5,
+        });
+        expect(
+          (search['results'] as List).map((r) => r['task_id']),
+          ['z-personal-live'],
+        );
+
+        final trash = await _toolData(app, token, 'list_trash', {'limit': 5});
+        expect(
+          (trash['items'] as List).map((i) => i['id']),
+          ['z-personal-trash'],
+        );
+      },
+    );
+  });
+
+  group('SB-16 malformed task_instance_state safety', () {
+    test('list_task_occurrences skips malformed state without TypeError',
+        () async {
+      const taskId = 'td-sb16';
+      await _seed(
+        app,
+        userId,
+        taskId,
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Check',
+          'status': 'NEEDS-ACTION',
+          'rrule': 'FREQ=DAILY;COUNT=2',
+          'recurrenceSpec': {
+            'anchor': {
+              'source': 'start',
+              'valueType': 'date',
+              'value': '2035-05-01',
+            },
+            'timeZone': 'UTC',
+            'rrule': 'FREQ=DAILY;COUNT=2',
+          },
+          'recurrenceRevision': 1,
+          'recurrenceLegacyState': 'knownZoned',
+        },
+      );
+      final malformedId = taskInstanceStateRecordId(taskId, 'v2:DATE:2035-05-01');
+      await app.db.into(app.db.records).insert(
+            RecordRow(
+              userId: userId,
+              id: malformedId,
+              type: RecordType.taskInstanceState.wireName,
+              payloadJson: jsonEncode({'occurrenceId': 123, 'status': 'completed'}),
+              rev: 1,
+              deleted: false,
+              serverTs: now(),
+              seq: 999,
+              lastOpId: 'bad',
+            ),
+          );
+
+      final data = await _toolData(app, token, 'list_task_occurrences', {
+        'task_id': taskId,
+        'from': '2035-05-01T00:00:00Z',
+        'to': '2035-05-03T00:00:00Z',
+      });
+      final occurrences = data['occurrences'] as List;
+      expect(occurrences, hasLength(2));
+      expect(occurrences.first['status'], 'pending');
+    });
+  });
+
+  group('SB-19 occurrence validation and trash cascade', () {
+    test('complete_task and reopen_task reject malformed or foreign occurrence_id',
+        () async {
+      const taskId = 'td-sb19-rec';
+      await _seed(
+        app,
+        userId,
+        taskId,
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Habit',
+          'status': 'NEEDS-ACTION',
+          'rrule': 'FREQ=DAILY;COUNT=2',
+          'recurrenceSpec': {
+            'anchor': {
+              'source': 'start',
+              'valueType': 'date',
+              'value': '2035-05-01',
+            },
+            'timeZone': 'UTC',
+            'rrule': 'FREQ=DAILY;COUNT=2',
+          },
+          'recurrenceRevision': 1,
+          'recurrenceLegacyState': 'knownZoned',
+        },
+      );
+
+      for (final bad in ['not-an-occurrence', 'v2:DATE:2035-05-10']) {
+        final completeErr = await _toolError(app, token, 'complete_task', {
+          'task_id': taskId,
+          'occurrence_id': bad,
+        });
+        expect(completeErr['code'], 'invalid_params');
+
+        final reopenErr = await _toolError(app, token, 'reopen_task', {
+          'task_id': taskId,
+          'occurrence_id': bad,
+        });
+        expect(reopenErr['code'], 'invalid_params');
+      }
+    });
+
+    test('trash_task cascades soft delete to subtasks and guards against cycles',
+        () async {
+      await _seed(
+        app,
+        userId,
+        'td-parent',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Parent',
+          'status': 'NEEDS-ACTION',
+          'parentSyncId': 'td-grandchild', // cycle!
+          'createdBy': 'agent',
+          'lastModifiedBy': 'agent',
+        },
+      );
+      await _seed(
+        app,
+        userId,
+        'td-child',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Child',
+          'status': 'NEEDS-ACTION',
+          'parentSyncId': 'td-parent',
+          'createdBy': 'agent',
+          'lastModifiedBy': 'agent',
+        },
+      );
+      await _seed(
+        app,
+        userId,
+        'td-grandchild',
+        type: RecordType.todo,
+        fields: {
+          'summary': 'Grandchild',
+          'status': 'NEEDS-ACTION',
+          'parentSyncId': 'td-child',
+          'createdBy': 'agent',
+          'lastModifiedBy': 'agent',
+        },
+      );
+
+      final result = await _toolData(app, token, 'trash_task', {
+        'task_id': 'td-parent',
+      });
+      expect(result['trashed'], isTrue);
+      expect(
+        (result['trashed_subtask_ids'] as List).toSet(),
+        {'td-child', 'td-grandchild'},
+      );
+      final live = await _liveIds(app.db, userId: userId, type: RecordType.todo);
+      expect(live, isEmpty);
+      final trashed = await _liveIds(
+        app.db,
+        userId: userId,
+        type: RecordType.todo,
+        trashedOnly: true,
+      );
+      expect(trashed.toSet(), {'td-parent', 'td-child', 'td-grandchild'});
+    });
+  });
+
+  group('SB-10a and SB-10b timezone-aware date-only handling', () {
+    test(
+      'list_tasks today/overdue/upcoming handle 00:00Z date-only tasks across zones',
+      () async {
+        tzdata.initializeTimeZones();
+        final utcNow = now();
+        final nyZone = tz.getLocation('America/New_York');
+        final nyNow = tz.TZDateTime.from(utcNow, nyZone);
+        final nyTodayDate = DateTime.utc(nyNow.year, nyNow.month, nyNow.day);
+
+        final shZone = tz.getLocation('Asia/Shanghai');
+        final shNow = tz.TZDateTime.from(utcNow, shZone);
+        final shTodayDate = DateTime.utc(shNow.year, shNow.month, shNow.day);
+        final shYesterdayDate = shTodayDate.subtract(const Duration(days: 1));
+        final shTomorrowDate = shTodayDate.add(const Duration(days: 1));
+
+        await _seed(
+          app,
+          userId,
+          'td-ny-today-dateonly',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'NY today date-only',
+            'dueDate': iso(nyTodayDate),
+            'dueHasTime': false,
+            'status': 'NEEDS-ACTION',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-sh-today-dateonly',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'SH today date-only',
+            'dueDate': iso(shTodayDate),
+            'dueHasTime': false,
+            'status': 'NEEDS-ACTION',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-sh-yesterday-dateonly',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'SH yesterday date-only',
+            'dueDate': iso(shYesterdayDate),
+            'dueHasTime': false,
+            'status': 'NEEDS-ACTION',
+          },
+        );
+        await _seed(
+          app,
+          userId,
+          'td-sh-tomorrow-dateonly',
+          type: RecordType.todo,
+          fields: {
+            'summary': 'SH tomorrow date-only',
+            'dueDate': iso(shTomorrowDate),
+            'dueHasTime': false,
+            'status': 'NEEDS-ACTION',
+          },
+        );
+
+        final nyToday = await _toolData(app, token, 'list_tasks', {
+          'filter': 'today',
+          'timezone': 'America/New_York',
+        });
+        expect(
+          (nyToday['tasks'] as List).map((t) => t['task_id']),
+          contains('td-ny-today-dateonly'),
+        );
+
+        final nyUpcoming = await _toolData(app, token, 'list_tasks', {
+          'filter': 'upcoming',
+          'timezone': 'America/New_York',
+        });
+        expect(
+          (nyUpcoming['tasks'] as List).map((t) => t['task_id']),
+          contains('td-ny-today-dateonly'),
+        );
+
+        final shOverdue = await _toolData(app, token, 'list_tasks', {
+          'filter': 'overdue',
+          'timezone': 'Asia/Shanghai',
+        });
+        final shOverdueIds = (shOverdue['tasks'] as List)
+            .map((t) => t['task_id'])
+            .toSet();
+        expect(shOverdueIds, contains('td-sh-yesterday-dateonly'));
+        expect(shOverdueIds, isNot(contains('td-sh-today-dateonly')));
+
+        final shUpcoming = await _toolData(app, token, 'list_tasks', {
+          'filter': 'upcoming',
+          'timezone': 'Asia/Shanghai',
+        });
+        final shUpcomingIds = (shUpcoming['tasks'] as List)
+            .map((t) => t['task_id'])
+            .toSet();
+        expect(shUpcomingIds, contains('td-sh-today-dateonly'));
+        expect(shUpcomingIds, contains('td-sh-tomorrow-dateonly'));
+        expect(shUpcomingIds, isNot(contains('td-sh-yesterday-dateonly')));
+      },
+    );
+
+    test(
+      'list_task_occurrences converts UTC window via spec.timeZone for date anchors',
+      () async {
+        const taskId = 'td-sb10b-date';
+        await _seed(
+          app,
+          userId,
+          taskId,
+          type: RecordType.todo,
+          fields: {
+            'summary': 'Daily SH',
+            'status': 'NEEDS-ACTION',
+            'rrule': 'FREQ=DAILY;COUNT=10',
+            'recurrenceSpec': {
+              'anchor': {
+                'source': 'due',
+                'valueType': 'date',
+                'value': '2035-05-01',
+              },
+              'timeZone': 'Asia/Shanghai',
+              'rrule': 'FREQ=DAILY;COUNT=10',
+            },
+            'recurrenceRevision': 1,
+            'recurrenceLegacyState': 'knownZoned',
+          },
+        );
+        // [2035-05-01 00:00+08:00, 2035-05-03 00:00+08:00) in UTC is
+        // [2035-04-30T16:00Z, 2035-05-02T16:00Z).
+        final data = await _toolData(app, token, 'list_task_occurrences', {
+          'task_id': taskId,
+          'from': '2035-04-30T16:00:00Z',
+          'to': '2035-05-02T16:00:00Z',
+        });
+        final occurrences = data['occurrences'] as List;
+        expect(
+          occurrences.map((o) => o['occurrence_id']),
+          ['v2:DATE:2035-05-01', 'v2:DATE:2035-05-02'],
+        );
+      },
+    );
+  });
 }

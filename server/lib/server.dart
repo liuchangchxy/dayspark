@@ -38,15 +38,25 @@ export 'src/oauth/middleware.dart';
 export 'src/rate_limit.dart';
 export 'src/sync/lww.dart';
 
-// Both OAuth POST endpoints run Argon2id verification: the consent form
-// verifies the user password (or burns a dummy hash for unknown emails), and
-// the token endpoint verifies confidential client secrets. Per-IP limits keep
-// anonymous callers from forcing unbounded hashing work.
+// OAuth POST endpoints run Argon2id verification: the consent form verifies
+// the user password (or burns a dummy hash for unknown emails), and the token
+// and revoke endpoints verify confidential client secrets. GET /oauth/authorize
+// issues one-time CSRF tokens stored in a bounded 1024-entry map. Per-IP limits
+// keep anonymous callers from forcing unbounded hashing work or evicting
+// legitimate users' CSRF tokens.
+const RateLimitRule defaultOauthAuthorizeGetRateLimit = RateLimitRule(
+  limit: 30,
+  window: Duration(minutes: 1),
+);
 const RateLimitRule defaultOauthAuthorizeRateLimit = RateLimitRule(
   limit: 10,
   window: Duration(minutes: 1),
 );
 const RateLimitRule defaultOauthTokenRateLimit = RateLimitRule(
+  limit: 30,
+  window: Duration(minutes: 1),
+);
+const RateLimitRule defaultOauthRevokeRateLimit = RateLimitRule(
   limit: 30,
   window: Duration(minutes: 1),
 );
@@ -124,8 +134,10 @@ class AppServer {
         'POST /auth/login': config.rateLimitLogin,
         'POST /auth/refresh': config.rateLimitRefresh,
         'POST /oauth/register': config.rateLimitOauthRegister,
+        'GET /oauth/authorize': defaultOauthAuthorizeGetRateLimit,
         'POST /oauth/authorize': defaultOauthAuthorizeRateLimit,
         'POST /oauth/token': defaultOauthTokenRateLimit,
+        'POST /oauth/revoke': defaultOauthRevokeRateLimit,
       },
     );
     return const Pipeline()

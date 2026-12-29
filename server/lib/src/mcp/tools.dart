@@ -141,6 +141,265 @@ DateTime? _payloadInstant(Object? raw) {
   return DateTime.tryParse(raw);
 }
 
+bool _hasClockTime(DateTime utc) =>
+    utc.hour != 0 ||
+    utc.minute != 0 ||
+    utc.second != 0 ||
+    utc.millisecond != 0 ||
+    utc.microsecond != 0;
+
+bool _isDateOnlyDue(Map<String, dynamic> payload, DateTime dueUtc) {
+  final dueHasTime = payload['dueHasTime'];
+  if (dueHasTime == false || dueHasTime == 'false' || dueHasTime == 0) {
+    return true;
+  }
+  if (dueHasTime == null) {
+    return !_hasClockTime(dueUtc);
+  }
+  return false;
+}
+
+String _formatDate(int year, int month, int day) =>
+    '${year.toString().padLeft(4, '0')}-'
+    '${month.toString().padLeft(2, '0')}-'
+    '${day.toString().padLeft(2, '0')}';
+
+/// Rejects an explicitly supplied one-shot reminder whose trigger is not
+/// strictly after [now]. Recurring reminders expand per occurrence so the
+/// series master is not rejected if the first timestamp is in the past.
+void _validateOneShotReminder({
+  required DateTime? reminder,
+  required DateTime now,
+  required bool isRecurring,
+}) {
+  if (reminder == null || isRecurring) return;
+  if (!reminder.isAfter(now)) {
+    throw McpToolException(
+      'invalid_params',
+      'reminder must be after the current time',
+      'Pass a reminder datetime strictly in the future, or null to clear it.',
+    );
+  }
+}
+
+/// Keeps the formal recurrence group in sync when MCP updates due/start_date/
+/// recurrence on a recurring task so record_writer does not return
+/// WRITE_CONFLICT or violate payload invariants.
+void _syncRecurrenceForTodoUpdate({
+  required Map<String, dynamic> currentPayload,
+  required Map<String, Object?> fields,
+}) {
+  final touchedLegacy =
+      fields.containsKey('dueDate') ||
+      fields.containsKey('startDate') ||
+      fields.containsKey('rrule');
+  if (!touchedLegacy) return;
+
+  final currentRecurrence = TodoRecurrenceDto.fromTodoPayload(currentPayload);
+  final spec = currentRecurrence.spec;
+  if (spec == null) {
+    if (currentRecurrence.legacyState == RecurrenceLegacyState.unknownLegacy &&
+        fields.containsKey('rrule') &&
+        fields['rrule'] == null) {
+      fields.addAll(
+        TodoRecurrenceDto(
+          spec: null,
+          revision: currentRecurrence.revision + 1,
+          legacyState: null,
+        ).toJson(),
+      );
+    }
+    return;
+  }
+
+  if (fields.containsKey('rrule') && fields['rrule'] == null) {
+    fields.addAll(
+      TodoRecurrenceDto(
+        spec: null,
+        revision: currentRecurrence.revision + 1,
+        legacyState: null,
+      ).toJson(),
+    );
+    return;
+  }
+
+  final rawRule = fields.containsKey('rrule')
+      ? fields['rrule'] as String
+      : spec.rule.canonical;
+  final trimmedRule = rawRule.trim();
+  final effectiveRuleRaw = trimmedRule.toUpperCase().startsWith('RRULE:')
+      ? trimmedRule.substring(6).trim()
+      : trimmedRule;
+  final effectiveDue = fields.containsKey('dueDate')
+      ? _payloadInstant(fields['dueDate'])?.toUtc()
+      : _payloadInstant(currentPayload['dueDate'])?.toUtc();
+  final effectiveStart = fields.containsKey('startDate')
+      ? _payloadInstant(fields['startDate'])?.toUtc()
+      : _payloadInstant(currentPayload['startDate'])?.toUtc();
+
+  final location = ianaLocation(spec.timeZone);
+  RecurrenceAnchor anchorFrom(RecurrenceAnchorSource source, DateTime utc) {
+    final sourceUpdated =
+        (source == RecurrenceAnchorSource.due &&
+            fields.containsKey('dueDate')) ||
+        (source == RecurrenceAnchorSource.start &&
+            fields.containsKey('startDate'));
+    final useDate =
+        spec.anchor.valueType == RecurrenceValueType.date &&
+        !(sourceUpdated && _hasClockTime(utc));
+    if (useDate) {
+      return RecurrenceAnchor(
+        source: source,
+        value: LocalDate(utc.year, utc.month, utc.day),
+      );
+    }
+    final local = tz.TZDateTime.from(utc, location);
+    return RecurrenceAnchor(
+      source: source,
+      value: LocalDateTime(
+        local.year,
+        local.month,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second,
+      ),
+    );
+  }
+
+  var anchor = spec.anchor;
+  if (spec.anchor.source == RecurrenceAnchorSource.due) {
+    if (fields.containsKey('dueDate')) {
+      if (effectiveDue != null) {
+        anchor = anchorFrom(RecurrenceAnchorSource.due, effectiveDue);
+      } else if (effectiveStart != null) {
+        anchor = anchorFrom(RecurrenceAnchorSource.start, effectiveStart);
+      }
+    }
+  } else {
+    if (fields.containsKey('startDate')) {
+      if (effectiveStart != null) {
+        anchor = anchorFrom(RecurrenceAnchorSource.start, effectiveStart);
+      } else if (effectiveDue != null) {
+        anchor = anchorFrom(RecurrenceAnchorSource.due, effectiveDue);
+      }
+    }
+  }
+
+  final RecurrenceSpec nextSpec;
+  try {
+    nextSpec = RecurrenceSpec.parse(
+      anchor: anchor,
+      timeZone: spec.timeZone,
+      rrule: effectiveRuleRaw,
+    );
+  } on Object catch (error) {
+    throw mcpValidation('invalid recurrence update: $error');
+  }
+
+  fields['rrule'] = nextSpec.rule.canonical;
+  fields.addAll(
+    TodoRecurrenceDto(
+      spec: nextSpec,
+      revision: currentRecurrence.revision + 1,
+      legacyState: RecurrenceLegacyState.knownZoned,
+    ).toJson(),
+  );
+}
+
+String _requireValidOccurrenceId(
+  Map<String, dynamic> taskPayload,
+  Object? rawOccurrenceId, {
+  required String action,
+  bool rejectLegacyCompletedSeries = false,
+}) {
+  if (rawOccurrenceId is! String || rawOccurrenceId.isEmpty) {
+    throw McpToolException(
+      'invalid_params',
+      'occurrence_id is required to $action a recurring task instance.',
+      'Choose one occurrence from the recurring series.',
+    );
+  }
+  if (rejectLegacyCompletedSeries && taskPayload['status'] == 'COMPLETED') {
+    throw McpToolException(
+      'invalid_state',
+      'Reopen this legacy completed series before completing an instance.',
+      'The old completion has no occurrence identity.',
+    );
+  }
+  try {
+    OccurrenceId.parse(rawOccurrenceId);
+  } on Object {
+    throw McpToolException(
+      'invalid_params',
+      'occurrence_id "$rawOccurrenceId" has an invalid format.',
+      'Call list_task_occurrences to get canonical occurrence_id values.',
+    );
+  }
+  final recurrence = TodoRecurrenceDto.fromTodoPayload(taskPayload);
+  final spec = recurrence.spec;
+  if (spec == null) {
+    throw McpToolException(
+      'invalid_params',
+      'Cannot $action an occurrence for a task with unknown recurrence.',
+      'Confirm the recurring series before operating on individual occurrences.',
+    );
+  }
+  parseIanaZone(spec.timeZone, 'time_zone');
+  var valid = false;
+  try {
+    valid = isOccurrenceValidForSpec(spec, rawOccurrenceId);
+  } on Object {
+    valid = false;
+  }
+  if (!valid) {
+    throw McpToolException(
+      'invalid_params',
+      'occurrence_id "$rawOccurrenceId" does not belong to the recurring series.',
+      'Call list_task_occurrences to inspect canonical occurrence_id values.',
+    );
+  }
+  return rawOccurrenceId;
+}
+
+/// Breadth-first traversal of live descendant todos rooted at [rootId],
+/// guarded by [visited] against cycles in legacy data.
+Future<List<String>> _collectLiveDescendantTodoIds(
+  McpToolContext ctx,
+  String rootId,
+) async {
+  final allTodos =
+      await (ctx.db.select(ctx.db.records)..where(
+            (t) =>
+                t.userId.equals(ctx.userId) &
+                t.type.equals(RecordType.todo.wireName),
+          ))
+          .get();
+  final childrenByParent = <String, List<RecordRow>>{};
+  for (final row in allTodos) {
+    if (_trashed(row)) continue;
+    final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    final parentSyncId = payload['parentSyncId'];
+    if (parentSyncId is String && parentSyncId.isNotEmpty) {
+      childrenByParent.putIfAbsent(parentSyncId, () => <RecordRow>[]).add(row);
+    }
+  }
+  final visited = <String>{rootId};
+  final queue = <String>[rootId];
+  final descendants = <String>[];
+  while (queue.isNotEmpty) {
+    final current = queue.removeAt(0);
+    final children = childrenByParent[current];
+    if (children == null) continue;
+    for (final child in children) {
+      if (!visited.add(child.id)) continue;
+      descendants.add(child.id);
+      queue.add(child.id);
+    }
+  }
+  return descendants;
+}
+
 Future<RecordRow?> _findRow(
   McpToolContext ctx,
   String id, {
@@ -707,6 +966,7 @@ void _checkWindow(DateTime from, DateTime to, String tool) {
 Future<({List<RecordRow> rows, String? nextCursor})> _collect(
   McpToolContext ctx, {
   RecordType? type,
+  bool trashedOnly = false,
   DateTime? from,
   DateTime? to,
   String? dueOn,
@@ -725,6 +985,7 @@ Future<({List<RecordRow> rows, String? nextCursor})> _collect(
       ctx.db,
       userId: ctx.userId,
       type: type,
+      trashedOnly: trashedOnly,
       from: from,
       to: to,
       dueOn: dueOn,
@@ -937,7 +1198,7 @@ final List<McpTool> mcpTools = <McpTool>[
     name: 'list_tasks',
     description:
         'List tasks with filter (today|overdue|upcoming|inbox), status, due range and cursor pagination. '
-        'Day buckets use `timezone` (IANA, default UTC); overdue/upcoming compare UTC instants. '
+        'Day buckets and date-only tasks (00:00Z) use `timezone` (IANA, default UTC); timed overdue/upcoming compare UTC instants. '
         'Pass due_before/due_after for explicit ranges. By default returns tasks in the '
         'session space plus the shared inbox; pass space to target one space or "all" to read every space.',
     readOnly: true,
@@ -976,17 +1237,31 @@ final List<McpTool> mcpTools = <McpTool>[
       var requireNoDue = false;
 
       final filter = args['filter'] as String?;
+      final localNow = tz.TZDateTime.from(now, ianaLocation(timezone));
+      final localToday = _formatDate(
+        localNow.year,
+        localNow.month,
+        localNow.day,
+      );
+      final (_, localDayEnd) = localDayBoundsUtc(localToday, timezone);
+      final localTodayUtcMidnight = DateTime.utc(
+        localNow.year,
+        localNow.month,
+        localNow.day,
+      );
       switch (filter) {
         case 'today':
-          final local = tz.TZDateTime.from(now, ianaLocation(timezone));
-          dueOn =
-              '${local.year.toString().padLeft(4, '0')}-'
-              '${local.month.toString().padLeft(2, '0')}-'
-              '${local.day.toString().padLeft(2, '0')}';
+          dueOn = localToday;
         case 'upcoming':
-          dueFrom = now;
+          // Widen SQL bound so date-only 00:00Z tasks due localToday in
+          // negative timezones reach the exact predicate below.
+          dueFrom = localTodayUtcMidnight.isBefore(now)
+              ? localTodayUtcMidnight
+              : now;
         case 'overdue':
-          dueTo = now;
+          // Widen SQL bound past localDayEnd so the predicate below can
+          // separate timed tasks (< now) from date-only tasks (< localToday).
+          dueTo = localDayEnd.isAfter(now) ? localDayEnd : now;
           requireOpen = args['status'] == null;
         case 'inbox':
           requireNoDue = true;
@@ -1007,6 +1282,31 @@ final List<McpTool> mcpTools = <McpTool>[
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         if (requireNoDue && payload['dueDate'] != null) {
           return false;
+        }
+        if (filter == 'overdue') {
+          final dueUtc = _payloadInstant(payload['dueDate'])?.toUtc();
+          if (dueUtc == null) return false;
+          if (_isDateOnlyDue(payload, dueUtc)) {
+            if (_formatDate(dueUtc.year, dueUtc.month, dueUtc.day)
+                    .compareTo(localToday) >=
+                0) {
+              return false;
+            }
+          } else if (!dueUtc.isBefore(now)) {
+            return false;
+          }
+        } else if (filter == 'upcoming') {
+          final dueUtc = _payloadInstant(payload['dueDate'])?.toUtc();
+          if (dueUtc == null) return false;
+          if (_isDateOnlyDue(payload, dueUtc)) {
+            if (_formatDate(dueUtc.year, dueUtc.month, dueUtc.day)
+                    .compareTo(localToday) <
+                0) {
+              return false;
+            }
+          } else if (dueUtc.isBefore(now)) {
+            return false;
+          }
         }
         if (requireOpen && !_isOpenStatus(payload['status'])) {
           return false;
@@ -1108,16 +1408,29 @@ final List<McpTool> mcpTools = <McpTool>[
           'occurrence window must be positive and at most 90 days',
         );
       }
+      final RecurrenceWindow window;
+      if (spec.anchor.valueType == RecurrenceValueType.date) {
+        final zone = ianaLocation(spec.timeZone);
+        final localFrom = tz.TZDateTime.from(from, zone);
+        final localTo = tz.TZDateTime.from(to, zone);
+        final isLocalToMidnight = !_hasClockTime(localTo);
+        final endDate = LocalDate(localTo.year, localTo.month, localTo.day);
+        window = LocalDateWindow(
+          startInclusive: LocalDate(
+            localFrom.year,
+            localFrom.month,
+            localFrom.day,
+          ),
+          endExclusive: isLocalToMidnight ? endDate : endDate.addDays(1),
+        );
+      } else {
+        window = InstantWindow(startInclusive: from, endExclusive: to);
+      }
       final List<RecurrenceOccurrence> occurrences;
       try {
         occurrences = const RecurrenceEngine().expand(
           spec,
-          window: spec.anchor.valueType == RecurrenceValueType.date
-              ? LocalDateWindow(
-                  startInclusive: LocalDate(from.year, from.month, from.day),
-                  endExclusive: LocalDate(to.year, to.month, to.day).addDays(1),
-                )
-              : InstantWindow(startInclusive: from, endExclusive: to),
+          window: window,
           limit: 10000,
         );
       } on Object catch (error) {
@@ -1145,8 +1458,12 @@ final List<McpTool> mcpTools = <McpTool>[
                 .get();
       final stateById = <String, Map<String, dynamic>>{};
       for (final stateRow in stateRows) {
-        final state = jsonDecode(stateRow.payloadJson) as Map<String, dynamic>;
-        stateById[state['occurrenceId'] as String] = state;
+        final decoded = jsonDecode(stateRow.payloadJson);
+        if (decoded is! Map) continue;
+        final state = Map<String, dynamic>.from(decoded);
+        final occId = state['occurrenceId'];
+        if (occId is! String || occId.isEmpty) continue;
+        stateById[occId] = state;
       }
       final occurrencesJson = occurrences.map((occurrence) {
         final state = stateById[occurrence.occurrenceId.value];
@@ -1802,6 +2119,7 @@ final List<McpTool> mcpTools = <McpTool>[
       },
       'space': {'type': 'string', 'description': 'Space slug, or "all" (default: session space + shared inbox)'},
       'limit': _limitSchema,
+      'cursor': {'type': 'string'},
     }),
     handler: (ctx, args) async {
       final query = (args['query']! as String).trim();
@@ -1818,26 +2136,30 @@ final List<McpTool> mcpTools = <McpTool>[
         'task' => RecordType.todo,
         _ => null,
       };
-      final page = await queryRecords(
-        ctx.db,
-        userId: ctx.userId,
+      final spaceCtx = await _spaceContextFor(ctx, args);
+      final collected = await _collect(
+        ctx,
         type: type,
         search: query,
+        cursor: args['cursor'] as String?,
         limit: limit,
+        predicate: (row) {
+          if (row.type == 'event') return true;
+          if (row.type == 'todo') {
+            return spaceCtx.scope.allows(taskSpaceOfRecord(row));
+          }
+          return false;
+        },
       );
-      final extras = await _relationsForPage(ctx, page.records);
-      final spaceCtx = await _spaceContextFor(ctx, args);
+      final extras = await _relationsForPage(ctx, collected.rows);
       final results = <Map<String, Object?>>[];
-      for (final row in page.records) {
+      for (final row in collected.rows) {
         if (row.type == 'event') {
           results.add({
             'kind': 'event',
             ...eventJson(row, relations: extras.events),
           });
         } else {
-          if (!spaceCtx.scope.allows(taskSpaceOfRecord(row))) {
-            continue;
-          }
           results.add({
             'kind': 'task',
             ...taskJson(row, relations: extras.todos),
@@ -1847,6 +2169,8 @@ final List<McpTool> mcpTools = <McpTool>[
       return <String, Object?>{
         'results': results,
         'count': results.length,
+        'next_cursor': collected.nextCursor,
+        'has_more': collected.nextCursor != null,
         'session_space': ctx.space,
       };
     },
@@ -2028,25 +2352,35 @@ final List<McpTool> mcpTools = <McpTool>[
         'enum': ['event', 'task', 'all'],
       },
       'space': {'type': 'string', 'description': 'Space slug, or "all" (default: session space + shared inbox)'},
+      'limit': _limitSchema,
+      'cursor': {'type': 'string'},
     }),
     handler: (ctx, args) async {
       final kind = args['kind'] as String? ?? 'all';
+      final limit = _limitOf(args['limit'], fallback: _maxListLimit);
       final type = switch (kind) {
         'event' => RecordType.event,
         'task' => RecordType.todo,
         _ => null,
       };
-      final page = await queryRecords(
-        ctx.db,
-        userId: ctx.userId,
+      final spaceCtx = await _spaceContextFor(ctx, args);
+      final collected = await _collect(
+        ctx,
         type: type,
         trashedOnly: true,
-        limit: _maxListLimit,
+        cursor: args['cursor'] as String?,
+        limit: limit,
+        predicate: (row) {
+          if (row.type == 'event') return true;
+          if (row.type == 'todo') {
+            return spaceCtx.scope.allows(taskSpaceOfRecord(row));
+          }
+          return false;
+        },
       );
-      final extras = await _relationsForPage(ctx, page.records);
-      final spaceCtx = await _spaceContextFor(ctx, args);
+      final extras = await _relationsForPage(ctx, collected.rows);
       final items = <Map<String, Object?>>[];
-      for (final row in page.records) {
+      for (final row in collected.rows) {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         final trashedAt =
             _payloadIso(payload['deletedAt']) ?? isoZ(row.serverTs);
@@ -2058,9 +2392,6 @@ final List<McpTool> mcpTools = <McpTool>[
             'trashed_at': trashedAt,
           });
         } else {
-          if (!spaceCtx.scope.allows(taskSpaceOfPayload(payload))) {
-            continue;
-          }
           items.add({
             'id': row.id,
             'kind': 'task',
@@ -2072,7 +2403,8 @@ final List<McpTool> mcpTools = <McpTool>[
       return <String, Object?>{
         'items': items,
         'count': items.length,
-        'has_more': page.hasMore,
+        'next_cursor': collected.nextCursor,
+        'has_more': collected.nextCursor != null,
         'session_space': ctx.space,
       };
     },
@@ -2128,13 +2460,18 @@ final List<McpTool> mcpTools = <McpTool>[
       final reminder = args['reminder'] == null
           ? null
           : parseStrictUtc(args['reminder'], 'reminder');
+      final now = ctx.now.toUtc();
+      _validateOneShotReminder(
+        reminder: reminder,
+        now: now,
+        isRecurring: rrule != null && rrule.isNotEmpty,
+      );
       final calendar = args['calendar'];
       final calendarSyncId = await resolveCalendarSyncId(
         ctx.db,
         ctx.userId,
         calendar is String ? calendar : null,
       );
-      final now = ctx.now.toUtc();
       final fields = _eventPayloadCreate(
         title: title,
         start: start,
@@ -2300,6 +2637,17 @@ final List<McpTool> mcpTools = <McpTool>[
                 ? null
                 : parseStrictUtc(args['reminder'], 'reminder'))
           : const _Absent();
+      final effectiveEventRrule = fields.containsKey('rrule')
+          ? fields['rrule']
+          : payload['rrule'];
+      if (reminderArg is DateTime) {
+        _validateOneShotReminder(
+          reminder: reminderArg,
+          now: now,
+          isRecurring:
+              effectiveEventRrule is String && effectiveEventRrule.isNotEmpty,
+        );
+      }
       final replaceTagsRequested = args.containsKey('tags');
       if (fields.isEmpty && !replaceTagsRequested && reminderArg is _Absent) {
         throw mcpValidation(
@@ -2509,6 +2857,11 @@ final List<McpTool> mcpTools = <McpTool>[
       );
 
       final now = ctx.now.toUtc();
+      _validateOneShotReminder(
+        reminder: reminder,
+        now: now,
+        isRecurring: rrule != null && rrule.isNotEmpty,
+      );
       final fields = _taskPayloadCreate(
         title: title,
         now: now,
@@ -2649,9 +3002,16 @@ final List<McpTool> mcpTools = <McpTool>[
         fields['summary'] = _requireTitle(args['title'], 'title');
       }
       if (args.containsKey('due')) {
-        fields['dueDate'] = args['due'] == null
-            ? null
-            : isoZ(parseStrictUtc(args['due'], 'due'));
+        if (args['due'] == null) {
+          fields['dueDate'] = null;
+          fields['dueHasTime'] = null;
+        } else {
+          final parsedDue = parseStrictUtc(args['due'], 'due');
+          fields['dueDate'] = isoZ(parsedDue);
+          if (_hasClockTime(parsedDue)) {
+            fields['dueHasTime'] = true;
+          }
+        }
       }
       if (args.containsKey('start_date')) {
         fields['startDate'] = args['start_date'] == null
@@ -2743,6 +3103,17 @@ final List<McpTool> mcpTools = <McpTool>[
             ? null
             : parseRruleStructured(args['recurrence'], 'recurrence');
       }
+      final effectiveTaskRrule = fields.containsKey('rrule')
+          ? fields['rrule']
+          : currentPayload['rrule'];
+      if (reminderArg is DateTime) {
+        _validateOneShotReminder(
+          reminder: reminderArg,
+          now: now,
+          isRecurring:
+              effectiveTaskRrule is String && effectiveTaskRrule.isNotEmpty,
+        );
+      }
       if (fields.isEmpty && !replaceTagsRequested && reminderArg is _Absent) {
         throw mcpValidation(
           'no updatable fields supplied',
@@ -2750,6 +3121,10 @@ final List<McpTool> mcpTools = <McpTool>[
               'Pass at least one of title, due, start_date, priority, effort_minutes, ai_autonomy, ai_autonomy_reason, description, tags, calendar, parent_id, reminder, recurrence.',
         );
       }
+      _syncRecurrenceForTodoUpdate(
+        currentPayload: currentPayload,
+        fields: fields,
+      );
       fields['updatedAt'] = isoZ(now);
       fields['lastModifiedBy'] = 'agent';
       final result = await _writeChecked(
@@ -2815,21 +3190,12 @@ final List<McpTool> mcpTools = <McpTool>[
       final now = ctx.now.toUtc();
       final taskPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
       if (taskPayload['rrule'] != null) {
-        final occurrenceId = args['occurrence_id'];
-        if (occurrenceId is! String || occurrenceId.isEmpty) {
-          throw McpToolException(
-            'invalid_params',
-            'occurrence_id is required to complete a recurring task instance.',
-            'Choose one occurrence from the recurring series.',
-          );
-        }
-        if (taskPayload['status'] == 'COMPLETED') {
-          throw McpToolException(
-            'invalid_state',
-            'Reopen this legacy completed series before completing an instance.',
-            'The old completion has no occurrence identity.',
-          );
-        }
+        final occurrenceId = _requireValidOccurrenceId(
+          taskPayload,
+          args['occurrence_id'],
+          action: 'complete',
+          rejectLegacyCompletedSeries: true,
+        );
         final state = TaskInstanceStatePayload(
           todoSyncId: row.id,
           occurrenceId: occurrenceId,
@@ -2901,14 +3267,11 @@ final List<McpTool> mcpTools = <McpTool>[
       if (taskPayload['rrule'] != null &&
           !(taskPayload['status'] == 'COMPLETED' &&
               args['occurrence_id'] == null)) {
-        final occurrenceId = args['occurrence_id'];
-        if (occurrenceId is! String || occurrenceId.isEmpty) {
-          throw McpToolException(
-            'invalid_params',
-            'occurrence_id is required to reopen a recurring task instance.',
-            'Choose one occurrence from the recurring series.',
-          );
-        }
+        final occurrenceId = _requireValidOccurrenceId(
+          taskPayload,
+          args['occurrence_id'],
+          action: 'reopen',
+        );
         final state = TaskInstanceStatePayload(
           todoSyncId: row.id,
           occurrenceId: occurrenceId,
@@ -2979,15 +3342,21 @@ final List<McpTool> mcpTools = <McpTool>[
       _guardHumanEdit(args, currentPayload, row.rev);
       final until = parseStrictUtc(args['until'], 'until');
       final now = ctx.now.toUtc();
+      final fields = <String, Object?>{
+        'dueDate': isoZ(until),
+        if (_hasClockTime(until)) 'dueHasTime': true,
+        'updatedAt': isoZ(now),
+        'lastModifiedBy': 'agent',
+      };
+      _syncRecurrenceForTodoUpdate(
+        currentPayload: currentPayload,
+        fields: fields,
+      );
       final result = await _writeChecked(
         ctx,
         recordId: row.id,
         type: RecordType.todo,
-        fields: {
-          'dueDate': isoZ(until),
-          'updatedAt': isoZ(now),
-          'lastModifiedBy': 'agent',
-        },
+        fields: fields,
         requestArgs: args,
       );
       final updated = await _findRow(ctx, row.id, type: 'todo');
@@ -3066,11 +3435,26 @@ final List<McpTool> mcpTools = <McpTool>[
         },
         requestArgs: args,
       );
+      final descendantIds = await _collectLiveDescendantTodoIds(ctx, row.id);
+      for (final childId in descendantIds) {
+        await _writeChecked(
+          ctx,
+          recordId: childId,
+          type: RecordType.todo,
+          fields: {
+            'deletedAt': isoZ(now),
+            'updatedAt': isoZ(now),
+            'lastModifiedBy': 'agent',
+          },
+          requestArgs: {'task_id': childId, 'cascade_from': row.id},
+        );
+      }
       final updated = await _findRow(ctx, row.id, type: 'todo');
       return <String, Object?>{
         'task': await _taskJsonFor(ctx, updated!),
         'trashed': true,
         'changed': true,
+        if (descendantIds.isNotEmpty) 'trashed_subtask_ids': descendantIds,
         'op': await _opJson(result),
       };
     },

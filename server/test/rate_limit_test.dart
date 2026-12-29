@@ -458,5 +458,107 @@ void main() {
       );
       expect((await postForm('/oauth/token', '203.0.113.70')).statusCode, 400);
     });
+
+    test('rate-limits GET /oauth/authorize and POST /oauth/revoke independently',
+        () async {
+      var now = DateTime.utc(2026, 12, 28, 12, 0, 0);
+      final app = AppServer(
+        const Config(
+          dbPath: ':memory:',
+          port: 0,
+          jwtSecret: 'test-secret',
+        ),
+        clock: () => now,
+      );
+      addTearDown(app.close);
+
+      Future<Response> getAuthorize(String path, String peerIp) async =>
+          app.handler(
+        Request(
+          'GET',
+          _uri(path),
+          context: {'shelf.io.connection_info': _FakeConnectionInfo(peerIp)},
+        ),
+      );
+      Future<Response> postRevoke(String path, String peerIp) async =>
+          app.handler(
+        Request(
+          'POST',
+          _uri(path),
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'client_id=unknown&token=invalid',
+          context: {'shelf.io.connection_info': _FakeConnectionInfo(peerIp)},
+        ),
+      );
+
+      // GET /oauth/authorize: default 30/min/IP.
+      for (var i = 0; i < defaultOauthAuthorizeGetRateLimit.limit; i++) {
+        final response = await getAuthorize('/oauth/authorize', '203.0.113.80');
+        expect(response.statusCode, 400);
+      }
+      final getBlocked = await getAuthorize('/oauth/authorize', '203.0.113.80');
+      expect(getBlocked.statusCode, 429);
+      expect(getBlocked.headers['retry-after'], '60');
+      expect(
+        ((await _json(getBlocked))['error'] as Map)['code'],
+        errRateLimited,
+      );
+      // Trailing slash shares the bucket.
+      expect(
+        (await getAuthorize('/oauth/authorize/', '203.0.113.80')).statusCode,
+        429,
+      );
+      // Different IP is unaffected.
+      expect(
+        (await getAuthorize('/oauth/authorize', '203.0.113.81')).statusCode,
+        400,
+      );
+
+      // POST /oauth/revoke: default 30/min/IP, independent bucket.
+      for (var i = 0; i < defaultOauthRevokeRateLimit.limit; i++) {
+        final response = await postRevoke('/oauth/revoke', '203.0.113.80');
+        expect(response.statusCode, 401);
+      }
+      final revokeBlocked = await postRevoke('/oauth/revoke', '203.0.113.80');
+      expect(revokeBlocked.statusCode, 429);
+      expect(revokeBlocked.headers['retry-after'], '60');
+      expect(
+        ((await _json(revokeBlocked))['error'] as Map)['code'],
+        errRateLimited,
+      );
+      expect(
+        (await postRevoke('/oauth/revoke/', '203.0.113.80')).statusCode,
+        429,
+      );
+      expect(
+        (await postRevoke('/oauth/revoke', '203.0.113.81')).statusCode,
+        401,
+      );
+
+      // POST /oauth/authorize bucket is independent from GET /oauth/authorize.
+      final postAuth = await app.handler(
+        Request(
+          'POST',
+          _uri('/oauth/authorize'),
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'csrf=invalid',
+          context: {
+            'shelf.io.connection_info': _FakeConnectionInfo('203.0.113.80'),
+          },
+        ),
+      );
+      expect(postAuth.statusCode, 400);
+
+      // Advancing one minute unblocks both buckets.
+      now = now.add(const Duration(seconds: 60));
+      expect(
+        (await getAuthorize('/oauth/authorize', '203.0.113.80')).statusCode,
+        400,
+      );
+      expect(
+        (await postRevoke('/oauth/revoke', '203.0.113.80')).statusCode,
+        401,
+      );
+    });
   });
 }

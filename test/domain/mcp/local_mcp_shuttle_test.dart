@@ -126,11 +126,12 @@ void main() {
     expect(beforeTasks, hasLength(1));
     expect((beforeTasks.first as Map)['title'], 'Existing app task');
 
+    final futureReminder = DateTime.now().toUtc().add(const Duration(days: 1));
     final created = await callTool('create_task', <String, Object?>{
       'title': 'Buy milk',
       'due': '2026-12-25T10:00:00Z',
       'tags': <String>['shopping'],
-      'reminder': '2026-12-25T09:30:00Z',
+      'reminder': futureReminder.toIso8601String(),
     });
     final taskId = (created['task'] as Map)['task_id'] as String;
     expect(taskId, isNotEmpty);
@@ -649,5 +650,35 @@ void main() {
     final skipped = (first['skipped'] as List).cast<Map<String, dynamic>>();
     expect(skipped.map((s) => s['task_id']), [parentId]);
     expect(first.containsKey('blocked'), isFalse);
+  });
+
+  test('rejects past one-shot reminder with invalid_params and zero writes',
+      () async {
+    final past = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+    final response = await LocalMcpShuttle(db).handleJsonRpc(
+      jsonEncode(<String, Object?>{
+        'jsonrpc': '2.0',
+        'id': 99,
+        'method': 'tools/call',
+        'params': <String, Object?>{
+          'name': 'create_task',
+          'arguments': <String, Object?>{
+            'title': 'Past reminder shuttle',
+            'reminder': past.toIso8601String(),
+          },
+        },
+      }),
+    );
+    expect(response.statusCode, 200);
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final result = body['result'] as Map<String, dynamic>;
+    expect(result['isError'], isTrue);
+    final payload =
+        jsonDecode((result['content'] as List).first['text'] as String)
+            as Map<String, dynamic>;
+    expect(payload['code'], 'invalid_params');
+    expect(payload['message'], contains('reminder'));
+    expect(await db.select(db.todos).get(), isEmpty);
+    expect(await db.select(db.reminders).get(), isEmpty);
   });
 }

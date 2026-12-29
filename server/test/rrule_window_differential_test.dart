@@ -467,4 +467,33 @@ void main() {
       DateTime.utc(2026, 10, 22, 9),
     ]);
   });
+
+  test('all-day recurring event keeps civil date in negative timezone', () {
+    final expansion = expandRecordsInWindow(
+      [
+        eventRow(
+          id: 'allday-ny',
+          start: DateTime.utc(2026, 3, 6),
+          end: DateTime.utc(2026, 3, 7),
+          allDay: true,
+          timezone: 'America/New_York',
+          rrule: 'FREQ=DAILY;COUNT=4',
+          exdates: '2026-03-08T00:00:00Z',
+        ),
+      ],
+      from: DateTime.utc(2026, 3, 1),
+      to: DateTime.utc(2026, 3, 15),
+    );
+    expect(expansion.invalidRruleIds, isEmpty);
+    expect(expansion.instances.map((instance) => instance.start.toUtc()), [
+      DateTime.utc(2026, 3, 6),
+      DateTime.utc(2026, 3, 7),
+      DateTime.utc(2026, 3, 9),
+    ]);
+    expect(expansion.instances.map((instance) => instance.end.toUtc()), [
+      DateTime.utc(2026, 3, 7),
+      DateTime.utc(2026, 3, 8),
+      DateTime.utc(2026, 3, 10),
+    ]);
+  });
 }
