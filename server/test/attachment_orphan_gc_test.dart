@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -538,4 +539,189 @@ void main() {
       if (timedStorage.existsSync()) timedStorage.deleteSync(recursive: true);
     }
   });
+
+  test(
+    'concurrent releaseUnreferenced cannot race between sync push delete and re-bind',
+    () async {
+      final ref =
+          await _upload(app, tokenA, Uint8List.fromList(List.filled(40, 11)));
+      final file = _blobFile(storage, userA, ref);
+      await _pushOps(app, tokenA, [
+        {
+          'opId': 'op-race-bind-init',
+          'op': 'upsert',
+          'recordId': 'att-race-src',
+          'type': 'attachment',
+          'fields': {
+            'parentType': 'todo',
+            'parentSyncId': 'todo-1',
+            'fileName': 'race.bin',
+            'fileSize': 40,
+            'serverFileRef': ref,
+          },
+        },
+      ]);
+
+      final lockReady = Completer<void>();
+      final releaseLock = Completer<void>();
+      final lockHold = app.attachments.withUserLock(userA, () async {
+        lockReady.complete();
+        await releaseLock.future;
+      });
+      await lockReady.future;
+
+      var pushCompleted = false;
+      var releaseCompleted = false;
+      final pushFuture = _pushOps(app, tokenA, [
+        {
+          'opId': 'op-race-del',
+          'op': 'delete',
+          'recordId': 'att-race-src',
+          'type': 'attachment',
+        },
+        {
+          'opId': 'op-race-rebind',
+          'op': 'upsert',
+          'recordId': 'att-race-dst',
+          'type': 'attachment',
+          'fields': {
+            'parentType': 'event',
+            'parentSyncId': 'event-1',
+            'fileName': 'race.bin',
+            'fileSize': 40,
+            'serverFileRef': ref,
+          },
+        },
+      ]).then((res) {
+        pushCompleted = true;
+        return res;
+      });
+      final releaseFuture =
+          app.attachments.releaseUnreferenced(userA, [ref]).then((res) {
+        releaseCompleted = true;
+        return res;
+      });
+
+      // Both the attachment sync push and release must serialize on the same
+      // per-user mutex rather than interleaving query + delete.
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(pushCompleted, isFalse);
+      expect(releaseCompleted, isFalse);
+
+      releaseLock.complete();
+      await lockHold;
+      final pushResults = await pushFuture;
+      final releaseResult = await releaseFuture;
+
+      expect(pushResults.every((r) => r['status'] == 'applied'), isTrue);
+      expect(releaseResult.deletedFiles, 0);
+      expect(file.existsSync(), isTrue);
+      expect(_dirBytes(storage, userA), 40);
+
+      final dl = await _request(
+        app.handler,
+        'GET',
+        '/attachments/$ref',
+        token: tokenA,
+      );
+      expect(dl.statusCode, 200);
+      expect(await dl.read().expand((c) => c).toList(), List.filled(40, 11));
+    },
+  );
+
+  test(
+    'sweepUserOrphans interleaved with concurrent sync push binding preserves valid blob',
+    () async {
+      final activeRef =
+          await _upload(app, tokenA, Uint8List.fromList(List.filled(40, 21)));
+      final orphanRef =
+          await _upload(app, tokenA, Uint8List.fromList(List.filled(30, 22)));
+      final activeFile = _blobFile(storage, userA, activeRef);
+      final orphanFile = _blobFile(storage, userA, orphanRef);
+
+      await _pushOps(app, tokenA, [
+        {
+          'opId': 'op-sweep-bind-init',
+          'op': 'upsert',
+          'recordId': 'att-sweep-src',
+          'type': 'attachment',
+          'fields': {
+            'parentType': 'todo',
+            'parentSyncId': 'todo-1',
+            'fileName': 'keep.bin',
+            'fileSize': 40,
+            'serverFileRef': activeRef,
+          },
+        },
+      ]);
+
+      // Age both blobs past the grace period so sweepUserOrphans will inspect
+      // active references for both.
+      now = now.add(grace + const Duration(hours: 2));
+
+      final lockReady = Completer<void>();
+      final releaseLock = Completer<void>();
+      final lockHold = app.attachments.withUserLock(userA, () async {
+        lockReady.complete();
+        await releaseLock.future;
+      });
+      await lockReady.future;
+
+      var pushCompleted = false;
+      var sweepCompleted = false;
+      final pushFuture = _pushOps(app, tokenA, [
+        {
+          'opId': 'op-sweep-move-del',
+          'op': 'delete',
+          'recordId': 'att-sweep-src',
+          'type': 'attachment',
+        },
+        {
+          'opId': 'op-sweep-move-dst',
+          'op': 'upsert',
+          'recordId': 'att-sweep-dst',
+          'type': 'attachment',
+          'fields': {
+            'parentType': 'event',
+            'parentSyncId': 'event-1',
+            'fileName': 'keep.bin',
+            'fileSize': 40,
+            'serverFileRef': activeRef,
+          },
+        },
+      ]).then((res) {
+        pushCompleted = true;
+        return res;
+      });
+      final sweepFuture = app.attachments.sweepUserOrphans(userA).then((res) {
+        sweepCompleted = true;
+        return res;
+      });
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(pushCompleted, isFalse);
+      expect(sweepCompleted, isFalse);
+
+      releaseLock.complete();
+      await lockHold;
+      final pushResults = await pushFuture;
+      final sweepResult = await sweepFuture;
+
+      expect(pushResults.every((r) => r['status'] == 'applied'), isTrue);
+      expect(sweepResult.deletedFiles, 1);
+      expect(sweepResult.reclaimedBytes, 30);
+      expect(activeFile.existsSync(), isTrue);
+      expect(orphanFile.existsSync(), isFalse);
+      expect(_dirBytes(storage, userA), 40);
+
+      final dl = await _request(
+        app.handler,
+        'GET',
+        '/attachments/$activeRef',
+        token: tokenA,
+      );
+      expect(dl.statusCode, 200);
+      expect(await dl.read().expand((c) => c).toList(), List.filled(40, 21));
+    },
+  );
 }

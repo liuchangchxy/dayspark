@@ -69,6 +69,15 @@ class AttachmentStore {
   final DateTime Function() _clock;
   final _PerUserMutex _locks = _PerUserMutex();
 
+  /// Runs [action] while holding the per-user attachment mutex for [userId].
+  ///
+  /// Callers that mutate `attachment` records in the database and then release
+  /// blobs should wrap both steps in this lock (and call
+  /// [releaseUnreferencedLocked] inside [action]) so record writes cannot
+  /// interleave between an active-reference query and blob deletion.
+  Future<T> withUserLock<T>(String userId, Future<T> Function() action) =>
+      _locks.run(userId, action);
+
   /// Stores [bytes] under [userId]'s namespace and returns its opaque ref.
   ///
   /// When the upload would exceed [maxUserBytes], performs one per-user orphan
@@ -138,30 +147,53 @@ class AttachmentStore {
     if (candidates.isEmpty) {
       return const AttachmentGcResult();
     }
+    return _locks.run(
+      userId,
+      () => _releaseUnreferencedLocked(userId, candidates),
+    );
+  }
+
+  /// Like [releaseUnreferenced], but requires the caller to already hold
+  /// [withUserLock] for [userId]. Avoids re-entrant deadlock when a sync push
+  /// batch writes `attachment` records and releases unreferenced blobs inside
+  /// the same critical section.
+  Future<AttachmentGcResult> releaseUnreferencedLocked(
+    String userId,
+    Iterable<String> candidateRefs,
+  ) async {
+    final candidates = candidateRefs.where(_isPlainSegment).toSet();
+    if (candidates.isEmpty) {
+      return const AttachmentGcResult();
+    }
+    return _releaseUnreferencedLocked(userId, candidates);
+  }
+
+  Future<AttachmentGcResult> _releaseUnreferencedLocked(
+    String userId,
+    Set<String> candidates,
+  ) async {
     final userDir = _userDir(userId);
-    return _locks.run(userId, () async {
-      if (!userDir.existsSync()) {
-        return const AttachmentGcResult();
+    if (!userDir.existsSync()) {
+      return const AttachmentGcResult();
+    }
+    final activeRefs = await _activeAttachmentRefs(userId);
+    var deletedFiles = 0;
+    var reclaimedBytes = 0;
+    for (final ref in candidates) {
+      if (activeRefs.contains(ref)) {
+        continue;
       }
-      final activeRefs = await _activeAttachmentRefs(userId);
-      var deletedFiles = 0;
-      var reclaimedBytes = 0;
-      for (final ref in candidates) {
-        if (activeRefs.contains(ref)) {
-          continue;
-        }
-        final file = File(p.join(userDir.path, ref));
-        final deleted = await _tryDeleteRegularFile(file);
-        if (deleted != null) {
-          deletedFiles++;
-          reclaimedBytes += deleted;
-        }
+      final file = File(p.join(userDir.path, ref));
+      final deleted = await _tryDeleteRegularFile(file);
+      if (deleted != null) {
+        deletedFiles++;
+        reclaimedBytes += deleted;
       }
-      return AttachmentGcResult(
-        deletedFiles: deletedFiles,
-        reclaimedBytes: reclaimedBytes,
-      );
-    });
+    }
+    return AttachmentGcResult(
+      deletedFiles: deletedFiles,
+      reclaimedBytes: reclaimedBytes,
+    );
   }
 
   /// Sweeps expired orphan blobs (and stale `.tmp` staging files) inside
