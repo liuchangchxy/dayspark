@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'attachments/attachment_store.dart';
 import 'http.dart';
 import 'rate_limit.dart';
 
@@ -16,6 +17,8 @@ class Config {
     this.sseHeartbeat = const Duration(seconds: 25),
     this.attachmentDir = './data/attachments',
     this.maxUserAttachmentBytes = defaultMaxUserAttachmentBytes,
+    this.attachmentOrphanGracePeriod = defaultAttachmentOrphanGracePeriod,
+    this.attachmentOrphanSweepInterval = defaultAttachmentOrphanSweepInterval,
     this.allowOpenRegister = false,
     this.trustedProxies = const [],
     this.sseMaxConnections = defaultSseMaxConnections,
@@ -67,6 +70,20 @@ class Config {
         env,
         'MAX_USER_ATTACHMENT_BYTES',
         defaultMaxUserAttachmentBytes,
+      ),
+      attachmentOrphanGracePeriod: Duration(
+        seconds: _positiveInt(
+          env,
+          'ATTACHMENT_ORPHAN_GRACE_SECONDS',
+          defaultAttachmentOrphanGracePeriod.inSeconds,
+        ),
+      ),
+      attachmentOrphanSweepInterval: Duration(
+        seconds: _nonNegativeInt(
+          env,
+          'ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS',
+          defaultAttachmentOrphanSweepInterval.inSeconds,
+        ),
       ),
       allowOpenRegister: env['ALLOW_OPEN_REGISTER'] == '1',
       trustedProxies: trustedProxies,
@@ -129,8 +146,17 @@ class Config {
 
   /// Per-account total attachment storage quota in bytes (default 1 GiB).
   /// Enforced atomically on `POST /attachments/upload` and released by
-  /// `DELETE /attachments/<ref>`.
+  /// `DELETE /attachments/<ref>`, applied `attachment` deletes/overwrites in
+  /// `POST /sync/push`, and grace-period-guarded orphan sweeps.
   final int maxUserAttachmentBytes;
+
+  /// How long an unreferenced blob on disk is protected before orphan GC may
+  /// reclaim it (default 1 hour).
+  final Duration attachmentOrphanGracePeriod;
+
+  /// How often `AppServer.serve()` runs a global orphan-blob sweep (default 6
+  /// hours). Set to `Duration.zero` (`0`) to disable the background timer.
+  final Duration attachmentOrphanSweepInterval;
 
   /// Open self-registration (`POST /auth/register`) is closed by default so a
   /// public deployment cannot be abused for unlimited accounts or argon2 load.
@@ -154,4 +180,9 @@ class Config {
 int _positiveInt(Map<String, String> env, String key, int fallback) {
   final parsed = int.tryParse(env[key] ?? '');
   return parsed != null && parsed > 0 ? parsed : fallback;
+}
+
+int _nonNegativeInt(Map<String, String> env, String key, int fallback) {
+  final parsed = int.tryParse(env[key] ?? '');
+  return parsed != null && parsed >= 0 ? parsed : fallback;
 }

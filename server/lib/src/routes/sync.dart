@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
+import '../attachments/attachment_store.dart';
 import '../auth.dart';
 import '../data/record_writer.dart';
 import '../db.dart';
@@ -17,6 +18,7 @@ void registerSyncRoutes(
   required AppDatabase db,
   required Auth auth,
   required void Function(String userId, int seq) notifySeq,
+  AttachmentStore? attachments,
 }) {
   router.get(
     '/sync/capabilities',
@@ -60,6 +62,7 @@ void registerSyncRoutes(
       final deviceId = context.deviceId ?? push.deviceId;
       await _touchDevice(db, userId: userId, deviceId: deviceId);
       final results = <OpResult>[];
+      final releasedAttachmentRefs = <String>{};
       for (final op in push.ops) {
         final hasRecurrenceUpdate =
             op.type == RecordType.todo &&
@@ -153,8 +156,14 @@ void registerSyncRoutes(
             op: op,
             notify: notifySeq,
             deviceId: deviceId,
+            onAttachmentRefReleased: releasedAttachmentRefs.add,
           ),
         );
+      }
+      // Check released refs after the entire batch applies so a sibling op in
+      // the same push that re-binds the same blob protects it from deletion.
+      if (attachments != null && releasedAttachmentRefs.isNotEmpty) {
+        await attachments.releaseUnreferenced(userId, releasedAttachmentRefs);
       }
       final seqAfter = await currentSeq(db, userId);
 
