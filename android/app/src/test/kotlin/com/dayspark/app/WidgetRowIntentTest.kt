@@ -1274,4 +1274,105 @@ class WidgetRowIntentTest {
     assertEquals(expectedSmallPx, smallDate.textSize, 0.5f)
     assertEquals(View.GONE, small.findViewById<View>(R.id.action_weekday).visibility)
   }
+
+  @Test
+  fun `raw widget layouts show placeholder hint before first update`() {
+    val hint = context.getString(R.string.widget_placeholder_hint)
+    val cases = listOf(
+      Triple(R.layout.widget_action_small, R.id.action_date, R.id.action_empty) to R.string.widget_today_name,
+      Triple(R.layout.widget_action_medium, R.id.action_date, R.id.action_empty) to R.string.widget_today_name,
+      Triple(R.layout.widget_action_large, R.id.action_date, R.id.action_empty) to R.string.widget_today_name,
+      Triple(R.layout.widget_todos_small, R.id.todos_mode, R.id.todos_empty) to R.string.widget_todos_name,
+      Triple(R.layout.widget_todos_medium, R.id.todos_mode, R.id.todos_empty) to R.string.widget_todos_name,
+      Triple(R.layout.widget_todos_large, R.id.todos_mode, R.id.todos_empty) to R.string.widget_todos_name,
+      Triple(R.layout.widget_calendar_small, R.id.calendar_title, R.id.calendar_empty) to R.string.widget_calendar_name,
+      Triple(R.layout.widget_calendar_medium, R.id.calendar_title, R.id.calendar_empty) to R.string.widget_calendar_name,
+      Triple(R.layout.widget_calendar_large, R.id.calendar_title, R.id.calendar_empty) to R.string.widget_calendar_name,
+    )
+    for ((triple, expectedTitleRes) in cases) {
+      val (layoutId, titleId, emptyId) = triple
+      val name = context.resources.getResourceEntryName(layoutId)
+      val root = android.view.LayoutInflater.from(context).inflate(layoutId, FrameLayout(context), false)
+      val titleView = root.findViewById<android.widget.TextView>(titleId)
+      val emptyView = root.findViewById<android.widget.TextView>(emptyId)
+      assertNotNull("$name missing title view", titleView)
+      assertNotNull("$name missing empty view", emptyView)
+      assertEquals("$name title mismatch", context.getString(expectedTitleRes), titleView.text.toString())
+      assertEquals("$name placeholder must be visible before onUpdate", View.VISIBLE, emptyView.visibility)
+      assertEquals("$name placeholder text mismatch", hint, emptyView.text.toString())
+    }
+  }
+
+  @Test
+  fun `onUpdate hides placeholder text when real data is rendered`() {
+    val hint = context.getString(R.string.widget_placeholder_hint)
+
+    writeActionSnapshot(due = 1, completed = 0)
+    for (size in listOf(WidgetSize.SMALL, WidgetSize.MEDIUM, WidgetSize.LARGE)) {
+      val root = apply(TodayWidgetProvider.build(context, 1, size, 344, widthDp = 360), 360, 344)
+      val empty = root.findViewById<android.widget.TextView>(R.id.action_empty)
+      assertEquals("action $size must hide placeholder", View.GONE, empty.visibility)
+      assertNotEquals("action $size must not show placeholder hint on date", hint, root.findViewById<android.widget.TextView>(R.id.action_date).text.toString())
+    }
+
+    writeTodoSnapshot(items = 1)
+    for (size in listOf(WidgetSize.SMALL, WidgetSize.MEDIUM, WidgetSize.LARGE)) {
+      val root = apply(TodoWidgetProvider.build(context, 1, size, 344), 360, 344)
+      val empty = root.findViewById<android.widget.TextView>(R.id.todos_empty)
+      assertEquals("todos $size must hide placeholder", View.GONE, empty.visibility)
+    }
+
+    val now = java.util.Calendar.getInstance()
+    val todayDay = now.get(java.util.Calendar.DAY_OF_MONTH)
+    val monthItem = JSONObject()
+      .put("kind", "eventOccurrence")
+      .put("summary", "Standup")
+      .put("start", "09:00")
+      .put("end", "09:30")
+      .put("isAllDay", false)
+      .put("hasTime", true)
+      .put("eventId", 10)
+    val monthDay = JSONObject()
+      .put("day", todayDay)
+      .put("hasEvent", true)
+      .put("hasTodo", false)
+      .put("hasAllocation", false)
+      .put("itemCount", 1)
+      .put("colors", JSONArray().put("#3b82f6"))
+      .put("items", JSONArray().put(monthItem))
+    val calSnapshot = JSONObject()
+      .put("version", 5)
+      .put("today", WidgetStateStore.todayIso())
+      .put(
+        "month",
+        JSONObject()
+          .put("year", now.get(java.util.Calendar.YEAR))
+          .put("month", now.get(java.util.Calendar.MONTH) + 1)
+          .put("firstWeekday", 1)
+          .put("today", todayDay)
+          .put("days", JSONArray().put(monthDay)),
+      )
+    WidgetSnapshot.prefs(context).edit()
+      .putString(WidgetSnapshot.SNAPSHOT_KEY, calSnapshot.toString())
+      .commit()
+    val manager = android.appwidget.AppWidgetManager.getInstance(context)
+    val widgetId = shadowOf(manager).createWidget(CalendarWidgetProvider::class.java, R.layout.widget_calendar_medium)
+    val options = android.os.Bundle().apply {
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 320)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 330)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 330)
+    }
+    manager.updateAppWidgetOptions(widgetId, options)
+    CalendarWidgetProvider.updateWidget(context, manager, widgetId)
+    val calRoot = shadowOf(manager).getViewFor(widgetId)
+    assertNotNull(calRoot)
+    val calEmpty = calRoot.findViewById<android.widget.TextView>(R.id.calendar_empty)
+    assertEquals("calendar must hide placeholder with real items", View.GONE, calEmpty.visibility)
+    assertNotEquals(
+      "calendar title must be overwritten with month name",
+      context.getString(R.string.widget_calendar_name),
+      calRoot.findViewById<android.widget.TextView>(R.id.calendar_title).text.toString(),
+    )
+  }
 }

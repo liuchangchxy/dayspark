@@ -25,6 +25,7 @@
             android:fontFamily="sans-serif-medium"
             android:singleLine="true"
             android:ellipsize="end"
+            android:text="@string/widget_calendar_name"
             android:textColor="@color/widget_accent"
             android:textSize="12sp" />
 
@@ -52,7 +53,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/calendar_back_month"
@@ -94,9 +96,10 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:minHeight="40dp"
+        android:text="@string/widget_placeholder_hint"
         android:textColor="@color/widget_text_secondary"
         android:textSize="11sp"
-        android:visibility="gone" />
+        android:visibility="visible" />
 
     <LinearLayout
         android:id="@+id/calendar_summary"

@@ -17,8 +17,12 @@
             android:id="@+id/todos_mode"
             android:layout_width="wrap_content"
             android:layout_height="48dp"
+            android:ellipsize="end"
             android:gravity="center_vertical"
             android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/widget_todos_name"
             android:textColor="@color/widget_accent"
             android:textSize="15sp" />
 
@@ -49,9 +53,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingTop="4dp"
+        android:text="@string/widget_placeholder_hint"
         android:textColor="@color/widget_text_secondary"
         android:textSize="12sp"
-        android:visibility="gone" />
+        android:visibility="visible" />
 
     <LinearLayout
         android:id="@+id/todos_rows"
