@@ -1183,9 +1183,12 @@ class R9GroupHeader extends StatelessWidget {
     // grey footnote; calendar.js/today.js `.grp` keeps the quiet desktop form.
     final compact = !context.r9Desktop;
     final countStyle = R9Type.meta.copyWith(color: ds.muted);
-    return InkWell(
-      onTap: onTap,
-      child: Container(
+    return Semantics(
+      button: true,
+      container: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
         constraints: BoxConstraints(
           minHeight: compact ? (countAtEnd ? 44 : 38) : 36,
         ),
@@ -1242,6 +1245,7 @@ class R9GroupHeader extends StatelessWidget {
             if (trailing != null) trailing!,
           ],
         ),
+      ),
       ),
     );
   }
