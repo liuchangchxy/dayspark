@@ -382,5 +382,81 @@ void main() {
       }, peerIp: proxyPeer, headers: ipA);
       expect(regStillBlocked.statusCode, 429);
     });
+
+    test('rate-limits POST /oauth/authorize and POST /oauth/token independently',
+        () async {
+      var now = DateTime.utc(2026, 12, 28, 12, 0, 0);
+      final app = AppServer(
+        const Config(
+          dbPath: ':memory:',
+          port: 0,
+          jwtSecret: 'test-secret',
+        ),
+        clock: () => now,
+      );
+      addTearDown(app.close);
+
+      Future<Response> postForm(String path, String peerIp) async =>
+          app.handler(
+        Request(
+          'POST',
+          _uri(path),
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'csrf=invalid',
+          context: {'shelf.io.connection_info': _FakeConnectionInfo(peerIp)},
+        ),
+      );
+
+      // POST /oauth/authorize: default 10/min/IP. The first 10 pass the
+      // middleware and hit the handler (400 bad CSRF), the 11th is 429.
+      for (var i = 0; i < defaultOauthAuthorizeRateLimit.limit; i++) {
+        final response = await postForm('/oauth/authorize', '203.0.113.70');
+        expect(response.statusCode, 400);
+      }
+      final authorizeBlocked = await postForm(
+        '/oauth/authorize',
+        '203.0.113.70',
+      );
+      expect(authorizeBlocked.statusCode, 429);
+      expect(authorizeBlocked.headers['retry-after'], '60');
+      expect(
+        ((await _json(authorizeBlocked))['error'] as Map)['code'],
+        errRateLimited,
+      );
+      // Trailing slash shares the bucket.
+      final authorizeSlash = await postForm(
+        '/oauth/authorize/',
+        '203.0.113.70',
+      );
+      expect(authorizeSlash.statusCode, 429);
+
+      // Different IP is unaffected.
+      final authorizeOtherIp = await postForm(
+        '/oauth/authorize',
+        '203.0.113.71',
+      );
+      expect(authorizeOtherIp.statusCode, 400);
+
+      // POST /oauth/token: default 30/min/IP, independent bucket.
+      for (var i = 0; i < defaultOauthTokenRateLimit.limit; i++) {
+        final response = await postForm('/oauth/token', '203.0.113.70');
+        expect(response.statusCode, 400);
+      }
+      final tokenBlocked = await postForm('/oauth/token', '203.0.113.70');
+      expect(tokenBlocked.statusCode, 429);
+      expect(tokenBlocked.headers['retry-after'], '60');
+      expect(
+        ((await _json(tokenBlocked))['error'] as Map)['code'],
+        errRateLimited,
+      );
+
+      // Advancing one minute unblocks both buckets.
+      now = now.add(const Duration(seconds: 60));
+      expect(
+        (await postForm('/oauth/authorize', '203.0.113.70')).statusCode,
+        400,
+      );
+      expect((await postForm('/oauth/token', '203.0.113.70')).statusCode, 400);
+    });
   });
 }

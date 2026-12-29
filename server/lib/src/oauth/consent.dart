@@ -1,20 +1,51 @@
+import 'dart:collection';
+
 import '../auth.dart';
+
+/// Default cap on live one-time form tokens held in process memory.
+const int defaultOneTimeFormTokensCapacity = 1024;
 
 // One-time consent-form CSRF tokens (AllisWell design reference only — no
 // code copied; PolyForm NC). Issued when the authorize page renders,
 // consumed exactly once on POST; a replay or a cold token fails closed.
 // Process-local by design: a server restart invalidates in-flight forms and
 // the user simply reloads the authorization URL.
+//
+// Capacity-bounded: every GET /oauth/authorize may issue a token, so expired
+// tokens are pruned on issue and the oldest live tokens are evicted once
+// [maxTokens] is reached. This keeps memory bounded under request floods at
+// the cost of invalidating the oldest in-flight forms.
 class OneTimeFormTokens {
-  OneTimeFormTokens({this.ttl = const Duration(minutes: 10)});
+  OneTimeFormTokens({
+    this.ttl = const Duration(minutes: 10),
+    this.maxTokens = defaultOneTimeFormTokensCapacity,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? _utcNow {
+    if (maxTokens <= 0) {
+      throw ArgumentError.value(maxTokens, 'maxTokens', 'must be > 0');
+    }
+  }
+
+  static DateTime _utcNow() => DateTime.now().toUtc();
 
   final Duration ttl;
-  final Map<String, DateTime> _tokens = <String, DateTime>{};
+  final int maxTokens;
+  final DateTime Function() _clock;
+
+  // Insertion-ordered: keys.first is the oldest still-tracked token.
+  final LinkedHashMap<String, DateTime> _tokens =
+      LinkedHashMap<String, DateTime>();
+
+  int get tokenCount => _tokens.length;
 
   String issue() {
-    _prune();
+    final now = _clock().toUtc();
+    _prune(now);
+    while (_tokens.length >= maxTokens) {
+      _tokens.remove(_tokens.keys.first);
+    }
     final token = newId(24);
-    _tokens[token] = DateTime.now().toUtc().add(ttl);
+    _tokens[token] = now.add(ttl);
     return token;
   }
 
@@ -26,11 +57,10 @@ class OneTimeFormTokens {
     if (expiry == null) {
       return false;
     }
-    return !expiry.isBefore(DateTime.now().toUtc());
+    return !expiry.isBefore(_clock().toUtc());
   }
 
-  void _prune() {
-    final now = DateTime.now().toUtc();
+  void _prune(DateTime now) {
     _tokens.removeWhere((_, expiry) => expiry.isBefore(now));
   }
 }
