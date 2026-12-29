@@ -819,10 +819,20 @@ class R9Field extends StatelessWidget {
                   Icon(icon, size: 12, color: ds.faint),
                   const SizedBox(width: 6),
                 ],
-                Text(label, style: R9Type.fieldLabel.copyWith(color: ds.muted)),
                 // `.field` is space-between with `.fv` right-aligned and shrinking:
                 // the value must be the only flexible child, or a trailing button
                 // (AI 配置与审核 · 打开) drifts to the middle of the row.
+                // The desktop detail pane can narrow to 320px; the key then
+                // ellipsises instead of pushing the value past the edge.
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                  ),
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Row(

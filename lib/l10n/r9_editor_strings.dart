@@ -533,6 +533,12 @@ final class R9EditorStrings {
   /// detail.js `.lockhint` on an occurrence's title.
   String get seriesTitleLocked => zh ? '标题属于整个系列' : 'Title belongs to series';
 
+  /// Desktop right-hand detail pane's left-edge resize handle.
+  String get resizeDetailPane => zh ? '调整详情面板宽度' : 'Resize detail pane';
+  String get resizeDetailPaneHint => zh
+      ? '左右拖动调整宽度，双击恢复默认宽度'
+      : 'Drag left or right to resize; double-tap to reset';
+
   /// detail.js `.lockhint` on an event occurrence's title.
   String get occurrenceReadOnly => zh ? '本次只读' : 'Occurrence is read-only';
 

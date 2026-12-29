@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../domain/navigation/r9_view.dart';
 import '../../domain/navigation/start_view.dart';
 import 'format.dart';
+import 'tokens.dart';
 
 export '../../domain/navigation/r9_view.dart';
 
@@ -47,7 +48,10 @@ class R9Workspace {
     this.planOpen = true,
     this.expandedGroups = const {},
     this.railStart,
+    this.detailPaneWidth = defaultDetailPaneWidth,
   });
+
+  static const double defaultDetailPaneWidth = 400;
 
   final R9View view;
 
@@ -115,6 +119,10 @@ class R9Workspace {
   /// reshuffles when the browse date leaves the window (`core.js` railStart).
   final DateTime? railStart;
 
+  /// Width of the desktop right-hand detail pane (>=1180px master-detail).
+  /// Persisted as `r9_detail_pane_width`; clamped per window at render time.
+  final double detailPaneWidth;
+
   bool get hasDetail => todoDetailId != null || eventDetailId != null;
 
   bool get hasViewHistory => viewStack.isNotEmpty;
@@ -144,6 +152,7 @@ class R9Workspace {
     bool? planOpen,
     Map<String, bool>? expandedGroups,
     Object? railStart = _unset,
+    double? detailPaneWidth,
   }) {
     return R9Workspace(
       view: view ?? this.view,
@@ -187,6 +196,7 @@ class R9Workspace {
       railStart: identical(railStart, _unset)
           ? this.railStart
           : railStart as DateTime?,
+      detailPaneWidth: detailPaneWidth ?? this.detailPaneWidth,
     );
   }
 }
@@ -207,6 +217,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
   static const _prefsAutonomy = 'r9_workspace_autonomy_filter';
   static const _prefsPlanOpen = 'r9_workspace_plan_open';
   static const _prefsDockOrder = 'r9_workspace_dock_order';
+  static const _prefsDetailPaneWidth = 'r9_detail_pane_width';
   bool _disposed = false;
   DateTime? _lastToday;
   bool _browsedThisSession = false;
@@ -262,6 +273,11 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final autonomy = prefs.getString(_prefsAutonomy);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
+      final detailPaneWidth = prefs.getDouble(_prefsDetailPaneWidth);
+      final legacyDetailPaneWidth = int.tryParse(
+        '${prefs.get(_prefsDetailPaneWidth) ?? ''}',
+      )?.toDouble();
+      final restoredDetailPane = detailPaneWidth ?? legacyDetailPaneWidth;
       final startView = parseStartView(prefs.getString(defaultTabPrefKey));
       _browsedThisSession =
           browse != null &&
@@ -300,6 +316,13 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
         next = next.copyWith(autonomyFilter: autonomy);
       }
       if (planOpen != null) next = next.copyWith(planOpen: planOpen);
+      if (restoredDetailPane != null) {
+        next = next.copyWith(
+          detailPaneWidth: restoredDetailPane.isFinite
+              ? restoredDetailPane
+              : R9Workspace.defaultDetailPaneWidth,
+        );
+      }
       _restored = true;
       state = next;
     } catch (error) {
@@ -354,6 +377,7 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
           _prefsDockOrder,
           snapshot.dockOrder.map((view) => view.name).join(','),
         );
+        await prefs.setDouble(_prefsDetailPaneWidth, snapshot.detailPaneWidth);
         await prefs.setString(defaultTabPrefKey, snapshot.startView.name);
       } catch (error) {
         debugPrint('workspace: save failed: $error');
@@ -423,6 +447,25 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
     state = state.copyWith(dockOrder: order);
     _persist();
   }
+
+  /// Remembers the desktop detail pane width after an edge drag and persists
+  /// it. The caller has already clamped it to the current window; renderers
+  /// re-clamp for whatever window is showing so shrinking the window never
+  /// overwrites the stored preference.
+  void setDetailPaneWidth(double width) {
+    if (!width.isFinite) return;
+    final next = width.clamp(
+      R9Size.detailPaneMinWidth,
+      R9Size.detailPaneMaxWidth,
+    );
+    if ((state.detailPaneWidth - next).abs() < 0.01) return;
+    state = state.copyWith(detailPaneWidth: next);
+    _persist();
+  }
+
+  /// Restores the default detail pane width (400) and persists it.
+  void resetDetailPaneWidth() =>
+      setDetailPaneWidth(R9Workspace.defaultDetailPaneWidth);
 
   /// Direct top-level navigation (dock / top-bar tabs / deep links). Clears
   /// both any aux layer and the in-page back stack.
