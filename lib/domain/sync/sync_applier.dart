@@ -444,17 +444,7 @@ class SyncApplier {
         : normalizeAiAutonomyReasonRead(existing?.aiAutonomyReason);
     final rawDue = parseIso(payload['dueDate']);
     final dueHasTime = payload['dueHasTime'] as bool?;
-    final DateTime? dueDate;
-    if (rawDue == null) {
-      dueDate = null;
-    } else if (dueHasTime == false) {
-      dueDate = civilDateFromInstant(rawDue);
-    } else if (dueHasClock(rawDue, explicit: dueHasTime)) {
-      dueDate = rawDue;
-    } else {
-      final local = rawDue.toLocal();
-      dueDate = DateTime(local.year, local.month, local.day);
-    }
+    final dueDate = resolveDueFromWire(rawDue, explicit: dueHasTime);
     final companion = TodosCompanion(
       calendarId: Value(
         await resolveCalendarId(
