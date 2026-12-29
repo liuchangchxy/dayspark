@@ -17,6 +17,37 @@ import 'editors.dart';
 /// everywhere, and validated against the values the user currently sees — never
 /// against the stale proposal (R47/U163/U198). Apply keeps this card open on
 /// failure so the user can retry without re-typing (U47).
+/// Parse a structured "YYYY-MM-DD[ HH:MM]" review-card stamp, rejecting
+/// out-of-range calendar dates and clocks instead of letting DateTime roll over.
+@visibleForTesting
+DateTime? parseR9ReviewStamp(String raw, {bool requireClock = false}) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  final m = RegExp(
+    r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?$',
+  ).firstMatch(text);
+  if (m != null) {
+    final hasClock = m.group(4) != null;
+    if (requireClock && !hasClock) return null;
+    final year = int.parse(m.group(1)!);
+    final month = int.parse(m.group(2)!);
+    final day = int.parse(m.group(3)!);
+    final hour = hasClock ? int.parse(m.group(4)!) : 0;
+    final minute = hasClock ? int.parse(m.group(5)!) : 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    final probe = DateTime(year, month, day, hour, minute);
+    if (probe.year != year ||
+        probe.month != month ||
+        probe.day != day ||
+        probe.hour != hour ||
+        probe.minute != minute) {
+      return null;
+    }
+    return probe;
+  }
+  return null;
+}
+
 Future<R9ProposalApplyResult?> showR9ProposalReview(
   BuildContext context,
   WidgetRef ref, {
@@ -113,32 +144,8 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
   /// Parse the structured "YYYY-MM-DD HH:MM" value the card shows. A value the
   /// user really typed as natural language falls back to the shared parser
   /// (U163), never through it first.
-  DateTime? _parseStamp(String raw, {bool requireClock = false}) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    final m = RegExp(
-      r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?$',
-    ).firstMatch(text);
-    if (m != null) {
-      final hasClock = m.group(4) != null;
-      if (requireClock && !hasClock) return null;
-      final hour = hasClock ? int.parse(m.group(4)!) : 0;
-      final minute = hasClock ? int.parse(m.group(5)!) : 0;
-      final probe = DateTime(
-        int.parse(m.group(1)!),
-        int.parse(m.group(2)!),
-        int.parse(m.group(3)!),
-        hour,
-        minute,
-      );
-      if (probe.month != int.parse(m.group(2)!) ||
-          probe.day != int.parse(m.group(3)!)) {
-        return null;
-      }
-      return probe;
-    }
-    return null;
-  }
+  DateTime? _parseStamp(String raw, {bool requireClock = false}) =>
+      parseR9ReviewStamp(raw, requireClock: requireClock);
 
   String? _validate(int index) {
     final item = _items[index];
@@ -356,6 +363,7 @@ class _ReviewCardState extends ConsumerState<_ReviewCard> {
                 R9IconButton(
                   icon: Icons.close,
                   iconSize: 15,
+                  tooltip: r9s.close,
                   onPressed: _busy ? null : () => Navigator.of(context).pop(),
                 ),
               ],

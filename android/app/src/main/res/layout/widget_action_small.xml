@@ -15,11 +15,16 @@
 
         <TextView
             android:id="@+id/action_date"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/widget_today_name"
             android:textColor="@color/widget_text_primary"
-            android:textSize="24sp" />
+            android:textSize="17sp" />
 
         <TextView
             android:id="@+id/action_weekday"
@@ -30,7 +35,8 @@
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/widget_text_secondary"
-            android:textSize="11sp" />
+            android:textSize="11sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/action_overdue_chip"
@@ -57,9 +63,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingTop="4dp"
+        android:text="@string/widget_placeholder_hint"
         android:textColor="@color/widget_text_secondary"
         android:textSize="12sp"
-        android:visibility="gone" />
+        android:visibility="visible" />
 
     <LinearLayout
         android:id="@+id/action_rows"

@@ -19,6 +19,7 @@
     <string name="widget_more_count">%1$d more</string>
     <string name="widget_completed_count">%1$d completed</string>
     <string name="widget_open_to_update">Open DaySpark to update</string>
+    <string name="widget_placeholder_hint">Open DaySpark to load</string>
     <string name="widget_stale">Data needs updating</string>
     <string name="widget_back_to_month">Month</string>
     <string name="widget_selected_day_empty">Nothing on this day</string>

@@ -73,6 +73,7 @@ class _R9ReminderDiagnosticsPageState
                   key: const ValueKey('diagnostics:back'),
                   icon: Icons.arrow_back,
                   iconSize: 18,
+                  tooltip: s.back,
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),
                 const SizedBox(width: 8),

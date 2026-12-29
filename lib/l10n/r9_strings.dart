@@ -39,6 +39,7 @@ class R9Strings {
   String get spaceShared => zh ? '共享收件箱' : 'Shared inbox';
   String get none => zh ? '无' : 'None';
   String get cancel => zh ? '取消' : 'Cancel';
+  String get back => zh ? '返回' : 'Back';
   String get close => zh ? '关闭' : 'Close';
   String get delete => zh ? '删除' : 'Delete';
   String get save => zh ? '保存' : 'Save';

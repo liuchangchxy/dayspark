@@ -252,6 +252,7 @@ Widget _sheetHead(BuildContext context, String title) {
         R9IconButton(
           icon: Icons.close,
           iconSize: 15,
+          tooltip: r9s.close,
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],

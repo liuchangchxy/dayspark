@@ -19,6 +19,7 @@
     <string name="widget_more_count">还有 %1$d 项</string>
     <string name="widget_completed_count">已完成 %1$d</string>
     <string name="widget_open_to_update">打开 DaySpark 以更新</string>
+    <string name="widget_placeholder_hint">轻点打开 DaySpark 同步内容</string>
     <string name="widget_stale">数据待更新</string>
     <string name="widget_back_to_month">月</string>
     <string name="widget_selected_day_empty">这一天没有安排</string>

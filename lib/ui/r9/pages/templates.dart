@@ -953,7 +953,12 @@ class _SheetHead extends StatelessWidget {
               style: R9Type.sheetTitle.copyWith(color: ds.ink),
             ),
           ),
-          R9IconButton(icon: Icons.close, iconSize: 16, onPressed: onClose),
+          R9IconButton(
+            icon: Icons.close,
+            iconSize: 16,
+            tooltip: R9EditorStrings.of(context).close,
+            onPressed: onClose,
+          ),
         ],
       ),
     );

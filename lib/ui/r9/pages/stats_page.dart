@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/providers/todo_stats_provider.dart';
 import '../../../domain/services/todo_stats.dart';
 import '../../../l10n/r9_stats_strings.dart';
+import '../../../l10n/r9_strings.dart';
 import '../format.dart';
 import '../primitives.dart';
 import '../state.dart';
@@ -33,6 +34,7 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
     final back = R9IconButton(
       icon: Icons.arrow_back,
       iconSize: 18,
+      tooltip: r9s.back,
       onPressed: () => ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
     );
     final title = Text(

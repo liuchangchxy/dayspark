@@ -1,8 +1,12 @@
+import 'package:dayspark/ui/r9/composer_draft.dart';
 import 'package:dayspark/ui/r9/pages/calendar_page.dart';
 import 'package:dayspark/ui/r9/pages/today_page.dart';
 import 'package:dayspark/ui/r9/pages/todo_page.dart';
 import 'package:dayspark/ui/r9/primitives.dart';
+import 'package:dayspark/ui/r9/state.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/r9_harness.dart';
@@ -79,4 +83,57 @@ void main() {
     )..where((t) => t.id.equals(id))).getSingle();
     expect(row.status, 'COMPLETED');
   });
+
+  r9TestWidgets(
+    'Escape closes open composer before underlying detail when focus is outside',
+    (tester) async {
+      final db = await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        desktop: true,
+      );
+      final id = await seedTodo(
+        db,
+        summary: 'Detail target task',
+        dueDate: DateTime.now(),
+      );
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TodayPage)),
+      );
+      container.read(r9WorkspaceProvider.notifier).openTodo(id);
+      await tester.pumpAndSettle();
+      expect(container.read(r9WorkspaceProvider).hasDetail, isTrue);
+
+      container
+          .read(r9ComposerProvider.notifier)
+          .open(
+            const R9ComposerSeed(
+              kind: R9ComposerKind.todo,
+              origin: R9ComposerOrigin.today,
+              fresh: true,
+            ),
+          );
+      container.read(r9ComposerOpenProvider.notifier).state = true;
+      await tester.pumpAndSettle();
+      expect(container.read(r9ComposerOpenProvider), isTrue);
+
+      // Move focus outside the composer onto the shell so the shell keyboard
+      // handler owns Esc (e.g., user clicked elsewhere while composer stayed open).
+      Focus.of(tester.element(find.byType(TodayPage))).requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(container.read(r9ComposerOpenProvider), isFalse);
+      expect(container.read(r9WorkspaceProvider).hasDetail, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(container.read(r9WorkspaceProvider).hasDetail, isFalse);
+    },
+  );
 }

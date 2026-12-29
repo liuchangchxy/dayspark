@@ -348,4 +348,56 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
   });
+
+  r9TestWidgets('resizing event starting at 23:50 clamps to 24:00 without throwing', (
+    tester,
+  ) async {
+    final db = await pumpCalendar(
+      tester,
+      size: const Size(1600, 900),
+      view: 'week',
+    );
+    await seedEvent(
+      db,
+      summary: 'LateNightEvent',
+      start: DateTime(2026, 12, 23, 23, 50),
+      end: DateTime(2026, 12, 23, 23, 59),
+    );
+    await tester.pumpAndSettle();
+
+    final timelineScroll = find.byType(SingleChildScrollView).first;
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(
+        of: timelineScroll,
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    final titleFinder = find.text('LateNightEvent');
+    expect(titleFinder, findsOneWidget);
+    final handleFinder = find.descendant(
+      of: find.ancestor(of: titleFinder, matching: find.byType(Stack)).at(1),
+      matching: find.byWidgetPredicate(
+        (w) => w is MouseRegion && w.cursor == SystemMouseCursors.resizeUpDown,
+      ),
+    );
+    expect(handleFinder, findsOneWidget);
+    final handleRect = tester.getRect(handleFinder);
+    final handleStart = Offset(handleRect.center.dx, handleRect.top + 1);
+    final gesture = await tester.startGesture(handleStart);
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, -24));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 48));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('23:50–24:00'), findsOneWidget);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }
