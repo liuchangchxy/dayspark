@@ -380,33 +380,45 @@ void main() {
     expect(identical(tester.state(find.byType(TodayPage)), initialState), isTrue);
   });
 
-  r9TestWidgets('top-bar Search button ignores clicks while composer or settings active', (
-    tester,
-  ) async {
-    await pumpR9App(tester, locale: const Locale('en'), desktop: true);
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(R9AppShell)),
-    );
-    final workspace = container.read(r9WorkspaceProvider.notifier);
+  r9TestWidgets(
+    'top-bar Search button ignores composer but opens from settings and restores on close',
+    (tester) async {
+      await pumpR9App(tester, locale: const Locale('en'), desktop: true);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(R9AppShell)),
+      );
+      final workspace = container.read(r9WorkspaceProvider.notifier);
 
-    container
-        .read(r9ComposerProvider.notifier)
-        .open(const R9ComposerSeed(fresh: true));
-    container.read(r9ComposerOpenProvider.notifier).state = true;
-    await tester.pumpAndSettle();
+      container
+          .read(r9ComposerProvider.notifier)
+          .open(const R9ComposerSeed(fresh: true));
+      container.read(r9ComposerOpenProvider.notifier).state = true;
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Search'));
-    await tester.pumpAndSettle();
-    expect(container.read(r9WorkspaceProvider).overlay, R9Overlay.none);
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      expect(container.read(r9WorkspaceProvider).overlay, R9Overlay.none);
 
-    container.read(r9ComposerOpenProvider.notifier).state = false;
-    workspace.openOverlay(R9Overlay.settings);
-    await tester.pumpAndSettle();
+      container.read(r9ComposerOpenProvider.notifier).state = false;
+      workspace.openOverlay(
+        R9Overlay.settings,
+        settingsSection: R9SettingsSection.appearance.name,
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Search'));
-    await tester.pumpAndSettle();
-    expect(container.read(r9WorkspaceProvider).overlay, R9Overlay.settings);
-  });
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      expect(container.read(r9WorkspaceProvider).overlay, R9Overlay.search);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(container.read(r9WorkspaceProvider).overlay, R9Overlay.settings);
+      expect(
+        container.read(r9WorkspaceProvider).settingsSection,
+        R9SettingsSection.appearance.name,
+      );
+    },
+  );
 
   r9TestWidgets('closing overlay restores keyboard focus to shell', (
     tester,

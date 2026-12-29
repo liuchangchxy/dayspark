@@ -9,7 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/router/app_router.dart';
 import '../../core/security/notification_masking.dart';
 import '../../data/local/database/app_database.dart';
-import '../../domain/providers/account_provider.dart';
 import '../../domain/providers/calendar_view_provider.dart';
 import '../../domain/providers/database_provider.dart';
 import '../../domain/navigation/start_view.dart';
@@ -396,7 +395,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         };
     service.onNotificationAction =
         (actionId, parentId, parentType, reminderId, {occurrenceId}) async {
-          if (!mounted) return;
+          if (!mounted || ref.read(privacyLockProvider).locked) return;
           final db = ref.read(databaseProvider);
           // A notification can outlive the record it named (deleted, resynced,
           // or re-created). Validate the action against current data before
@@ -405,6 +404,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
             final reminder = await (db.select(
               db.reminders,
             )..where((row) => row.id.equals(reminderId))).getSingleOrNull();
+            if (!mounted || ref.read(privacyLockProvider).locked) return;
             if (reminder == null ||
                 reminder.parentType != parentType ||
                 reminder.parentId != parentId) {
@@ -416,7 +416,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
             final todo = await (db.select(
               db.todos,
             )..where((row) => row.id.equals(parentId))).getSingleOrNull();
-            if (!mounted) return;
+            if (!mounted || ref.read(privacyLockProvider).locked) return;
             if (todo == null || todo.deletedAt != null) return;
             final recurring = r9TodoRecurring(todo);
             if (recurring && (occurrenceId == null || occurrenceId.isEmpty)) {
@@ -437,6 +437,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
               if (!await _occurrenceStillPending(db, todo.id, occurrenceId)) {
                 return;
               }
+              if (!mounted || ref.read(privacyLockProvider).locked) return;
             }
             try {
               await ref.read(toggleTodoProvider)(
@@ -458,10 +459,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
           } else if (actionId == NotificationActions.snooze) {
             if (reminderId == null) return;
             final rawTitle = await _notificationTitle(db, parentType, parentId);
-            if (!mounted) return;
+            if (!mounted || ref.read(privacyLockProvider).locked) return;
             final masking = const NotificationMasking();
             final masked = await masking.isActive();
-            if (!mounted) return;
+            if (!mounted || ref.read(privacyLockProvider).locked) return;
             final locale = Locale(R9Locale.code);
             final rawFallback =
                 rawTitle ?? (parentType == 'event' ? r9s.event : r9s.todo);
@@ -1005,13 +1006,12 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
 
   Widget _topBar(BuildContext context, WidgetRef ref) {
     final ds = context.r9;
+    final narrow = context.r9NarrowDesktop;
     final workspace = ref.watch(r9WorkspaceProvider);
     final now = ref.watch(r9ClockProvider);
-    final account = ref.watch(accountAuthProvider).valueOrNull;
     final sync = ref.watch(activeSyncStatusProvider);
     final syncConfigured = ref.watch(syncConfiguredProvider);
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
-    final loggedIn = account?.email != null;
     // Prototype rule: the dot is green only when the active transport is
     // configured AND the last round actually finished cleanly *and* nothing
     // is still queued. One shared state keeps the top bar, Me and Account
@@ -1047,10 +1047,17 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     // Only an auxiliary surface clears the workspace highlight. An open detail
     // pane is still the same workspace, so the nav keeps its selected state.
     final activeWorkspace = workspace.overlay == R9Overlay.none;
+    final resolvedSection = _settingsSection(workspace.settingsSection);
+    final syncActive =
+        workspace.overlay == R9Overlay.account ||
+        (workspace.overlay == R9Overlay.settings &&
+            resolvedSection == R9SettingsSection.account);
+    final settingsActive =
+        workspace.overlay == R9Overlay.settings && !syncActive;
 
     return Container(
       height: R9Size.topBarHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 26),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 26),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.line)),
       ),
@@ -1067,10 +1074,10 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
               letterSpacing: 0.1,
             ),
           ),
-          const SizedBox(width: 26),
-          // Same persisted order as the mobile dock; `me` is omitted because
-          // desktop reaches Me, account and settings from the avatar menu in
-          // the top-bar tools.
+          SizedBox(width: narrow ? 16 : 26),
+          // Same persisted order as the mobile dock; `me` is desktop-hidden
+          // because account/sync and preferences live in the top-bar sync pill
+          // and Settings rail.
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
@@ -1078,6 +1085,7 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
             ),
           ),
           _SearchButton(
+            active: workspace.overlay == R9Overlay.search,
             onTap: () {
               final current = ref.read(r9WorkspaceProvider);
               final notifier = ref.read(r9WorkspaceProvider.notifier);
@@ -1092,63 +1100,50 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
               if (composerOpen) return;
               if (current.overlay == R9Overlay.search) {
                 notifier.closeOverlay();
-              } else if (current.overlay == R9Overlay.none) {
+              } else {
                 ref.read(r9SearchProvider.notifier).open(current.view);
-                notifier.openOverlay(R9Overlay.search);
+                notifier.openOverlay(
+                  R9Overlay.search,
+                  pushCurrent: current.overlay != R9Overlay.none,
+                );
               }
             },
           ),
           const R9AiEntryButton(desktop: true),
-          Text(r9Clock(now), style: R9Type.meta.copyWith(color: ds.ink2)),
-          const SizedBox(width: 10),
-          InkWell(
-            onTap: () => ref
-                .read(r9WorkspaceProvider.notifier)
-                .openOverlay(R9Overlay.account),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: syncTone,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  syncLabel,
-                  style: R9Type.meta.copyWith(
-                    color: syncNeedsAttention ? ds.danger : ds.muted,
-                  ),
-                ),
-              ],
+          if (!narrow) ...[
+            Text(r9Clock(now), style: R9Type.meta.copyWith(color: ds.ink2)),
+            const SizedBox(width: 10),
+          ],
+          _SyncStatusPill(
+            label: syncLabel,
+            tooltip: '${r9s.accountAndSync} · $syncLabel',
+            tone: syncTone,
+            needsAttention: syncNeedsAttention,
+            active: syncActive,
+            maxWidth: narrow ? 120 : 180,
+            onTap: () => ref.read(r9WorkspaceProvider.notifier).openOverlay(
+              R9Overlay.settings,
+              settingsSection: R9SettingsSection.account.name,
             ),
           ),
-          const SizedBox(width: 12),
-          _AvatarButton(
-            initial: loggedIn && account!.email!.isNotEmpty
-                ? (account.email!.substring(0, 1).toUpperCase())
-                : null,
-            active:
-                workspace.overlay == R9Overlay.account ||
-                (workspace.overlay == R9Overlay.none &&
-                    workspace.view == R9View.me),
-          ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 8),
           R9IconButton(
+            key: const ValueKey('r9-settings-button'),
             icon: Icons.settings_outlined,
+            size: 34,
             iconSize: 15,
+            active: settingsActive,
             tooltip: r9s.settings,
             onPressed: () => ref
                 .read(r9WorkspaceProvider.notifier)
                 .openOverlay(R9Overlay.settings),
           ),
+          const SizedBox(width: 2),
           R9IconButton(
             icon: context.r9Dark
                 ? Icons.light_mode_outlined
                 : Icons.dark_mode_outlined,
+            size: 34,
             iconSize: 14,
             tooltip: r9s.toggleTheme,
             onPressed: () {
@@ -1263,14 +1258,19 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
     );
     switch (action) {
       case ShortcutAction.search:
-        // An open composer or auxiliary surface owns the keyboard; opening
-        // Search underneath it would create a hidden interactive layer.
+        // An open composer owns the keyboard; opening Search underneath it
+        // would create a hidden interactive layer. From any other auxiliary
+        // overlay, push the current overlay so Esc returns right where the
+        // user was.
         if (composerOpen) return KeyEventResult.handled;
         if (workspace.overlay == R9Overlay.search) {
           notifier.closeOverlay();
-        } else if (!auxSurface) {
+        } else {
           ref.read(r9SearchProvider.notifier).open(workspace.view);
-          notifier.openOverlay(R9Overlay.search);
+          notifier.openOverlay(
+            R9Overlay.search,
+            pushCurrent: auxSurface,
+          );
         }
         return KeyEventResult.handled;
       case ShortcutAction.close:
@@ -1360,9 +1360,10 @@ class _NavButton extends StatelessWidget {
 }
 
 class _SearchButton extends ConsumerWidget {
-  const _SearchButton({required this.onTap});
+  const _SearchButton({required this.onTap, this.active = false});
 
   final VoidCallback onTap;
+  final bool active;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1372,35 +1373,140 @@ class _SearchButton extends ConsumerWidget {
         (bindings) => bindings[ShortcutAction.search]!,
       ),
     );
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-      child: Container(
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
-        decoration: BoxDecoration(
-          color: ds.surface,
-          border: Border.all(color: ds.line),
+    return Semantics(
+      button: true,
+      selected: active,
+      child: Material(
+        color: active ? ds.primarySoft : ds.surface,
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: active ? ds.primarySoft : ds.surface2,
           borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              border: Border.all(color: active ? ds.primary : ds.line),
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.search,
+                  size: 12,
+                  color: active ? ds.primary : ds.muted,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  r9s.search,
+                  style: R9Type.meta.copyWith(
+                    color: active ? ds.primary : ds.muted,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: active
+                          ? ds.primary.withValues(alpha: 0.4)
+                          : ds.line,
+                    ),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(
+                    shortcutBadgeLabel(binding),
+                    style: R9Type.micro.copyWith(
+                      fontSize: 9.5,
+                      color: active ? ds.primary : ds.faint,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 12, color: ds.muted),
-            const SizedBox(width: 7),
-            Text(r9s.search, style: R9Type.meta.copyWith(color: ds.muted)),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+      ),
+    );
+  }
+}
+
+class _SyncStatusPill extends StatelessWidget {
+  const _SyncStatusPill({
+    required this.label,
+    required this.tooltip,
+    required this.tone,
+    required this.needsAttention,
+    required this.active,
+    required this.maxWidth,
+    required this.onTap,
+  });
+
+  final String label;
+  final String tooltip;
+  final Color tone;
+  final bool needsAttention;
+  final bool active;
+  final double maxWidth;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final borderColor = active
+        ? ds.primary
+        : (needsAttention ? ds.danger.withValues(alpha: 0.5) : ds.line);
+    final bgColor = active ? ds.primarySoft : ds.surface;
+    final textColor = active
+        ? ds.primary
+        : (needsAttention ? ds.danger : ds.muted);
+    return Semantics(
+      button: true,
+      selected: active,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            key: const ValueKey('r9-sync-pill'),
+            onTap: onTap,
+            hoverColor: active ? ds.primarySoft : ds.surface2,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 30,
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
-                border: Border.all(color: ds.line),
-                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: borderColor),
+                borderRadius: BorderRadius.circular(999),
               ),
-              child: Text(
-                shortcutBadgeLabel(binding),
-                style: R9Type.micro.copyWith(fontSize: 9.5, color: ds.faint),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: tone,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: R9Type.meta.copyWith(color: textColor),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1460,78 +1566,6 @@ class _TopBarTabs extends ConsumerWidget {
           ),
         );
       },
-    );
-  }
-}
-
-enum _AvatarMenuAction { account, me, settings }
-
-class _AvatarButton extends ConsumerWidget {
-  const _AvatarButton({required this.initial, required this.active});
-
-  final String? initial;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final ds = context.r9;
-    return PopupMenuButton<_AvatarMenuAction>(
-      key: const ValueKey('r9-avatar-menu'),
-      tooltip: r9s.accountMenu,
-      position: PopupMenuPosition.under,
-      borderRadius: BorderRadius.circular(15),
-      padding: EdgeInsets.zero,
-      color: ds.surface,
-      onSelected: (action) {
-        final notifier = ref.read(r9WorkspaceProvider.notifier);
-        switch (action) {
-          case _AvatarMenuAction.account:
-            notifier.openOverlay(R9Overlay.account);
-          case _AvatarMenuAction.me:
-            notifier.setView(R9View.me);
-          case _AvatarMenuAction.settings:
-            notifier.openOverlay(R9Overlay.settings);
-        }
-      },
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          key: const ValueKey('r9-avatar-menu:account'),
-          value: _AvatarMenuAction.account,
-          height: 40,
-          child: Text(r9s.accountAndSync),
-        ),
-        PopupMenuItem(
-          key: const ValueKey('r9-avatar-menu:me'),
-          value: _AvatarMenuAction.me,
-          height: 40,
-          child: Text(r9s.me),
-        ),
-        PopupMenuItem(
-          key: const ValueKey('r9-avatar-menu:settings'),
-          value: _AvatarMenuAction.settings,
-          height: 40,
-          child: Text(r9s.settings),
-        ),
-      ],
-      child: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: ds.surface,
-          shape: BoxShape.circle,
-          border: Border.all(color: active ? ds.primary : ds.line),
-          boxShadow: active
-              ? [BoxShadow(color: ds.primarySoft, spreadRadius: 2)]
-              : null,
-        ),
-        alignment: Alignment.center,
-        child: initial == null
-            ? Icon(Icons.person_outline, size: 17, color: ds.muted)
-            : Text(
-                initial!,
-                style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
-              ),
-      ),
     );
   }
 }

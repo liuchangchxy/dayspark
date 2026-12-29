@@ -921,14 +921,25 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       overlay: overlay,
       overlayStack: nextStack,
       returnOverlay: null,
-      settingsSection: settingsSection,
+      settingsSection: settingsSection ??
+          (overlay == R9Overlay.settings && state.overlay == R9Overlay.settings
+              ? state.settingsSection
+              : null),
     );
   }
 
   /// Keeps the current Settings section in workspace state so system back and
   /// the header arrow can mirror the in-page breadcrumb.
   void setSettingsSection(String section) {
-    state = state.copyWith(settingsSection: section);
+    // Switching away from the AI configure sub-page entered from the assistant
+    // promotes the user into primary Settings, so closing Settings should
+    // return to the workspace instead of jumping back to the assistant.
+    final clearStack =
+        state.overlayStack.isNotEmpty && section != 'ai';
+    state = state.copyWith(
+      settingsSection: section,
+      overlayStack: clearStack ? const [] : state.overlayStack,
+    );
   }
 
   void closeOverlay() {

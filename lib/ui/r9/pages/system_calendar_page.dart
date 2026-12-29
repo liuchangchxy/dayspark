@@ -14,11 +14,29 @@ import '../tokens.dart';
 /// System calendar page: per-calendar visibility (read-only overlay), the
 /// dedicated DaySpark two-way sync controls, write-back rules, conflict
 /// resolution and cleanup.
-class R9SystemCalendarPage extends ConsumerWidget {
-  const R9SystemCalendarPage({super.key});
+class R9SystemCalendarPage extends ConsumerStatefulWidget {
+  const R9SystemCalendarPage({super.key, this.embedded = false});
+
+  /// True when rendered inside the desktop Settings right pane, where the
+  /// Settings column already owns navigation and back.
+  final bool embedded;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<R9SystemCalendarPage> createState() =>
+      _R9SystemCalendarPageState();
+}
+
+class _R9SystemCalendarPageState extends ConsumerState<R9SystemCalendarPage> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final ds = context.r9;
     final desktop = context.r9Desktop;
     final s = R9SystemCalendarStrings(Localizations.localeOf(context));
@@ -91,6 +109,52 @@ class R9SystemCalendarPage extends ConsumerWidget {
       }
     }
 
+    final scrollBody = Scrollbar(
+      controller: _scroll,
+      child: ListView(
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 30 : 16,
+          desktop ? 18 : 12,
+          desktop ? 30 : 16,
+          28,
+        ),
+        children: [
+          Align(
+            alignment: widget.embedded
+                ? Alignment.topLeft
+                : Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.embedded && desktop) ...[
+                    Text(
+                      s.title,
+                      style: R9Type.sectionTitle.copyWith(
+                        fontSize: 23,
+                        color: ds.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  body,
+                  const SizedBox(height: 16),
+                  Text(
+                    s.readOnlyNote,
+                    style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (widget.embedded && desktop) return scrollBody;
+
     return Column(
       children: [
         Container(
@@ -115,30 +179,7 @@ class R9SystemCalendarPage extends ConsumerWidget {
                   ],
                 ),
         ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  desktop ? 26 : 16,
-                  desktop ? 18 : 12,
-                  desktop ? 26 : 16,
-                  28,
-                ),
-                children: [
-                  body,
-                  const SizedBox(height: 16),
-                  Text(
-                    s.readOnlyNote,
-                    style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        Expanded(child: scrollBody),
       ],
     );
   }

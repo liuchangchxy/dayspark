@@ -13,14 +13,25 @@ import '../tokens.dart';
 /// Local review page: day/week/month completion, completion rate, and the
 /// overdue/backlog trend. Everything is aggregated from the local database.
 class R9StatsPage extends ConsumerStatefulWidget {
-  const R9StatsPage({super.key});
+  const R9StatsPage({super.key, this.embedded = false});
+
+  /// True when rendered inside the desktop Settings right pane, where the
+  /// Settings column already owns navigation and back.
+  final bool embedded;
 
   @override
   ConsumerState<R9StatsPage> createState() => _R9StatsPageState();
 }
 
 class _R9StatsPageState extends ConsumerState<R9StatsPage> {
+  final _scroll = ScrollController();
   TodoStatsPeriod _period = TodoStatsPeriod.day;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,75 +62,107 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
             ),
     );
 
-    final body = ListView(
-      padding: EdgeInsets.fromLTRB(
-        desktop ? 26 : 16,
-        desktop ? 18 : 12,
-        desktop ? 26 : 16,
-        28,
-      ),
-      children: [
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final (period, label) in [
-              (TodoStatsPeriod.day, s.periodDay),
-              (TodoStatsPeriod.week, s.periodWeek),
-              (TodoStatsPeriod.month, s.periodMonth),
-            ])
-              R9Chip(
-                key: ValueKey('stats:period:${period.name}'),
-                label: label,
-                selected: _period == period,
-                onTap: () => setState(() => _period = period),
-              ),
-          ],
+    final body = Scrollbar(
+      controller: _scroll,
+      child: ListView(
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 30 : 16,
+          desktop ? 18 : 12,
+          desktop ? 30 : 16,
+          28,
         ),
-        const SizedBox(height: 14),
-        if (async.hasError && report == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              s.loadFailed,
-              style: R9Type.meta.copyWith(color: ds.danger),
+        children: [
+          Align(
+            alignment: widget.embedded
+                ? Alignment.topLeft
+                : Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.embedded && desktop) ...[
+                    Text(
+                      s.title,
+                      style: R9Type.sectionTitle.copyWith(
+                        fontSize: 23,
+                        color: ds.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (period, label) in [
+                        (TodoStatsPeriod.day, s.periodDay),
+                        (TodoStatsPeriod.week, s.periodWeek),
+                        (TodoStatsPeriod.month, s.periodMonth),
+                      ])
+                        R9Chip(
+                          key: ValueKey('stats:period:${period.name}'),
+                          label: label,
+                          selected: _period == period,
+                          onTap: () => setState(() => _period = period),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (async.hasError && report == null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Text(
+                        s.loadFailed,
+                        style: R9Type.meta.copyWith(color: ds.danger),
+                      ),
+                    )
+                  else if (report == null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Text(
+                        s.loading,
+                        style: R9Type.meta.copyWith(color: ds.muted),
+                      ),
+                    )
+                  else ...[
+                    _SummaryGrid(report: report, s: s),
+                    const SizedBox(height: 18),
+                    _TrendSection(
+                      title: switch (_period) {
+                        TodoStatsPeriod.day => s.completionTrendDay,
+                        TodoStatsPeriod.week => s.completionTrendWeek,
+                        TodoStatsPeriod.month => s.completionTrendMonth,
+                      },
+                      items: [
+                        for (final bucket in report.completionTrend)
+                          (
+                            _bucketLabel(bucket.start, bucket.end, _period),
+                            bucket.completed,
+                          ),
+                      ],
+                      color: ds.primary,
+                    ),
+                    const SizedBox(height: 18),
+                    _OverdueSection(report: report, s: s),
+                    const SizedBox(height: 16),
+                    Text(
+                      s.localNote,
+                      style: R9Type.micro.copyWith(
+                        color: ds.faint,
+                        height: 1.6,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          )
-        else if (report == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              s.loading,
-              style: R9Type.meta.copyWith(color: ds.muted),
-            ),
-          )
-        else ...[
-          _SummaryGrid(report: report, s: s),
-          const SizedBox(height: 18),
-          _TrendSection(
-            title: switch (_period) {
-              TodoStatsPeriod.day => s.completionTrendDay,
-              TodoStatsPeriod.week => s.completionTrendWeek,
-              TodoStatsPeriod.month => s.completionTrendMonth,
-            },
-            items: [
-              for (final bucket in report.completionTrend)
-                (
-                  _bucketLabel(bucket.start, bucket.end, _period),
-                  bucket.completed,
-                ),
-            ],
-            color: ds.primary,
-          ),
-          const SizedBox(height: 18),
-          _OverdueSection(report: report, s: s),
-          const SizedBox(height: 16),
-          Text(
-            s.localNote,
-            style: R9Type.micro.copyWith(color: ds.faint, height: 1.6),
           ),
         ],
-      ],
+      ),
     );
+
+    if (widget.embedded && desktop) return body;
 
     return Column(
       children: [
@@ -145,15 +188,7 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
                   ],
                 ),
         ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: body,
-            ),
-          ),
-        ),
+        Expanded(child: body),
       ],
     );
   }

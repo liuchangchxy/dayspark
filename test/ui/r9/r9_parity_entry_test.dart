@@ -1,21 +1,27 @@
-import 'package:dayspark/ui/r9/pages/account_page.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
 import 'package:dayspark/ui/r9/pages/me_page.dart';
+import 'package:dayspark/ui/r9/pages/recurring_page.dart';
+import 'package:dayspark/ui/r9/pages/settings/account_settings.dart';
 import 'package:dayspark/ui/r9/pages/settings_page.dart';
 import 'package:dayspark/ui/r9/pages/stats_page.dart';
 import 'package:dayspark/ui/r9/pages/system_calendar_page.dart';
 import 'package:dayspark/ui/r9/pages/todo_page.dart';
+import 'package:dayspark/ui/r9/primitives.dart';
+import 'package:dayspark/ui/r9/state.dart';
 import 'package:dayspark/ui/r9/widgets.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/r9_harness.dart';
 
 /// R9.1 §54: desktop/phone entry parity.
-/// A. Desktop Settings column hosts 统计与复盘 / 系统日历.
+/// A. Desktop Settings column embeds Review & stats, System calendars,
+///    Account & sync and Repeating items in its right pane.
 /// B. Phone Me hub hosts 空间.
-/// C. Desktop top-bar avatar menu hosts 账号与同步 / 我的 / 设置.
+/// C. Desktop top bar consolidates Account/sync & Settings into the sync pill
+///    and settings gear (no redundant avatar menu).
 /// D. Phone Todo page hosts 待安排 N 项; row right-click opens the row menu.
 void main() {
   Future<void> openTodo(WidgetTester tester, String label) async {
@@ -28,7 +34,7 @@ void main() {
 
   // ── A. Desktop Settings column ────────────────────────────────────────────
 
-  r9TestWidgets('desktop Settings column opens Review & stats', (tester) async {
+  r9TestWidgets('desktop Settings column embeds Review & stats', (tester) async {
     await pumpR9App(
       tester,
       locale: const Locale('en'),
@@ -36,16 +42,19 @@ void main() {
       initialQuery: const {'open': 'settings'},
     );
     expect(find.byType(R9SettingsPage), findsOneWidget);
-    expect(find.text('Review & stats'), findsOneWidget);
+    final statsNav = find.text('Review & stats');
+    await tester.ensureVisible(statsNav);
+    await tester.pumpAndSettle();
+    expect(statsNav, findsOneWidget);
     expect(find.text('System calendars'), findsOneWidget);
 
-    await tester.tap(find.text('Review & stats'));
+    await tester.tap(statsNav);
     await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
     expect(find.byType(R9StatsPage), findsOneWidget);
-    expect(find.byType(R9SettingsPage), findsNothing);
   });
 
-  r9TestWidgets('desktop Settings column opens System calendars', (
+  r9TestWidgets('desktop Settings column embeds System calendars', (
     tester,
   ) async {
     await pumpR9App(
@@ -54,11 +63,41 @@ void main() {
       desktop: true,
       initialQuery: const {'open': 'settings'},
     );
-    await tester.tap(find.text('System calendars'));
+    final sysCalNav = find.text('System calendars');
+    await tester.ensureVisible(sysCalNav);
     await tester.pumpAndSettle();
+    await tester.tap(sysCalNav);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9SettingsPage), findsOneWidget);
     expect(find.byType(R9SystemCalendarPage), findsOneWidget);
-    expect(find.byType(R9SettingsPage), findsNothing);
   });
+
+  r9TestWidgets(
+    'desktop Settings column embeds Account & sync and Repeating items',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        desktop: true,
+        initialQuery: const {'open': 'settings'},
+      );
+      final accountNav = find.text('Account & sync');
+      await tester.ensureVisible(accountNav);
+      await tester.pumpAndSettle();
+      await tester.tap(accountNav);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9SettingsPage), findsOneWidget);
+      expect(find.byType(R9AccountSettings), findsOneWidget);
+
+      final recurringNav = find.text('Repeating items');
+      await tester.ensureVisible(recurringNav);
+      await tester.pumpAndSettle();
+      await tester.tap(recurringNav);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9SettingsPage), findsOneWidget);
+      expect(find.byType(R9RecurringPage), findsOneWidget);
+    },
+  );
 
   // ── B. Phone Me hub Spaces entry ──────────────────────────────────────────
 
@@ -87,59 +126,68 @@ void main() {
     expect(find.byType(R9MePage), findsOneWidget);
   });
 
-  // ── C. Desktop avatar menu ────────────────────────────────────────────────
+  // ── C. Desktop sync pill & settings button ────────────────────────────────
 
-  r9TestWidgets('desktop avatar menu reaches account, Me and settings', (
+  r9TestWidgets('desktop top bar replaces avatar menu with sync pill and settings gear', (
     tester,
   ) async {
     await pumpR9App(tester, locale: const Locale('en'), desktop: true);
-    // Sync dot and settings gear stay in the top bar.
+    expect(find.byKey(const ValueKey('r9-avatar-menu')), findsNothing);
+    final syncPill = find.byKey(const ValueKey('r9-sync-pill'));
+    final settingsBtn = find.byKey(const ValueKey('r9-settings-button'));
+    expect(syncPill, findsOneWidget);
+    expect(settingsBtn, findsOneWidget);
     expect(find.text('On this device'), findsOneWidget);
-    expect(find.byTooltip('Settings'), findsOneWidget);
 
-    final avatar = find.byKey(const ValueKey('r9-avatar-menu'));
-    expect(avatar, findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(syncPill),
+    );
 
-    await tester.tap(avatar);
-    await tester.pumpAndSettle();
-    expect(find.text('Account & sync'), findsOneWidget);
-    expect(find.text('Me'), findsOneWidget);
-    expect(find.text('Settings'), findsWidgets);
-    await tester.tap(find.text('Me').last);
-    await tester.pumpAndSettle();
-    expect(find.byType(R9MePage), findsOneWidget);
-
-    await tester.tap(avatar);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings').last);
+    // Tapping the sync pill opens Settings directly on the Account & sync rail item.
+    await tester.tap(syncPill);
     await tester.pumpAndSettle();
     expect(find.byType(R9SettingsPage), findsOneWidget);
+    expect(find.byType(R9AccountSettings), findsOneWidget);
+    expect(container.read(r9WorkspaceProvider).settingsSection, 'account');
 
-    await tester.tap(avatar);
+    // Close Settings, then tap the gear button to open Settings.
+    await tester.tap(find.text('Back to workspace'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Account & sync').last);
+    expect(find.byType(R9SettingsPage), findsNothing);
+
+    await tester.tap(settingsBtn);
     await tester.pumpAndSettle();
-    expect(find.byType(R9AccountPage), findsOneWidget);
+    expect(find.byType(R9SettingsPage), findsOneWidget);
   });
 
-  r9TestWidgets('avatar reflects the active Me view', (tester) async {
+  r9TestWidgets('sync pill and settings gear reflect their active states', (
+    tester,
+  ) async {
     await pumpR9App(tester, locale: const Locale('en'), desktop: true);
-    Color borderOf(Finder avatar) {
+    Color pillBorder() {
       final container = tester.widget<Container>(
-        find.descendant(of: avatar, matching: find.byType(Container)).first,
+        find.descendant(
+          of: find.byKey(const ValueKey('r9-sync-pill')),
+          matching: find.byType(Container),
+        ).first,
       );
       final decoration = container.decoration! as BoxDecoration;
       return (decoration.border! as Border).top.color;
     }
 
-    final avatar = find.byKey(const ValueKey('r9-avatar-menu'));
-    final idleBorder = borderOf(avatar);
-    await tester.tap(avatar);
+    final idleBorder = pillBorder();
+    final settingsBtn = find.byKey(const ValueKey('r9-settings-button'));
+    expect(tester.widget<R9IconButton>(settingsBtn).active, isFalse);
+
+    await tester.tap(settingsBtn);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Me').last);
+    expect(tester.widget<R9IconButton>(settingsBtn).active, isTrue);
+    expect(pillBorder(), idleBorder);
+
+    await tester.tap(find.byKey(const ValueKey('r9-sync-pill')));
     await tester.pumpAndSettle();
-    expect(find.byType(R9MePage), findsOneWidget);
-    expect(borderOf(avatar), isNot(idleBorder));
+    expect(pillBorder(), isNot(idleBorder));
+    expect(tester.widget<R9IconButton>(settingsBtn).active, isFalse);
   });
 
   // ── D1. Phone Todo 待安排 entry ───────────────────────────────────────────

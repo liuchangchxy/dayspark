@@ -455,7 +455,9 @@ class _MeEntry extends StatelessWidget {
             ),
             Flexible(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 168),
+                constraints: BoxConstraints(
+                  maxWidth: context.r9Desktop ? 280 : 216,
+                ),
                 child: Text(
                   value,
                   maxLines: 1,

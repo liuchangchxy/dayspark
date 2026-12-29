@@ -130,6 +130,7 @@ class R9IconButton extends StatelessWidget {
     this.size = R9Size.touchTarget,
     this.iconSize = 16,
     this.tooltip,
+    this.active = false,
   });
 
   final IconData icon;
@@ -137,6 +138,7 @@ class R9IconButton extends StatelessWidget {
   final double size;
   final double iconSize;
   final String? tooltip;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -146,22 +148,36 @@ class R9IconButton extends StatelessWidget {
       width: size,
       height: size,
       child: Material(
-        color: Colors.transparent,
+        color: active ? ds.primarySoft : Colors.transparent,
         borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: InkWell(
           borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
           hoverColor: disabled ? Colors.transparent : ds.surface2,
           onTap: onPressed,
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: disabled ? ds.faint.withValues(alpha: 0.45) : ds.muted,
+          child: Container(
+            decoration: active
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
+                    border: Border.all(
+                      color: ds.primary.withValues(alpha: 0.45),
+                    ),
+                  )
+                : null,
+            alignment: Alignment.center,
+            child: Icon(
+              icon,
+              size: iconSize,
+              color: disabled
+                  ? ds.faint.withValues(alpha: 0.45)
+                  : (active ? ds.primary : ds.muted),
+            ),
           ),
         ),
       ),
     );
     return Semantics(
       button: true,
+      selected: active,
       enabled: !disabled,
       child: tooltip == null ? core : Tooltip(message: tooltip!, child: core),
     );
@@ -1528,18 +1544,23 @@ Future<T?> showR9Sheet<T>(
       context: context,
       animationStyle: R9Motion.dialogStyle(context),
       barrierColor: context.r9.scrim,
-      builder: (context) => Dialog(
-        backgroundColor: context.r9.surface,
-        surfaceTintColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(24),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(context.r9.r(R9Size.r6)),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 720),
-          child: builder(context),
-        ),
-      ),
+      builder: (dialogContext) {
+        final size = MediaQuery.sizeOf(dialogContext);
+        final inset = MediaQuery.viewInsetsOf(dialogContext).bottom;
+        final maxHeight = (size.height - inset - 48.0).clamp(240.0, 720.0);
+        return Dialog(
+          backgroundColor: dialogContext.r9.surface,
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(dialogContext.r9.r(R9Size.r6)),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
+            child: builder(dialogContext),
+          ),
+        );
+      },
     );
   }
   return showModalBottomSheet<T>(

@@ -384,6 +384,12 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
 
     if (widget.overlay) {
       final size = MediaQuery.sizeOf(context);
+      final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+      final topOffset = (size.height * 0.12).clamp(16.0, 96.0);
+      const bottomMargin = 24.0;
+      final maxHeight = (size.height - bottomInset - topOffset - bottomMargin)
+          .clamp(240.0, 640.0);
+      final maxWidth = (size.width - 32.0).clamp(280.0, 660.0);
       return Stack(
         children: [
           Positioned.fill(
@@ -403,8 +409,13 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
           Align(
             alignment: Alignment.topCenter,
             child: Padding(
-              padding: EdgeInsets.only(top: size.height * 0.12),
-              child: _panel(context, body),
+              padding: EdgeInsets.only(top: topOffset),
+              child: _panel(
+                context,
+                body,
+                maxWidth: maxWidth,
+                maxHeight: maxHeight,
+              ),
             ),
           ),
         ],
@@ -424,10 +435,15 @@ class _R9SearchPageState extends ConsumerState<R9SearchPage> {
     );
   }
 
-  Widget _panel(BuildContext context, Widget body) {
+  Widget _panel(
+    BuildContext context,
+    Widget body, {
+    required double maxWidth,
+    required double maxHeight,
+  }) {
     final ds = context.r9;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 660, maxHeight: 640),
+      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
       child: Container(
         decoration: BoxDecoration(
           color: ds.surface,
