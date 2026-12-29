@@ -48,6 +48,21 @@ import 'ui/r9/privacy/privacy_lock_gate.dart';
 @pragma('vm:entry-point')
 Future<void> desktopWidgetMain(List<String> args) => runDesktopWidgetEntry(args);
 
+/// Handles the tray's "Add desktop widget" action. When the privacy lock is
+/// unresolved or locked, brings the main window forward to unlock instead of
+/// opening a new floating panel.
+Future<void> handleTrayAddDesktopWidget({
+  required PrivacyLockState lock,
+  required DesktopShellService desktopShell,
+  required Future<Object?> Function() addInstance,
+}) async {
+  if (!lock.initialized || (lock.enabled && lock.locked)) {
+    await desktopShell.showMainWindow();
+    return;
+  }
+  await addInstance();
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Must run before the first saveWidgetData: iOS/macOS widgets read
@@ -146,9 +161,16 @@ void main() async {
       },
       onAddDesktopWidget: () {
         // P3-1: the tray's "Add desktop widget" adds one floating panel (or
-        // re-shows the next free slot) and turns the widget switch on.
-        final runtime = container.read(desktopWidgetRuntimeProvider);
-        unawaited(runtime.addInstance());
+        // re-shows the next free slot) and turns the widget switch on. When
+        // locked, wake the main window to unlock instead.
+        unawaited(
+          handleTrayAddDesktopWidget(
+            lock: container.read(privacyLockProvider),
+            desktopShell: desktopShell,
+            addInstance: () =>
+                container.read(desktopWidgetRuntimeProvider).addInstance(),
+          ),
+        );
       },
       onQuit: shutdownCore,
     ),

@@ -14,6 +14,49 @@ import '../../tokens.dart';
 import 'settings_common.dart';
 import 'settings_undo.dart';
 
+enum _TrashTypeFilter { all, todos, events }
+
+class _TrashLocalStrings {
+  const _TrashLocalStrings(this.zh);
+
+  final bool zh;
+
+  static _TrashLocalStrings of(BuildContext context) =>
+      _TrashLocalStrings(Localizations.localeOf(context).languageCode == 'zh');
+
+  String get searchHint => zh ? '搜索回收站…' : 'Search trash…';
+  String get clearSearch => zh ? '清除搜索' : 'Clear search';
+  String get filterAll => zh ? '全部' : 'All';
+  String get filterTodos => zh ? '待办' : 'To-dos';
+  String get filterEvents => zh ? '日程' : 'Events';
+  String get select => zh ? '多选' : 'Select';
+  String get doneSelecting => zh ? '完成' : 'Done';
+  String get selectAll => zh ? '全选' : 'Select all';
+  String get deselectAll => zh ? '取消全选' : 'Deselect all';
+  String selectedCount(int n) => zh ? '已选 $n 项' : '$n selected';
+  String get batchRestore => zh ? '恢复所选' : 'Restore selected';
+  String get batchDelete => zh ? '删除所选' : 'Delete selected';
+  String batchRestoreDone(int n) => zh ? '已恢复 $n 项' : 'Restored $n items';
+  String batchRestoreWithSkipped(int restored, int skipped) => zh
+      ? '已恢复 $restored 项，跳过 $skipped 项（需单独处理）'
+      : 'Restored $restored items, skipped $skipped (restore individually)';
+  String get batchDeleteTitle => zh ? '永久删除所选条目' : 'Delete selected items';
+  String batchDeleteBody(int n) => zh
+      ? '确定要永久删除所选的 $n 项吗？此操作无法撤销，并会同步从多端删除。'
+      : 'Permanently delete $n selected items? This cannot be undone and removes them across synced devices.';
+  String batchDeleteDone(int n) =>
+      zh ? '已永久删除 $n 项' : 'Permanently deleted $n items';
+  String get retentionConfirmTitle =>
+      zh ? '缩短自动清理周期' : 'Shorten auto-clean period';
+  String retentionConfirmBody(int days, int count) => zh
+      ? '缩短为 $days 天后，将立即永久删除 $count 条已过期记录。此操作无法撤销，并会同步从多端删除。是否继续？'
+      : 'Changing auto-clean to $days days will immediately and permanently delete $count expired items. This cannot be undone and removes them across synced devices. Continue?';
+  String get retentionConfirmAction => zh ? '确认并清理' : 'Confirm & clean';
+  String get noMatchTitle => zh ? '没有匹配的条目' : 'No matching items';
+  String get noMatchBody =>
+      zh ? '试试更换关键词或切换类型筛选。' : 'Try another keyword or switch the type filter.';
+}
+
 /// Settings · 回收站. Restore is guarded: a missing calendar asks for a live
 /// one, and an orphaned subtask can be restored independently.
 class R9TrashSettings extends ConsumerStatefulWidget {
@@ -24,6 +67,11 @@ class R9TrashSettings extends ConsumerStatefulWidget {
 }
 
 class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  _TrashTypeFilter _filter = _TrashTypeFilter.all;
+  bool _selecting = false;
+  final Set<String> _selectedKeys = <String>{};
   bool _emptying = false;
   final Set<String> _busyItemKeys = <String>{};
 
@@ -33,12 +81,42 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
   String _eventKey(int id) => 'event:$id';
 
   @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _toggleSelected(String key) {
+    setState(() {
+      if (!_selectedKeys.add(key)) {
+        _selectedKeys.remove(key);
+      }
+    });
+  }
+
+  bool _matchesTodo(Todo todo, Map<int, String> names, String query) {
+    if (query.isEmpty) return true;
+    return todo.summary.toLowerCase().contains(query) ||
+        (todo.description?.toLowerCase().contains(query) ?? false) ||
+        (names[todo.calendarId]?.toLowerCase().contains(query) ?? false);
+  }
+
+  bool _matchesEvent(Event event, Map<int, String> names, String query) {
+    if (query.isEmpty) return true;
+    return event.summary.toLowerCase().contains(query) ||
+        (event.description?.toLowerCase().contains(query) ?? false) ||
+        (names[event.calendarId]?.toLowerCase().contains(query) ?? false);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = context.r9s;
+    final ls = _TrashLocalStrings.of(context);
+    final ds = context.r9;
     final deletedTodos = ref.watch(deletedTodosProvider);
     final deletedEvents = ref.watch(deletedEventsProvider);
-    final todos = deletedTodos.valueOrNull ?? const [];
-    final events = deletedEvents.valueOrNull ?? const [];
+    final todos = deletedTodos.valueOrNull ?? const <Todo>[];
+    final events = deletedEvents.valueOrNull ?? const <Event>[];
     final calendars = ref.watch(calendarsProvider).valueOrNull ?? const [];
     final names = {
       for (final calendar in calendars) calendar.id: calendar.name,
@@ -46,6 +124,29 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
     final empty = todos.isEmpty && events.isEmpty;
     final hasError = deletedTodos.hasError || deletedEvents.hasError;
     final retention = ref.watch(trashRetentionDaysProvider);
+    final query = _searchQuery.trim().toLowerCase();
+    final filteredTodos = _filter == _TrashTypeFilter.events
+        ? const <Todo>[]
+        : todos.where((t) => _matchesTodo(t, names, query)).toList();
+    final filteredEvents = _filter == _TrashTypeFilter.todos
+        ? const <Event>[]
+        : events.where((e) => _matchesEvent(e, names, query)).toList();
+    final visibleKeys = <String>{
+      for (final t in filteredTodos) _todoKey(t.id),
+      for (final e in filteredEvents) _eventKey(e.id),
+    };
+    final selectedVisibleTodos = [
+      for (final t in filteredTodos)
+        if (_selectedKeys.contains(_todoKey(t.id))) t,
+    ];
+    final selectedVisibleEvents = [
+      for (final e in filteredEvents)
+        if (_selectedKeys.contains(_eventKey(e.id))) e,
+    ];
+    final selectedCount =
+        selectedVisibleTodos.length + selectedVisibleEvents.length;
+    final allVisibleSelected =
+        visibleKeys.isNotEmpty && selectedCount == visibleKeys.length;
 
     return R9SettingsScroll(
       children: [
@@ -58,7 +159,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
               daysLabel: s.trashRetentionDays,
               neverLabel: s.trashRetentionNever,
               value: retention,
-              onChanged: (value) => _setRetention(ref, value),
+              onChanged: (value) => _setRetention(context, ref, value),
             ),
           ],
         ),
@@ -69,7 +170,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
               Expanded(
                 child: Text(
                   s.error,
-                  style: R9Type.body.copyWith(color: context.r9.danger),
+                  style: R9Type.body.copyWith(color: ds.danger),
                 ),
               ),
               R9Button(
@@ -86,79 +187,265 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
         else if (empty)
           R9EmptyState(title: s.trashEmptyTitle, body: s.trashEmptyHint)
         else ...[
-          Row(
+          const SizedBox(height: 12),
+          Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: ds.surface,
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+              border: Border.all(color: ds.line),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.search, size: 16, color: ds.faint),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('trash:search'),
+                    controller: _searchController,
+                    style: R9Type.body.copyWith(fontSize: 13, color: ds.ink),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText: ls.searchHint,
+                      hintStyle: R9Type.body.copyWith(
+                        fontSize: 13,
+                        color: ds.faint,
+                      ),
+                    ),
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                  ),
+                ),
+                if (_searchQuery.isNotEmpty)
+                  R9IconButton(
+                    key: const ValueKey('trash:search-clear'),
+                    icon: Icons.close,
+                    iconSize: 15,
+                    size: 28,
+                    tooltip: ls.clearSearch,
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
-              Text(
-                s.itemsCount(todos.length + events.length),
-                style: R9Type.meta.copyWith(color: context.r9.muted),
+              R9Segmented<_TrashTypeFilter>(
+                key: const ValueKey('trash:filter'),
+                mini: true,
+                value: _filter,
+                onChanged: (value) => setState(() => _filter = value),
+                options: [
+                  R9SegmentedOption(_TrashTypeFilter.all, ls.filterAll),
+                  R9SegmentedOption(_TrashTypeFilter.todos, ls.filterTodos),
+                  R9SegmentedOption(_TrashTypeFilter.events, ls.filterEvents),
+                ],
               ),
-              const Spacer(),
-              R9Button(
-                label: s.emptyTrash,
-                variant: R9ButtonVariant.danger,
-                small: true,
-                onPressed: _anyBusy
-                    ? null
-                    : () =>
-                          _emptyTrash(context, ref, todos.length + events.length),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.itemsCount(filteredTodos.length + filteredEvents.length),
+                    style: R9Type.meta.copyWith(color: ds.muted),
+                  ),
+                  const SizedBox(width: 8),
+                  R9Button(
+                    key: const ValueKey('trash:select-toggle'),
+                    label: _selecting ? ls.doneSelecting : ls.select,
+                    variant: R9ButtonVariant.ghost,
+                    small: true,
+                    onPressed: _anyBusy
+                        ? null
+                        : () => setState(() {
+                            _selecting = !_selecting;
+                            if (!_selecting) _selectedKeys.clear();
+                          }),
+                  ),
+                  const SizedBox(width: 4),
+                  R9Button(
+                    key: const ValueKey('trash:empty'),
+                    label: s.emptyTrash,
+                    variant: R9ButtonVariant.danger,
+                    small: true,
+                    onPressed: _anyBusy
+                        ? null
+                        : () => _emptyTrash(
+                            context,
+                            ref,
+                            todos.length + events.length,
+                          ),
+                  ),
+                ],
               ),
             ],
           ),
-          if (todos.isNotEmpty) ...[
+          if (_selecting) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: ds.surface,
+                borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+                border: Border.all(color: ds.line),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        ls.selectedCount(selectedCount),
+                        style: R9Type.meta.copyWith(color: ds.ink),
+                      ),
+                      const SizedBox(width: 8),
+                      R9Button(
+                        key: const ValueKey('trash:select-all'),
+                        label: allVisibleSelected
+                            ? ls.deselectAll
+                            : ls.selectAll,
+                        variant: R9ButtonVariant.ghost,
+                        small: true,
+                        onPressed: visibleKeys.isEmpty || _anyBusy
+                            ? null
+                            : () => setState(() {
+                                if (allVisibleSelected) {
+                                  _selectedKeys.removeAll(visibleKeys);
+                                } else {
+                                  _selectedKeys.addAll(visibleKeys);
+                                }
+                              }),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      R9Button(
+                        key: const ValueKey('trash:batch-restore'),
+                        label: ls.batchRestore,
+                        small: true,
+                        onPressed: selectedCount == 0 || _anyBusy
+                            ? null
+                            : () => _batchRestore(
+                                context,
+                                ref,
+                                selectedVisibleTodos,
+                                selectedVisibleEvents,
+                              ),
+                      ),
+                      const SizedBox(width: 6),
+                      R9Button(
+                        key: const ValueKey('trash:batch-delete'),
+                        label: ls.batchDelete,
+                        variant: R9ButtonVariant.danger,
+                        small: true,
+                        onPressed: selectedCount == 0 || _anyBusy
+                            ? null
+                            : () => _batchPermanentDelete(
+                                context,
+                                ref,
+                                selectedVisibleTodos,
+                                selectedVisibleEvents,
+                              ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (filteredTodos.isEmpty && filteredEvents.isEmpty)
+            R9EmptyState(
+              title: ls.noMatchTitle,
+              body: ls.noMatchBody,
+              compact: true,
+            ),
+          if (filteredTodos.isNotEmpty) ...[
             R9SectionHead(label: s.statTodos),
             R9SettingsCard(
               children: [
-                for (var i = 0; i < todos.length; i++)
+                for (var i = 0; i < filteredTodos.length; i++)
                   _TrashRow(
-                    key: ValueKey('trash-todo-${todos[i].id}'),
-                    title: todos[i].summary,
-                    meta: _todoMeta(s, names, todos[i]),
-                    missingCalendar: !names.containsKey(todos[i].calendarId),
-                    divider: i < todos.length - 1,
+                    key: ValueKey('trash-todo-${filteredTodos[i].id}'),
+                    title: filteredTodos[i].summary,
+                    meta: _todoMeta(s, names, filteredTodos[i]),
+                    missingCalendar: !names.containsKey(
+                      filteredTodos[i].calendarId,
+                    ),
+                    divider: i < filteredTodos.length - 1,
                     busy: _emptying ||
-                        _busyItemKeys.contains(_todoKey(todos[i].id)),
+                        _busyItemKeys.contains(_todoKey(filteredTodos[i].id)),
+                    selecting: _selecting,
+                    selected: _selectedKeys.contains(
+                      _todoKey(filteredTodos[i].id),
+                    ),
+                    onToggleSelect: () =>
+                        _toggleSelected(_todoKey(filteredTodos[i].id)),
                     onRestore: () => _runItem(
-                      _todoKey(todos[i].id),
-                      () => _restoreTodo(context, ref, todos[i]),
+                      _todoKey(filteredTodos[i].id),
+                      () => _restoreTodo(context, ref, filteredTodos[i]),
                     ),
                     onDelete: () => _runItem(
-                      _todoKey(todos[i].id),
+                      _todoKey(filteredTodos[i].id),
                       () => _permanentDelete(
                         context,
                         ref,
-                        todos[i].summary,
-                        () => ref.read(permanentDeleteTodoProvider)(todos[i].id),
+                        filteredTodos[i].summary,
+                        () => ref.read(permanentDeleteTodoProvider)(
+                          filteredTodos[i].id,
+                        ),
                       ),
                     ),
                   ),
               ],
             ),
           ],
-          if (events.isNotEmpty) ...[
+          if (filteredEvents.isNotEmpty) ...[
             R9SectionHead(label: s.statEvents),
             R9SettingsCard(
               children: [
-                for (var i = 0; i < events.length; i++)
+                for (var i = 0; i < filteredEvents.length; i++)
                   _TrashRow(
-                    key: ValueKey('trash-event-${events[i].id}'),
-                    title: events[i].summary,
-                    meta: _eventMeta(s, names, events[i]),
-                    missingCalendar: !names.containsKey(events[i].calendarId),
-                    divider: i < events.length - 1,
+                    key: ValueKey('trash-event-${filteredEvents[i].id}'),
+                    title: filteredEvents[i].summary,
+                    meta: _eventMeta(s, names, filteredEvents[i]),
+                    missingCalendar: !names.containsKey(
+                      filteredEvents[i].calendarId,
+                    ),
+                    divider: i < filteredEvents.length - 1,
                     busy: _emptying ||
-                        _busyItemKeys.contains(_eventKey(events[i].id)),
+                        _busyItemKeys.contains(_eventKey(filteredEvents[i].id)),
+                    selecting: _selecting,
+                    selected: _selectedKeys.contains(
+                      _eventKey(filteredEvents[i].id),
+                    ),
+                    onToggleSelect: () =>
+                        _toggleSelected(_eventKey(filteredEvents[i].id)),
                     onRestore: () => _runItem(
-                      _eventKey(events[i].id),
-                      () => _restoreEvent(context, ref, events[i]),
+                      _eventKey(filteredEvents[i].id),
+                      () => _restoreEvent(context, ref, filteredEvents[i]),
                     ),
                     onDelete: () => _runItem(
-                      _eventKey(events[i].id),
+                      _eventKey(filteredEvents[i].id),
                       () => _permanentDelete(
                         context,
                         ref,
-                        events[i].summary,
+                        filteredEvents[i].summary,
                         () => ref.read(hardDeleteEventWithChildrenProvider)(
-                          events[i].id,
+                          filteredEvents[i].id,
                         ),
                       ),
                     ),
@@ -181,12 +468,151 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
     }
   }
 
-  Future<void> _setRetention(WidgetRef ref, int value) async {
+  Future<void> _setRetention(
+    BuildContext context,
+    WidgetRef ref,
+    int value,
+  ) async {
+    final current = ref.read(trashRetentionDaysProvider);
+    if (value == current) return;
+    final shortening = value > 0 && (current == 0 || value < current);
+    if (shortening) {
+      final db = ref.read(databaseProvider);
+      final cutoff = DateTime.now().subtract(Duration(days: value));
+      final expiredTodos = await (db.select(db.todos)
+            ..where(
+              (t) =>
+                  t.deletedAt.isNotNull() &
+                  t.deletedAt.isSmallerThanValue(cutoff),
+            ))
+          .get();
+      final expiredEvents = await (db.select(db.events)
+            ..where(
+              (e) =>
+                  e.deletedAt.isNotNull() &
+                  e.deletedAt.isSmallerThanValue(cutoff),
+            ))
+          .get();
+      final affected = expiredTodos.length + expiredEvents.length;
+      if (affected > 0) {
+        if (!context.mounted) return;
+        final ls = _TrashLocalStrings.of(context);
+        final confirmed = await r9Confirm(
+          context,
+          title: ls.retentionConfirmTitle,
+          body: ls.retentionConfirmBody(value, affected),
+          confirmLabel: ls.retentionConfirmAction,
+          danger: true,
+        );
+        if (!confirmed) return;
+      }
+    }
     await ref.read(trashRetentionDaysProvider.notifier).set(value);
+    if (value > 0) {
+      try {
+        await ref.read(purgeExpiredTrashProvider)();
+      } catch (error) {
+        debugPrint('settings: trash retention purge failed: $error');
+      }
+    }
+  }
+
+  Future<void> _batchRestore(
+    BuildContext context,
+    WidgetRef ref,
+    List<Todo> selectedTodos,
+    List<Event> selectedEvents,
+  ) async {
+    if (_anyBusy) return;
+    final ls = _TrashLocalStrings.of(context);
+    final calendars = ref.read(calendarsProvider).valueOrNull ?? const [];
+    final liveCalendarIds = {for (final c in calendars) c.id};
+    final liveTodos =
+        ref.read(r9SettingsLiveTodosProvider).valueOrNull ?? const <Todo>[];
+    final liveTodoIds = {for (final t in liveTodos) t.id};
+    var restored = 0;
+    var skipped = 0;
+    setState(() => _emptying = true);
     try {
-      await ref.read(purgeExpiredTrashProvider)();
+      for (final todo in selectedTodos) {
+        final missingCalendar = !liveCalendarIds.contains(todo.calendarId);
+        final missingParent =
+            todo.parentId != null && !liveTodoIds.contains(todo.parentId);
+        if (missingCalendar || missingParent) {
+          skipped++;
+          continue;
+        }
+        await ref.read(restoreTodoProvider)(todo.id);
+        liveTodoIds.add(todo.id);
+        restored++;
+      }
+      for (final event in selectedEvents) {
+        if (!liveCalendarIds.contains(event.calendarId)) {
+          skipped++;
+          continue;
+        }
+        await ref.read(restoreEventProvider)(event.id);
+        restored++;
+      }
+      if (mounted) {
+        setState(() {
+          _selectedKeys.clear();
+          _selecting = false;
+        });
+      }
+      if (context.mounted) {
+        r9Toast(
+          context,
+          skipped > 0
+              ? ls.batchRestoreWithSkipped(restored, skipped)
+              : ls.batchRestoreDone(restored),
+        );
+      }
     } catch (error) {
-      debugPrint('settings: trash retention purge failed: $error');
+      debugPrint('settings: batch restore failed: $error');
+      if (context.mounted) r9Toast(context, context.r9s.error);
+    } finally {
+      if (mounted) setState(() => _emptying = false);
+    }
+  }
+
+  Future<void> _batchPermanentDelete(
+    BuildContext context,
+    WidgetRef ref,
+    List<Todo> selectedTodos,
+    List<Event> selectedEvents,
+  ) async {
+    final total = selectedTodos.length + selectedEvents.length;
+    if (total == 0 || _anyBusy) return;
+    final ls = _TrashLocalStrings.of(context);
+    setState(() => _emptying = true);
+    try {
+      final confirmed = await r9Confirm(
+        context,
+        title: ls.batchDeleteTitle,
+        body: ls.batchDeleteBody(total),
+        confirmLabel: ls.batchDelete,
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
+      for (final todo in selectedTodos) {
+        await ref.read(permanentDeleteTodoProvider)(todo.id);
+      }
+      for (final event in selectedEvents) {
+        await ref.read(hardDeleteEventWithChildrenProvider)(event.id);
+      }
+      if (mounted) {
+        setState(() {
+          _selectedKeys.clear();
+          _selecting = false;
+        });
+      }
+      if (context.mounted) r9Toast(context, ls.batchDeleteDone(total));
+    } catch (error) {
+      debugPrint('settings: batch permanent delete failed: $error');
+      if (context.mounted) r9Toast(context, context.r9s.error);
+    } finally {
+      if (mounted) setState(() => _emptying = false);
     }
   }
 
@@ -525,6 +951,9 @@ class _TrashRow extends StatelessWidget {
     required this.missingCalendar,
     required this.divider,
     required this.busy,
+    required this.selecting,
+    required this.selected,
+    required this.onToggleSelect,
     required this.onRestore,
     required this.onDelete,
   });
@@ -534,6 +963,9 @@ class _TrashRow extends StatelessWidget {
   final bool missingCalendar;
   final bool divider;
   final bool busy;
+  final bool selecting;
+  final bool selected;
+  final VoidCallback onToggleSelect;
   final VoidCallback onRestore;
   final VoidCallback onDelete;
 
@@ -541,16 +973,25 @@ class _TrashRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ds = context.r9;
     final s = context.r9s;
-    return Container(
+    final row = Container(
       constraints: const BoxConstraints(minHeight: 54),
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      padding: EdgeInsets.fromLTRB(selecting ? 6 : 12, 8, 6, 8),
       decoration: BoxDecoration(
+        color: selected ? ds.surface2 : null,
         border: divider
             ? Border(bottom: BorderSide(color: ds.lineSoft))
             : null,
       ),
       child: Row(
         children: [
+          if (selecting) ...[
+            Checkbox(
+              value: selected,
+              onChanged: busy ? null : (_) => onToggleSelect(),
+              visualDensity: VisualDensity.compact,
+            ),
+            const SizedBox(width: 4),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -575,20 +1016,27 @@ class _TrashRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          R9Button(
-            label: s.restore,
-            small: true,
-            onPressed: busy ? null : onRestore,
-          ),
-          R9IconButton(
-            icon: Icons.delete_outline,
-            iconSize: 16,
-            tooltip: s.permanentDelete,
-            onPressed: busy ? null : onDelete,
-          ),
+          if (!selecting) ...[
+            const SizedBox(width: 8),
+            R9Button(
+              label: s.restore,
+              small: true,
+              onPressed: busy ? null : onRestore,
+            ),
+            R9IconButton(
+              icon: Icons.delete_outline,
+              iconSize: 16,
+              tooltip: s.permanentDelete,
+              onPressed: busy ? null : onDelete,
+            ),
+          ],
         ],
       ),
+    );
+    if (!selecting) return row;
+    return InkWell(
+      onTap: busy ? null : onToggleSelect,
+      child: row,
     );
   }
 }

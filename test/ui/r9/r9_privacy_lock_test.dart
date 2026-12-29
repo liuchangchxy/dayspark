@@ -11,8 +11,11 @@ import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/reminder_reconciler.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
+import 'package:dayspark/infrastructure/platform/desktop_shell_service_contract.dart';
 import 'package:dayspark/infrastructure/platform/home_widget_service.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
+import 'package:dayspark/infrastructure/platform/widget_command.dart';
+import 'package:dayspark/main.dart' show handleTrayAddDesktopWidget;
 import 'package:dayspark/ui/r9/pages/capture.dart';
 import 'package:dayspark/ui/r9/pages/detail_page.dart';
 import 'package:dayspark/ui/r9/pages/settings_page.dart';
@@ -173,6 +176,12 @@ void main() {
         isTrue,
       );
       expect(
+        tester.widgetList<ExcludeFocus>(find.byType(ExcludeFocus)).any(
+          (widget) => widget.excluding,
+        ),
+        isTrue,
+      );
+      expect(
         tester.widgetList<ExcludeSemantics>(find.byType(ExcludeSemantics)).any(
           (widget) => widget.excluding,
         ),
@@ -282,6 +291,45 @@ void main() {
       );
       expect(find.byKey(const ValueKey('privacy:lock-screen')), findsOneWidget);
       expect(find.byKey(const ValueKey('privacy:biometric')), findsNothing);
+    });
+
+    r9TestWidgets('physical keyboard digits, backspace, escape and enter unlock', (
+      tester,
+    ) async {
+      final biometric = _FakeBiometric();
+      final screen = _FakeScreenSecurity();
+      final counters = _SurfaceCounters();
+      await pumpR9App(
+        tester,
+        desktop: true,
+        locale: const Locale('en'),
+        preferences: _enabledPrefs(),
+        secureStorage: _pinStorage(),
+        overrides: _lockOverrides(
+          biometric: biometric,
+          screen: screen,
+          counters: counters,
+        ),
+      );
+      expect(find.byKey(const ValueKey('privacy:lock-screen')), findsOneWidget);
+
+      // Type wrong digits, clear with Escape, type 1239, backspace, numpad 4, Enter.
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpad4);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('privacy:lock-screen')), findsNothing);
     });
 
     r9TestWidgets('inactive shows app switcher cover; paused locks again', (
@@ -850,5 +898,145 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
+
+    testWidgets('locked widget refresh skips queued commands without mutating db', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('home_widget');
+      const commandChannel = MethodChannel('com.dayspark.app/widget_commands');
+      final store = <String, Object?>{
+        HomeWidgetService.snapshotKey: jsonEncode({
+          'version': 2,
+          'pendingTaps': [
+            {
+              'todoId': 1,
+              'action': 'complete',
+              'at': DateTime.utc(2026, 6, 10, 9).toIso8601String(),
+            },
+          ],
+        }),
+      };
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = (call.arguments as Map).cast<String, dynamic>();
+        switch (call.method) {
+          case 'getWidgetData':
+            return store[args['id'] as String];
+          case 'saveWidgetData':
+            store[args['id'] as String] = args['data'];
+            return true;
+          case 'updateWidget':
+          case 'setAppGroupId':
+            return true;
+          default:
+            return null;
+        }
+      });
+      messenger.setMockMethodCallHandler(commandChannel, (call) async {
+        if (call.method == 'hasWidgets') return true;
+        return null;
+      });
+      final db = createTestDatabase();
+      addTearDown(() async {
+        debugDefaultTargetPlatformOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(commandChannel, null);
+        await db.close();
+      });
+      SharedPreferences.setMockInitialValues({
+        appLocalePrefKey: 'en',
+        privacyLockEnabledPrefKey: true,
+        privacyLockLockedPrefKey: true,
+      });
+      await db.into(db.calendars).insert(
+        CalendarsCompanion.insert(name: 'Personal'),
+      );
+      final todoId = await seedTodo(
+        db,
+        summary: 'Queued secret todo',
+        dueDate: DateTime(2026, 6, 10, 9),
+      );
+      final transport = InMemoryWidgetCommandTransport()
+        ..pushCommand(
+          WidgetCommand(
+            commandId: 'cmd_locked_1',
+            action: 'complete',
+            target: 'todo',
+            todoId: todoId,
+            at: DateTime.utc(2026, 6, 10, 9, 30),
+          ),
+        );
+      var toggleCalls = 0;
+
+      try {
+        await HomeWidgetService.updateWidget(
+          db,
+          now: DateTime(2026, 6, 10, 10),
+          commandTransport: transport,
+          toggleTodo: ({required id, required isCompleted, occurrenceId}) async {
+            toggleCalls++;
+          },
+        );
+
+        expect(toggleCalls, 0);
+        expect(transport.storage.containsKey('cmd_locked_1'), isTrue);
+        final decoded =
+            jsonDecode(store[HomeWidgetService.snapshotKey] as String)
+                as Map<String, dynamic>;
+        expect(decoded['locked'], isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
   });
+
+  group('tray add_desktop_widget lock guard', () {
+    test('wakes main window instead of adding widget when locked or unresolved', () async {
+      final shell = _RecordingDesktopShell();
+      var added = 0;
+
+      await handleTrayAddDesktopWidget(
+        lock: const PrivacyLockState(initialized: false),
+        desktopShell: shell,
+        addInstance: () async => added++,
+      );
+      expect(shell.showMainCalls, 1);
+      expect(added, 0);
+
+      await handleTrayAddDesktopWidget(
+        lock: const PrivacyLockState(
+          initialized: true,
+          enabled: true,
+          locked: true,
+        ),
+        desktopShell: shell,
+        addInstance: () async => added++,
+      );
+      expect(shell.showMainCalls, 2);
+      expect(added, 0);
+
+      await handleTrayAddDesktopWidget(
+        lock: const PrivacyLockState(
+          initialized: true,
+          enabled: true,
+          locked: false,
+        ),
+        desktopShell: shell,
+        addInstance: () async => added++,
+      );
+      expect(shell.showMainCalls, 2);
+      expect(added, 1);
+    });
+  });
+}
+
+class _RecordingDesktopShell extends NoopDesktopShellService {
+  int showMainCalls = 0;
+
+  @override
+  Future<void> showMainWindow() async {
+    showMainCalls++;
+  }
 }

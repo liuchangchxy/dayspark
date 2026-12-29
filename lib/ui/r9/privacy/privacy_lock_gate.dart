@@ -10,7 +10,7 @@ import 'package:dayspark/ui/r9/privacy/privacy_lock_screen.dart';
 /// Wraps the main UI with the privacy lock:
 /// - before initialization: an opaque startup cover (no content visible);
 /// - when locked: an opaque, interactive lock screen that blocks all pointer,
-///   semantics and ticker activity underneath;
+///   focus, semantics and ticker activity underneath;
 /// - while `inactive` / `hidden`: an app-switcher cover so recent-task
 ///   snapshots never show app content.
 class PrivacyLockGate extends ConsumerStatefulWidget {
@@ -54,9 +54,12 @@ class _PrivacyLockGateState extends ConsumerState<PrivacyLockGate>
       children: [
         TickerMode(
           enabled: !blocked,
-          child: AbsorbPointer(
-            absorbing: blocked,
-            child: ExcludeSemantics(excluding: blocked, child: widget.child),
+          child: ExcludeFocus(
+            excluding: blocked,
+            child: AbsorbPointer(
+              absorbing: blocked,
+              child: ExcludeSemantics(excluding: blocked, child: widget.child),
+            ),
           ),
         ),
         if (!lock.initialized)

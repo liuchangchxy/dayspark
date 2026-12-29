@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/security/privacy_lock_store.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/locale_provider.dart' show appLocalePrefKey;
@@ -213,18 +214,49 @@ class WidgetEngineController extends ChangeNotifier
     required this.db,
     required this.container,
     this.appearanceNotifier,
-  }) : actions = DesktopWidgetActions(db: db, container: container);
+    Future<bool> Function()? readInitialLocked,
+  }) : actions = DesktopWidgetActions(db: db, container: container),
+       _readInitialLocked = readInitialLocked ?? _defaultReadInitialLocked;
 
   final String instanceId;
   final AppDatabase db;
   final ProviderContainer container;
   final DesktopWidgetActions actions;
   final ValueNotifier<DesktopWidgetAppearance>? appearanceNotifier;
+  final Future<bool> Function() _readInitialLocked;
+
+  static Future<bool> _defaultReadInitialLocked() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return const PrivacyLockStore().isLocked();
+  }
 
   bool _alwaysOnTop = true;
-  bool _locked = false;
+  // Fail closed until persisted lock state or an explicit host message confirms
+  // unlocked, preventing plaintext flash on cold start while locked.
+  bool _locked = true;
+  bool _lockResolved = false;
+  Future<bool>? _lockResolveFuture;
   int _overdueLookbackDays = 30;
   bool _disposed = false;
+
+  Future<bool> _ensureLockResolved() {
+    if (_lockResolved) return Future<bool>.value(_locked);
+    return _lockResolveFuture ??= () async {
+      var locked = true;
+      try {
+        locked = await _readInitialLocked();
+      } on Object catch (error) {
+        debugPrint('desktop_widget: lock state read failed: $error');
+        locked = true;
+      }
+      if (!_lockResolved) {
+        _locked = locked;
+        _lockResolved = true;
+      }
+      return _locked;
+    }();
+  }
 
   @override
   bool get alwaysOnTop => _alwaysOnTop;
@@ -238,12 +270,16 @@ class WidgetEngineController extends ChangeNotifier
           if (map['alwaysOnTop'] is bool) {
             _alwaysOnTop = map['alwaysOnTop'] as bool;
           }
-          if (map['locked'] is bool) _locked = map['locked'] as bool;
+          if (map['locked'] is bool) {
+            _locked = map['locked'] as bool;
+            _lockResolved = true;
+          }
           _notify();
         case 'setLocked':
           final value = map['locked'];
-          if (value is bool && value != _locked) {
+          if (value is bool && (!_lockResolved || value != _locked)) {
             _locked = value;
+            _lockResolved = true;
             _notify();
           }
         case 'refresh':
@@ -305,6 +341,7 @@ class WidgetEngineController extends ChangeNotifier
   @override
   Future<DesktopWidgetSnapshot> loadSnapshot() async {
     final now = DateTime.now();
+    await _ensureLockResolved();
     if (_locked) return DesktopWidgetSnapshot.locked(now);
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -324,6 +361,7 @@ class WidgetEngineController extends ChangeNotifier
 
   @override
   Future<bool> toggle(DesktopWidgetRow row) async {
+    await _ensureLockResolved();
     if (_locked) return false;
     final ok = await actions.toggle(row);
     if (ok) {
@@ -335,6 +373,7 @@ class WidgetEngineController extends ChangeNotifier
 
   @override
   Future<bool> quickAdd(String text) async {
+    await _ensureLockResolved();
     if (_locked) return false;
     try {
       final id = await actions.quickAdd(text);

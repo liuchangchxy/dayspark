@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:dayspark/core/security/pin_hasher.dart';
@@ -15,8 +18,48 @@ class PrivacyLockScreen extends ConsumerStatefulWidget {
 }
 
 class _PrivacyLockScreenState extends ConsumerState<PrivacyLockScreen> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'PrivacyLockScreen');
   String _pin = '';
   bool _submitting = false;
+
+  static final Map<LogicalKeyboardKey, String> _digitKeys = {
+    LogicalKeyboardKey.digit0: '0',
+    LogicalKeyboardKey.digit1: '1',
+    LogicalKeyboardKey.digit2: '2',
+    LogicalKeyboardKey.digit3: '3',
+    LogicalKeyboardKey.digit4: '4',
+    LogicalKeyboardKey.digit5: '5',
+    LogicalKeyboardKey.digit6: '6',
+    LogicalKeyboardKey.digit7: '7',
+    LogicalKeyboardKey.digit8: '8',
+    LogicalKeyboardKey.digit9: '9',
+    LogicalKeyboardKey.numpad0: '0',
+    LogicalKeyboardKey.numpad1: '1',
+    LogicalKeyboardKey.numpad2: '2',
+    LogicalKeyboardKey.numpad3: '3',
+    LogicalKeyboardKey.numpad4: '4',
+    LogicalKeyboardKey.numpad5: '5',
+    LogicalKeyboardKey.numpad6: '6',
+    LogicalKeyboardKey.numpad7: '7',
+    LogicalKeyboardKey.numpad8: '8',
+    LogicalKeyboardKey.numpad9: '9',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    // PrivacyLockGate sits above the Navigator, so autofocus alone may lose
+    // primary focus to a route that was open before locking.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   Future<void> _submit() async {
     if (_submitting || _pin.length < kPinMinLength) return;
@@ -64,6 +107,54 @@ class _PrivacyLockScreenState extends ConsumerState<PrivacyLockScreen> {
     });
   }
 
+  void _clear() {
+    if (_submitting) return;
+    if (_pin.isEmpty && ref.read(privacyLockProvider).error == null) return;
+    setState(() {
+      _pin = '';
+      ref.read(privacyLockProvider.notifier).clearError();
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final hardware = HardwareKeyboard.instance;
+    if (hardware.isControlPressed ||
+        hardware.isMetaPressed ||
+        hardware.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (_submitting || ref.read(privacyLockProvider).authenticating) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.backspace) {
+      _delete();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.delete) {
+      _clear();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent) {
+      final digit = _digitKeys[key];
+      if (digit != null) {
+        _append(digit);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        if (_pin.length >= kPinMinLength) {
+          unawaited(_submit());
+        }
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
   String? _errorCopy(PrivacyLockState state, R9PrivacyStrings s) {
     return switch (state.error) {
       PrivacyLockError.wrongPin => s.wrongPin,
@@ -84,10 +175,14 @@ class _PrivacyLockScreenState extends ConsumerState<PrivacyLockScreen> {
         _pin.length >= kPinMinLength && !_submitting && !state.authenticating;
     final showBiometric = state.biometricEnabled && state.biometricAvailable;
     final errorText = _errorCopy(state, s);
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      child: Material(
-        color: scheme.surface,
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        child: Material(
+          color: scheme.surface,
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -211,6 +306,7 @@ class _PrivacyLockScreenState extends ConsumerState<PrivacyLockScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }
