@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// JVM-level codec tests for the v5 snapshot contract. Native widgets only ever
+// JVM-level codec tests for the v6 snapshot contract. Native widgets only ever
 // read this blob; commands live in independent SharedPreferences keys.
 class WidgetSnapshotCodecTest {
 

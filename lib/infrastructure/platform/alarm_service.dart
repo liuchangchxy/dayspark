@@ -328,7 +328,11 @@ class AlarmService {
         _known[request.id] = request.dateTime;
       } else {
         allAccepted = false;
+        break;
       }
+    }
+    if (!allAccepted) {
+      await _clearManagedAlarms();
     }
     return allAccepted;
   }

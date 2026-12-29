@@ -209,7 +209,36 @@ abstract final class R9Size {
   static const double composerWidth = 680;
   static const double composerBarHeight = 42;
   static const double dockHeight = 64;
+
+  /// Desktop detail pane width. The default is the frozen prototype's 400px;
+  /// the left-edge drag handle lets a person resize within the clamps below.
   static const double detailPaneWidth = 400;
+  static const double detailPaneMinWidth = 320;
+  static const double detailPaneMaxWidth = 720;
+
+  /// The master surface to the left of the detail pane (Today, To-dos head,
+  /// Calendar toolbar) needs this much room to keep its controls on one row
+  /// at the desktop breakpoint, so widening the pane never squeezes it.
+  static const double detailPaneMasterMinWidth = 840;
+
+  /// A stored width preference is clamped to [detailPaneMinWidth, max] for
+  /// the given [windowWidth]; [max] itself never exceeds half the window or
+  /// leaves the master less than [detailPaneMasterMinWidth].
+  static double detailPaneUpperFor(double windowWidth) {
+    final roomMax = windowWidth / 2;
+    final masterMax = windowWidth - detailPaneMasterMinWidth;
+    return [
+      detailPaneMaxWidth,
+      roomMax,
+      masterMax,
+    ].reduce((a, b) => a < b ? a : b).clamp(0, detailPaneMaxWidth).toDouble();
+  }
+
+  static double clampDetailPaneWidth(double width, double windowWidth) {
+    final upper = detailPaneUpperFor(windowWidth);
+    final lower = upper < detailPaneMinWidth ? upper : detailPaneMinWidth;
+    return width.clamp(lower, upper).toDouble();
+  }
 
   static const double r1 = 3;
   static const double r2 = 5;

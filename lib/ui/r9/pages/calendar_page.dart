@@ -5153,19 +5153,40 @@ class _MobilePlanningBar extends StatelessWidget {
               children: [
                 Icon(R9Icons.plan, size: 13, color: ds.muted),
                 const SizedBox(width: 8),
-                Text(
-                  pickOne ? strings.planningPickOne : strings.planningOpenBar,
-                  style: R9Type.meta.copyWith(fontSize: 12, color: ds.muted),
-                ),
-                const Spacer(),
-                Text(
-                  pickOne
-                      ? strings.planningOpenLink
-                      : strings.planningOpenCount(count),
-                  style: R9Type.meta.copyWith(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ds.ink2,
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          pickOne
+                              ? strings.planningPickOne
+                              : strings.planningOpenBar,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.meta.copyWith(
+                            fontSize: 12,
+                            color: ds.muted,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          pickOne
+                              ? strings.planningOpenLink
+                              : strings.planningOpenCount(count),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: R9Type.meta.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: ds.ink2,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Icon(Icons.arrow_forward, size: 11, color: ds.ink2),

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
@@ -9,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/foundation.dart';
 
+import '../exponential_backoff.dart';
 import '../sync_applier.dart';
 import '../sync_config.dart';
 import '../sync_engine.dart' show SyncFailure, SyncPhase, SyncStatus;
@@ -70,7 +70,10 @@ class CloudSyncEngine {
   bool _stopped = false;
   bool _roundRunning = false;
   bool _roundQueued = false;
-  int _backoffSeconds = 1;
+  final ExponentialBackoff _backoff = ExponentialBackoff(
+    initialSeconds: 1,
+    maxSeconds: 60,
+  );
 
   SyncStatus get status => _status;
   Stream<SyncStatus> get statusStream => _statusController.stream;
@@ -141,6 +144,18 @@ class CloudSyncEngine {
         SyncStatus(phase: SyncPhase.pushing, lastSyncAt: _status.lastSyncAt),
       );
 
+      // Read and validate the remote document before running a baseline sweep
+      // so an unprovisioned device facing an encrypted, unreadable, or
+      // unreachable remote fails cleanly without mutating the local outbox.
+      var file = await backend.read();
+      var remoteWasEncrypted = false;
+      var remote = CloudSyncState.empty();
+      if (file != null) {
+        final (state, wasEncrypted) = _decodeRemote(file.body);
+        remote = state;
+        remoteWasEncrypted = wasEncrypted;
+      }
+
       if (!await stateStore.isProvisioned()) {
         await _baselineSweep();
       }
@@ -154,15 +169,16 @@ class CloudSyncEngine {
 
       var directoryReady = false;
       for (var attempt = 0; ; attempt++) {
-        final file = await backend.read();
-        var remoteWasEncrypted = false;
-        final CloudSyncState remote;
-        if (file == null) {
-          remote = CloudSyncState.empty();
-        } else {
-          final (state, wasEncrypted) = _decodeRemote(file.body);
-          remote = state;
-          remoteWasEncrypted = wasEncrypted;
+        if (attempt > 0) {
+          file = await backend.read();
+          remoteWasEncrypted = false;
+          if (file == null) {
+            remote = CloudSyncState.empty();
+          } else {
+            final (state, wasEncrypted) = _decodeRemote(file.body);
+            remote = state;
+            remoteWasEncrypted = wasEncrypted;
+          }
         }
         final outcome = mergeCloudOps(state: remote, ops: ops, now: _clock());
         if (file == null && !directoryReady) {
@@ -180,7 +196,8 @@ class CloudSyncEngine {
             etag: file.etag,
             at: startedAt,
           );
-          _backoffSeconds = 1;
+          _retryTimer?.cancel();
+          _backoff.reset();
           _emit(
             SyncStatus(
               phase: SyncPhase.idle,
@@ -198,7 +215,8 @@ class CloudSyncEngine {
             ifMatch: file?.etag,
           );
           await _commit(ops: ops, outcome: outcome, etag: etag, at: startedAt);
-          _backoffSeconds = 1;
+          _retryTimer?.cancel();
+          _backoff.reset();
           _emit(
             SyncStatus(
               phase: SyncPhase.idle,
@@ -350,6 +368,7 @@ class CloudSyncEngine {
           op: OpType.values.byName(entry.op),
           fields: fields,
           baseRev: entry.baseRev ?? 0,
+          clientTs: entry.createdAt.toUtc(),
         ),
       );
     }
@@ -371,9 +390,7 @@ class CloudSyncEngine {
 
   void _scheduleRetry() {
     _retryTimer?.cancel();
-    final delay = _backoffSeconds;
-    _backoffSeconds = min(_backoffSeconds * 2, 60);
-    _retryTimer = Timer(Duration(seconds: delay), () {
+    _retryTimer = Timer(_backoff.nextDuration(), () {
       if (!_stopped) unawaited(requestRound());
     });
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dayspark/core/utils/platform_target.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
@@ -9,6 +10,68 @@ import 'package:flutter/foundation.dart';
 
 import 'local_mcp_service_stub.dart';
 import 'local_mcp_shuttle.dart';
+
+/// Maximum allowed request body size for the local loopback MCP server (1 MiB).
+const int maxLocalMcpRequestBodyBytes = 1024 * 1024;
+
+class _RequestBodyRead {
+  const _RequestBodyRead({this.body, this.exceededSubscription});
+
+  final String? body;
+  final StreamSubscription<List<int>>? exceededSubscription;
+
+  bool get tooLarge => exceededSubscription != null || body == null;
+}
+
+/// Reads an HTTP request body as UTF-8 while enforcing [maxBytes] on the wire.
+///
+/// Rejects oversized `Content-Length` values immediately and pauses streaming
+/// as soon as the accumulated byte count exceeds [maxBytes], returning the
+/// paused subscription so the caller can cancel it only after sending HTTP 413.
+Future<_RequestBodyRead> _readRequestBody(
+  HttpRequest request,
+  int maxBytes,
+) async {
+  if (request.contentLength > maxBytes) {
+    return const _RequestBodyRead();
+  }
+  final builder = BytesBuilder(copy: false);
+  var totalBytes = 0;
+  final completer = Completer<_RequestBodyRead>();
+  late final StreamSubscription<List<int>> subscription;
+  subscription = request.listen(
+    (List<int> chunk) {
+      if (completer.isCompleted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        subscription.pause();
+        completer.complete(
+          _RequestBodyRead(exceededSubscription: subscription),
+        );
+        return;
+      }
+      builder.add(chunk);
+    },
+    onError: (Object error, StackTrace stackTrace) {
+      if (!completer.isCompleted) {
+        completer.completeError(error, stackTrace);
+      }
+    },
+    onDone: () {
+      if (!completer.isCompleted) {
+        try {
+          completer.complete(
+            _RequestBodyRead(body: utf8.decode(builder.takeBytes())),
+          );
+        } on Object catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        }
+      }
+    },
+    cancelOnError: true,
+  );
+  return completer.future;
+}
 
 /// Resolves where the desktop app publishes its loopback MCP connection.
 ///
@@ -171,12 +234,40 @@ class _LocalMcpServer implements LocalMcpHandle {
         await request.response.close();
         return;
       }
-      final body = await utf8.decoder.bind(request).join();
+      final read = await _readRequestBody(request, maxLocalMcpRequestBodyBytes);
+      if (read.tooLarge) {
+        try {
+          request.response
+            ..statusCode = HttpStatus.requestEntityTooLarge
+            ..persistentConnection = false
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode(<String, Object?>{
+                'jsonrpc': '2.0',
+                'id': null,
+                'error': <String, Object?>{
+                  'code': -32600,
+                  'message':
+                      'request body exceeds the ${maxLocalMcpRequestBodyBytes ~/ 1024}KB limit',
+                },
+              }),
+            );
+          await request.response.close();
+        } on Object {
+          // Response may already be closed.
+        } finally {
+          final subscription = read.exceededSubscription;
+          if (subscription != null) {
+            unawaited(subscription.cancel());
+          }
+        }
+        return;
+      }
       final space =
           request.headers.value('x-dayspark-space') ??
           request.headers.value('x-dayspark-project');
       final result = await _serialize(
-        () => LocalMcpShuttle(db).handleJsonRpc(body, space: space),
+        () => LocalMcpShuttle(db).handleJsonRpc(read.body!, space: space),
       );
       request.response
         ..statusCode = result.statusCode

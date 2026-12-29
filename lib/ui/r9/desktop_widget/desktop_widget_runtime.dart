@@ -169,18 +169,20 @@ class DesktopWidgetRuntime {
         if (existing != null) {
           state = state.upsert(existing.copyWith(visible: true));
           mutated = true;
+          visible = state.visibleInstances;
+        } else {
+          visible = [
+            ...state.visibleInstances,
+            DesktopWidgetInstance(
+              id: id,
+              x: 0,
+              y: 0,
+              width: kDesktopWidgetDefaultSize.width,
+              height: kDesktopWidgetDefaultSize.height,
+              visible: true,
+            ),
+          ];
         }
-        visible = [
-          ...state.visibleInstances,
-          DesktopWidgetInstance(
-            id: id,
-            x: 0,
-            y: 0,
-            width: kDesktopWidgetDefaultSize.width,
-            height: kDesktopWidgetDefaultSize.height,
-            visible: true,
-          ),
-        ];
       }
       desired.addAll(visible.map((instance) => instance.id));
     }
@@ -307,21 +309,30 @@ class DesktopWidgetRuntime {
     if (_disposed || !_supported) return;
     await _ensureRestored();
     if (_disposed) return;
-    final notifier = _stateNotifier;
-    final current = notifier.current;
-    if (current.byId(id) == null) return;
-    final next = current.remove(id);
-    notifier.replace(next);
-    if (_visibleIds.contains(id)) {
-      await _host.hide(id: id);
-      _visibleIds.remove(id);
-    }
-    if (next.visibleInstances.isEmpty &&
-        _ref.read(desktopWidgetEnabledProvider)) {
-      _enabled = false;
-      await _ref.read(desktopWidgetEnabledProvider.notifier).set(false);
-    }
-    await _sync();
+    final next = _syncTail
+        .then((_) async {
+          if (_disposed || !_supported || !_restored) return;
+          final notifier = _stateNotifier;
+          final current = notifier.current;
+          if (current.byId(id) == null) return;
+          final updated = current.remove(id);
+          notifier.replace(updated);
+          if (_visibleIds.contains(id)) {
+            await _host.hide(id: id);
+            _visibleIds.remove(id);
+          }
+          if (updated.visibleInstances.isEmpty &&
+              _ref.read(desktopWidgetEnabledProvider)) {
+            _enabled = false;
+            await _ref.read(desktopWidgetEnabledProvider.notifier).set(false);
+          }
+          await _syncNow();
+        })
+        .catchError((Object error) {
+          debugPrint('desktop_widget: removeInstance failed: $error');
+        });
+    _syncTail = next;
+    await next;
   }
 
   Future<Rect> _workArea() async {

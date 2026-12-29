@@ -11,7 +11,7 @@ acceptance pass. It complements [UI_TESTING.md](UI_TESTING.md) and
 | --- | --- | --- | --- | --- |
 | Unit / provider / database | `test/` (excluding integration) | `flutter-test` | Domain rules, Drift migrations, recurrence, sync, provider state, l10n and architecture guards | Runs without a real app shell or native plugins |
 | Widget / journey | `test/ui/`, `test/journeys/` | `flutter-test` | R9/R11 screens, composer, calendar, search, theme, back stack, mobile layout, dock | Uses Flutter test bindings, not native windows |
-| Golden visual regression | `test/ui/r9/r9_golden_test.dart` + `test/ui/r9/goldens/{windows,linux}/` | `flutter-test` | Three deterministic R9 screen baselines per host OS with frozen clock and bundled test fonts | Windows and Linux (Ubuntu 24.04 WSL) baselines verified locally; other hosts fall back to Linux baselines; `matchesGoldenFile` has no tolerance knob in this Flutter version |
+| Golden visual regression | `test/ui/r9/r9_golden_test.dart` + `test/ui/r9/goldens/{windows,linux}/` | `flutter-test` | Three deterministic R9 screen baselines per host OS with frozen clock and bundled test fonts | Windows and Linux (Ubuntu 24.04 WSL) baselines verified locally; `.github/workflows/ci.yml` `flutter-test` (`ubuntu-latest`, `if: needs.changes.outputs.flutter == 'true'`) runs full `flutter test` with no golden exclusion and checks `goldens/linux/` (other hosts fall back to Linux baselines); `matchesGoldenFile` has no tolerance knob in this Flutter version. Prior Ubuntu CI golden runs evidenced in git history (`65a18d62`, `2a1c310a`); live GitHub Actions status was unreachable here |
 | Runtime invariants | `test/integration/runtime_invariants_test.dart` | `flutter-test` | Real Shelf server `/health` response + local sync outbox keeps one valid op per record across edits | Not a long-running soak or production staging monitor |
 | Two-device sync | `test/integration/two_device_sync_test.dart` | `flutter-test` | Two clients against a real server exchange records through sync | In-process test harness, not two physical devices on a lossy network |
 | Recurrence differential | `server/test/rrule_window_differential_test.dart` | `server-test` | Server RRULE window expansion agrees with the shared engine across COUNT/UNTIL/BYDAY/BYMONTHDAY, wall-clock DST gap/fold zones, localized skip filters, `payload.exdates`, cap/truncation and legacy fallback | Legacy events without `payload.timezone` expand in UTC; clients backfill the zone once and self-heal pulled legacy series, so server parity still depends on a client supplying the zone |
@@ -112,8 +112,19 @@ tests locally on a Mac.
   2026-12-23; there is no hosted Apple CI to rerun it.
 - Golden baselines are stored per host OS because Skia text rasterization
   differs slightly between Windows and Linux. Both the Windows and Linux
-  (Ubuntu 24.04 under WSL) sets passed locally on 2026-12-22; the first
-  GitHub Ubuntu CI run still needs to confirm the Linux set there. Do not add
+  (Ubuntu 24.04 under WSL) sets passed locally on 2026-12-22. Verified against
+  `.github/workflows/ci.yml`: there is no separate golden job—`flutter-test`
+  (`runs-on: ubuntu-latest`, `if: ${{ needs.changes.outputs.flutter == 'true' }}`)
+  runs full `flutter test` without excluding `r9_golden_test.dart`, which
+  selects `goldens/linux/` when `!Platform.isWindows` (runs on `lib/*`,
+  `assets/*`, `l10n.yaml`, `test/*`, `integration_test/*`, `test_driver/*`,
+  `analysis_options.yaml`, `packages/dayspark_{contracts,recurrence}/*`,
+  `pubspec.{yaml,lock}`, `schedule`, `workflow_dispatch`, PR label `ci:full`, or
+  unknown/workflow/tool paths; skipped on docs-only edits, where the aggregate
+  `test` gate accepts `success` or `skipped`). Git history already records
+  Ubuntu CI golden checks and Linux baseline refreshes (`65a18d62`, `2a1c310a`,
+  `7106ff00`, `4fb0df9b`); live GitHub Actions status was unreachable from this
+  environment, so verify the latest run after `4fb0df9b` when online. Do not add
   pixel tolerance to hide platform differences; regenerate and review the
   affected platform's baseline instead.
 - The server RRULE differential test covers shared vectors, wall-clock DST

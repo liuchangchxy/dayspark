@@ -151,6 +151,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   final List<AlarmSettings> stored = <AlarmSettings>[];
   final List<int> setCalls = <int>[];
   bool acceptSet = true;
+  final Set<int> rejectIds = <int>{};
 
   @override
   Future<void> init() async {}
@@ -161,7 +162,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   @override
   Future<bool> set(AlarmSettings settings) async {
     setCalls.add(settings.id);
-    if (!acceptSet) return false;
+    if (!acceptSet || rejectIds.contains(settings.id)) return false;
     stored
       ..removeWhere((alarm) => alarm.id == settings.id)
       ..add(settings);
@@ -396,6 +397,31 @@ void main() {
       expect(alarms.stored, isEmpty);
       expect(os.held, hasLength(1));
       expect(os.scheduleCalls, 1);
+    },
+  );
+
+  test(
+    'partial alarm failure clears armed alarms and falls back without double-ring',
+    () async {
+      final alarms = await enableAlarmBackend();
+      final todoId = await insertTodo(dueDate: DateTime(2099, 6, 10, 9));
+      final firstReminderId = await addReminder(
+        todoId,
+        DateTime(2099, 6, 10, 8),
+      );
+      final secondReminderId = await addReminder(
+        todoId,
+        DateTime(2099, 6, 10, 8, 30),
+      );
+      final firstSlot = seriesSlotId(firstReminderId, 0);
+      final secondSlot = seriesSlotId(secondReminderId, 0);
+      alarms.rejectIds.add(secondSlot);
+
+      await reconciler.reconcileAll();
+
+      expect(alarms.stored, isEmpty);
+      expect(os.held.keys, unorderedEquals(<int>[firstSlot, secondSlot]));
+      expect(reconciler.lastReport?.alarmsActive, isFalse);
     },
   );
 

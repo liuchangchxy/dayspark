@@ -16,6 +16,15 @@ import 'system_calendar_sync.dart';
 import '../utils/due_semantics.dart';
 import '../utils/effort.dart';
 
+/// A restored attachment body written to a temporary file inside the
+/// transaction, waiting to be renamed to [destination] once the transaction
+/// commits. On rollback the temporary file is deleted so no orphan remains.
+typedef _StagedAttachment = ({
+  String stagedPath,
+  String destination,
+  int rowId,
+});
+
 /// Full DaySpark native backup & restore service.
 ///
 /// The package is a zip: `db.json` (every table) plus `attachments/<key>`
@@ -432,6 +441,11 @@ class BackupService {
     // single merged reconcile only after the transaction commits.
     final gate = SystemCalendarSyncGate.of(_db);
     await gate.runPaused(() async {
+      // Attachment bodies are staged to temporary files during the
+      // transaction and renamed into place only after it commits. A rollback
+      // therefore leaves neither rows nor orphan files behind.
+      final stagedFiles = <_StagedAttachment>[];
+      try {
       await _db.transaction(() async {
       List<Map<String, dynamic>> rows(String key) =>
           (data[key] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
@@ -815,17 +829,12 @@ class BackupService {
         final rawDue = t['dueDate'] == null
             ? null
             : DateTime.parse(t['dueDate'] as String).toUtc();
+        final resolvedDue = resolveDueFromWire(rawDue, explicit: dueHasTime);
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
           description: Value(t['description'] as String?),
-          dueDate: Value(
-            rawDue == null
-                ? null
-                : (dueHasClock(rawDue, explicit: dueHasTime)
-                      ? rawDue
-                      : civilDateFromInstant(rawDue)),
-          ),
+          dueDate: Value(resolvedDue),
           startDate: Value(
             t['startDate'] == null
                 ? null
@@ -1157,6 +1166,7 @@ class BackupService {
           syncId: syncId,
           fileName: fileName,
           recordedPath: a['filePath'] as String? ?? '',
+          stagedFiles: stagedFiles,
         );
         await (_db.update(
           _db.attachments,
@@ -1168,8 +1178,35 @@ class BackupService {
         );
       }
     });
-    gate.markDirty();
-  }, requestSyncOnComplete: false);
+      } catch (_) {
+        // The transaction rolled back the rows; temporary bodies must not
+        // outlive it as files no row references.
+        for (final staged in stagedFiles) {
+          await _files.deleteStaged(staged.stagedPath);
+        }
+        rethrow;
+      }
+      // The rows are committed: move each staged body to its final path.
+      for (final staged in stagedFiles) {
+        try {
+          await _files.commitStaged(
+            stagedPath: staged.stagedPath,
+            destination: staged.destination,
+          );
+        } catch (error) {
+          await _files.deleteStaged(staged.stagedPath);
+          debugPrint(
+            'backup restore: attachment ${staged.rowId} not written: $error',
+          );
+          await (_db.update(
+            _db.attachments,
+          )..where((row) => row.id.equals(staged.rowId))).write(
+            const AttachmentsCompanion(filePath: Value('')),
+          );
+        }
+      }
+      gate.markDirty();
+    }, requestSyncOnComplete: false);
   }
 
   /// Returns the sole seeded placeholder calendar when [calendars] and every
@@ -1239,6 +1276,7 @@ class BackupService {
     required String? syncId,
     required String fileName,
     required String recordedPath,
+    required List<_StagedAttachment> stagedFiles,
   }) async {
     final entry = archive?.findFile(
       attachmentEntryName(id: archiveId, syncId: syncId, fileName: fileName),
@@ -1246,20 +1284,33 @@ class BackupService {
     final bytes = entry?.readBytes();
     if (bytes != null) {
       if (!localFiles) return null;
-      final path = await _files.write(
+      // Stage inside the transaction; the caller renames it to the
+      // destination only after the transaction commits.
+      final destination = await _files.destinationPath(
+        key: attachmentFileKey(storageId),
+        fileName: fileName,
+      );
+      final stagedPath = await _files.writeStaged(
         key: attachmentFileKey(storageId),
         fileName: fileName,
         bytes: bytes,
       );
-      return (path: path, size: bytes.length);
+      stagedFiles.add((
+        stagedPath: stagedPath,
+        destination: destination,
+        rowId: storageId,
+      ));
+      return (path: destination, size: bytes.length);
     }
     // No body in the package: keep the recorded path only when this device
-    // really has that file (same-device restore). Otherwise leave the row
-    // fileless — a dangling path looks like a working attachment until the
-    // user opens it, while an empty one reads as "fetch it from the server".
-    final local = await _files.read(recordedPath);
+    // really has that file inside its own attachment store (same-device
+    // restore). The recorded path is untrusted backup input — an absolute
+    // path elsewhere or a `../` traversal is refused and yields null — and a
+    // dangling path looks like a working attachment until the user opens it,
+    // while an empty one reads as "fetch it from the server".
+    final local = await _files.readOwned(recordedPath);
     if (local == null) return null;
-    return (path: recordedPath, size: local.length);
+    return (path: local.path, size: local.bytes.length);
   }
 }
 

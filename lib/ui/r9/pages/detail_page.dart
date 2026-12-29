@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -69,13 +70,126 @@ class R9DetailPane extends ConsumerWidget {
     if (mobile) {
       return ColoredBox(color: ds.bg, child: child);
     }
-    return Container(
-      width: R9Size.detailPaneWidth,
-      decoration: BoxDecoration(
-        color: ds.bg,
-        border: Border(left: BorderSide(color: ds.line)),
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    return _ResizableDetailPane(
+      windowWidth: windowWidth,
+      width: R9Size.clampDetailPaneWidth(
+        workspace.detailPaneWidth,
+        windowWidth,
       ),
+      onCommit: (value) =>
+          ref.read(r9WorkspaceProvider.notifier).setDetailPaneWidth(value),
+      onReset: () =>
+          ref.read(r9WorkspaceProvider.notifier).resetDetailPaneWidth(),
       child: child,
+    );
+  }
+}
+
+/// Master-detail right pane (>=1180px desktop) with a left-edge drag handle.
+/// Dragging left widens the pane; the live preview follows the pointer, then
+/// the final width is clamped to the window and persisted by the workspace.
+class _ResizableDetailPane extends StatefulWidget {
+  const _ResizableDetailPane({
+    required this.windowWidth,
+    required this.width,
+    required this.onCommit,
+    required this.onReset,
+    required this.child,
+  });
+
+  final double windowWidth;
+  final double width;
+  final ValueChanged<double> onCommit;
+  final VoidCallback onReset;
+  final Widget child;
+
+  @override
+  State<_ResizableDetailPane> createState() => _ResizableDetailPaneState();
+}
+
+class _ResizableDetailPaneState extends State<_ResizableDetailPane> {
+  static const double _handleWidth = 8;
+
+  double? _dragWidth;
+  bool _hover = false;
+
+  void _onStart(DragStartDetails _) {
+    setState(() => _dragWidth = widget.width);
+  }
+
+  void _onUpdate(DragUpdateDetails details) {
+    final current = _dragWidth ?? widget.width;
+    // Dragging the left edge leftwards (negative dx) widens the pane.
+    setState(() => _dragWidth = current - details.delta.dx);
+  }
+
+  void _onEnd(DragEndDetails _) {
+    final raw = _dragWidth;
+    if (raw == null) return;
+    final clamped = R9Size.clampDetailPaneWidth(raw, widget.windowWidth);
+    setState(() => _dragWidth = null);
+    widget.onCommit(clamped);
+  }
+
+  void _onCancel() => setState(() => _dragWidth = null);
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final l = R9EditorStrings.of(context);
+    final dragged = _dragWidth;
+    final width = dragged == null
+        ? widget.width
+        : R9Size.clampDetailPaneWidth(dragged, widget.windowWidth);
+    final highlighted = _hover || dragged != null;
+    return SizedBox(
+      width: width,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: ds.bg,
+              border: Border(left: BorderSide(color: ds.line)),
+            ),
+            child: widget.child,
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: _handleWidth,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeLeftRight,
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() => _hover = false),
+              child: Semantics(
+                identifier: 'r9-detail-pane-resize-handle',
+                label: l.resizeDetailPane,
+                hint: l.resizeDetailPaneHint,
+                child: GestureDetector(
+                  key: const ValueKey('r9-detail-pane-resize-handle'),
+                  behavior: HitTestBehavior.opaque,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onHorizontalDragStart: _onStart,
+                  onHorizontalDragUpdate: _onUpdate,
+                  onHorizontalDragEnd: _onEnd,
+                  onHorizontalDragCancel: _onCancel,
+                  onDoubleTap: widget.onReset,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      width: highlighted ? 2 : 1,
+                      color: highlighted ? ds.primary : Colors.transparent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

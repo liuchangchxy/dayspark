@@ -2,15 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:path/path.dart' as p;
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/todo_template.dart';
 import 'package:dayspark/domain/records/writers/todo_template_writer.dart';
 import 'package:dayspark/domain/services/attachment_files.dart';
 import 'package:dayspark/domain/services/backup_service.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 
 void main() {
   late AppDatabase db;
@@ -426,6 +429,187 @@ void main() {
         restorer.restoreZip(const <int>[0, 1, 2, 3]),
         throwsA(isA<Exception>()),
       );
+    });
+
+    group('attachment restore safety', () {
+      late Directory sandbox;
+      late Directory root;
+      late File outsideFile;
+      late AttachmentFileStore store;
+      late BackupService svc;
+      late int todoId;
+      late String todoSyncId;
+
+      Future<void> setUpSandbox() async {
+        sandbox = Directory.systemTemp.createTempSync(
+          'dayspark_backup_safety',
+        );
+        root = Directory(p.join(sandbox.path, 'attachments'))
+          ..createSync(recursive: true);
+        outsideFile = File(p.join(sandbox.path, 'outside.txt'))
+          ..writeAsStringSync('secret-outside');
+        store = AttachmentFileStore(root: () async => root);
+        svc = BackupService(db, files: store);
+        final calId = await db
+            .into(db.calendars)
+            .insert(CalendarsCompanion.insert(name: 'Safety'));
+        todoSyncId = 'todo-safety';
+        todoId = await db.into(db.todos).insert(
+          TodosCompanion.insert(
+            calendarId: calId,
+            summary: 'Safety task',
+            syncId: Value(todoSyncId),
+          ),
+        );
+      }
+
+      tearDown(() {
+        if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
+      });
+
+      Future<Map<String, dynamic>> backupJson() async {
+        final data = await svc.exportData();
+        final todoBackupId = (data['todos'] as List).first['id'] as int;
+        data['attachments'] = <Map<String, dynamic>>[
+          {
+            'id': 501,
+            'parentType': 'todo',
+            'parentId': todoBackupId,
+            'filePath': '',
+            'fileName': 'secret.txt',
+            'fileSize': 14,
+            'mimeType': 'text/plain',
+            'syncId': null,
+            'parentSyncId': todoSyncId,
+            'serverFileRef': null,
+          },
+        ];
+        return data;
+      }
+
+      Uint8List zipOf(
+        Map<String, dynamic> data, {
+        Map<String, List<int>> bodies = const {},
+      }) {
+        final archive = Archive();
+        final json = utf8.encode(jsonEncode(data));
+        archive.addFile(ArchiveFile(BackupService.dbEntryName, json.length, json));
+        for (final entry in bodies.entries) {
+          archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+        }
+        return ZipEncoder().encodeBytes(archive);
+      }
+
+      Future<void> wipe() async {
+        await db.delete(db.attachments).go();
+        await db.delete(db.todos).go();
+        await db.delete(db.calendars).go();
+      }
+
+      for (final kind in <String>[
+        'parent-dotdot',
+        'nested-dotdot',
+        'absolute-outside',
+      ]) {
+        test('refuses untrusted recorded path ($kind)', () async {
+          await setUpSandbox();
+          final data = await backupJson();
+          final path = switch (kind) {
+            'parent-dotdot' => p.join('..', 'outside.txt'),
+            'nested-dotdot' =>
+              p.join(root.path, 'sub', '..', '..', 'outside.txt'),
+            _ => outsideFile.path,
+          };
+          (data['attachments'] as List).first['filePath'] = path;
+          await wipe();
+
+          await svc.restoreZip(zipOf(data));
+
+          final restored = await db.select(db.attachments).getSingle();
+          expect(restored.filePath, isEmpty);
+          expect(outsideFile.readAsStringSync(), 'secret-outside');
+        });
+      }
+
+      test('keeps a recorded path only when it lives inside the store', () async {
+        await setUpSandbox();
+        final written = File(
+          await store.write(
+            key: attachmentFileKey(501),
+            fileName: 'secret.txt',
+            bytes: utf8.encode('local-body'),
+          ),
+        );
+        final data = await backupJson();
+        (data['attachments'] as List).first['filePath'] = written.path;
+        await wipe();
+
+        await svc.restoreZip(zipOf(data));
+
+        final restored = await db.select(db.attachments).getSingle();
+        expect(p.equals(restored.filePath, written.path), isTrue);
+        expect(restored.fileSize, utf8.encode('local-body').length);
+      });
+
+      test('rolled-back restore removes staged attachment bodies', () async {
+        await setUpSandbox();
+        final data = await backupJson();
+        final body = utf8.encode('package-body');
+        final entryName = BackupService.attachmentEntryName(
+          id: 501,
+          fileName: 'secret.txt',
+        );
+        // A second attachment row fails after the first body has been staged.
+        (data['attachments'] as List).add({
+          'id': 502,
+          'parentType': 'todo',
+          'parentId': todoId,
+          'filePath': '',
+          'fileName': 123,
+          'fileSize': 0,
+          'mimeType': null,
+          'syncId': null,
+          'parentSyncId': todoSyncId,
+          'serverFileRef': null,
+        });
+        await wipe();
+
+        await expectLater(
+          svc.restoreZip(zipOf(data, bodies: {entryName: body})),
+          throwsA(anything),
+        );
+
+        expect(await db.select(db.attachments).get(), isEmpty);
+        expect(root.listSync(), isEmpty);
+        final destination = p.join(
+          root.path,
+          store.pathFor(key: attachmentFileKey(501), fileName: 'secret.txt'),
+        );
+        expect(File(destination).existsSync(), isFalse);
+      });
+
+      test('committed restore renames staged body and leaves no temp file', () async {
+        await setUpSandbox();
+        final data = await backupJson();
+        final body = utf8.encode('package-body');
+        final entryName = BackupService.attachmentEntryName(
+          id: 501,
+          fileName: 'secret.txt',
+        );
+        await wipe();
+
+        await svc.restoreZip(zipOf(data, bodies: {entryName: body}));
+
+        final restored = await db.select(db.attachments).getSingle();
+        expect(File(restored.filePath).readAsStringSync(), 'package-body');
+        expect(restored.fileSize, body.length);
+        expect(
+          root.listSync().whereType<File>().where(
+            (f) => p.basename(f.path).startsWith('.restore-'),
+          ),
+          isEmpty,
+        );
+      });
     });
   });
 
@@ -1413,4 +1597,65 @@ void main() {
     expect(restored.recurrenceRevision, 0);
   });
 
+  test(
+    'legacy date-only due date in non-UTC backup restores without a clock',
+    () async {
+      final calId = await db
+          .into(db.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Personal'));
+      await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Legacy date-only',
+              dueDate: Value(DateTime(2026, 10, 5)),
+              syncId: const Value('todo-legacy-date-only'),
+            ),
+          );
+      final raw = await service.exportJson();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final todos = (decoded['todos'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final legacyLocalMidnightUtc = DateTime(2026, 10, 5).toUtc();
+      todos.single['dueDate'] = legacyLocalMidnightUtc.toIso8601String();
+      todos.single['dueHasTime'] = null;
+
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+
+      final restored = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(restored.dueHasTime, isNull);
+      expect(restored.dueDate, DateTime(2026, 10, 5));
+      expect(
+        dueHasClock(restored.dueDate, explicit: restored.dueHasTime),
+        isFalse,
+      );
+
+      // Explicit civil-day (dueHasTime: false) uses UTC calendar day.
+      todos.single['dueDate'] = DateTime.utc(2026, 10, 5).toIso8601String();
+      todos.single['dueHasTime'] = false;
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+      final civil = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(civil.dueHasTime, isFalse);
+      expect(civil.dueDate, DateTime(2026, 10, 5));
+
+      // Explicit timed midnight (dueHasTime: true) preserves the exact instant.
+      todos.single['dueDate'] = legacyLocalMidnightUtc.toIso8601String();
+      todos.single['dueHasTime'] = true;
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+      final timed = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(timed.dueHasTime, isTrue);
+      expect(timed.dueDate?.toUtc(), legacyLocalMidnightUtc);
+      expect(dueHasClock(timed.dueDate, explicit: timed.dueHasTime), isTrue);
+    },
+  );
 }

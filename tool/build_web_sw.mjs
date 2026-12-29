@@ -60,6 +60,8 @@ const navigateFallbackDenylist = [
   /^\/mcp(\/|$)/,
   /^\/attachments(\/|$)/,
   /^\/health(\/|$)/,
+  /^\/\.well-known(\/|$)/,
+  /^\/devices(\/|$)/,
 ];
 
 const globOptions = {

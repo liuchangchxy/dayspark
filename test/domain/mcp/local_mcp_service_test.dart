@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/mcp/local_mcp_service.dart';
+import 'package:dayspark/domain/mcp/local_mcp_service_io.dart'
+    show maxLocalMcpRequestBodyBytes;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -92,5 +94,76 @@ void main() {
 
     await handle.stop();
     expect(discoveryFile.existsSync(), isFalse);
+  });
+
+  test('rejects oversized request bodies with 413 and stays healthy', () async {
+    final discoveryFile = File('${tempDir.path}/local_mcp.json');
+    final discovery =
+        jsonDecode(discoveryFile.readAsStringSync()) as Map<String, dynamic>;
+    final url = discovery['url'] as String;
+    final token = discovery['token'] as String;
+
+    // 1. Oversized request with explicit Content-Length fast path.
+    final oversizedPayload = jsonEncode(<String, Object?>{
+      'jsonrpc': '2.0',
+      'id': 10,
+      'method': 'ping',
+      'params': <String, Object?>{
+        'pad': 'a' * (maxLocalMcpRequestBodyBytes + 1024),
+      },
+    });
+    final oversizedBytes = utf8.encode(oversizedPayload);
+    final client = HttpClient();
+    try {
+      final req = await client.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      req.contentLength = oversizedBytes.length;
+      req.add(oversizedBytes);
+      final resp = await req.close();
+      final text = await resp.transform(utf8.decoder).join();
+      expect(resp.statusCode, 413);
+      final body = jsonDecode(text) as Map<String, dynamic>;
+      expect(body['error'], isA<Map<String, dynamic>>());
+      expect(
+        (body['error'] as Map<String, dynamic>)['message'],
+        contains('limit'),
+      );
+    } finally {
+      client.close(force: true);
+    }
+
+    // 2. Oversized chunked request (no Content-Length) hits streaming cap.
+    final chunkedClient = HttpClient();
+    try {
+      final req = await chunkedClient.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      req.headers.chunkedTransferEncoding = true;
+      final chunk = List<int>.filled(64 * 1024, 0x61); // 64 KiB of 'a'
+      final fullChunks = maxLocalMcpRequestBodyBytes ~/ chunk.length;
+      for (var i = 0; i < fullChunks; i++) {
+        req.add(chunk);
+      }
+      // Push just past the limit so the streaming loop aborts immediately.
+      req.add(List<int>.filled(1024, 0x61));
+      final resp = await req.close();
+      final text = await resp.transform(utf8.decoder).join();
+      expect(resp.statusCode, 413);
+      final body = jsonDecode(text) as Map<String, dynamic>;
+      expect(body['error'], isA<Map<String, dynamic>>());
+    } finally {
+      chunkedClient.close(force: true);
+    }
+
+    // 3. Normal-sized request still succeeds after 413 rejections.
+    final ok = await post(url, token, <String, Object?>{
+      'jsonrpc': '2.0',
+      'id': 11,
+      'method': 'ping',
+    });
+    expect(ok['status'], 200);
+    final okBody = ok['body'] as Map<String, dynamic>;
+    expect(okBody['error'], isNull);
   });
 }

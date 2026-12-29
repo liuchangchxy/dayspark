@@ -887,6 +887,81 @@ void main() {
     });
   });
 
+  group('OneTimeFormTokens', () {
+    test('caps live tokens and evicts the oldest first', () {
+      var now = DateTime.utc(2026, 12, 28, 12, 0, 0);
+      final tokens = OneTimeFormTokens(
+        maxTokens: 3,
+        clock: () => now,
+      );
+
+      final issued = <String>[for (var i = 0; i < 5; i++) tokens.issue()];
+      expect(issued.toSet().length, 5);
+      expect(tokens.tokenCount, 3);
+
+      // The three newest survive; the two oldest were evicted.
+      expect(tokens.consume(issued[0]), isFalse);
+      expect(tokens.consume(issued[1]), isFalse);
+      expect(tokens.consume(issued[2]), isTrue);
+      expect(tokens.consume(issued[3]), isTrue);
+      expect(tokens.consume(issued[4]), isTrue);
+      expect(tokens.tokenCount, 0);
+    });
+
+    test('prunes expired tokens before evicting live ones', () {
+      var now = DateTime.utc(2026, 12, 28, 12, 0, 0);
+      final tokens = OneTimeFormTokens(
+        ttl: const Duration(minutes: 10),
+        maxTokens: 2,
+        clock: () => now,
+      );
+
+      final a = tokens.issue();
+      final b = tokens.issue();
+      now = now.add(const Duration(minutes: 11));
+      // a and b are expired: issuing two new tokens leaves room for both.
+      final c = tokens.issue();
+      final d = tokens.issue();
+      expect(tokens.tokenCount, 2);
+      expect(tokens.consume(a), isFalse);
+      expect(tokens.consume(b), isFalse);
+      expect(tokens.consume(c), isTrue);
+      expect(tokens.consume(d), isTrue);
+    });
+
+    test('a consumed token cannot be replayed and an expired one fails closed',
+        () {
+      var now = DateTime.utc(2026, 12, 28, 12, 0, 0);
+      final tokens = OneTimeFormTokens(
+        ttl: const Duration(minutes: 10),
+        clock: () => now,
+      );
+
+      final token = tokens.issue();
+      expect(tokens.consume(token), isTrue);
+      expect(tokens.consume(token), isFalse);
+
+      final stale = tokens.issue();
+      now = now.add(const Duration(minutes: 11));
+      expect(tokens.consume(stale), isFalse);
+      expect(tokens.consume(null), isFalse);
+      expect(tokens.consume(''), isFalse);
+    });
+
+    test('default capacity is bounded and rejects non-positive maxTokens', () {
+      final tokens = OneTimeFormTokens();
+      expect(tokens.maxTokens, defaultOneTimeFormTokensCapacity);
+      for (var i = 0; i < defaultOneTimeFormTokensCapacity + 50; i++) {
+        tokens.issue();
+      }
+      expect(tokens.tokenCount, defaultOneTimeFormTokensCapacity);
+      expect(
+        () => OneTimeFormTokens(maxTokens: 0),
+        throwsArgumentError,
+      );
+    });
+  });
+
   group('token endpoint', () {
     test('full flow: DCR -> authorize -> code -> token (PKCE ok) -> /mcp '
         'tools/list succeeds', () async {

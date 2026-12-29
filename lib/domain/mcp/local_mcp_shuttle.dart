@@ -36,6 +36,18 @@ class LocalMcpShuttle {
   static const String localUserId = 'local-desktop';
   static const String _rpcEndpoint = 'http://127.0.0.1/mcp';
 
+  /// MCP-visible revision per synced record identity, tracked per database.
+  ///
+  /// The local row's `serverRev` is deliberately kept at the rev a remote
+  /// server last acknowledged (it is the `baseRev` of the next push), so it
+  /// cannot double as the revision this local MCP endpoint reports. Without
+  /// this overlay every local write re-projected as rev 0 and the rev returned
+  /// by `update_task` never matched `get_task` / `expected_rev`.
+  static final Expando<Map<String, int>> _localRevs =
+      Expando<Map<String, int>>('LocalMcpShuttle.localRevs');
+
+  Map<String, int> _revs() => _localRevs[appDb] ??= <String, int>{};
+
   final String _jwtSecret = base64Url.encode(
     List<int>.generate(32, (_) => Random.secure().nextInt(256)),
   );
@@ -232,10 +244,12 @@ class LocalMcpShuttle {
       String id,
       RecordType type,
       Map<String, Object?> payload, {
-      required int rev,
+      required int storedRev,
       DateTime? serverTs,
     }) {
       seq += 1;
+      final local = _revs()[id];
+      final rev = local != null && local > storedRev ? local : storedRev;
       final payloadJson = jsonEncode(payload);
       companions.add(
         srv.RecordsCompanion.insert(
@@ -250,7 +264,12 @@ class LocalMcpShuttle {
           lastOpId: Value('local-seed-$seq'),
         ),
       );
-      before[id] = _Snapshot(type: type, rev: rev, payloadJson: payloadJson);
+      before[id] = _Snapshot(
+        type: type,
+        rev: rev,
+        storedRev: storedRev,
+        payloadJson: payloadJson,
+      );
     }
 
     for (final spaceRow in await appDb.select(appDb.spaces).get()) {
@@ -262,7 +281,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.space,
         spaceToPayload(spaceRow),
-        rev: spaceRow.serverRev,
+        storedRev: spaceRow.serverRev,
         serverTs: spaceRow.updatedAt,
       );
     }
@@ -277,7 +296,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.calendar,
         calendarToPayload(calendar),
-        rev: calendar.serverRev,
+        storedRev: calendar.serverRev,
         serverTs: calendar.lastSyncedAt,
       );
     }
@@ -292,7 +311,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.event,
         await eventToPayload(appDb, event),
-        rev: event.serverRev,
+        storedRev: event.serverRev,
         serverTs: event.updatedAt,
       );
     }
@@ -307,7 +326,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.todo,
         await todoToPayload(appDb, todo),
-        rev: todo.serverRev,
+        storedRev: todo.serverRev,
         serverTs: todo.updatedAt,
       );
     }
@@ -317,7 +336,7 @@ class LocalMcpShuttle {
         state.syncId,
         RecordType.taskInstanceState,
         taskInstanceStateToPayload(state),
-        rev: state.serverRev,
+        storedRev: state.serverRev,
         serverTs: state.updatedAt,
       );
     }
@@ -337,7 +356,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.taskAllocation,
         payload,
-        rev: allocation.serverRev,
+        storedRev: allocation.serverRev,
         serverTs: allocation.updatedAt,
       );
     }
@@ -358,7 +377,7 @@ class LocalMcpShuttle {
         syncId,
         RecordType.reminder,
         payload,
-        rev: reminder.serverRev,
+        storedRev: reminder.serverRev,
         serverTs: now,
       );
     }
@@ -369,7 +388,7 @@ class LocalMcpShuttle {
       final syncId = tag.syncId;
       if (syncId == null || syncId.isEmpty) continue;
       tagSyncIds[tag.id] = syncId;
-      add(syncId, RecordType.tag, tagToPayload(tag), rev: tag.serverRev);
+      add(syncId, RecordType.tag, tagToPayload(tag), storedRev: tag.serverRev);
     }
 
     for (final row in await appDb.select(appDb.eventTags).get()) {
@@ -385,7 +404,7 @@ class LocalMcpShuttle {
           parentSyncId: parentSyncId,
           tagSyncId: tagSyncId,
         ),
-        rev: row.serverRev,
+        storedRev: row.serverRev,
       );
     }
     for (final row in await appDb.select(appDb.todoTags).get()) {
@@ -401,7 +420,7 @@ class LocalMcpShuttle {
           parentSyncId: parentSyncId,
           tagSyncId: tagSyncId,
         ),
-        rev: row.serverRev,
+        storedRev: row.serverRev,
       );
     }
 
@@ -572,7 +591,14 @@ class LocalMcpShuttle {
     srv.RecordRow row,
     _Snapshot? previous,
   ) async {
-    final prevRev = previous?.rev ?? 0;
+    // `serverRev` is the base for the NEXT remote push, so it must return to
+    // the rev a remote server acknowledged — never the local MCP rev reported
+    // to agents (that lives in [_revs]).
+    final prevRev = previous?.storedRev ?? 0;
+    final currentRev = _revs()[row.id];
+    if (currentRev == null || row.rev > currentRev) {
+      _revs()[row.id] = row.rev;
+    }
     final type = _recordTypeFromWire(row.type);
     if (type == null) return;
 
@@ -905,10 +931,16 @@ class _Snapshot {
   const _Snapshot({
     required this.type,
     required this.rev,
+    required this.storedRev,
     required this.payloadJson,
   });
 
   final RecordType type;
+
+  /// Rev projected into the in-memory server (local MCP rev overlay applied).
   final int rev;
+
+  /// Rev stored on the local row (a remote server's last acknowledged rev).
+  final int storedRev;
   final String payloadJson;
 }

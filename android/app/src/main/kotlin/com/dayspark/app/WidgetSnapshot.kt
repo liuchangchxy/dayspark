@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
-// v5 `widget_snapshot` reader + native command queue operations.
+// v6 `widget_snapshot` reader + native command queue operations.
 //
 // Every native widget renders from this snapshot blob; the snapshot is READ-ONLY
 // for native code (Single-Writer rule). Widget actions append typed commands

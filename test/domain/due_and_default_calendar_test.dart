@@ -46,6 +46,36 @@ void main() {
     test('legacy rows fall back to the old midnight rule', () {
       expect(dueHasClock(DateTime(2026, 10, 5, 9)), isTrue);
       expect(dueHasClock(DateTime(2026, 10, 5, 0, 0)), isFalse);
+      // UTC civil-day midnight (00:00Z) and local midnight serialised to UTC
+      // (e.g. 2026-10-04T16:00:00.000Z in UTC+8) both read as date-only when
+      // explicit dueHasTime is null.
+      expect(dueHasClock(DateTime.utc(2026, 1, 15)), isFalse);
+      expect(dueHasClock(DateTime(2026, 10, 5).toUtc()), isFalse);
+      expect(dueHasClock(DateTime(2026, 10, 5, 9, 30).toUtc()), isTrue);
+    });
+
+    test('resolveDueFromWire enforces one contract across all due kinds', () {
+      final localMidnightUtc = DateTime(2026, 10, 5).toUtc();
+      final timedUtc = DateTime(2026, 10, 5, 9, 30).toUtc();
+
+      expect(resolveDueFromWire(null, explicit: null), isNull);
+      expect(
+        resolveDueFromWire(DateTime.utc(2026, 1, 15), explicit: false),
+        DateTime(2026, 1, 15),
+      );
+      expect(
+        resolveDueFromWire(localMidnightUtc, explicit: true),
+        localMidnightUtc,
+      );
+      expect(
+        resolveDueFromWire(DateTime.utc(2026, 1, 15), explicit: null),
+        DateTime(2026, 1, 15),
+      );
+      expect(
+        resolveDueFromWire(localMidnightUtc, explicit: null),
+        DateTime(2026, 10, 5),
+      );
+      expect(resolveDueFromWire(timedUtc, explicit: null), timedUtc);
     });
 
     test('a cleared deadline has no kind at all', () {

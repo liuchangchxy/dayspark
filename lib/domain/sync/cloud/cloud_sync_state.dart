@@ -114,6 +114,7 @@ class CloudOp {
     required this.op,
     required this.fields,
     required this.baseRev,
+    this.clientTs,
   });
 
   final String opId;
@@ -122,6 +123,12 @@ class CloudOp {
   final OpType op;
   final Map<String, dynamic>? fields;
   final int baseRev;
+
+  /// When this op was created on the originating device. Used to compare
+  /// against an existing tombstone's `serverTs` so an older offline edit
+  /// cannot be pushed past the tombstone by [nextCloudWriteTime] and
+  /// accidentally resurrect a deleted record.
+  final DateTime? clientTs;
 }
 
 enum CloudOpStatus { applied, conflict }
@@ -191,9 +198,12 @@ CloudMergeOutcome mergeCloudOps({
       continue;
     }
     if (existing != null && existing.record.deleted) {
+      final tombstoneOpTs = op.clientTs != null
+          ? truncateToSecond(op.clientTs!)
+          : opTs;
       final decision = decideTombstoneVsUpsert(
         recordServerTs: existing.record.serverTs,
-        opTs: opTs,
+        opTs: tombstoneOpTs,
         recordLastOpId: existing.lastOpId,
         incomingOpId: op.opId,
       );
