@@ -167,6 +167,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     if (_batchBusy) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final editorStrings = R9EditorStrings.of(context);
+    final spaceLockedSubtask = editorStrings.spaceLockedSubtask;
+    final spaceLockedHasSubtasks = editorStrings.spaceLockedHasSubtasks;
     setState(() => _batchBusy = true);
     try {
       final result = await run(container);
@@ -180,10 +184,66 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       );
     } catch (error) {
       debugPrint('r9 todo batch: action failed: $error');
-      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.batchFailed)));
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(
+            _batchErrorMessage(
+              zh: zh,
+              spaceLockedSubtask: spaceLockedSubtask,
+              spaceLockedHasSubtasks: spaceLockedHasSubtasks,
+              error: error,
+              fallback: r9s.batchFailed,
+            ),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
+  }
+
+  String _batchErrorMessage({
+    required bool zh,
+    required String spaceLockedSubtask,
+    required String spaceLockedHasSubtasks,
+    required Object error,
+    required String fallback,
+  }) {
+    if (error is ArgumentError) {
+      final msg = '${error.message ?? error}';
+      if (msg.contains("subtask must stay in its parent's space")) {
+        return spaceLockedSubtask;
+      }
+      if (msg.contains("space must match its children's space")) {
+        return spaceLockedHasSubtasks;
+      }
+      if (msg.contains('startDate cannot be after dueDate')) {
+        return zh
+            ? '开始日期不能晚于截止日期。'
+            : 'Start cannot be after the due date.';
+      }
+      if (msg.contains('does not exist')) {
+        return zh ? '目标日历已不存在，请重新选择' : 'Target calendar no longer exists.';
+      }
+    } else if (error is StateError) {
+      final msg = error.message;
+      if (msg.contains('Recurring Todo completion requires')) {
+        return zh
+            ? '重复待办需要逐次完成'
+            : 'Recurring to-dos must be completed per occurrence.';
+      }
+      if (msg.startsWith('The new rule cannot represent')) {
+        return zh
+            ? '新设置无法保留已完成的记录，请选择「整个系列」。'
+            : 'The new settings cannot keep completed occurrences; choose “Entire series”.';
+      }
+      if (msg.startsWith('A completed occurrence is history')) {
+        return zh
+            ? '这一次已完成，属于历史，不能单独修改。'
+            : 'This occurrence is completed; its record is history and cannot be edited alone.';
+      }
+    }
+    return fallback;
   }
 
   Future<void> _batchComplete(BuildContext context) async {
@@ -212,7 +272,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(r9s.batchDeleteConfirm),
+            child: Text(
+              r9s.batchDeleteConfirm,
+              style: TextStyle(color: dialogContext.r9.danger),
+            ),
           ),
         ],
       ),
@@ -253,6 +316,10 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     if (_batchBusy || _selected.isEmpty) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final editorStrings = R9EditorStrings.of(context);
+    final spaceLockedSubtask = editorStrings.spaceLockedSubtask;
+    final spaceLockedHasSubtasks = editorStrings.spaceLockedHasSubtasks;
     final ids = _selected.toList();
     setState(() => _batchBusy = true);
     try {
@@ -272,7 +339,19 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       );
     } catch (error) {
       debugPrint('r9 todo batch pin: action failed: $error');
-      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(
+            _batchErrorMessage(
+              zh: zh,
+              spaceLockedSubtask: spaceLockedSubtask,
+              spaceLockedHasSubtasks: spaceLockedHasSubtasks,
+              error: error,
+              fallback: r9s.pinFailed,
+            ),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -411,6 +490,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     // Selection scope is derived from the rows this build actually renders.
     _selectableIds = <int>{};
     _lockedInstanceCount = 0;
+    final hasFilter = _hasActiveFilter(workspace);
     final body = switch (workspace.todoMode) {
       R9TodoMode.unscheduled => _unscheduledList(
         context,
@@ -421,6 +501,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             .toList(),
         calendars: calendars,
         allocationMap: allocationMap,
+        hasFilter: hasFilter,
       ),
       R9TodoMode.all => _allList(
         context,
@@ -436,6 +517,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todoById: todoById,
         hierarchy: hierarchy,
         reorderable: !includeSubtasks,
+        hasFilter: hasFilter,
       ),
       R9TodoMode.due => _dueList(
         context,
@@ -452,6 +534,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         todoById: todoById,
         instanceStates: instanceStates,
         todoBySync: todoBySync,
+        hasFilter: hasFilter,
       ),
     };
 
@@ -478,79 +561,95 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         26,
       ),
       children: [
-        // A series with an unreadable rule used to disappear from every list
-        // without explanation; name it here and open the series to repair it.
-        const R9RecurrenceErrorBanner(),
-        if (loadError != null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 6),
-            decoration: BoxDecoration(
-              color: context.r9.warnSoft,
-              borderRadius: BorderRadius.circular(context.r9.r(R9Size.r3)),
-            ),
-            child: Row(
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Text(
-                    r9s.localDataError(loadError.error!),
-                    style: R9Type.micro.copyWith(
-                      fontSize: 11.5,
-                      color: context.r9.warn,
+                // A series with an unreadable rule used to disappear from every list
+                // without explanation; name it here and open the series to repair it.
+                const R9RecurrenceErrorBanner(),
+                if (loadError != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    margin: const EdgeInsets.only(bottom: 6),
+                    decoration: BoxDecoration(
+                      color: context.r9.warnSoft,
+                      borderRadius: BorderRadius.circular(
+                        context.r9.r(R9Size.r3),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            r9s.localDataError(loadError.error!),
+                            style: R9Type.micro.copyWith(
+                              fontSize: 11.5,
+                              color: context.r9.warn,
+                            ),
+                          ),
+                        ),
+                        R9Button(
+                          label: r9s.retry,
+                          small: true,
+                          variant: R9ButtonVariant.ghost,
+                          onPressed: () {
+                            ref.invalidate(pendingTodosProvider);
+                            ref.invalidate(completedTodosProvider);
+                            ref.invalidate(unplannedTodosProvider);
+                            ref.invalidate(actionTaskInstanceStatesProvider);
+                            ref.invalidate(allActiveTaskAllocationsProvider);
+                            ref.invalidate(allTodosIncludingSubtasksProvider);
+                          },
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                R9Button(
-                  label: r9s.retry,
-                  small: true,
-                  variant: R9ButtonVariant.ghost,
-                  onPressed: () {
-                    ref.invalidate(pendingTodosProvider);
-                    ref.invalidate(completedTodosProvider);
-                    ref.invalidate(unplannedTodosProvider);
-                    ref.invalidate(actionTaskInstanceStatesProvider);
-                    ref.invalidate(allActiveTaskAllocationsProvider);
-                    ref.invalidate(allTodosIncludingSubtasksProvider);
-                  },
-                ),
+                // Prototype order: head (tabs + count + actions) → rail → filter →
+                // list. The rail owns the browse date, so it sits under the tabs.
+                if (context.r9Desktop)
+                  _head(
+                    context,
+                    ref,
+                    today,
+                    workspace,
+                    uniqueActive,
+                    unscheduledCount: unscheduledCount,
+                    openCount: active.length,
+                    topLevelOpenCount: uniqueActive.length,
+                  ),
+                // todo.js `todoDesktop` puts the rail under the head in All and Due;
+                // mobile.js keeps it for the Due tab only (`.m-rail`), so a phone's
+                // All list starts straight at its groups.
+                if (context.r9Desktop
+                    ? workspace.todoMode != R9TodoMode.unscheduled
+                    : false)
+                  _rail(
+                    context,
+                    ref,
+                    today,
+                    workspace,
+                    calendars,
+                    stateMap,
+                    todos: uniqueActive,
+                  ),
+                _spaceFilterBar(context, ref, workspace),
+                if (workspace.calendarFilterId != null ||
+                    workspace.tagFilterId != null ||
+                    workspace.spaceFilter != null ||
+                    workspace.autonomyFilter != null)
+                  _filterLine(context, ref, workspace, calendars),
+                body,
               ],
             ),
           ),
-        // Prototype order: head (tabs + count + actions) → rail → filter →
-        // list. The rail owns the browse date, so it sits under the tabs.
-        if (context.r9Desktop)
-          _head(
-            context,
-            ref,
-            today,
-            workspace,
-            uniqueActive,
-            unscheduledCount: unscheduledCount,
-            openCount: active.length,
-            topLevelOpenCount: uniqueActive.length,
-          ),
-        // todo.js `todoDesktop` puts the rail under the head in All and Due;
-        // mobile.js keeps it for the Due tab only (`.m-rail`), so a phone's
-        // All list starts straight at its groups.
-        if (context.r9Desktop
-            ? workspace.todoMode != R9TodoMode.unscheduled
-            : false)
-          _rail(
-            context,
-            ref,
-            today,
-            workspace,
-            calendars,
-            stateMap,
-            todos: uniqueActive,
-          ),
-        _spaceFilterBar(context, ref, workspace),
-        if (workspace.calendarFilterId != null ||
-            workspace.tagFilterId != null ||
-            workspace.spaceFilter != null ||
-            workspace.autonomyFilter != null)
-          _filterLine(context, ref, workspace, calendars),
-        body,
+        ),
       ],
     );
 
@@ -561,7 +660,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       return Column(
         children: [
           if (_selectionMode)
-            _selectionBar(context)
+            _selectionBar(context, maxWidth: maxWidth)
           else
             R9MobilePageHeader(
               title: r9s.todo,
@@ -605,15 +704,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
             ),
           if (workspace.todoMode == R9TodoMode.all)
             _includeSubtasksToggle(context, ref, workspace),
-          Expanded(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxWidth),
-                child: list,
-              ),
-            ),
-          ),
+          Expanded(child: list),
           R9ComposerSlot(
             origin: R9ComposerOrigin.todo,
             fallbackDate: browse.isBefore(today) ? today : browse,
@@ -624,16 +715,8 @@ class _TodoPageState extends ConsumerState<TodoPage> {
 
     return Column(
       children: [
-        if (_selectionMode) _selectionBar(context),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
-              child: list,
-            ),
-          ),
-        ),
+        if (_selectionMode) _selectionBar(context, maxWidth: maxWidth),
+        Expanded(child: list),
         R9ComposerSlot(origin: R9ComposerOrigin.todo, fallbackDate: browse),
       ],
     );
@@ -641,7 +724,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
 
   /// R12 #4 selection action bar: count, select all/none, the four batch
   /// actions and an explicit exit back to the normal completion checks.
-  Widget _selectionBar(BuildContext context) {
+  Widget _selectionBar(BuildContext context, {required double maxWidth}) {
     final ds = context.r9;
     final count = _selected.length;
     final hasSelection = count > 0;
@@ -659,9 +742,13 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         color: ds.primary.withValues(alpha: 0.06),
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           Row(
             children: [
               R9IconButton(
@@ -760,7 +847,9 @@ class _TodoPageState extends ConsumerState<TodoPage> {
               ),
             ],
           ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1374,6 +1463,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required List<Todo> todos,
     required Map<int, Calendar> calendars,
     required Map<int, List<TaskAllocationCalendarItem>> allocationMap,
+    required bool hasFilter,
   }) {
     // todo.js: `withDue.sort((a,b) => (a.due.date||'').localeCompare(b.due.date||'')
     // || b.priority - a.priority)` — the deadline's DAY decides the order, and
@@ -1399,6 +1489,18 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     );
 
     if (withDue.isEmpty && noDue.isEmpty) {
+      if (hasFilter) {
+        return R9EmptyState(
+          title: r9s.noMatchingTodos,
+          body: r9s.noMatchingBody,
+          action: R9Button(
+            label: r9s.clearFilters,
+            variant: R9ButtonVariant.primary,
+            onPressed: () =>
+                ref.read(r9WorkspaceProvider.notifier).clearFilter(),
+          ),
+        );
+      }
       return R9EmptyState(
         title: r9s.allPlannedTitle,
         body: r9s.allPlannedBody,
@@ -1483,6 +1585,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required Map<int, Todo> todoById,
     required TodoHierarchy hierarchy,
     required bool reorderable,
+    required bool hasFilter,
   }) {
     final showDone = !(ref.watch(hideCompletedProvider).valueOrNull ?? false);
     final sixThings = ref.watch(sixThingsModeProvider);
@@ -1704,9 +1807,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         onDelete: rowOccurrenceId == null
             ? () => _delete(context, ref, todo)
             : () => _skipInstance(context, ref, todo, rowOccurrenceId),
-        deleteLabel: rowOccurrenceId == null
+        deleteLabel: rowOccurrenceId != null
+            ? r9s.skipThisOccurrence
+            : r9TodoRecurring(todo)
             ? r9s.deleteWholeSeries
-            : r9s.skipThisOccurrence,
+            : r9s.moveToTrash,
         onPinTop: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onPinTop,
         onPinBottom: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onPinBottom,
         onUnpin: _pinActions(context, ref, todo, enabled: rowOccurrenceId == null).onUnpin,
@@ -1831,17 +1936,24 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       return R9EmptyState(
         title: r9s.noMatchingTodos,
         body: r9s.noMatchingBody,
-        action: R9Button(
-          label: r9s.createTodo,
-          onPressed: () => openR9Composer(
-            ref,
-            R9ComposerSeed(
-              origin: R9ComposerOrigin.todo,
-              date: today,
-              fresh: true,
-            ),
-          ),
-        ),
+        action: hasFilter
+            ? R9Button(
+                label: r9s.clearFilters,
+                variant: R9ButtonVariant.primary,
+                onPressed: () =>
+                    ref.read(r9WorkspaceProvider.notifier).clearFilter(),
+              )
+            : R9Button(
+                label: r9s.createTodo,
+                onPressed: () => openR9Composer(
+                  ref,
+                  R9ComposerSeed(
+                    origin: R9ComposerOrigin.todo,
+                    date: today,
+                    fresh: true,
+                  ),
+                ),
+              ),
       );
     }
     return Column(
@@ -1865,6 +1977,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required Map<int, Todo> todoById,
     required List<TaskInstanceState> instanceStates,
     required Map<String, Todo> todoBySync,
+    required bool hasFilter,
   }) {
     final rows = <(Todo, String?, bool)>[];
     for (final todo in todos) {
@@ -1938,6 +2051,18 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     ];
 
     if (rows.isEmpty && done.isEmpty && pinned.isEmpty) {
+      if (hasFilter) {
+        return R9EmptyState(
+          title: r9s.noMatchingTodos,
+          body: r9s.noMatchingBody,
+          action: R9Button(
+            label: r9s.clearFilters,
+            variant: R9ButtonVariant.primary,
+            onPressed: () =>
+                ref.read(r9WorkspaceProvider.notifier).clearFilter(),
+          ),
+        );
+      }
       return R9EmptyState(
         title: r9s.noDueOn(r9Md(browse)),
         body: r9s.noDueOnBody,
@@ -2026,9 +2151,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         onDelete: occurrenceId == null
             ? () => _delete(context, ref, todo)
             : () => _skipInstance(context, ref, todo, occurrenceId),
-        deleteLabel: occurrenceId == null
+        deleteLabel: occurrenceId != null
+            ? r9s.skipThisOccurrence
+            : r9TodoRecurring(todo)
             ? r9s.deleteWholeSeries
-            : r9s.skipThisOccurrence,
+            : r9s.moveToTrash,
         onPinTop: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinTop,
         onPinBottom: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinBottom,
         onUnpin: _pinActions(context, ref, todo, enabled: occurrenceId == null).onUnpin,
@@ -2285,9 +2412,11 @@ class _TodoPageState extends ConsumerState<TodoPage> {
       onDelete: occurrenceId == null
           ? () => _delete(context, ref, todo)
           : () => _skipInstance(context, ref, todo, occurrenceId),
-      deleteLabel: occurrenceId == null
+      deleteLabel: occurrenceId != null
+          ? r9s.skipThisOccurrence
+          : r9TodoRecurring(todo)
           ? r9s.deleteWholeSeries
-          : r9s.skipThisOccurrence,
+          : r9s.moveToTrash,
       onPinTop: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinTop,
       onPinBottom: _pinActions(context, ref, todo, enabled: occurrenceId == null).onPinBottom,
       onUnpin: _pinActions(context, ref, todo, enabled: occurrenceId == null).onUnpin,

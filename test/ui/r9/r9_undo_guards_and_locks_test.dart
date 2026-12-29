@@ -494,7 +494,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(todoRowMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete whole series'));
+      await tester.tap(find.text('Move to trash'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Delete did not complete. Retry.'), findsOneWidget);
@@ -502,7 +502,7 @@ void main() {
       failDelete = false;
       await tester.tap(todoRowMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete whole series'));
+      await tester.tap(find.text('Move to trash'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();

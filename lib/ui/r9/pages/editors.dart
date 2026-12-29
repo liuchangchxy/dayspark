@@ -17,6 +17,7 @@ import '../../../domain/providers/ai_provider.dart';
 import '../../../domain/providers/attachments_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
+import '../../../domain/providers/feature_flags_provider.dart';
 import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
@@ -35,7 +36,9 @@ import '../data.dart';
 import '../feedback.dart';
 import '../format.dart';
 import '../primitives.dart';
+import '../state.dart';
 import 'pickers/date_pickers.dart';
+import 'settings/settings_common.dart';
 import '../tokens.dart';
 
 part 'editors/pickers.dart';
@@ -156,19 +159,65 @@ Future<void> openR9Attachment(
         filename: attachment.fileName,
         mimeType: mime,
       );
+      if (context.mounted) {
+        _showSnack(
+          context,
+          l.zh
+              ? '已开始下载 ${attachment.fileName}'
+              : 'Started downloading ${attachment.fileName}',
+        );
+      }
       return;
     }
-    await Share.shareXFiles([
-      XFile.fromData(
-        Uint8List.fromList(bytes),
-        name: attachment.fileName,
-        mimeType: mime,
-      ),
-    ], subject: attachment.fileName);
+    try {
+      await Share.shareXFiles([
+        XFile.fromData(
+          Uint8List.fromList(bytes),
+          name: attachment.fileName,
+          mimeType: mime,
+        ),
+      ], subject: attachment.fileName);
+    } on UnimplementedError catch (error) {
+      debugPrint('r9 detail: share unsupported: $error');
+      if (context.mounted) {
+        _showSnack(
+          context,
+          l.zh
+              ? '当前平台暂不支持打开或分享附件：${attachment.fileName}'
+              : 'Opening or sharing attachments is not supported on this platform.',
+        );
+      }
+    }
   } catch (error) {
     debugPrint('r9 detail: attachment open failed: $error');
     if (context.mounted) _showSnack(context, l.attachmentOpenFailed);
   }
+}
+
+void _showNoCalendarSnack(
+  BuildContext context,
+  WidgetRef ref,
+  R9EditorStrings l,
+) {
+  final workspace = ref.read(r9WorkspaceProvider.notifier);
+  final navigator = Navigator.of(context);
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showR9SnackBar(
+      SnackBar(
+        content: Text(l.noCalendar),
+        action: SnackBarAction(
+          label: l.zh ? '管理日历' : 'Manage calendars',
+          onPressed: () {
+            if (navigator.canPop()) navigator.pop();
+            workspace.openOverlay(
+              R9Overlay.settings,
+              settingsSection: R9SettingsSection.calendar.name,
+            );
+          },
+        ),
+      ),
+    );
 }
 
 Future<T?> _showEditorModal<T>(

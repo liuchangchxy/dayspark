@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/search_provider.dart';
+import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/services/search_filter.dart';
 import '../../../l10n/r9_strings.dart';
@@ -20,15 +21,27 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
   final workspace = ref.read(r9WorkspaceProvider);
   final calendars = ref.read(r9CalendarsProvider);
   final tags = ref.read(r9TagsProvider);
+  var spaceFilter = workspace.spaceFilter;
   var calendarId = workspace.calendarFilterId;
   var tagId = workspace.tagFilterId;
   var autonomy = workspace.autonomyFilter;
 
+  String spaceLabel(BuildContext context, SpaceRecord space) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    if (space.slug == personalSpaceSlug) return zh ? '个人' : 'Personal';
+    if (space.slug == sharedSpaceSlug) return zh ? '共享' : 'Shared';
+    return space.name;
+  }
+
   await showR9Sheet<void>(
     context,
     desktopDialog: true,
-    builder: (sheetContext) => StatefulBuilder(
-      builder: (sheetContext, setState) => Column(
+    builder: (sheetContext) => Consumer(
+      builder: (sheetContext, sheetRef, _) {
+        final spaces =
+            sheetRef.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+        return StatefulBuilder(
+          builder: (sheetContext, setState) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -39,6 +52,37 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (spaces.isNotEmpty) ...[
+                      R9SectionHead(
+                        label:
+                            Localizations.localeOf(sheetContext).languageCode ==
+                                'zh'
+                            ? '空间'
+                            : 'Spaces',
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          R9Chip(
+                            label: r9s.all,
+                            selected: spaceFilter == null,
+                            onTap: () => setState(() => spaceFilter = null),
+                          ),
+                          for (final space in spaces)
+                            R9Chip(
+                              label: spaceLabel(sheetContext, space),
+                              selected: spaceFilter == space.slug,
+                              leading: R9Dot(
+                                color: r9ColorFromHex(space.color),
+                                size: 6,
+                              ),
+                              onTap: () =>
+                                  setState(() => spaceFilter = space.slug),
+                            ),
+                        ],
+                      ),
+                    ],
                     R9SectionHead(label: r9s.calendars),
                     Wrap(
                       spacing: 6,
@@ -138,20 +182,22 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                   label: r9s.apply,
                   variant: R9ButtonVariant.primary,
                   onPressed: () {
-                    ref
-                        .read(r9WorkspaceProvider.notifier)
-                        .setFilter(
-                          calendarId: calendarId,
-                          tagId: tagId,
-                          autonomy: autonomy,
-                        );
+                    ref.read(r9WorkspaceProvider.notifier)
+                      ..setSpaceFilter(spaceFilter)
+                      ..setFilter(
+                        calendarId: calendarId,
+                        tagId: tagId,
+                        autonomy: autonomy,
+                      );
                     Navigator.of(sheetContext).pop();
                   },
                 ),
               ],
             ),
           ],
-      ),
+        ),
+        );
+      },
     ),
   );
 }

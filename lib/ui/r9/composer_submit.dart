@@ -44,6 +44,7 @@ enum R9ComposerSubmitFailure {
   noCalendar,
   eventEndAfterStart,
   reminderInPast,
+  invalidRecurrence,
   cancelled,
   writeFailed,
 }
@@ -119,19 +120,27 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
       if (draft.hasPlan && draft.repeatRule != null) {
         final anchor = draft.due ?? r9Day(DateTime.now());
         final spec = buildTodoRecurrenceSpec(draft, anchor);
-        if (spec != null && !planFallsOnOccurrence(spec, draft.planStart!)) {
-          if (!context.mounted) {
+        if (spec != null) {
+          final matches = planFallsOnOccurrenceOrNull(spec, draft.planStart!);
+          if (matches == null) {
             return const R9ComposerSubmitResult.failed(
-              R9ComposerSubmitFailure.cancelled,
+              R9ComposerSubmitFailure.invalidRecurrence,
             );
           }
-          final saveWithoutPlan = await _confirmPlanOutsideRule(context);
-          if (saveWithoutPlan == null) {
-            return const R9ComposerSubmitResult.failed(
-              R9ComposerSubmitFailure.cancelled,
-            );
+          if (!matches) {
+            if (!context.mounted) {
+              return const R9ComposerSubmitResult.failed(
+                R9ComposerSubmitFailure.cancelled,
+              );
+            }
+            final saveWithoutPlan = await _confirmPlanOutsideRule(context);
+            if (saveWithoutPlan == null) {
+              return const R9ComposerSubmitResult.failed(
+                R9ComposerSubmitFailure.cancelled,
+              );
+            }
+            writePlan = !saveWithoutPlan;
           }
-          writePlan = !saveWithoutPlan;
         }
       }
       final created = await _createTodo(
@@ -149,6 +158,24 @@ Future<R9ComposerSubmitResult> submitR9ComposerDraft({
     debugPrint('r9 composer: reminder in past: $error');
     return R9ComposerSubmitResult.failed(
       R9ComposerSubmitFailure.reminderInPast,
+      error: error,
+    );
+  } on FormatException catch (error) {
+    debugPrint('r9 composer: invalid recurrence: $error');
+    return R9ComposerSubmitResult.failed(
+      R9ComposerSubmitFailure.invalidRecurrence,
+      error: error,
+    );
+  } on ArgumentError catch (error) {
+    debugPrint('r9 composer: invalid input: $error');
+    return R9ComposerSubmitResult.failed(
+      R9ComposerSubmitFailure.writeFailed,
+      error: error,
+    );
+  } on StateError catch (error) {
+    debugPrint('r9 composer: rejected state: $error');
+    return R9ComposerSubmitResult.failed(
+      R9ComposerSubmitFailure.writeFailed,
       error: error,
     );
   } catch (error) {
@@ -210,8 +237,10 @@ Future<bool?> _confirmPlanOutsideRule(BuildContext context) {
   );
 }
 
-/// True when the plan's day is an occurrence of [spec].
-bool planFallsOnOccurrence(RecurrenceSpec spec, DateTime planStart) {
+/// True when the plan's day is an occurrence of [spec], false when it misses
+/// every occurrence on that day, or null when the rule itself cannot be
+/// expanded (fail closed instead of silently allowing an unchecked plan).
+bool? planFallsOnOccurrenceOrNull(RecurrenceSpec spec, DateTime planStart) {
   try {
     ensureTodoRecurrenceTimeZonesInitialized();
     final day = r9Day(planStart);
@@ -232,12 +261,14 @@ bool planFallsOnOccurrence(RecurrenceSpec spec, DateTime planStart) {
         .expand(spec, window: window, limit: 1)
         .isNotEmpty;
   } catch (error) {
-    // An unreadable rule is reported by the editor, not silently treated as
-    // "the plan is fine"; keep the plan only when the rule cannot be checked.
     debugPrint('r9 composer: plan/rule check failed: $error');
-    return true;
+    return null;
   }
 }
+
+/// True when the plan's day is an occurrence of [spec].
+bool planFallsOnOccurrence(RecurrenceSpec spec, DateTime planStart) =>
+    planFallsOnOccurrenceOrNull(spec, planStart) ?? false;
 
 RecurrenceSpec? buildTodoRecurrenceSpec(
   R9ComposerDraft draft,

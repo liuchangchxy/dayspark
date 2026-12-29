@@ -1645,11 +1645,31 @@ Future<void> r9OpenAttachmentDraft(
         filename: draft.fileName,
         mimeType: mime,
       );
+      if (context.mounted) {
+        _showSnack(
+          context,
+          l.zh
+              ? '已开始下载 ${draft.fileName}'
+              : 'Started downloading ${draft.fileName}',
+        );
+      }
       return;
     }
-    await Share.shareXFiles([
-      XFile.fromData(bytes, name: draft.fileName, mimeType: mime),
-    ], subject: draft.fileName);
+    try {
+      await Share.shareXFiles([
+        XFile.fromData(bytes, name: draft.fileName, mimeType: mime),
+      ], subject: draft.fileName);
+    } on UnimplementedError catch (error) {
+      debugPrint('r9 editor: draft share unsupported: $error');
+      if (context.mounted) {
+        _showSnack(
+          context,
+          l.zh
+              ? '当前平台暂不支持打开或分享附件：${draft.fileName}'
+              : 'Opening or sharing attachments is not supported on this platform.',
+        );
+      }
+    }
   } catch (error) {
     debugPrint('r9 editor: draft attachment open failed: $error');
     if (context.mounted) _showSnack(context, l.attachmentOpenFailed);
@@ -1810,12 +1830,16 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
   int _page = 1;
   bool _loading = false;
   bool _exhausted = false;
+  String? _loadError;
 
   R9EditorStrings get l => widget.l;
 
   Future<void> _loadEarlierPage() async {
     if (_loading || _exhausted) return;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final next = await widget.loadEarlier(_page + 1);
       if (!mounted) return;
@@ -1827,7 +1851,7 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
       });
     } catch (error) {
       debugPrint('r9 picker: earlier occurrences failed: $error');
-      if (mounted) setState(() => _exhausted = true);
+      if (mounted) setState(() => _loadError = l.occurrenceLoadFailed);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -1890,6 +1914,21 @@ class _OccurrenceDialogState extends State<_OccurrenceDialog> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     ),
+                  )
+                else if (_loadError != null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _loadError!,
+                          style: R9Type.micro.copyWith(color: ds.danger),
+                        ),
+                      ),
+                      R9TextAction(
+                        label: l.retry,
+                        onPressed: _loadEarlierPage,
+                      ),
+                    ],
                   )
                 else if (!_exhausted)
                   Align(

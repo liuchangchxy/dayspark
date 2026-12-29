@@ -155,7 +155,13 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
             onRetry: _retryAssociations,
           )
         : _buildForm(context, l, desktop: desktop);
-    final hasAi = ref.watch(aiConfigProvider).valueOrNull != null;
+    final aiEnabled =
+        ref
+            .watch(featureFlagsProvider)
+            .valueOrNull
+            ?.isEnabled(FeatureFlag.aiAssistant) ??
+        false;
+    final hasAi = aiEnabled && ref.watch(aiConfigProvider).valueOrNull != null;
     final isDirty = _isDirty;
     _lastDirty = isDirty;
     return PopScope(
@@ -266,6 +272,13 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
   Future<void> _aiParse() async {
     if (_aiBusy || _saving || _loading) return;
     final l = R9EditorStrings.of(context);
+    final aiEnabled =
+        ref
+            .read(featureFlagsProvider)
+            .valueOrNull
+            ?.isEnabled(FeatureFlag.aiAssistant) ??
+        false;
+    if (!aiEnabled) return;
     final text = _title.text.trim();
     if (text.isEmpty) {
       _showSnack(context, l.aiParseNeedsTitle);
@@ -680,7 +693,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
       final calendars = await ref.read(calendarsProvider.future);
       if (!mounted) return;
       if (!calendars.any((calendar) => calendar.id == _calendarId)) {
-        _showSnack(context, l.noCalendar);
+        _showNoCalendarSnack(context, ref, l);
         return;
       }
       final repeatChanged = !_sameRepeat(_initialRepeat, _repeat);

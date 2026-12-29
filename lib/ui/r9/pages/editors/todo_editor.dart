@@ -266,7 +266,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
             onRetry: _retryAssociations,
           )
         : _buildForm(context, l, desktop: desktop);
-    final hasAi = ref.watch(aiConfigProvider).valueOrNull != null;
+    final aiEnabled =
+        ref
+            .watch(featureFlagsProvider)
+            .valueOrNull
+            ?.isEnabled(FeatureFlag.aiAssistant) ??
+        false;
+    final hasAi = aiEnabled && ref.watch(aiConfigProvider).valueOrNull != null;
     final isDirty = _isDirty;
     _lastDirty = isDirty;
     return PopScope(
@@ -410,6 +416,13 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   Future<void> _aiParse() async {
     if (_aiBusy || _saving || _loading) return;
     final l = R9EditorStrings.of(context);
+    final aiEnabled =
+        ref
+            .read(featureFlagsProvider)
+            .valueOrNull
+            ?.isEnabled(FeatureFlag.aiAssistant) ??
+        false;
+    if (!aiEnabled) return;
     final text = _title.text.trim();
     if (text.isEmpty) {
       _showSnack(context, l.aiParseNeedsTitle);
@@ -1057,7 +1070,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       final calendars = await ref.read(calendarsProvider.future);
       if (!mounted) return;
       if (!calendars.any((calendar) => calendar.id == _calendarId)) {
-        _showSnack(context, l.noCalendar);
+        _showNoCalendarSnack(context, ref, l);
         return;
       }
       final initialCompleted = _todo.status == 'COMPLETED';
@@ -1309,12 +1322,21 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       await ref.read(discardStagedFilesProvider)(stagedFiles);
       debugPrint('r9 todo editor: save refused: $error');
       if (mounted) {
+        final message = error.message;
         _showSnack(
           context,
-          error.message.startsWith('The new rule cannot represent')
+          message.startsWith('The new rule cannot represent')
               ? l.seriesHistoryConflict
-              : error.message.startsWith('A completed occurrence is history')
+              : message.startsWith('A completed occurrence is history')
               ? l.scopeCompletedLocked
+              : message.startsWith('This is the first occurrence')
+              ? (l.zh
+                    ? '这是第一次重复，请直接编辑整个系列。'
+                    : 'This is the first occurrence; edit the entire series instead.')
+              : message.startsWith('A confirmed recurrence is required')
+              ? l.legacyRecurrenceLocked
+              : message.startsWith('Occurrence does not belong')
+              ? l.scopeFollowingLocked
               : l.saveFailed,
         );
       }

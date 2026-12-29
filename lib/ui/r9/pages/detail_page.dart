@@ -15,6 +15,7 @@ import '../../../domain/providers/ai_scheduler_provider.dart';
 import '../../../domain/providers/attachments_provider.dart';
 import '../../../domain/providers/database_provider.dart';
 import '../../../domain/providers/events_provider.dart';
+import '../../../domain/providers/feature_flags_provider.dart';
 import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
@@ -747,7 +748,12 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
                 action: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (ref.watch(aiConfigProvider).valueOrNull != null) ...[
+                    if ((ref
+                                .watch(featureFlagsProvider)
+                                .valueOrNull
+                                ?.isEnabled(FeatureFlag.aiAssistant) ??
+                            false) &&
+                        ref.watch(aiConfigProvider).valueOrNull != null) ...[
                       R9TextAction(
                         label: l.aiBreakdown,
                         onPressed: () => _aiBreakdown(context, ref),
@@ -1202,7 +1208,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: rename todo failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1231,7 +1239,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: edit notes failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1270,7 +1280,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: change due failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1298,7 +1310,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: change calendar failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1324,7 +1338,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       }
     } catch (error) {
       debugPrint('r9 detail: edit tags failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1347,7 +1363,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: add attachment failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1370,7 +1388,9 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 detail: edit effort failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
@@ -1391,7 +1411,8 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
     } catch (error) {
       debugPrint('r9 detail: set priority failed: $error');
       if (context.mounted) {
-        _showSnack(context, R9EditorStrings.of(context).actionFailed);
+        final l = R9EditorStrings.of(context);
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
       }
     }
   }
@@ -1626,33 +1647,41 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
     if (start == null || end == null) return;
     // The list is computed against busy time; re-check right before the write
     // so a slot taken in between is not double-booked.
-    final free = await ref.read(validateSlotAvailabilityProvider)(
-      start: start,
-      end: end,
-    );
-    if (!context.mounted) return;
-    if (!free) {
-      _showSnack(context, l.slotBusy);
-      return;
-    }
-    final occurrence = targetOccurrence;
     try {
+      final free = await ref.read(validateSlotAvailabilityProvider)(
+        start: start,
+        end: end,
+      );
+      if (!context.mounted) return;
+      if (!free) {
+        _showSnack(context, l.slotBusy);
+        return;
+      }
       await ref.read(createTaskAllocationProvider)(
         todoId: todo.id,
         startAt: start,
         endAt: end,
-        occurrenceId: occurrence,
+        occurrenceId: targetOccurrence,
       );
       if (!context.mounted) return;
       _showSnack(context, l.planRange(start, end));
     } catch (error) {
-      debugPrint('r9 detail: accept suggested slot failed: $error');
-      if (context.mounted) _showSnack(context, l.actionFailed);
+      debugPrint('r9 detail: validate/accept suggested slot failed: $error');
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
+      }
     }
   }
 
   Future<void> _aiBreakdown(BuildContext context, WidgetRef ref) async {
     final l = R9EditorStrings.of(context);
+    final aiEnabled =
+        ref
+            .read(featureFlagsProvider)
+            .valueOrNull
+            ?.isEnabled(FeatureFlag.aiAssistant) ??
+        false;
+    if (!aiEnabled) return;
     final List<String> titles;
     try {
       titles = await ref.read(suggestTaskBreakdownProvider)(todo.summary);
@@ -1947,7 +1976,7 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
       _showSnackOn(messenger, l.deletedThisAndFollowing);
     } catch (error) {
       debugPrint('r9 detail: delete this and following failed: $error');
-      _showSnackOn(messenger, l.actionFailed);
+      _showSnackOn(messenger, _detailBusinessError(l, error, l.actionFailed));
     }
   });
 
@@ -2021,7 +2050,10 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(action),
+            child: Text(
+              action,
+              style: TextStyle(color: ctx.r9.danger),
+            ),
           ),
         ],
       ),
@@ -2203,7 +2235,10 @@ class _TodoDetailFooter extends StatelessWidget {
         if (isOccurrence && onDeleteFollowing != null)
           PopupMenuItem(
             value: 'following',
-            child: Text(strings.deleteThisAndFollowing),
+            child: Text(
+              strings.deleteThisAndFollowing,
+              style: TextStyle(color: ds.danger),
+            ),
           ),
         if (recurring && onEndSeries != null)
           PopupMenuItem(
@@ -2217,6 +2252,7 @@ class _TodoDetailFooter extends StatelessWidget {
             // An occurrence's trash action can only mean the whole series;
             // say so instead of letting "Move to trash" imply this date.
             recurring ? strings.deleteSeries : strings.moveToTrash,
+            style: TextStyle(color: ds.danger),
           ),
         ),
       ],
@@ -2362,12 +2398,18 @@ class _EventDetailFooter extends StatelessWidget {
         if (onDeleteOccurrence != null)
           PopupMenuItem(
             value: 'occurrence',
-            child: Text(strings.deleteThisOccurrence),
+            child: Text(
+              strings.deleteThisOccurrence,
+              style: TextStyle(color: ds.danger),
+            ),
           ),
         PopupMenuItem(value: 'more', child: Text(strings.editMoreFields)),
         PopupMenuItem(
           value: 'delete',
-          child: Text(recurring ? strings.deleteSeries : strings.moveToTrash),
+          child: Text(
+            recurring ? strings.deleteSeries : strings.moveToTrash,
+            style: TextStyle(color: ds.danger),
+          ),
         ),
       ],
     );
@@ -2925,7 +2967,9 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
       );
     } catch (error) {
       debugPrint('r9 event detail: update failed: $error');
-      if (context.mounted) _showSnack(context, l.saveFailed);
+      if (context.mounted) {
+        _showSnack(context, _detailBusinessError(l, error, l.saveFailed));
+      }
     }
   }
 
@@ -3076,7 +3120,8 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
     } catch (error) {
       debugPrint('r9 event detail: tags failed: $error');
       if (context.mounted) {
-        _showSnack(context, R9EditorStrings.of(context).actionFailed);
+        final l = R9EditorStrings.of(context);
+        _showSnack(context, _detailBusinessError(l, error, l.actionFailed));
       }
     }
   }
@@ -3178,6 +3223,44 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
 }
 
 // ── Shared detail pieces ─────────────────────────────────────────────────
+
+String _detailBusinessError(
+  R9EditorStrings l,
+  Object error,
+  String fallback,
+) {
+  if (error is ArgumentError) {
+    final msg = '${error.message ?? error}';
+    if (msg.contains("subtask must stay in its parent's space")) {
+      return l.spaceLockedSubtask;
+    }
+    if (msg.contains("space must match its children's space")) {
+      return l.spaceLockedHasSubtasks;
+    }
+    if (msg.contains('startDate cannot be after dueDate')) {
+      return l.startAfterDue;
+    }
+  } else if (error is StateError) {
+    final msg = error.message;
+    if (msg.contains('Recurring Todo completion requires')) {
+      return l.zh
+          ? '重复待办需要选择具体实例完成。'
+          : 'Select a specific occurrence to complete a recurring to-do.';
+    }
+    if (msg.startsWith('The new rule cannot represent')) {
+      return l.seriesHistoryConflict;
+    }
+    if (msg.startsWith('A completed occurrence is history')) {
+      return l.scopeCompletedLocked;
+    }
+    if (msg.startsWith('Recurring Todo fields must be updated')) {
+      return l.zh
+          ? '请通过完整编辑器修改重复待办的规则或日期。'
+          : 'Edit recurring to-do fields in the full editor.';
+    }
+  }
+  return fallback;
+}
 
 class _DetailField extends StatelessWidget {
   const _DetailField({

@@ -353,6 +353,11 @@ class CalendarPage extends ConsumerWidget {
     R9CalendarStrings strings,
   ) async {
     final draft = {...ref.read(hiddenCalendarIdsProvider)};
+    final initialSystemDisabled = {
+      ...?ref.read(systemCalendarEnabledProvider),
+    };
+    final draftSystemDisabled = {...initialSystemDisabled};
+    String? filterError;
     await showR9Sheet<void>(
       context,
       desktopDialog: true,
@@ -360,12 +365,21 @@ class CalendarPage extends ConsumerWidget {
         builder: (sheetContext, sheetRef, _) => StatefulBuilder(
           builder: (sheetContext, setState) {
             final ds = sheetContext.r9;
+            final zh = Localizations.localeOf(sheetContext).languageCode == 'zh';
             final systemCalendars =
                 sheetRef.watch(systemCalendarCalendarsProvider).valueOrNull ??
                 const <ExternalCalendarInfo>[];
-            final disabledSystem =
-                sheetRef.watch(systemCalendarEnabledProvider) ??
-                const <String>{};
+            final totalCount = calendars.length + systemCalendars.length;
+            int visibleCount() =>
+                calendars.values
+                    .where((c) => !draft.contains(c.id))
+                    .length +
+                systemCalendars
+                    .where((c) => !draftSystemDisabled.contains(c.id))
+                    .length;
+            final lastVisibleMessage = zh
+                ? '至少需要保留一个可见日历'
+                : 'At least one calendar must stay visible.';
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -439,7 +453,14 @@ class CalendarPage extends ConsumerWidget {
                               R9Switch(
                                 value: !draft.contains(calendar.id),
                                 onChanged: (value) {
+                                  if (!value && visibleCount() <= 1) {
+                                    setState(
+                                      () => filterError = lastVisibleMessage,
+                                    );
+                                    return;
+                                  }
                                   setState(() {
+                                    filterError = null;
                                     if (value) {
                                       draft.remove(calendar.id);
                                     } else {
@@ -489,16 +510,37 @@ class CalendarPage extends ConsumerWidget {
                                   ),
                                 ),
                                 R9Switch(
-                                  value: !disabledSystem.contains(calendar.id),
-                                  onChanged: (value) => sheetRef
-                                      .read(
-                                        systemCalendarEnabledProvider.notifier,
-                                      )
-                                      .setEnabled(calendar.id, value),
+                                  value: !draftSystemDisabled.contains(
+                                    calendar.id,
+                                  ),
+                                  onChanged: (value) {
+                                    if (!value && visibleCount() <= 1) {
+                                      setState(
+                                        () => filterError = lastVisibleMessage,
+                                      );
+                                      return;
+                                    }
+                                    setState(() {
+                                      filterError = null;
+                                      if (value) {
+                                        draftSystemDisabled.remove(calendar.id);
+                                      } else {
+                                        draftSystemDisabled.add(calendar.id);
+                                      }
+                                    });
+                                  },
                                 ),
                               ],
                             ),
                           ),
+                      if (filterError != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            filterError!,
+                            style: R9Type.meta.copyWith(color: ds.danger),
+                          ),
+                        ),
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
@@ -521,14 +563,11 @@ class CalendarPage extends ConsumerWidget {
                         small: true,
                         variant: R9ButtonVariant.ghost,
                         onPressed: () {
-                          setState(draft.clear);
-                          for (final calendar in systemCalendars) {
-                            if (disabledSystem.contains(calendar.id)) {
-                              sheetRef
-                                  .read(systemCalendarEnabledProvider.notifier)
-                                  .setEnabled(calendar.id, true);
-                            }
-                          }
+                          setState(() {
+                            filterError = null;
+                            draft.clear();
+                            draftSystemDisabled.clear();
+                          });
                         },
                       ),
                       const Spacer(),
@@ -536,9 +575,30 @@ class CalendarPage extends ConsumerWidget {
                         label: strings.done,
                         variant: R9ButtonVariant.primary,
                         onPressed: () {
+                          if (totalCount > 0 && visibleCount() == 0) {
+                            setState(() => filterError = lastVisibleMessage);
+                            return;
+                          }
                           ref.read(hiddenCalendarIdsProvider.notifier).replace({
                             ...draft,
                           });
+                          final systemNotifier = sheetRef.read(
+                            systemCalendarEnabledProvider.notifier,
+                          );
+                          for (final calendar in systemCalendars) {
+                            final wasDisabled = initialSystemDisabled.contains(
+                              calendar.id,
+                            );
+                            final isDisabled = draftSystemDisabled.contains(
+                              calendar.id,
+                            );
+                            if (wasDisabled != isDisabled) {
+                              systemNotifier.setEnabled(
+                                calendar.id,
+                                !isDisabled,
+                              );
+                            }
+                          }
                           Navigator.of(sheetContext).pop();
                         },
                       ),
@@ -976,11 +1036,48 @@ class CalendarPage extends ConsumerWidget {
         default:
           return;
       }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('r9 calendar: drop failed: $error');
       if (context.mounted) {
-        messenger?.showR9SnackBar(SnackBar(content: Text(strings.moveFailed)));
+        final zh = Localizations.localeOf(context).languageCode == 'zh';
+        final msg = _calendarDomainError(zh, error) ?? strings.moveFailed;
+        messenger?.showR9SnackBar(SnackBar(content: Text(msg)));
       }
     }
+  }
+
+  static String? _calendarDomainError(bool zh, Object error) {
+    if (error is ArgumentError) {
+      final msg = '${error.message ?? error}';
+      if (msg.contains('startDate cannot be after dueDate')) {
+        return zh
+            ? '开始日期不能晚于截止日期。'
+            : 'Start cannot be after the due date.';
+      }
+    } else if (error is StateError) {
+      final msg = error.message;
+      if (msg.contains('Only active TaskAllocations')) {
+        return zh
+            ? '该计划已不再处于有效状态。'
+            : 'This planned block is no longer active.';
+      }
+      if (msg.contains('Unresolved TaskAllocation')) {
+        return zh
+            ? '该计划关联的重复实例无效，无法移动。'
+            : 'This planned block refers to an unresolved occurrence.';
+      }
+      if (msg.contains('Recurring Todo requires an occurrenceId')) {
+        return zh
+            ? '重复待办必须先选择具体实例后再安排。'
+            : 'Select a specific occurrence before scheduling a recurring to-do.';
+      }
+      if (msg.contains('Occurrence does not belong')) {
+        return zh
+            ? '所选实例不属于当前重复系列。'
+            : 'That occurrence does not belong to the current series.';
+      }
+    }
+    return null;
   }
 
   /// A planning row dropped onto a real slot creates a plan there. A recurring
@@ -1024,7 +1121,9 @@ class CalendarPage extends ConsumerWidget {
     } catch (error) {
       debugPrint('r9 calendar: dropped plan failed: $error');
       if (context.mounted) {
-        messenger?.showR9SnackBar(SnackBar(content: Text(strings.moveFailed)));
+        final zh = Localizations.localeOf(context).languageCode == 'zh';
+        final msg = _calendarDomainError(zh, error) ?? strings.moveFailed;
+        messenger?.showR9SnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
@@ -1396,6 +1495,14 @@ class _CalendarPeriodContent extends ConsumerWidget {
     final browse = r9Day(anchor);
     final calendars = ref.watch(r9CalendarsProvider);
     final hidden = ref.watch(r9HiddenCalendarsProvider);
+    final systemCalendars =
+        ref.watch(systemCalendarCalendarsProvider).valueOrNull ??
+        const <ExternalCalendarInfo>[];
+    final systemDisabled =
+        ref.watch(systemCalendarEnabledProvider) ?? const <String>{};
+    final hasHiddenCalendars =
+        hidden.any(calendars.containsKey) ||
+        systemCalendars.any((c) => systemDisabled.contains(c.id));
 
     final days = switch (mode) {
       CalendarViewMode.month => r9MonthGrid(browse),
@@ -1563,6 +1670,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
           digest: model.day(browse),
           calendars: calendars,
           strings: strings,
+          hasHiddenCalendars: hasHiddenCalendars,
           onDayView: () => enterDay(browse),
           onOpenEvent: openEvent,
           onOpenTodo: openTodo,
@@ -1598,6 +1706,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
               digest: model.day(browse),
               calendars: calendars,
               strings: strings,
+              hasHiddenCalendars: hasHiddenCalendars,
               onDayView: () => enterDay(browse),
               onOpenEvent: openEvent,
               onOpenTodo: openTodo,
@@ -1710,6 +1819,7 @@ class _CalendarPeriodContent extends ConsumerWidget {
           digest: model.day(browse),
           calendars: calendars,
           strings: strings,
+          hasHiddenCalendars: hasHiddenCalendars,
           onOpenEvent: openEvent,
           onOpenTodo: openTodo,
           onSlot: (DateTime start, DateTime end) =>
@@ -2291,9 +2401,10 @@ class _CalendarModel {
             );
           }
         }
-      } catch (_) {
+      } catch (error) {
         // A malformed rule must not take the calendar down. It also must not
         // be shown as a gap-free ordinary deadline that has no instance.
+        debugPrint('r9 calendar: recurring todo expand failed for ${todo.id}: $error');
       }
     }
     return out;
@@ -4386,6 +4497,7 @@ class _AgendaPanel extends StatelessWidget {
     required this.onDayView,
     required this.onOpenEvent,
     required this.onOpenTodo,
+    this.hasHiddenCalendars = false,
     this.showDayViewLink = true,
     this.scrollable = true,
   });
@@ -4396,6 +4508,7 @@ class _AgendaPanel extends StatelessWidget {
   final _DayDigest digest;
   final Map<int, Calendar> calendars;
   final R9CalendarStrings strings;
+  final bool hasHiddenCalendars;
   final VoidCallback onDayView;
   final ValueChanged<CalendaEventAdapter> onOpenEvent;
   final void Function(Todo todo, String? occurrence) onOpenTodo;
@@ -4425,10 +4538,17 @@ class _AgendaPanel extends StatelessWidget {
         ),
     ];
 
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     final body = digest.isEmpty
         ? R9EmptyState(
-            title: strings.agendaEmptyTitle,
-            body: strings.agendaEmptyBody,
+            title: hasHiddenCalendars
+                ? (zh ? '当前有已隐藏的日历' : 'Some calendars are hidden')
+                : strings.agendaEmptyTitle,
+            body: hasHiddenCalendars
+                ? (zh
+                      ? '这天的部分安排可能位于已隐藏的日历中，可在顶部筛选中重新显示。'
+                      : 'Some items for this day may be in hidden calendars. Re-enable them in the calendar filter.')
+                : strings.agendaEmptyBody,
             compact: true,
           )
         : Column(
@@ -5003,6 +5123,7 @@ class _MobileDayView extends StatelessWidget {
     required this.onOpenEvent,
     required this.onOpenTodo,
     required this.onSlot,
+    this.hasHiddenCalendars = false,
   });
 
   final DateTime day;
@@ -5011,6 +5132,7 @@ class _MobileDayView extends StatelessWidget {
   final _DayDigest digest;
   final Map<int, Calendar> calendars;
   final R9CalendarStrings strings;
+  final bool hasHiddenCalendars;
   final ValueChanged<CalendaEventAdapter> onOpenEvent;
   final void Function(Todo todo, String? occurrence) onOpenTodo;
   final void Function(DateTime start, DateTime end) onSlot;
@@ -5037,6 +5159,7 @@ class _MobileDayView extends StatelessWidget {
       digest: digest,
       calendars: calendars,
       strings: strings,
+      hasHiddenCalendars: hasHiddenCalendars,
       onDayView: () {},
       onOpenEvent: onOpenEvent,
       onOpenTodo: onOpenTodo,

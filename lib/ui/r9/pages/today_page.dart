@@ -43,6 +43,13 @@ class TodayPage extends ConsumerWidget {
     final projection = ref.watch(actionProjectionProvider);
     final calendars = ref.watch(r9CalendarsProvider);
     final hidden = ref.watch(r9HiddenCalendarsProvider);
+    final instanceStates =
+        ref.watch(actionTaskInstanceStatesProvider).valueOrNull ??
+        const <TaskInstanceState>[];
+    final stateMap = {
+      for (final state in instanceStates)
+        '${state.todoSyncId}:${state.occurrenceId}': state,
+    };
     final workspace = ref.watch(r9WorkspaceProvider);
     // §8.4: a row completed here keeps its place for ~5s, drawn done, with
     // Undo. The record names the group it came from so it lands back there.
@@ -156,6 +163,28 @@ class TodayPage extends ConsumerWidget {
       allocationMap.putIfAbsent(item.todo.id, () => []).add(item);
     }
 
+    final hasHiddenCalendars = hidden.any(calendars.containsKey);
+    final hiddenHasTimeline =
+        hasHiddenCalendars &&
+        (data.events.any((event) => hidden.contains(event.calendarId)) ||
+            data.allocations.any(
+              (item) => hidden.contains(item.todo.calendarId),
+            ) ||
+            data.dueTodayTodos.any(
+              (todo) => hidden.contains(todo.calendarId) && r9TodoHasTime(todo),
+            ) ||
+            data.todayTaskInstances.any(
+              (item) =>
+                  hidden.contains(item.todo.calendarId) &&
+                  r9OccurrenceHasTime(item.occurrence),
+            ));
+    final hiddenHasDue =
+        hasHiddenCalendars &&
+        (data.dueTodayTodos.any((todo) => hidden.contains(todo.calendarId)) ||
+            data.todayTaskInstances.any(
+              (item) => hidden.contains(item.todo.calendarId),
+            ));
+
     final body = context.r9Desktop
         ? _desktop(
             context,
@@ -177,6 +206,9 @@ class TodayPage extends ConsumerWidget {
             calendars: calendars,
             recent: recent,
             pinnedTodo: pinnedTodo,
+            stateMap: stateMap,
+            hiddenHasTimeline: hiddenHasTimeline,
+            hiddenHasDue: hiddenHasDue,
           )
         : _mobile(
             context,
@@ -195,6 +227,8 @@ class TodayPage extends ConsumerWidget {
             calendars: calendars,
             recent: recent,
             pinnedTodo: pinnedTodo,
+            stateMap: stateMap,
+            hiddenHasTimeline: hiddenHasTimeline,
           );
     final rolloverCandidates = overdue
         .where((todo) => TodoRollover.isCandidate(todo, today))
@@ -265,6 +299,9 @@ class TodayPage extends ConsumerWidget {
     required Map<int, Calendar> calendars,
     required List<R9RecentDone> recent,
     required Map<int, Todo> pinnedTodo,
+    required Map<String, TaskInstanceState> stateMap,
+    required bool hiddenHasTimeline,
+    required bool hiddenHasDue,
   }) {
     final left = Container(
       width: (MediaQuery.sizeOf(context).width * 0.30).clamp(400.0, 480.0),
@@ -287,6 +324,7 @@ class TodayPage extends ConsumerWidget {
         calendars: calendars,
         recent: recent,
         pinnedTodo: pinnedTodo,
+        hiddenHasDue: hiddenHasDue,
       ),
     );
     return Row(
@@ -303,6 +341,8 @@ class TodayPage extends ConsumerWidget {
             instances: instances,
             due: due,
             calendars: calendars,
+            stateMap: stateMap,
+            hiddenHasTimeline: hiddenHasTimeline,
           ),
         ),
       ],
@@ -326,6 +366,8 @@ class TodayPage extends ConsumerWidget {
     required Map<int, Calendar> calendars,
     required List<R9RecentDone> recent,
     required Map<int, Todo> pinnedTodo,
+    required Map<String, TaskInstanceState> stateMap,
+    required bool hiddenHasTimeline,
   }) {
     final ds = context.r9;
     final now = ref.watch(r9ClockProvider);
@@ -685,6 +727,7 @@ class TodayPage extends ConsumerWidget {
                       nowMin,
                       now,
                       calendars,
+                      stateMap,
                     ),
                   ],
                   openByDefault: true,
@@ -697,7 +740,11 @@ class TodayPage extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          r9s.noTimelineToday,
+                          hiddenHasTimeline
+                              ? _todayZh(context)
+                                    ? '部分日程或计划位于已隐藏的日历中'
+                                    : 'Some items are in hidden calendars'
+                              : r9s.noTimelineToday,
                           style: R9Type.body.copyWith(
                             fontSize: 12,
                             color: ds.muted,
@@ -746,6 +793,7 @@ class TodayPage extends ConsumerWidget {
     required Map<int, Calendar> calendars,
     required List<R9RecentDone> recent,
     required Map<int, Todo> pinnedTodo,
+    required bool hiddenHasDue,
   }) {
     final now = ref.watch(r9ClockProvider);
     final showDone = !(ref.watch(hideCompletedProvider).valueOrNull ?? false);
@@ -832,7 +880,14 @@ class TodayPage extends ConsumerWidget {
         ),
         ...pinned('today').map(pinnedRow),
         if (dueRows.isEmpty && pinned('today').isEmpty)
-          _none(context, r9s.noDueToday)
+          _none(
+            context,
+            hiddenHasDue
+                ? _todayZh(context)
+                      ? '今天没有可见的截止待办（部分日历已隐藏）'
+                      : 'No visible due to-dos today (some calendars are hidden)'
+                : r9s.noDueToday,
+          )
         else
           ...(dueOpen ? dueRows : dueRows.take(3)),
         if (missed.isNotEmpty)
@@ -1150,6 +1205,7 @@ class TodayPage extends ConsumerWidget {
         date: day,
       ),
       onDelete: () => _skipInstance(context, ref, item, skipped: true),
+      deleteLabel: r9s.skipThisOccurrence,
     );
   }
 
@@ -1344,6 +1400,8 @@ class TodayPage extends ConsumerWidget {
     required List<ProjectedTaskInstance> instances,
     required List<Todo> due,
     required Map<int, Calendar> calendars,
+    required Map<String, TaskInstanceState> stateMap,
+    required bool hiddenHasTimeline,
   }) {
     final now = ref.watch(r9ClockProvider);
     final nowMin = r9Minutes(now);
@@ -1438,12 +1496,81 @@ class TodayPage extends ConsumerWidget {
             calendars,
           ),
         if (items.isEmpty && allDay.isEmpty)
-          R9EmptyState(title: r9s.nothingPlanned, body: r9s.todayEmptyBodyWide),
+          R9EmptyState(
+            title: hiddenHasTimeline
+                ? _todayZh(context)
+                      ? '当前有已隐藏的日历'
+                      : 'Some calendars are hidden'
+                : r9s.nothingPlanned,
+            body: hiddenHasTimeline
+                ? _todayZh(context)
+                      ? '今天的安排位于已隐藏的日历中，可在日历筛选中重新显示。'
+                      : 'Today’s scheduled items belong to hidden calendars. Re-enable them in Calendar filters.'
+                : r9s.todayEmptyBodyWide,
+          ),
         if (items.isEmpty && allDay.isEmpty) R9NowLine(now: now),
         if (items.isNotEmpty)
-          ..._timeline(context, ref, today, items, nowMin, now, calendars),
+          ..._timeline(
+            context,
+            ref,
+            today,
+            items,
+            nowMin,
+            now,
+            calendars,
+            stateMap,
+          ),
       ],
     );
+  }
+
+  bool _todayZh(BuildContext context) =>
+      Localizations.localeOf(context).languageCode == 'zh';
+
+  bool _allocationDone(
+    TaskAllocationCalendarItem item,
+    Map<String, TaskInstanceState> stateMap,
+  ) {
+    final occurrenceId = item.allocation.occurrenceId;
+    if (occurrenceId != null && r9TodoRecurring(item.todo)) {
+      final state = stateMap[r9TodoOccurrenceKey(item.todo, occurrenceId)];
+      return r9InstanceCompleted(state);
+    }
+    return r9TodoDone(item.todo);
+  }
+
+  String _todayErrorMessage(bool zh, Object error, String fallback) {
+    if (error is ArgumentError) {
+      final msg = '${error.message ?? error}';
+      if (msg.contains("subtask must stay in its parent's space")) {
+        return zh
+            ? '子任务必须与父任务保持在同一空间。'
+            : 'A subtask must stay in its parent\'s space.';
+      }
+      if (msg.contains("space must match its children's space")) {
+        return zh
+            ? '请先移动或拆分其子任务后再切换空间。'
+            : 'Move or detach child subtasks before switching spaces.';
+      }
+      if (msg.contains('startDate cannot be after dueDate')) {
+        return zh
+            ? '开始日期不能晚于截止日期。'
+            : 'Start cannot be after the due date.';
+      }
+    } else if (error is StateError) {
+      final msg = error.message;
+      if (msg.contains('Recurring Todo completion requires')) {
+        return zh
+            ? '重复待办需要选择具体实例完成。'
+            : 'Select a specific occurrence to complete a recurring to-do.';
+      }
+      if (msg.startsWith('A completed occurrence is history')) {
+        return zh
+            ? '这一次已完成，属于历史，不能单独修改。'
+            : 'This occurrence is completed; its record is history and cannot be edited alone.';
+      }
+    }
+    return fallback;
   }
 
   List<Widget> _timeline(
@@ -1454,6 +1581,7 @@ class TodayPage extends ConsumerWidget {
     int nowMin,
     DateTime now,
     Map<int, Calendar> calendars,
+    Map<String, TaskInstanceState> stateMap,
   ) {
     final out = <Widget>[];
     var inserted = false;
@@ -1503,21 +1631,26 @@ class TodayPage extends ConsumerWidget {
               ),
               const SizedBox(width: 9),
               Expanded(
-                child: entry.block(
-                  context,
-                  ref,
-                  today,
-                  calendars,
-                  onComplete: entry.isAllocation
-                      ? () => _toggle(
+                child: entry.isAllocation
+                    ? Opacity(
+                        opacity: _allocationDone(entry.allocation!, stateMap)
+                            ? 0.55
+                            : 1.0,
+                        child: entry.block(
                           context,
                           ref,
-                          entry.allocation!.todo,
-                          entry.allocation!.allocation.occurrenceId,
-                          done: r9TodoDone(entry.allocation!.todo),
-                        )
-                      : null,
-                ),
+                          today,
+                          calendars,
+                          onComplete: () => _toggle(
+                            context,
+                            ref,
+                            entry.allocation!.todo,
+                            entry.allocation!.allocation.occurrenceId,
+                            done: _allocationDone(entry.allocation!, stateMap),
+                          ),
+                        ),
+                      )
+                    : entry.block(context, ref, today, calendars),
               ),
             ],
           ),
@@ -1592,6 +1725,7 @@ class TodayPage extends ConsumerWidget {
     // container and the messenger are captured before the first await.
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = _todayZh(context);
     final recent = container.read(r9RecentDoneProvider.notifier);
     void pin() {
       if (done) {
@@ -1648,7 +1782,11 @@ class TodayPage extends ConsumerWidget {
               } catch (error) {
                 debugPrint('r9 today: undo completion failed: $error');
                 messenger.showR9SnackBar(
-                  SnackBar(content: Text(r9s.completionFailed)),
+                  SnackBar(
+                    content: Text(
+                      _todayErrorMessage(zh, error, r9s.completionFailed),
+                    ),
+                  ),
                 );
               }
             },
@@ -1657,7 +1795,11 @@ class TodayPage extends ConsumerWidget {
       );
     } catch (error) {
       debugPrint('r9 today: completion failed: $error');
-      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.completionFailed)));
+      messenger?.showR9SnackBar(
+        SnackBar(
+          content: Text(_todayErrorMessage(zh, error, r9s.completionFailed)),
+        ),
+      );
     }
   }
 
@@ -1671,6 +1813,7 @@ class TodayPage extends ConsumerWidget {
   }) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = _todayZh(context);
     Future<void> run(bool skip) async {
       try {
         await container.read(skipTodoInstanceProvider)(
@@ -1693,7 +1836,9 @@ class TodayPage extends ConsumerWidget {
       } catch (error) {
         debugPrint('r9 today: skip instance failed: $error');
         messenger?.showR9SnackBar(
-          SnackBar(content: Text(r9s.completionFailed)),
+          SnackBar(
+            content: Text(_todayErrorMessage(zh, error, r9s.completionFailed)),
+          ),
         );
       }
     }
@@ -1708,6 +1853,7 @@ class TodayPage extends ConsumerWidget {
     TodoPinPosition? position,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = _todayZh(context);
     try {
       await ref.read(setTodoPinProvider)(todo.id, position);
       messenger?.showR9SnackBar(
@@ -1723,7 +1869,9 @@ class TodayPage extends ConsumerWidget {
       );
     } catch (error) {
       debugPrint('r9 today pin: write failed: $error');
-      messenger?.showR9SnackBar(SnackBar(content: Text(r9s.pinFailed)));
+      messenger?.showR9SnackBar(
+        SnackBar(content: Text(_todayErrorMessage(zh, error, r9s.pinFailed))),
+      );
     }
   }
 
@@ -1731,6 +1879,7 @@ class TodayPage extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l = R9EditorStrings.of(context);
+    final zh = l.zh;
     final deleteFailed = l.deleteFailed;
     final actionFailed = l.actionFailed;
     try {
@@ -1745,7 +1894,13 @@ class TodayPage extends ConsumerWidget {
                 await container.read(restoreTodoProvider)(todo.id);
               } catch (error) {
                 debugPrint('r9 today: undo delete failed: $error');
-                messenger.showR9SnackBar(SnackBar(content: Text(actionFailed)));
+                messenger.showR9SnackBar(
+                  SnackBar(
+                    content: Text(
+                      _todayErrorMessage(zh, error, actionFailed),
+                    ),
+                  ),
+                );
               }
             },
           ),
@@ -1753,7 +1908,9 @@ class TodayPage extends ConsumerWidget {
       );
     } catch (error) {
       debugPrint('r9 today: delete failed: $error');
-      messenger?.showR9SnackBar(SnackBar(content: Text(deleteFailed)));
+      messenger?.showR9SnackBar(
+        SnackBar(content: Text(_todayErrorMessage(zh, error, deleteFailed))),
+      );
     }
   }
 }
@@ -1977,10 +2134,21 @@ class _RolloverBanner extends ConsumerWidget {
         )?.showR9SnackBar(SnackBar(content: Text(r9s.rolloverMoved(moved))));
       }
     } catch (error) {
+      debugPrint('r9 today: rollover failed: $error');
       if (context.mounted) {
+        final zh = Localizations.localeOf(context).languageCode == 'zh';
+        final msg =
+            error is ArgumentError &&
+                '${error.message ?? ''}'.contains(
+                  'startDate cannot be after dueDate',
+                )
+            ? (zh
+                  ? '开始日期不能晚于截止日期。'
+                  : 'Start cannot be after the due date.')
+            : r9s.rolloverFailed;
         ScaffoldMessenger.maybeOf(
           context,
-        )?.showR9SnackBar(SnackBar(content: Text(r9s.rolloverFailed)));
+        )?.showR9SnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
