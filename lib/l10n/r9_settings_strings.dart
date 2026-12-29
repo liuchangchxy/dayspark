@@ -606,8 +606,8 @@ class R9SettingsStrings {
   );
   String get remindersSection => _t('提醒', 'Reminders');
   String get remindersNote => _t(
-    '在编辑页点「提醒 → 添加提醒」设置；默认日程提前 5/15 分钟，待办提前 1 小时/1 天。需开启上方通知权限。',
-    'Set reminders in the editor via Reminder → Add reminder. Defaults: events 5 & 15 min before; to-dos 1 hr & 1 day before. Allow notifications above.',
+    '在编辑页点「提醒 → 添加提醒」设置；默认日程提前 5/15 分钟，待办提前 1 小时/1 天。需开启通知权限，需要响铃时再开「提醒响铃」。',
+    'Set reminders in the editor via Reminder → Add reminder. Defaults: events 5 & 15 min before; to-dos 1 hr & 1 day before. Allow notifications above; turn on Reminder ringing to ring.',
   );
   String get notificationsPermissionNote => _t(
     '定时通知、稍后提醒与通知栏操作由系统提供，可用选项取决于当前设备。',
