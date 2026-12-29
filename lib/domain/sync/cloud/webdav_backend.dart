@@ -30,6 +30,7 @@ class WebDavBackend implements CloudSyncBackend {
     String? password,
     Map<String, String> extraHeaders = const {},
     Dio? client,
+    Future<void> Function(Duration duration)? delay,
   }) : _baseUrl = normalizeWebDavBaseUrl(baseUrl),
        _documentPath = normalizeWebDavDocumentPath(documentPath),
        _extraHeaders = Map<String, String>.from(extraHeaders),
@@ -42,17 +43,25 @@ class WebDavBackend implements CloudSyncBackend {
                sendTimeout: const Duration(seconds: 60),
                followRedirects: false,
              ),
-           ) {
+           ),
+       _delay = delay ?? Future<void>.delayed {
     if (username != null && username.isNotEmpty) {
       final token = base64Encode(utf8.encode('$username:${password ?? ''}'));
       _extraHeaders['Authorization'] = 'Basic $token';
     }
   }
 
+  /// Apache `mod_dav` (`FileETag MTime Size`) returns weak validators (`W/"..."`)
+  /// during the 1-second mtime window after a write. Waiting slightly past
+  /// 1 second allows the server to promote the validator to a strong ETag so
+  /// RFC 9110 `If-Match` strong comparison succeeds without blind overwrites.
+  static const Duration weakEtagWaitDuration = Duration(milliseconds: 1200);
+
   final String _baseUrl;
   final String _documentPath;
   final Map<String, String> _extraHeaders;
   final Dio _client;
+  final Future<void> Function(Duration duration) _delay;
 
   String get _documentUrl => '$_baseUrl$_documentPath';
 
@@ -169,10 +178,16 @@ class WebDavBackend implements CloudSyncBackend {
     required String body,
     required String? ifMatch,
   }) async {
+    final effectiveIfMatch = ifMatch == null
+        ? null
+        : await _resolveIfMatch(ifMatch);
     final headers = <String, String>{
       ..._extraHeaders,
       'Content-Type': 'application/json; charset=utf-8',
-      if (ifMatch != null) 'If-Match': ifMatch else 'If-None-Match': '*',
+      if (effectiveIfMatch != null)
+        'If-Match': effectiveIfMatch
+      else
+        'If-None-Match': '*',
     };
     final response = await _client.put<String>(
       _documentUrl,
@@ -214,9 +229,12 @@ class WebDavBackend implements CloudSyncBackend {
 
   @override
   Future<void> delete({String? ifMatch}) async {
+    final effectiveIfMatch = ifMatch == null
+        ? null
+        : await _resolveIfMatch(ifMatch);
     final headers = <String, String>{
       ..._extraHeaders,
-      if (ifMatch != null) 'If-Match': ifMatch,
+      if (effectiveIfMatch != null) 'If-Match': effectiveIfMatch,
     };
     final response = await _client.delete<void>(
       _documentUrl,
@@ -311,4 +329,57 @@ class WebDavBackend implements CloudSyncBackend {
     if (raw == null || raw.trim().isEmpty) return null;
     return raw.trim();
   }
+
+  /// Resolves a conditional `If-Match` validator under RFC 9110 strong
+  /// comparison rules. Strong ETags pass through with zero delay. Weak ETags
+  /// wait briefly past Apache `mod_dav`'s 1-second mtime window, re-check via
+  /// `HEAD`, and only proceed if promoted to a strong ETag with the exact same
+  /// opaque tag value.
+  Future<String> _resolveIfMatch(String ifMatch) async {
+    final trimmed = ifMatch.trim();
+    if (!_isWeakEtag(trimmed)) return ifMatch;
+
+    await _delay(weakEtagWaitDuration);
+    final head = await _client.head<void>(
+      _documentUrl,
+      options: Options(
+        headers: _extraHeaders,
+        validateStatus: (_) => true,
+        followRedirects: false,
+      ),
+    );
+    final headStatus = head.statusCode ?? 0;
+    if (headStatus == 404 || headStatus == 410) {
+      throw const CloudPreconditionFailed();
+    }
+    if (headStatus < 200 || headStatus >= 300) {
+      throw CloudBackendException(
+        'HEAD $_documentUrl failed',
+        statusCode: headStatus,
+      );
+    }
+    final latest = _etagOf(head.headers);
+    if (latest == null) {
+      throw CloudBackendException(
+        'HEAD succeeded but no ETag is exposed; cannot sync safely',
+        statusCode: headStatus,
+      );
+    }
+    if (_strongEtagValue(latest) != _strongEtagValue(trimmed)) {
+      throw const CloudPreconditionFailed();
+    }
+    if (_isWeakEtag(latest)) {
+      throw const CloudBackendException(
+        'server still returned a weak ETag after waiting; '
+        'conditional requests require a strong ETag',
+      );
+    }
+    return latest;
+  }
+
+  static bool _isWeakEtag(String etag) =>
+      etag.startsWith('W/') || etag.startsWith('w/');
+
+  static String _strongEtagValue(String etag) =>
+      _isWeakEtag(etag) ? etag.substring(2) : etag;
 }
