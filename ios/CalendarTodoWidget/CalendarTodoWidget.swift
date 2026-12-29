@@ -2,7 +2,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// MARK: - Snapshot v5 contract
+// MARK: - Snapshot v6 contract
 // Mirrors lib/infrastructure/platform/home_widget_service.dart. Missing fields
 // decode as nil so a partially-written blob can never crash the extension.
 

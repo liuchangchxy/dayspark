@@ -1,3 +1,4 @@
+import 'package:dayspark_recurrence/dayspark_recurrence.dart';
 import 'package:flutter/widgets.dart';
 
 /// Chinese/English copy for the R9 to-do and event detail/editor surfaces.
@@ -311,7 +312,7 @@ final class R9EditorStrings {
   String get repeats => zh ? '重复' : 'Repeats';
 
   String repeatSummary(String? rrule) {
-    final parts = _ruleParts(rrule);
+    final parts = parseRawRRuleParts(rrule);
     if (parts == null) return repeatNever;
     final freq = parts['FREQ'];
     if (freq == null) return repeats;
@@ -427,7 +428,7 @@ final class R9EditorStrings {
   }
 
   DateTime? repeatUntil(String? rrule) {
-    final parts = _ruleParts(rrule);
+    final parts = parseRawRRuleParts(rrule);
     final raw = parts?['UNTIL'];
     if (raw == null) return null;
     if (RegExp(r'^\d{8}$').hasMatch(raw)) {
@@ -452,24 +453,8 @@ final class R9EditorStrings {
   }
 
   int? repeatCount(String? rrule) {
-    final raw = _ruleParts(rrule)?['COUNT'];
+    final raw = parseRawRRuleParts(rrule)?['COUNT'];
     return raw == null ? null : int.tryParse(raw);
-  }
-
-  Map<String, String>? _ruleParts(String? rrule) {
-    if (rrule == null || rrule.trim().isEmpty) return null;
-    final raw = rrule.trim().startsWith('RRULE:')
-        ? rrule.trim().substring(6)
-        : rrule.trim();
-    final result = <String, String>{};
-    for (final component in raw.split(';')) {
-      final index = component.indexOf('=');
-      if (index <= 0) continue;
-      result[component.substring(0, index).toUpperCase()] = component
-          .substring(index + 1)
-          .toUpperCase();
-    }
-    return result;
   }
 
   List<String> _ruleWeekdays(String? byDay) {
