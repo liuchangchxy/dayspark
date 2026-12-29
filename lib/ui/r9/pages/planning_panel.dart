@@ -1,4 +1,9 @@
+import 'dart:async' show scheduleMicrotask;
+
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/database/app_database.dart';
@@ -314,7 +319,7 @@ class _R9PlanningPanelState extends ConsumerState<R9PlanningPanel> {
   /// object lands in exactly one group, and the header count equals the rows.
 }
 
-class _PlanRow extends StatelessWidget {
+class _PlanRow extends StatefulWidget {
   const _PlanRow({
     super.key,
     required this.todo,
@@ -338,20 +343,140 @@ class _PlanRow extends StatelessWidget {
   final ProjectedTaskInstance? todayInstance;
 
   @override
+  State<_PlanRow> createState() => _PlanRowState();
+}
+
+class _PlanRowState extends State<_PlanRow> {
+  final _dragFocusNode = FocusNode(debugLabel: 'planning-row-drag');
+  FocusNode? _previousFocus;
+  KeyEvent? _swallowedEscape;
+  int? _activePointer;
+  bool _dragging = false;
+  bool _listeningKey = false;
+
+  void _registerKeyHandler() {
+    if (_listeningKey) return;
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _listeningKey = true;
+  }
+
+  void _unregisterKeyHandler() {
+    if (!_listeningKey) return;
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _listeningKey = false;
+  }
+
+  void _restoreFocus() {
+    final previous = _previousFocus;
+    _previousFocus = null;
+    if (_dragFocusNode.hasFocus &&
+        previous != null &&
+        previous.canRequestFocus &&
+        previous.context != null) {
+      previous.requestFocus();
+    }
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!_dragging) return false;
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      // HardwareKeyboard handlers do not short-circuit Focus dispatch in
+      // Flutter's KeyEventManager, so remember this exact KeyDownEvent for
+      // _dragFocusNode.onKeyEvent to stop it reaching _DrawerDismissHost.
+      _swallowedEscape = event;
+      scheduleMicrotask(() {
+        if (identical(_swallowedEscape, event)) {
+          _swallowedEscape = null;
+          if (mounted) _restoreFocus();
+        }
+      });
+      _cancelDrag();
+      return true;
+    }
+    return false;
+  }
+
+  void _onDragStarted() {
+    _dragging = true;
+    _previousFocus = FocusManager.instance.primaryFocus;
+    _dragFocusNode.requestFocus();
+    _registerKeyHandler();
+  }
+
+  void _onDragFinished() {
+    _dragging = false;
+    _unregisterKeyHandler();
+    if (_swallowedEscape == null) {
+      _restoreFocus();
+    }
+  }
+
+  void _cancelDrag() {
+    final pointer = _activePointer;
+    _activePointer = null;
+    _dragging = false;
+    _unregisterKeyHandler();
+    if (pointer != null) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+  }
+
+  @override
+  void dispose() {
+    _unregisterKeyHandler();
+    _dragFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final color = r9CalendarColor(calendars, todo.calendarId, context);
-    return Draggable<Todo>(
-      data: todo,
-      dragAnchorStrategy: pointerDragAnchorStrategy,
-      feedback: _PlanDragFeedback(todo: todo, color: color),
-      childWhenDragging: Opacity(opacity: 0.35, child: _row(context, color)),
-      child: _row(context, color),
+    final color = r9CalendarColor(
+      widget.calendars,
+      widget.todo.calendarId,
+      context,
+    );
+    return Focus(
+      focusNode: _dragFocusNode,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (identical(event, _swallowedEscape)) {
+          _swallowedEscape = null;
+          _restoreFocus();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Listener(
+        onPointerDown: (event) => _activePointer = event.pointer,
+        onPointerUp: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        onPointerCancel: (event) {
+          if (_activePointer == event.pointer) _activePointer = null;
+        },
+        child: Draggable<Todo>(
+          data: widget.todo,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: _PlanDragFeedback(todo: widget.todo, color: color),
+          childWhenDragging: Opacity(opacity: 0.35, child: _row(context, color)),
+          onDragStarted: _onDragStarted,
+          onDragEnd: (_) => _onDragFinished(),
+          onDraggableCanceled: (_, _) => _onDragFinished(),
+          onDragCompleted: _onDragFinished,
+          child: _row(context, color),
+        ),
+      ),
     );
   }
 
   Widget _row(BuildContext context, Color color) {
     final ds = context.r9;
-    final instance = todayInstance;
+    final todo = widget.todo;
+    final today = widget.today;
+    final calendars = widget.calendars;
+    final strings = widget.strings;
+    final instance = widget.todayInstance;
     final due = instance == null
         ? todo.dueDate
         : r9OccurrenceDue(instance.occurrence);
@@ -373,7 +498,7 @@ class _PlanRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: InkWell(
-        onTap: onOpen,
+        onTap: widget.onOpen,
         borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(7, 8, 4, 8),
@@ -455,7 +580,7 @@ class _PlanRow extends StatelessWidget {
                 icon: Icons.add,
                 iconSize: 13,
                 tooltip: strings.planningArrange(todo.summary),
-                onPressed: onArrange,
+                onPressed: widget.onArrange,
               ),
             ],
           ),
