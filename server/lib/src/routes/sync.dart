@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
+import '../attachments/attachment_store.dart';
 import '../auth.dart';
 import '../data/record_writer.dart';
 import '../db.dart';
@@ -17,6 +18,7 @@ void registerSyncRoutes(
   required AppDatabase db,
   required Auth auth,
   required void Function(String userId, int seq) notifySeq,
+  AttachmentStore? attachments,
 }) {
   router.get(
     '/sync/capabilities',
@@ -60,101 +62,136 @@ void registerSyncRoutes(
       final deviceId = context.deviceId ?? push.deviceId;
       await _touchDevice(db, userId: userId, deviceId: deviceId);
       final results = <OpResult>[];
-      for (final op in push.ops) {
-        final hasRecurrenceUpdate =
-            op.type == RecordType.todo &&
-            op.fields?.keys.any(
-                  const {
-                    'recurrenceSpec',
-                    'recurrenceRevision',
-                    'recurrenceLegacyState',
-                  }.contains,
-                ) ==
-                true;
-        if (hasRecurrenceUpdate &&
-            !push.capabilities.contains(SyncCapability.todoRecurrenceV1)) {
+      final releasedAttachmentRefs = <String>{};
+      final hasAttachmentOp =
+          attachments != null &&
+          push.ops.any((op) => op.type == RecordType.attachment);
+
+      Future<void> applyBatch({required bool lockHeld}) async {
+        for (final op in push.ops) {
+          final hasRecurrenceUpdate =
+              op.type == RecordType.todo &&
+              op.fields?.keys.any(
+                    const {
+                      'recurrenceSpec',
+                      'recurrenceRevision',
+                      'recurrenceLegacyState',
+                    }.contains,
+                  ) ==
+                  true;
+          if (hasRecurrenceUpdate &&
+              !push.capabilities.contains(SyncCapability.todoRecurrenceV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          final hasEffortUpdate =
+              op.type == RecordType.todo &&
+              op.fields?.containsKey('effortMinutes') == true;
+          if (hasEffortUpdate &&
+              !push.capabilities.contains(SyncCapability.todoEffortV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          final hasAutonomyUpdate =
+              op.type == RecordType.todo &&
+              (op.fields?.containsKey('aiAutonomy') == true ||
+                  op.fields?.containsKey('aiAutonomyReason') == true);
+          if (hasAutonomyUpdate &&
+              !push.capabilities.contains(SyncCapability.todoAiAutonomyV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          if (op.type == RecordType.taskAllocation &&
+              !push.capabilities.contains(SyncCapability.taskAllocationV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          if (op.type == RecordType.taskInstanceState &&
+              !push.capabilities.contains(SyncCapability.taskInstanceStateV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          if (op.type == RecordType.space &&
+              !push.capabilities.contains(SyncCapability.spaceV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          // Same per-op seam as internal/MCP writes: one transaction + LWW +
+          // sync_ops + post-commit notify per op; request order is preserved.
           results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
+            await applyInternalOp(
+              db: db,
+              userId: userId,
+              op: op,
+              notify: notifySeq,
+              deviceId: deviceId,
+              onAttachmentRefReleased: releasedAttachmentRefs.add,
             ),
           );
-          continue;
         }
-        final hasEffortUpdate =
-            op.type == RecordType.todo &&
-            op.fields?.containsKey('effortMinutes') == true;
-        if (hasEffortUpdate &&
-            !push.capabilities.contains(SyncCapability.todoEffortV1)) {
-          results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
-            ),
-          );
-          continue;
+        // Check released refs after the entire batch applies so a sibling op in
+        // the same push that re-binds the same blob protects it from deletion.
+        if (attachments != null && releasedAttachmentRefs.isNotEmpty) {
+          if (lockHeld) {
+            await attachments.releaseUnreferencedLocked(
+              userId,
+              releasedAttachmentRefs,
+            );
+          } else {
+            await attachments.releaseUnreferenced(
+              userId,
+              releasedAttachmentRefs,
+            );
+          }
         }
-        final hasAutonomyUpdate =
-            op.type == RecordType.todo &&
-            (op.fields?.containsKey('aiAutonomy') == true ||
-                op.fields?.containsKey('aiAutonomyReason') == true);
-        if (hasAutonomyUpdate &&
-            !push.capabilities.contains(SyncCapability.todoAiAutonomyV1)) {
-          results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
-            ),
-          );
-          continue;
-        }
-        if (op.type == RecordType.taskAllocation &&
-            !push.capabilities.contains(SyncCapability.taskAllocationV1)) {
-          results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
-            ),
-          );
-          continue;
-        }
-        if (op.type == RecordType.taskInstanceState &&
-            !push.capabilities.contains(SyncCapability.taskInstanceStateV1)) {
-          results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
-            ),
-          );
-          continue;
-        }
-        if (op.type == RecordType.space &&
-            !push.capabilities.contains(SyncCapability.spaceV1)) {
-          results.add(
-            OpResult(
-              opId: op.opId,
-              status: OpStatus.rejected,
-              code: errValidation,
-            ),
-          );
-          continue;
-        }
-        // Same per-op seam as internal/MCP writes: one transaction + LWW +
-        // sync_ops + post-commit notify per op; request order is preserved.
-        results.add(
-          await applyInternalOp(
-            db: db,
-            userId: userId,
-            op: op,
-            notify: notifySeq,
-            deviceId: deviceId,
-          ),
+      }
+
+      if (hasAttachmentOp) {
+        // Hold the per-user attachment mutex across both record writes and
+        // unreferenced-blob release so concurrent GC/release cannot observe an
+        // intermediate ref state and delete a newly re-bound blob.
+        await attachments.withUserLock(
+          userId,
+          () => applyBatch(lockHeld: true),
         );
+      } else {
+        await applyBatch(lockHeld: false);
       }
       final seqAfter = await currentSeq(db, userId);
 

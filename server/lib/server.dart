@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 
+import 'src/attachments/attachment_store.dart';
 import 'src/auth.dart';
 import 'src/config.dart';
 import 'src/db.dart';
@@ -21,6 +23,7 @@ import 'src/routes/sync.dart';
 
 export 'package:shelf/shelf.dart' show Handler, Request, Response;
 
+export 'src/attachments/attachment_store.dart';
 export 'src/auth.dart';
 export 'src/config.dart';
 export 'src/data/record_query.dart';
@@ -73,6 +76,13 @@ class AppServer {
          maxConnectionsPerUser: config.sseMaxConnectionsPerUser,
        ) {
     auth = Auth(config, db);
+    attachments = AttachmentStore(
+      db: db,
+      storageDir: config.attachmentDir,
+      maxUserBytes: config.maxUserAttachmentBytes,
+      orphanGracePeriod: config.attachmentOrphanGracePeriod,
+      clock: clock,
+    );
     mcp = McpEndpoint(db: db, auth: auth, notifySeq: _notifySeq);
     // Real mcp:read/mcp:write gate (fail-closed default in the endpoint is
     // replaced here so no AppServer can ship with an open scope seam).
@@ -82,6 +92,10 @@ class AppServer {
   final Config config;
   final AppDatabase db;
   late final Auth auth;
+  late final AttachmentStore attachments;
+
+  Timer? _attachmentSweepTimer;
+  bool _attachmentSweepRunning = false;
 
   // MCP endpoint (POST /mcp). Exposed so Task 3 can inject the OAuth scope
   // gate: app.mcp.scopeChecker = myChecker before the first request.
@@ -114,10 +128,15 @@ class AppServer {
       router,
       db: db,
       auth: auth,
-      storageDir: config.attachmentDir,
-      maxUserBytes: config.maxUserAttachmentBytes,
+      attachments: attachments,
     );
-    registerSyncRoutes(router, db: db, auth: auth, notifySeq: _notifySeq);
+    registerSyncRoutes(
+      router,
+      db: db,
+      auth: auth,
+      notifySeq: _notifySeq,
+      attachments: attachments,
+    );
     registerStreamRoutes(
       router,
       db: db,
@@ -153,13 +172,33 @@ class AppServer {
       InternetAddress.anyIPv4,
       config.port,
     );
+    if (config.attachmentOrphanSweepInterval > Duration.zero) {
+      _attachmentSweepTimer = Timer.periodic(
+        config.attachmentOrphanSweepInterval,
+        (_) => _runPeriodicAttachmentSweep(),
+      );
+    }
     stdout.writeln(
       'dayspark server listening on :${server.port} (db: ${config.dbPath})',
     );
     return server;
   }
 
+  Future<void> _runPeriodicAttachmentSweep() async {
+    if (_attachmentSweepRunning) return;
+    _attachmentSweepRunning = true;
+    try {
+      await attachments.sweepAllUsers();
+    } catch (e) {
+      stderr.writeln('attachment orphan sweep failed: $e');
+    } finally {
+      _attachmentSweepRunning = false;
+    }
+  }
+
   Future<void> close() {
+    _attachmentSweepTimer?.cancel();
+    _attachmentSweepTimer = null;
     streamHub.closeAll();
     return db.close();
   }

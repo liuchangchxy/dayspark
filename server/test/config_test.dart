@@ -28,6 +28,14 @@ void main() {
       expect(config.allowOpenRegister, isFalse);
       expect(config.maxUserAttachmentBytes, defaultMaxUserAttachmentBytes);
       expect(defaultMaxUserAttachmentBytes, 1024 * 1024 * 1024);
+      expect(
+        config.attachmentOrphanGracePeriod,
+        defaultAttachmentOrphanGracePeriod,
+      );
+      expect(
+        config.attachmentOrphanSweepInterval,
+        defaultAttachmentOrphanSweepInterval,
+      );
       expect(config.trustedProxies, isEmpty);
       expect(config.sseMaxConnections, defaultSseMaxConnections);
       expect(config.sseMaxConnectionsPerUser, defaultSseMaxConnectionsPerUser);
@@ -171,6 +179,37 @@ void main() {
       }
     });
 
+    test('ATTACHMENT_ORPHAN_* parse durations and fall back cleanly', () {
+      final custom = Config.fromEnv(const {
+        'JWT_SECRET': 'real-secret',
+        'ATTACHMENT_ORPHAN_GRACE_SECONDS': '120',
+        'ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS': '0',
+      });
+      expect(custom.attachmentOrphanGracePeriod, const Duration(seconds: 120));
+      expect(custom.attachmentOrphanSweepInterval, Duration.zero);
+
+      for (final raw in ['', '0', '-1', 'abc']) {
+        expect(
+          Config.fromEnv({
+            'JWT_SECRET': 'real-secret',
+            'ATTACHMENT_ORPHAN_GRACE_SECONDS': raw,
+          }).attachmentOrphanGracePeriod,
+          defaultAttachmentOrphanGracePeriod,
+          reason: 'expected default grace period fallback for "$raw"',
+        );
+      }
+      for (final raw in ['', '-1', 'abc']) {
+        expect(
+          Config.fromEnv({
+            'JWT_SECRET': 'real-secret',
+            'ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS': raw,
+          }).attachmentOrphanSweepInterval,
+          defaultAttachmentOrphanSweepInterval,
+          reason: 'expected default sweep interval fallback for "$raw"',
+        );
+      }
+    });
+
     test('TRUSTED_PROXIES parses valid IP/CIDR entries and fails fast on invalid ones', () {
       expect(
         Config.fromEnv(const {
@@ -219,6 +258,8 @@ void main() {
         'SSE_MAX_CONNECTIONS',
         'SSE_MAX_CONNECTIONS_PER_USER',
         'MAX_USER_ATTACHMENT_BYTES',
+        'ATTACHMENT_ORPHAN_GRACE_SECONDS',
+        'ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS',
       ]) {
         expect(compose, contains('$key:'), reason: 'missing $key in compose');
       }

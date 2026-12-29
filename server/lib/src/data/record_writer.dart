@@ -7,6 +7,7 @@ import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
+import '../attachments/attachment_store.dart';
 import '../db.dart';
 import '../sync/idempotency.dart';
 
@@ -25,15 +26,26 @@ Future<OpResult> applyInternalOp({
   required PushOp op,
   required void Function(String userId, int seq) notify,
   String deviceId = '',
+  void Function(String serverFileRef)? onAttachmentRefReleased,
 }) async {
   final app = _asAppDatabase(db);
   final seqBefore = await currentSeq(app, userId);
+  String? releasedRef;
   final result = await app.transaction(
-    () => _applyOp(app, userId, op, deviceId),
+    () => _applyOp(
+      app,
+      userId,
+      op,
+      deviceId,
+      onAttachmentRefReleased: (ref) => releasedRef = ref,
+    ),
   );
   final seqAfter = await currentSeq(app, userId);
   if (seqAfter > seqBefore) {
     notify(userId, seqAfter);
+  }
+  if (releasedRef != null) {
+    onAttachmentRefReleased?.call(releasedRef!);
   }
   return result;
 }
@@ -78,8 +90,9 @@ Future<OpResult> _applyOp(
   AppDatabase db,
   String userId,
   PushOp op,
-  String deviceId,
-) async {
+  String deviceId, {
+  void Function(String serverFileRef)? onAttachmentRefReleased,
+}) async {
   final stored = await findSyncOp(db, op.opId);
   if (stored != null) {
     if (stored.userId != userId) {
@@ -94,7 +107,12 @@ Future<OpResult> _applyOp(
     return decodeStoredOpResult(stored);
   }
 
-  final result = await _processOpOrReject(db, userId, op);
+  final result = await _processOpOrReject(
+    db,
+    userId,
+    op,
+    onAttachmentRefReleased: onAttachmentRefReleased,
+  );
   await storeOpResult(
     db,
     opId: op.opId,
@@ -108,10 +126,16 @@ Future<OpResult> _applyOp(
 Future<OpResult> _processOpOrReject(
   AppDatabase db,
   String userId,
-  PushOp op,
-) async {
+  PushOp op, {
+  void Function(String serverFileRef)? onAttachmentRefReleased,
+}) async {
   try {
-    return await _processOp(db, userId, op);
+    return await _processOp(
+      db,
+      userId,
+      op,
+      onAttachmentRefReleased: onAttachmentRefReleased,
+    );
   } on FormatException {
     return OpResult(
       opId: op.opId,
@@ -121,20 +145,38 @@ Future<OpResult> _processOpOrReject(
   }
 }
 
-Future<OpResult> _processOp(AppDatabase db, String userId, PushOp op) async {
+Future<OpResult> _processOp(
+  AppDatabase db,
+  String userId,
+  PushOp op, {
+  void Function(String serverFileRef)? onAttachmentRefReleased,
+}) async {
   final now = DateTime.now().toUtc();
   if (op.op == OpType.upsert) {
-    return _processUpsert(db, userId, op, now);
+    return _processUpsert(
+      db,
+      userId,
+      op,
+      now,
+      onAttachmentRefReleased: onAttachmentRefReleased,
+    );
   }
-  return _processDelete(db, userId, op, now);
+  return _processDelete(
+    db,
+    userId,
+    op,
+    now,
+    onAttachmentRefReleased: onAttachmentRefReleased,
+  );
 }
 
 Future<OpResult> _processUpsert(
   AppDatabase db,
   String userId,
   PushOp op,
-  DateTime now,
-) async {
+  DateTime now, {
+  void Function(String serverFileRef)? onAttachmentRefReleased,
+}) async {
   final fields = op.fields;
   if (fields == null || fields.isEmpty) {
     return OpResult(
@@ -399,6 +441,13 @@ Future<OpResult> _processUpsert(
       TaskInstanceStatePayload.fromJson(merged),
       now,
     );
+  }
+  if (op.type == RecordType.attachment) {
+    final oldRef = extractAttachmentFileRef(existingPayload);
+    final newRef = extractAttachmentFileRef(merged);
+    if (oldRef != null && oldRef != newRef) {
+      onAttachmentRefReleased?.call(oldRef);
+    }
   }
   return OpResult(
     opId: op.opId,
@@ -759,8 +808,9 @@ Future<OpResult> _processDelete(
   AppDatabase db,
   String userId,
   PushOp op,
-  DateTime now,
-) async {
+  DateTime now, {
+  void Function(String serverFileRef)? onAttachmentRefReleased,
+}) async {
   final fields = op.fields ?? const <String, dynamic>{};
   final hardDeleteTodo =
       op.type == RecordType.todo && fields['hardDelete'] == true;
@@ -851,6 +901,12 @@ Future<OpResult> _processDelete(
   if (hardDeleteTodo) {
     await _deleteAllocationsForTodo(db, userId, op.recordId, now);
     await _deleteTaskInstanceStatesForTodo(db, userId, op.recordId, now);
+  }
+  if (op.type == RecordType.attachment) {
+    final oldRef = extractAttachmentFileRef(oldPayload);
+    if (oldRef != null) {
+      onAttachmentRefReleased?.call(oldRef);
+    }
   }
   return OpResult(
     opId: op.opId,

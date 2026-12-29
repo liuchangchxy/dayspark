@@ -30,6 +30,9 @@ services:
       SSE_MAX_CONNECTIONS_PER_USER: "${SSE_MAX_CONNECTIONS_PER_USER:-}"
       # Optional per-account attachment quota in bytes; empty falls back to 1 GiB.
       MAX_USER_ATTACHMENT_BYTES: "${MAX_USER_ATTACHMENT_BYTES:-}"
+      # Optional orphan-blob GC grace period and periodic sweep interval (seconds).
+      ATTACHMENT_ORPHAN_GRACE_SECONDS: "${ATTACHMENT_ORPHAN_GRACE_SECONDS:-}"
+      ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS: "${ATTACHMENT_ORPHAN_SWEEP_INTERVAL_SECONDS:-}"
     volumes:
       - dayspark-data:/data
 

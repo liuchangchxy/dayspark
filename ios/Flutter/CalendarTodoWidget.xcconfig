@@ -1,0 +1,7 @@
+// Keep the iOS Widget extension version and build number aligned with the
+// host app (pubspec.yaml -> Generated.xcconfig) without pulling in
+// Pods-Runner flags. Placed under ios/Flutter/ so CalendarTodoWidget's
+// synchronized group does not bundle it as a resource.
+FLUTTER_BUILD_NAME = 1.0
+FLUTTER_BUILD_NUMBER = 1
+#include? "Generated.xcconfig"
