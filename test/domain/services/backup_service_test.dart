@@ -13,6 +13,7 @@ import 'package:dayspark/domain/records/todo_template.dart';
 import 'package:dayspark/domain/records/writers/todo_template_writer.dart';
 import 'package:dayspark/domain/services/attachment_files.dart';
 import 'package:dayspark/domain/services/backup_service.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 
 void main() {
   late AppDatabase db;
@@ -1596,4 +1597,65 @@ void main() {
     expect(restored.recurrenceRevision, 0);
   });
 
+  test(
+    'legacy date-only due date in non-UTC backup restores without a clock',
+    () async {
+      final calId = await db
+          .into(db.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Personal'));
+      await db
+          .into(db.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Legacy date-only',
+              dueDate: Value(DateTime(2026, 10, 5)),
+              syncId: const Value('todo-legacy-date-only'),
+            ),
+          );
+      final raw = await service.exportJson();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final todos = (decoded['todos'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final legacyLocalMidnightUtc = DateTime(2026, 10, 5).toUtc();
+      todos.single['dueDate'] = legacyLocalMidnightUtc.toIso8601String();
+      todos.single['dueHasTime'] = null;
+
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+
+      final restored = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(restored.dueHasTime, isNull);
+      expect(restored.dueDate, DateTime(2026, 10, 5));
+      expect(
+        dueHasClock(restored.dueDate, explicit: restored.dueHasTime),
+        isFalse,
+      );
+
+      // Explicit civil-day (dueHasTime: false) uses UTC calendar day.
+      todos.single['dueDate'] = DateTime.utc(2026, 10, 5).toIso8601String();
+      todos.single['dueHasTime'] = false;
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+      final civil = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(civil.dueHasTime, isFalse);
+      expect(civil.dueDate, DateTime(2026, 10, 5));
+
+      // Explicit timed midnight (dueHasTime: true) preserves the exact instant.
+      todos.single['dueDate'] = legacyLocalMidnightUtc.toIso8601String();
+      todos.single['dueHasTime'] = true;
+      await db.delete(db.todos).go();
+      await service.restoreFromJson(jsonEncode(decoded));
+      final timed = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-legacy-date-only'))).getSingle();
+      expect(timed.dueHasTime, isTrue);
+      expect(timed.dueDate?.toUtc(), legacyLocalMidnightUtc);
+      expect(dueHasClock(timed.dueDate, explicit: timed.dueHasTime), isTrue);
+    },
+  );
 }

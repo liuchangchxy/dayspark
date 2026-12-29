@@ -829,17 +829,22 @@ class BackupService {
         final rawDue = t['dueDate'] == null
             ? null
             : DateTime.parse(t['dueDate'] as String).toUtc();
+        final DateTime? resolvedDue;
+        if (rawDue == null) {
+          resolvedDue = null;
+        } else if (dueHasTime == false) {
+          resolvedDue = civilDateFromInstant(rawDue);
+        } else if (dueHasClock(rawDue, explicit: dueHasTime)) {
+          resolvedDue = rawDue;
+        } else {
+          final local = rawDue.toLocal();
+          resolvedDue = DateTime(local.year, local.month, local.day);
+        }
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
           summary: Value(t['summary'] as String),
           description: Value(t['description'] as String?),
-          dueDate: Value(
-            rawDue == null
-                ? null
-                : (dueHasClock(rawDue, explicit: dueHasTime)
-                      ? rawDue
-                      : civilDateFromInstant(rawDue)),
-          ),
+          dueDate: Value(resolvedDue),
           startDate: Value(
             t['startDate'] == null
                 ? null

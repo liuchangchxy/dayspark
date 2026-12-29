@@ -9,11 +9,13 @@ library;
 /// Whether [due] carries a clock time.
 ///
 /// [explicit] is the row's `dueHasTime`. Legacy rows (null) fall back to the
-/// old midnight test, which is what every build before this column wrote.
+/// old midnight test in local time, because builds before this column wrote
+/// date-only values as local midnight before serialising them as UTC.
 bool dueHasClock(DateTime? due, {bool? explicit}) {
   if (due == null) return false;
   if (explicit != null) return explicit;
-  return due.hour != 0 || due.minute != 0;
+  final probe = due.isUtc ? due.toLocal() : due;
+  return probe.hour != 0 || probe.minute != 0;
 }
 
 /// The value to store in `dueHasTime` for a deadline the user just wrote.

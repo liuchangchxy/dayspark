@@ -46,6 +46,10 @@ void main() {
     test('legacy rows fall back to the old midnight rule', () {
       expect(dueHasClock(DateTime(2026, 10, 5, 9)), isTrue);
       expect(dueHasClock(DateTime(2026, 10, 5, 0, 0)), isFalse);
+      // Local midnight serialised to UTC (e.g. 2026-10-04T16:00:00.000Z in
+      // UTC+8) must still read as date-only when explicit dueHasTime is null.
+      expect(dueHasClock(DateTime(2026, 10, 5).toUtc()), isFalse);
+      expect(dueHasClock(DateTime(2026, 10, 5, 9, 30).toUtc()), isTrue);
     });
 
     test('a cleared deadline has no kind at all', () {

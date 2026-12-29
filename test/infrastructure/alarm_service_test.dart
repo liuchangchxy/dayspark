@@ -12,6 +12,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   int stopAllCalls = 0;
   bool failInit = false;
   bool acceptSet = true;
+  final Set<int> rejectIds = <int>{};
   Completer<void>? initGate;
   Completer<void>? stopAllGate;
   final List<AlarmSettings> stored = <AlarmSettings>[];
@@ -30,7 +31,7 @@ final class _FakeAlarmBackend implements AlarmBackend {
   @override
   Future<bool> set(AlarmSettings settings) async {
     setCalls.add(settings.id);
-    if (!acceptSet) return false;
+    if (!acceptSet || rejectIds.contains(settings.id)) return false;
     stored
       ..removeWhere((a) => a.id == settings.id)
       ..add(settings);
@@ -413,6 +414,33 @@ void main() {
     expect(rejected, isFalse);
     expect(backend.setCalls, <int>[_todoAlarmId]);
     expect(backend.stored, isEmpty);
+  });
+
+  test('reconcile 部分闹钟 set 失败时撤回已排闹钟并返回 false', () async {
+    const firstId = _todoAlarmId;
+    const secondId = _todoAlarmId + 1;
+    const thirdId = _todoAlarmId + 2;
+    await AlarmService.testRing(
+      title: '测试',
+      body: '内容',
+      at: DateTime.now().add(const Duration(seconds: 5)),
+    );
+    backend.setCalls.clear();
+    backend.rejectIds.add(secondId);
+
+    final active = await AlarmService.reconcile([
+      AlarmRequest(id: firstId, dateTime: future, title: 'T1', body: 'B1'),
+      AlarmRequest(id: secondId, dateTime: future, title: 'T2', body: 'B2'),
+      AlarmRequest(id: thirdId, dateTime: future, title: 'T3', body: 'B3'),
+    ]);
+
+    expect(active, isFalse);
+    expect(backend.setCalls, <int>[firstId, secondId]);
+    expect(
+      backend.stored.map((a) => a.id),
+      <int>[AlarmService.testAlarmId],
+      reason: '部分失败时已排的普通闹钟必须撤回，避免和回退的普通通知双响，同时保留测试响铃',
+    );
   });
 
   test('AndroidManifest 只保留 SCHEDULE_EXACT_ALARM 并移除 USE_EXACT_ALARM', () {
