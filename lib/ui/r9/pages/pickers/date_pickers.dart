@@ -1360,6 +1360,15 @@ Future<R9EventTimeValue?> showR9EventTimePicker(
   );
 }
 
+/// Calendar-day span between [start] and inclusive [endDay], immune to DST
+/// transitions (a 23-hour spring-forward gap between civil dates still counts
+/// as 1 day).
+int r9AllDayDaySpan(DateTime start, DateTime endDay) {
+  final startUtc = DateTime.utc(start.year, start.month, start.day);
+  final endUtc = DateTime.utc(endDay.year, endDay.month, endDay.day);
+  return endUtc.difference(startUtc).inDays.clamp(0, 3650);
+}
+
 class _EventTimePicker extends StatefulWidget {
   const _EventTimePicker({
     required this.initialStart,
@@ -1393,8 +1402,7 @@ class _EventTimePickerState extends State<_EventTimePicker> {
   /// use), so the final day is one minute before the end.
   DateTime get _allDayEnd => r9Day(_end.subtract(const Duration(minutes: 1)));
 
-  int get _allDayDays =>
-      _allDayEnd.difference(r9Day(_start)).inDays.clamp(0, 3650);
+  int get _allDayDays => r9AllDayDaySpan(_start, _allDayEnd);
 
   void _setDay(DateTime day) {
     final length = _durationMinutes <= 0 ? 60 : _durationMinutes;

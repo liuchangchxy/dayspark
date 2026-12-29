@@ -2,6 +2,7 @@ import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:dayspark/core/theme/app_colors.dart';
 import 'package:dayspark/ui/r9/pages/ai_review.dart';
+import 'package:dayspark/ui/r9/pages/pickers/date_pickers.dart';
 import 'package:dayspark/ui/r9/primitives.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,25 @@ void main() {
         DateTime(2026, 12, 29, 9, 5),
       );
       expect(parseR9ReviewStamp('2026-12-29'), DateTime(2026, 12, 29));
+    });
+  });
+
+  group('r9AllDayDaySpan', () {
+    test('preserves full calendar-day span across a 23-hour DST gap', () {
+      // Simulate a spring-forward transition (e.g. America/New_York 2026-03-08
+      // -> 2026-03-09) where elapsed wall-clock difference is 23 hours so
+      // raw end.difference(start).inDays truncates to 0.
+      final start = DateTime(2026, 3, 8, 1);
+      final endDay = DateTime(2026, 3, 9, 0);
+      expect(endDay.difference(start).inHours, 23);
+      expect(endDay.difference(start).inDays, 0);
+      expect(r9AllDayDaySpan(start, endDay), 1);
+
+      // Multi-day span starting on spring-forward day keeps full day count.
+      expect(r9AllDayDaySpan(DateTime(2026, 3, 8), DateTime(2026, 3, 10)), 2);
+      // Same civil day stays 0, reversed order clamps to 0.
+      expect(r9AllDayDaySpan(DateTime(2026, 3, 8), DateTime(2026, 3, 8)), 0);
+      expect(r9AllDayDaySpan(DateTime(2026, 3, 9), DateTime(2026, 3, 8)), 0);
     });
   });
 
