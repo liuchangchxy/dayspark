@@ -1023,10 +1023,15 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
                       color: view == target ? ds.ink : ds.muted,
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      style: R9Type.dockLabel.copyWith(
-                        color: view == target ? ds.ink : ds.muted,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: R9Type.dockLabel.copyWith(
+                          color: view == target ? ds.ink : ds.muted,
+                        ),
                       ),
                     ),
                   ],

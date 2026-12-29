@@ -1153,9 +1153,13 @@ class R9ComposerBar extends ConsumerWidget {
                         // the placeholder; it is context, not a second field.
                         if (!draft && origin == 'calendar') ...[
                           const SizedBox(width: 6),
-                          Text(
-                            r9s.defaultCreatesEvent,
-                            style: R9Type.micro.copyWith(color: ds.faint),
+                          Flexible(
+                            child: Text(
+                              r9s.defaultCreatesEvent,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: R9Type.micro.copyWith(color: ds.faint),
+                            ),
                           ),
                         ],
                       ],
