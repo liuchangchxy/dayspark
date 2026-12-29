@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dayspark/data/local/database/app_database.dart';
@@ -6,6 +7,7 @@ import 'package:dayspark/domain/providers/sync_client_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_state_cipher.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_sync_backend.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_engine.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_state.dart';
@@ -23,6 +25,68 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../sync_test_support.dart';
 import 'cloud_test_support.dart';
+
+String _uuidV7At(DateTime time, {int suffix = 1}) {
+  final msHex = time.toUtc().millisecondsSinceEpoch.toRadixString(16).padLeft(12, '0');
+  final tailHex = suffix.toRadixString(16).padLeft(12, '0');
+  return '${msHex.substring(0, 8)}-${msHex.substring(8, 12)}-7000-8000-$tailHex';
+}
+
+class _GatedCloudBackend implements CloudSyncBackend {
+  _GatedCloudBackend({this.readCompleter});
+
+  final Completer<CloudFileSnapshot?>? readCompleter;
+  int writes = 0;
+
+  @override
+  String get displayTarget => 'memory://gated';
+
+  @override
+  Future<void> ensureReady() async {}
+
+  @override
+  Future<List<CloudFileEntry>> list() async => const [];
+
+  @override
+  Future<CloudFileSnapshot?> read() async {
+    if (readCompleter != null) return readCompleter!.future;
+    return null;
+  }
+
+  @override
+  Future<String> write({required String body, required String? ifMatch}) async {
+    writes++;
+    return 'etag-$writes';
+  }
+
+  @override
+  Future<void> delete({String? ifMatch}) async {}
+}
+
+class _HookedSnapshotStore implements SyncSnapshotStore {
+  _HookedSnapshotStore(this.inner, {this.onRead});
+
+  final MemorySnapshotStore inner;
+  final Future<void> Function(int readIndex, String recordId)? onRead;
+  int reads = 0;
+
+  @override
+  Future<SyncSnapshot?> read(String recordId) async {
+    reads++;
+    if (onRead != null) await onRead!(reads, recordId);
+    return inner.read(recordId);
+  }
+
+  @override
+  Future<void> write(String recordId, SyncSnapshot snapshot) =>
+      inner.write(recordId, snapshot);
+
+  @override
+  Future<void> remove(String recordId) => inner.remove(recordId);
+
+  @override
+  Future<void> clear() => inner.clear();
+}
 
 class _Device {
   _Device(this.db, this.snapshots, this.states, this.backend, {this.cipher});
@@ -430,11 +494,23 @@ void main() {
     final onB = await b.todoBySummary('shared task');
     expect(onB, isNotNull);
 
-    // Device B edits offline with an earlier createdAt than A's tombstone.
+    // Device B edits offline with an earlier timestamp than A's tombstone.
+    final olderAt = DateTime.utc(2026, 11, 14, 9, 59);
     await b.editSummary(onB!.id, 'offline edit');
+    final entry = await (b.db.select(
+      b.db.syncOutbox,
+    )..where((t) => t.recordId.equals(onB.syncId!))).getSingle();
+    final updatedPayload = jsonDecode(entry.payloadJson!) as Map<String, dynamic>;
+    updatedPayload['updatedAt'] = olderAt.toIso8601String();
     await (b.db.update(b.db.syncOutbox)
           ..where((t) => t.recordId.equals(onB.syncId!)))
-        .write(SyncOutboxCompanion(createdAt: Value(DateTime.utc(2026, 11, 14, 9, 59))));
+        .write(
+          SyncOutboxCompanion(
+            opId: Value(_uuidV7At(olderAt)),
+            payloadJson: Value(jsonEncode(updatedPayload)),
+            createdAt: Value(olderAt),
+          ),
+        );
 
     // Device A deletes and pushes at 10:00 (after B's offline edit).
     await a.softDelete(idOnA);
@@ -642,6 +718,222 @@ void main() {
       );
       expect(await snapshots.read('todo:1'), isNull);
       expect(await stateStore.readEtag(), isNull);
+    },
+  );
+
+  test(
+    'P1: collapsed offline edit keeps latest edit timestamp (T2 > T1 wins over tombstone)',
+    () async {
+      final t0 = DateTime.utc(2026, 11, 14, 9, 59, 0);
+      final t1 = DateTime.utc(2026, 11, 14, 10, 0, 0);
+      final t2 = DateTime.utc(2026, 11, 14, 10, 0, 30);
+
+      final a = _Device.open(backend);
+      final b = _Device.open(backend);
+      addTearDown(a.close);
+      addTearDown(b.close);
+
+      final idOnA = await a.seedTodo('shared');
+      await a.engine.syncNow();
+      await b.engine.syncNow();
+      final onB = await b.todoBySummary('shared');
+      expect(onB, isNotNull);
+
+      // Device B deletes at T1 and pushes.
+      await b.softDelete(onB!.id);
+      await (b.db.update(b.db.syncOutbox)
+            ..where((t) => t.recordId.equals(onB.syncId!)))
+          .write(
+            SyncOutboxCompanion(
+              opId: Value(_uuidV7At(t1, suffix: 2)),
+              createdAt: Value(t1),
+            ),
+          );
+      await b.engine.syncNow();
+
+      // Device A edited at T0 and edited again at T2: outbox retains oldest
+      // createdAt = T0, but opId (UUIDv7) and payload.updatedAt carry T2.
+      await a.editSummary(idOnA, 'edited at T2');
+      final aEntry = await (a.db.select(
+        a.db.syncOutbox,
+      )..where((t) => t.recordId.equals(onB.syncId!))).getSingle();
+      final aPayload = jsonDecode(aEntry.payloadJson!) as Map<String, dynamic>;
+      aPayload['updatedAt'] = t2.toIso8601String();
+      await (a.db.update(a.db.syncOutbox)
+            ..where((t) => t.recordId.equals(onB.syncId!)))
+          .write(
+            SyncOutboxCompanion(
+              opId: Value(_uuidV7At(t2, suffix: 3)),
+              payloadJson: Value(jsonEncode(aPayload)),
+              createdAt: Value(t0),
+            ),
+          );
+
+      expect(await a.engine.syncNow(), isTrue);
+      final doc = CloudSyncState.fromJson(
+        jsonDecode(backend.body!) as Map<String, dynamic>,
+      );
+      final remote = doc.records[onB.syncId!]!.record;
+      expect(remote.deleted, isFalse);
+      expect(remote.payload['summary'], 'edited at T2');
+    },
+  );
+
+  test(
+    'SB-06: stop() during in-flight round prevents etag, provisioned, and snapshot writes',
+    () async {
+      final readGate = Completer<CloudFileSnapshot?>();
+      final gated = _GatedCloudBackend(readCompleter: readGate);
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final snapshots = MemorySnapshotStore();
+      final states = MemoryCloudStateStore();
+      final engine = CloudSyncEngine(
+        db: db,
+        backend: gated,
+        snapshots: snapshots,
+        stateStore: states,
+        clock: () => DateTime.utc(2026, 11, 14, 10),
+      );
+
+      final remoteDoc = mergeCloudOps(
+        state: CloudSyncState.empty(),
+        ops: const [
+          CloudOp(
+            opId: 'op-remote',
+            recordId: 'todo-remote',
+            type: RecordType.todo,
+            op: OpType.upsert,
+            fields: {'calendarId': 1, 'summary': 'from peer'},
+            baseRev: 0,
+          ),
+        ],
+        now: DateTime.utc(2026, 11, 14, 9),
+      ).state;
+
+      final roundFuture = engine.syncNow();
+      await engine.stop();
+      readGate.complete(
+        CloudFileSnapshot(body: jsonEncode(remoteDoc.toJson()), etag: 'e1'),
+      );
+
+      expect(await roundFuture, isFalse);
+      expect(gated.writes, 0);
+      expect(states.etag, isNull);
+      expect(states.provisioned, isFalse);
+      expect(snapshots.values, isEmpty);
+      expect(await db.select(db.todos).get(), isEmpty);
+    },
+  );
+
+  test(
+    'SB-06: syncNow() awaits in-flight round and returns its actual failure result',
+    () async {
+      final readGate = Completer<CloudFileSnapshot?>();
+      final gated = _GatedCloudBackend(readCompleter: readGate);
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final engine = CloudSyncEngine(
+        db: db,
+        backend: gated,
+        snapshots: MemorySnapshotStore(),
+        stateStore: MemoryCloudStateStore(),
+        clock: () => DateTime.utc(2026, 11, 14, 10),
+      );
+
+      final first = engine.syncNow();
+      final second = engine.syncNow();
+      readGate.completeError(
+        const CloudBackendException('server down', statusCode: 500),
+      );
+
+      expect(await first, isFalse);
+      expect(await second, isFalse);
+    },
+  );
+
+  test(
+    'P1: stop() after applying first remote record rolls back without writing premature snapshots',
+    () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final backingSnapshots = MemorySnapshotStore();
+      final states = MemoryCloudStateStore();
+
+      final remoteDoc = mergeCloudOps(
+        state: CloudSyncState.empty(),
+        ops: const [
+          CloudOp(
+            opId: 'op-1',
+            recordId: 'todo-remote-1',
+            type: RecordType.todo,
+            op: OpType.upsert,
+            fields: {'calendarId': 1, 'summary': 'Remote one'},
+            baseRev: 0,
+          ),
+          CloudOp(
+            opId: 'op-2',
+            recordId: 'todo-remote-2',
+            type: RecordType.todo,
+            op: OpType.upsert,
+            fields: {'calendarId': 1, 'summary': 'Remote two'},
+            baseRev: 0,
+          ),
+        ],
+        now: DateTime.utc(2026, 11, 14, 9),
+      ).state;
+      backend.body = jsonEncode(remoteDoc.toJson());
+      backend.etag = 'etag-initial';
+
+      late final CloudSyncEngine stoppedEngine;
+      var stopTriggered = false;
+      final hooked = _HookedSnapshotStore(
+        backingSnapshots,
+        onRead: (readIndex, recordId) async {
+          // Trigger stop() right after the first remote record has been
+          // applied inside RecordScope.run (on the second record's read).
+          // Note: pre-commit _buildOps reads snapshots only when outbox has
+          // local rows, which is empty after marking provisioned.
+          if (!stopTriggered && readIndex == 2) {
+            stopTriggered = true;
+            await stoppedEngine.stop();
+          }
+        },
+      );
+      await states.markProvisioned();
+      stoppedEngine = CloudSyncEngine(
+        db: db,
+        backend: backend,
+        snapshots: hooked,
+        stateStore: states,
+        clock: () => DateTime.utc(2026, 11, 14, 10),
+      );
+
+      expect(await stoppedEngine.syncNow(), isFalse);
+      expect(stopTriggered, isTrue);
+      // Transaction rolled back and neither snapshot nor etag was persisted.
+      expect(await db.select(db.todos).get(), isEmpty);
+      expect(backingSnapshots.values, isEmpty);
+      expect(states.etag, isNull);
+
+      // Re-opening sync against the same source pulls both records cleanly.
+      final resumed = CloudSyncEngine(
+        db: db,
+        backend: backend,
+        snapshots: backingSnapshots,
+        stateStore: states,
+        clock: () => DateTime.utc(2026, 11, 14, 10, 1),
+      );
+      expect(await resumed.syncNow(), isTrue);
+      final todos = await db.select(db.todos).get();
+      expect(
+        todos.map((t) => t.summary),
+        containsAll(['Remote one', 'Remote two']),
+      );
+      expect(
+        backingSnapshots.values.keys,
+        containsAll(['todo-remote-1', 'todo-remote-2']),
+      );
     },
   );
 }

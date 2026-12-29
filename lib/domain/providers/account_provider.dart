@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:dayspark/domain/providers/cloud_sync_provider.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/feature_flags_provider.dart';
 import 'package:dayspark/domain/providers/sync_client_provider.dart';
@@ -133,6 +134,17 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
       // everything <= the stale cursor forever (pull never rewinds).
       final newIdentity = '$normalizedUrl|${session.userId}';
       final previousIdentity = prefs.getString(syncIdentityKey);
+      final sourceStore = PrefsCloudSyncSourceStore(prefs);
+      final currentSource = sourceStore.read() ?? CloudSyncSource.daysparkServer;
+      if (currentSource.isCloudDrive) {
+        await CloudSourceSwitch(
+          sources: sourceStore,
+          stateStore: PrefsCloudSyncStateStore(prefs),
+          cursorStore: PrefsSyncCursorStore(prefs),
+          snapshots: PrefsSyncSnapshotStore(prefs),
+        ).switchTo(CloudSyncSource.daysparkServer);
+        ref.invalidate(cloudSyncEngineProvider);
+      }
       if (previousIdentity != null && previousIdentity != newIdentity) {
         await _resetSyncStateForIdentityChange(prefs);
       }
@@ -162,8 +174,10 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
     final sourceStore = PrefsCloudSyncSourceStore(prefs);
     if (sourceStore.read()?.isCloudDrive ?? false) {
       await PrefsCloudSyncStateStore(prefs).clear();
+      await PrefsSyncSnapshotStore(prefs).clear();
       await sourceStore.write(CloudSyncSource.daysparkServer);
       ref.invalidate(syncSettingsProvider);
+      ref.invalidate(cloudSyncEngineProvider);
     }
     // The sync identity pref survives logout so a same-identity relogin
     // keeps continuity (the reset above runs only on a real switch).

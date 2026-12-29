@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import 'cloud_state_cipher.dart';
 import 'cloud_sync_backend.dart';
+import 'cloud_webdav_config.dart';
 
 /// Result of [WebDavBackend.testConnection].
 class WebDavProbeResult {
@@ -29,10 +30,8 @@ class WebDavBackend implements CloudSyncBackend {
     String? password,
     Map<String, String> extraHeaders = const {},
     Dio? client,
-  }) : _baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-       _documentPath = documentPath.startsWith('/')
-           ? documentPath
-           : '/$documentPath',
+  }) : _baseUrl = normalizeWebDavBaseUrl(baseUrl),
+       _documentPath = normalizeWebDavDocumentPath(documentPath),
        _extraHeaders = Map<String, String>.from(extraHeaders),
        _client =
            client ??

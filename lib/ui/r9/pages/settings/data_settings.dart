@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../data/file_downloader.dart';
+import '../../../../domain/providers/cloud_sync_provider.dart';
 import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/events_provider.dart';
 import '../../../../domain/providers/record_bus_provider.dart';
@@ -20,6 +21,7 @@ import '../../../../domain/services/ics_service.dart';
 import '../../../../domain/services/tabular_import/tabular_export_service.dart';
 import '../../../../domain/services/tabular_import/tabular_import_model.dart';
 import '../../../../domain/services/tabular_import/tabular_import_service.dart';
+import '../../../../domain/sync/cloud/cloud_sync_settings.dart';
 import '../../../../domain/utils/default_calendar.dart';
 import '../../primitives.dart';
 import '../../tokens.dart';
@@ -224,21 +226,44 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
     }
   }
 
+  /// Returns `'active'` when a sync transport/token is configured, `'error'`
+  /// when reading sync state fails (fail-closed), or `null` when safe.
+  Future<String?> _checkSyncRestoreBlockReason(WidgetRef ref) async {
+    if (ref.read(syncConfiguredProvider)) return 'active';
+    try {
+      final settings = await ref.read(syncSettingsProvider.future);
+      final active = switch (settings.source) {
+        CloudSyncSource.webdav =>
+          (await ref.read(cloudWebDavConfigProvider.future))?.isComplete ??
+              false,
+        CloudSyncSource.s3 =>
+          (await ref.read(cloudS3ConfigProvider.future))?.isComplete ?? false,
+        _ => await ref.read(syncTokenStoreProvider).readRefreshToken() != null,
+      };
+      return active ? 'active' : null;
+    } catch (error) {
+      debugPrint('settings: sync state check before restore failed: $error');
+      return 'error';
+    }
+  }
+
   Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
     final s = context.r9s;
     // Restore writes tables directly and never passes through the sync
-    // outbox. On a signed-in client the local sync snapshot still describes
-    // pre-restore server truth, so restored edits would never upload and the
-    // next pull would overwrite them. Require signing out first.
-    var signedIn = false;
-    try {
-      signedIn =
-          await ref.read(syncTokenStoreProvider).readRefreshToken() != null;
-    } catch (_) {
-      signedIn = false;
-    }
-    if (signedIn) {
-      if (context.mounted) r9Toast(context, s.restoreSignOutFirst);
+    // outbox. While any sync transport (self-hosted server, WebDAV or S3) is
+    // configured, the local sync snapshot still describes pre-restore remote
+    // truth, so restored edits would never upload and the next pull would
+    // overwrite them. Require signing out / disconnecting first.
+    final initialBlock = await _checkSyncRestoreBlockReason(ref);
+    if (initialBlock != null) {
+      if (context.mounted) {
+        r9Toast(
+          context,
+          initialBlock == 'error'
+              ? s.restoreSyncCheckFailed
+              : s.restoreSignOutFirst,
+        );
+      }
       return;
     }
     final result = await FilePicker.platform.pickFiles(
@@ -264,6 +289,20 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
     if (!context.mounted) return;
     final confirmed = await _confirmRestore(context, inspected.summary);
     if (!confirmed || !context.mounted) return;
+    // Re-check immediately before writing in case sync source or credentials
+    // changed while the confirmation sheet was open.
+    final recheckBlock = await _checkSyncRestoreBlockReason(ref);
+    if (recheckBlock != null) {
+      if (context.mounted) {
+        r9Toast(
+          context,
+          recheckBlock == 'error'
+              ? s.restoreSyncCheckFailed
+              : s.restoreSignOutFirst,
+        );
+      }
+      return;
+    }
     try {
       await service.restoreZip(inspected.bytes);
       // A restore writes tables directly, not through RecordScope, so no batch

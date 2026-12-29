@@ -1682,6 +1682,8 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
           _toast(context, r9s.noCalendarYet);
         case R9ComposerSubmitFailure.eventEndAfterStart:
           _toast(context, r9s.eventEndAfterStart);
+        case R9ComposerSubmitFailure.reminderInPast:
+          _toast(context, r9s.reminderInPast);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:

@@ -185,7 +185,8 @@ class AttachmentService {
   Future<void> discardStagedFiles(Iterable<String?> paths) async {
     for (final path in paths) {
       try {
-        await files.delete(path);
+        final owned = await files.resolveOwned(path);
+        if (owned != null) await files.delete(owned);
       } catch (e) {
         debugPrint('attachment: could not discard staged file $path: $e');
       }
@@ -230,7 +231,8 @@ class AttachmentService {
     // Cleanup ran after a committed write. A file that cannot be deleted (or
     // was already gone) must not travel back up as a failed save.
     try {
-      await files.delete(residue.filePath);
+      final owned = await files.resolveOwned(residue.filePath);
+      if (owned != null) await files.delete(owned);
     } catch (e) {
       debugPrint('attachment: could not discard file ${residue.filePath}: $e');
     }
@@ -263,7 +265,7 @@ class AttachmentService {
   Future<void> _upload(int id, {List<int>? bytes}) async {
     final row = await rowOf(id);
     if (row == null || row.serverFileRef != null) return;
-    final data = bytes ?? await files.read(row.filePath);
+    final data = bytes ?? (await files.readOwned(row.filePath))?.bytes;
     if (data == null) return;
     final uploaded = await api.uploadAttachment(bytes: data);
     await RecordScope.run(
@@ -287,29 +289,57 @@ class AttachmentService {
   Future<Uint8List?> loadBytes(int id) async {
     final row = await rowOf(id);
     if (row == null) return null;
-    final local = await files.read(row.filePath);
+    final local = (await files.readOwned(row.filePath))?.bytes;
     if (local != null) return local;
     final ref = row.serverFileRef;
     if (ref == null || ref.isEmpty) return null;
     final bytes = await api.downloadAttachment(ref);
     if (localFiles) {
-      final path = await files.write(
+      // Recheck after the async download so a concurrent delete does not leave
+      // an orphan file on disk or rewrite a missing row.
+      if (await rowOf(id) == null) return null;
+      final destination = await files.destinationPath(
+        key: _key(id),
+        fileName: row.fileName,
+      );
+      final stagedPath = await files.writeStaged(
         key: _key(id),
         fileName: row.fileName,
         bytes: bytes,
       );
-      await RecordScope.run(
-        db,
-        (tx) => AttachmentWriter.update(
-          db,
-          tx,
-          id,
-          AttachmentsCompanion(
-            filePath: Value(path),
-            fileSize: Value(bytes.length),
-          ),
-        ),
-      );
+      var committed = false;
+      try {
+        committed = await RecordScope.run(db, (tx) async {
+          final stillExists = await rowOf(id);
+          if (stillExists == null) return false;
+          await AttachmentWriter.update(
+            db,
+            tx,
+            id,
+            AttachmentsCompanion(
+              filePath: Value(destination),
+              fileSize: Value(bytes.length),
+            ),
+          );
+          return true;
+        });
+        if (!committed) {
+          await files.deleteStaged(stagedPath);
+          return null;
+        }
+        await files.commitStaged(
+          stagedPath: stagedPath,
+          destination: destination,
+        );
+      } catch (_) {
+        await files.deleteStaged(stagedPath);
+        rethrow;
+      }
+      if (await rowOf(id) == null) {
+        final owned = await files.resolveOwned(destination);
+        if (owned != null) await files.delete(owned);
+        return null;
+      }
     }
     return Uint8List.fromList(bytes);
   }

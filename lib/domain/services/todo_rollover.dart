@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/utils/due_semantics.dart';
 
 /// Pure rules for moving unfinished, non-recurring deadlines to today.
 ///
@@ -32,7 +33,7 @@ class TodoRollover {
   static DateTime movedDueDate(Todo todo, DateTime today) {
     final due = todo.dueDate!;
     final day = _civil(today);
-    if (!(todo.dueHasTime ?? false)) return day;
+    if (!dueHasClock(due, explicit: todo.dueHasTime)) return day;
     return DateTime(
       day.year,
       day.month,

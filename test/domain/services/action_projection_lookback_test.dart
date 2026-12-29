@@ -122,4 +122,60 @@ void main() {
     );
     expect(data.missedTaskInstances, hasLength(30));
   });
+
+  test('fetch keeps recurring subtasks completed today in completedTodayTaskInstances',
+      () async {
+    final parentId = await RecordScope.run(
+      db,
+      (tx) => TodoWriter.create(
+        db,
+        tx,
+        TodosCompanion.insert(calendarId: calendarId, summary: 'Parent'),
+      ),
+    );
+    final spec = RecurrenceSpec.parse(
+      anchor: RecurrenceAnchor(
+        source: RecurrenceAnchorSource.due,
+        value: LocalDate(today.year, today.month, today.day),
+      ),
+      timeZone: 'Asia/Shanghai',
+      rrule: 'FREQ=DAILY',
+    );
+    final subtaskId = await RecordScope.run(
+      db,
+      (tx) => TodoWriter.create(
+        db,
+        tx,
+        TodosCompanion.insert(
+          calendarId: calendarId,
+          summary: 'Recurring subtask',
+          parentId: Value(parentId),
+          rrule: Value(spec.rule.canonical),
+        ),
+        recurrenceSpec: spec,
+      ),
+    );
+    final subtask = await (db.select(db.todos)
+          ..where((t) => t.id.equals(subtaskId)))
+        .getSingle();
+    await db
+        .into(db.taskInstanceStates)
+        .insert(
+          TaskInstanceStatesCompanion.insert(
+            syncId: 'state-subtask-1',
+            todoSyncId: subtask.syncId!,
+            todoId: Value(subtaskId),
+            occurrenceId: 'v2:DATE:2026-10-06',
+            status: const Value('completed'),
+            completedAt: Value(DateTime(2026, 10, 6, 9, 30)),
+            updatedAt: Value(DateTime(2026, 10, 6, 9, 30)),
+          ),
+        );
+
+    final data = await ActionProjectionQuery.fetch(db, date: today);
+    expect(
+      data.completedTodayTaskInstances.map((i) => i.todo.id),
+      contains(subtaskId),
+    );
+  });
 }

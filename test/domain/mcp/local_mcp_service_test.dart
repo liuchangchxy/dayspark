@@ -166,4 +166,44 @@ void main() {
     final okBody = ok['body'] as Map<String, dynamic>;
     expect(okBody['error'], isNull);
   });
+
+  test('returns HTTP 400 with generic JSON error on invalid UTF-8 body',
+      () async {
+    final discoveryFile = File('${tempDir.path}/local_mcp.json');
+    final discovery =
+        jsonDecode(discoveryFile.readAsStringSync()) as Map<String, dynamic>;
+    final url = discovery['url'] as String;
+    final token = discovery['token'] as String;
+
+    final client = HttpClient();
+    try {
+      final req = await client.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      // Invalid UTF-8 byte sequence (lone continuation + truncated lead bytes).
+      req.add(const <int>[0x80, 0xff, 0xc3, 0x28]);
+      final resp = await req.close();
+      final text = await resp.transform(utf8.decoder).join();
+      expect(resp.statusCode, 400);
+      final body = jsonDecode(text) as Map<String, dynamic>;
+      expect(body['jsonrpc'], '2.0');
+      expect(body['id'], isNull);
+      final error = body['error'] as Map<String, dynamic>;
+      expect(error['code'], -32700);
+      expect(error['message'], 'Parse error');
+      expect(text, isNot(contains('FormatException')));
+      expect(text, isNot(contains('Extension byte')));
+    } finally {
+      client.close(force: true);
+    }
+
+    // Server remains healthy after bad UTF-8 input.
+    final ok = await post(url, token, <String, Object?>{
+      'jsonrpc': '2.0',
+      'id': 12,
+      'method': 'ping',
+    });
+    expect(ok['status'], 200);
+    expect((ok['body'] as Map<String, dynamic>)['error'], isNull);
+  });
 }

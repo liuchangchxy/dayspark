@@ -30,7 +30,10 @@ class RecordQueryPage {
 //   inclusive.
 // - Calendar-date filters ([dueOn], 'YYYY-MM-DD') compute their local-day
 //   bounds [00:00, next 00:00) in [timezone] (IANA) when given, else UTC —
-//   every date-bucket filter honors this convention.
+//   every date-bucket filter honors this convention. Date-only tasks
+//   (dueHasTime == false, or absent/null dueHasTime at UTC midnight 00:00Z)
+//   match by their civil date YYYY-MM-DD so negative/positive timezones do
+//   not shift them across days.
 // - [from]/[to] filter event-shaped rows (payload startDt present): raw
 //   records need a half-open [start, end) overlap, rrule masters qualify
 //   when DTSTART < to so window expansion can see series that started
@@ -281,6 +284,11 @@ String _windowClause({
   return parts.join(' AND ');
 }
 
+const String _isDateOnlyDueSql =
+    "(COALESCE(json_extract(payload_json, '\$.dueHasTime'), -1) IN (0, 'false') "
+    "OR (json_extract(payload_json, '\$.dueHasTime') IS NULL "
+    "AND substr(_due, 12, 15) = '00:00:00.000000'))";
+
 String _dueClause({
   required String? dueOn,
   required DateTime? dueFrom,
@@ -291,7 +299,11 @@ String _dueClause({
   final parts = <String>['_due IS NOT NULL'];
   if (dueOn != null) {
     final (dayStart, dayEnd) = localDayBoundsUtc(dueOn, timezone);
-    parts.add('_due >= ? AND _due < ?');
+    parts.add(
+      '(($_isDateOnlyDueSql AND substr(_due, 1, 10) = ?) '
+      'OR (NOT $_isDateOnlyDueSql AND _due >= ? AND _due < ?))',
+    );
+    variables.add(Variable.withString(dueOn));
     variables.add(Variable.withString(_canonical(dayStart)));
     variables.add(Variable.withString(_canonical(dayEnd)));
   }

@@ -3,6 +3,7 @@ import 'package:enough_icalendar/enough_icalendar.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../data/local/database/app_database.dart';
+import '../../utils/due_semantics.dart';
 import '../../utils/recurring_event_helper.dart';
 
 class IcalConverter {
@@ -14,8 +15,17 @@ class IcalConverter {
     // Events have no uid column since schema v8; synthesize a stable UID for export.
     vevent.uid = 'dayspark-event-${event.id}@dayspark';
     vevent.summary = event.summary;
-    vevent.start = event.startDt;
-    vevent.end = event.endDt;
+    if (event.isAllDay) {
+      vevent.setProperty(
+        DateTimeProperty('DTSTART;VALUE=DATE:${_icsDate(event.startDt)}'),
+      );
+      vevent.setProperty(
+        DateTimeProperty('DTEND;VALUE=DATE:${_icsDate(event.endDt)}'),
+      );
+    } else {
+      vevent.start = event.startDt;
+      vevent.end = event.endDt;
+    }
     vevent.timeStamp = DateTime.now();
 
     if (event.description != null) {
@@ -52,7 +62,15 @@ class IcalConverter {
     vtodo.timeStamp = DateTime.now();
 
     if (todo.dueDate != null) {
-      vtodo.due = todo.dueDate;
+      if (dueHasClock(todo.dueDate, explicit: todo.dueHasTime)) {
+        vtodo.setProperty(
+          TextProperty('DUE:${_icsDateTimeUtc(todo.dueDate!)}'),
+        );
+      } else {
+        vtodo.setProperty(
+          DateTimeProperty('DUE;VALUE=DATE:${_icsDate(todo.dueDate!)}'),
+        );
+      }
     }
     if (todo.startDate != null) {
       vtodo.start = todo.startDate;
@@ -139,12 +157,37 @@ class IcalConverter {
       throw FormatException('No VTODO found in iCalendar data');
     }
 
+    final dueProp = vtodo.getProperty<Property>('DUE');
+    final due = vtodo.due;
+    final bool? dueHasTime;
+    if (due == null) {
+      dueHasTime = null;
+    } else {
+      final dueValueType = dueProp?.parameters['VALUE']?.textValue
+          .toUpperCase();
+      if (dueValueType == 'DATE') {
+        dueHasTime = false;
+      } else if (dueValueType == 'DATE-TIME') {
+        dueHasTime = true;
+      } else {
+        final raw = dueProp?.textValue ?? '';
+        if (RegExp(r'^\d{8}$').hasMatch(raw)) {
+          dueHasTime = false;
+        } else if (raw.contains('T')) {
+          dueHasTime = true;
+        } else {
+          dueHasTime = due.hour != 0 || due.minute != 0 || due.second != 0;
+        }
+      }
+    }
+
     return TodosCompanion.insert(
       calendarId: calendarId,
       summary: vtodo.summary ?? '',
       priority: Value(vtodo.priorityInt ?? 0),
       status: Value(_todoStatusToString(vtodo.status)),
-      dueDate: Value(vtodo.due),
+      dueDate: Value(due),
+      dueHasTime: Value(dueHasTime),
       description: Value(vtodo.description),
       rrule: Value(vtodo.recurrenceRule?.toString()),
       startDate: Value(vtodo.start),
@@ -169,6 +212,14 @@ class IcalConverter {
   }
 
   bool _isAllDay(VEvent event) {
+    final dtStart = event.getProperty<Property>('DTSTART');
+    final startValueType = dtStart?.parameters['VALUE']?.textValue
+        .toUpperCase();
+    if (startValueType == 'DATE') return true;
+    if (startValueType == 'DATE-TIME') return false;
+    final rawStart = dtStart?.textValue ?? '';
+    if (RegExp(r'^\d{8}$').hasMatch(rawStart)) return true;
+    if (rawStart.contains('T')) return false;
     final start = event.start;
     if (start == null) return false;
     final end = event.end;
@@ -181,6 +232,19 @@ class IcalConverter {
           end.second == 0;
     }
     return false;
+  }
+
+  static String _icsDate(DateTime value) =>
+      '${value.year.toString().padLeft(4, '0')}'
+      '${value.month.toString().padLeft(2, '0')}'
+      '${value.day.toString().padLeft(2, '0')}';
+
+  static String _icsDateTimeUtc(DateTime value) {
+    final utc = value.toUtc();
+    return '${_icsDate(utc)}T'
+        '${utc.hour.toString().padLeft(2, '0')}'
+        '${utc.minute.toString().padLeft(2, '0')}'
+        '${utc.second.toString().padLeft(2, '0')}Z';
   }
 
   TodoStatus mapTodoStatus(String status) {

@@ -11,6 +11,8 @@ import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/locale_provider.dart';
 import 'package:dayspark/domain/providers/record_bus_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
+import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/infrastructure/platform/notification_service.dart';
 
 import '../../support/notification_gateway_adapter.dart';
@@ -321,6 +323,260 @@ void main() {
       verifyNever(() => notifMock.cancel(reminderB));
       final remaining = await testDb.select(testDb.reminders).get();
       expect(remaining.map((r) => r.id), [reminderB]);
+    });
+  });
+
+  group('active one-time reminder validation (01a2bd3e-fcd5)', () {
+    final fixedNow = DateTime(2026, 12, 29, 22, 29, 0);
+    final earlier = DateTime(2026, 12, 29, 22, 28, 59);
+    final exactNow = DateTime(2026, 12, 29, 22, 29, 0);
+    final future = DateTime(2026, 12, 29, 22, 30, 0);
+
+    ProviderContainer makeFixedNowContainer() {
+      final c = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(testDb),
+          notificationServiceProvider.overrideWithValue(gateway),
+          reminderNowProvider.overrideWithValue(() => fixedNow),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('pure helpers reject past and equal now, allow strictly future', () {
+      expect(
+        isActiveReminderTriggerAllowed(
+          earlier,
+          isRecurring: false,
+          now: fixedNow,
+        ),
+        isFalse,
+      );
+      expect(
+        isActiveReminderTriggerAllowed(
+          exactNow,
+          isRecurring: false,
+          now: fixedNow,
+        ),
+        isFalse,
+      );
+      expect(
+        isActiveReminderTriggerAllowed(
+          future,
+          isRecurring: false,
+          now: fixedNow,
+        ),
+        isTrue,
+      );
+      expect(
+        findPastOneTimeReminder(
+          [future, exactNow],
+          isRecurring: false,
+          now: fixedNow,
+        ),
+        exactNow,
+      );
+      expect(
+        findPastOneTimeReminder(
+          [earlier, exactNow],
+          isRecurring: true,
+          now: fixedNow,
+        ),
+        isNull,
+      );
+      expect(
+        () => requireFutureOneTimeReminder(
+          exactNow,
+          isRecurring: false,
+          now: fixedNow,
+        ),
+        throwsA(isA<PastReminderTriggerException>()),
+      );
+      expect(
+        () => requireFutureOneTimeReminder(
+          earlier,
+          isRecurring: true,
+          now: fixedNow,
+        ),
+        returnsNormally,
+      );
+    });
+
+    test('createReminderProvider rejects <= now for non-recurring todo', () async {
+      final c = makeFixedNowContainer();
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final todoId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'One-time',
+              dueDate: Value(future),
+            ),
+          );
+
+      for (final invalid in [earlier, exactNow]) {
+        await expectLater(
+          () => c.read(createReminderProvider)(
+            parentType: 'todo',
+            parentId: todoId,
+            triggerTime: invalid,
+          ),
+          throwsA(isA<PastReminderTriggerException>()),
+        );
+      }
+      expect(await testDb.select(testDb.reminders).get(), isEmpty);
+      expect(await testDb.select(testDb.syncOutbox).get(), isEmpty);
+
+      final id = await c.read(createReminderProvider)(
+        parentType: 'todo',
+        parentId: todoId,
+        triggerTime: future,
+      );
+      expect(id, greaterThan(0));
+      expect(await testDb.select(testDb.reminders).get(), hasLength(1));
+      expect(await testDb.select(testDb.syncOutbox).get(), hasLength(1));
+    });
+
+    test('createReminderProvider rejects <= now for non-recurring event', () async {
+      final c = makeFixedNowContainer();
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final eventId = await testDb
+          .into(testDb.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calId,
+              summary: 'Meeting',
+              startDt: future,
+              endDt: future.add(const Duration(hours: 1)),
+            ),
+          );
+
+      await expectLater(
+        () => c.read(createReminderProvider)(
+          parentType: 'event',
+          parentId: eventId,
+          triggerTime: exactNow,
+        ),
+        throwsA(isA<PastReminderTriggerException>()),
+      );
+      expect(await testDb.select(testDb.reminders).get(), isEmpty);
+      expect(await testDb.select(testDb.syncOutbox).get(), isEmpty);
+    });
+
+    test('recurring todo and event allow past anchor reminder trigger', () async {
+      final c = makeFixedNowContainer();
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final todoId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Daily todo',
+              dueDate: Value(exactNow),
+              rrule: const Value('FREQ=DAILY'),
+            ),
+          );
+      final eventId = await testDb
+          .into(testDb.events)
+          .insert(
+            EventsCompanion.insert(
+              calendarId: calId,
+              summary: 'Daily event',
+              startDt: exactNow,
+              endDt: exactNow.add(const Duration(hours: 1)),
+              rrule: const Value('FREQ=DAILY'),
+            ),
+          );
+
+      final todoReminderId = await c.read(createReminderProvider)(
+        parentType: 'todo',
+        parentId: todoId,
+        triggerTime: earlier,
+      );
+      final eventReminderId = await c.read(createReminderProvider)(
+        parentType: 'event',
+        parentId: eventId,
+        triggerTime: exactNow,
+      );
+      expect(todoReminderId, greaterThan(0));
+      expect(eventReminderId, greaterThan(0));
+    });
+
+    test('updateReminderProvider rejects <= now on one-time record only', () async {
+      final c = makeFixedNowContainer();
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final todoId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'One-time',
+              dueDate: Value(future),
+            ),
+          );
+      final reminderId = await c.read(createReminderProvider)(
+        parentType: 'todo',
+        parentId: todoId,
+        triggerTime: future,
+      );
+      final outboxBefore = await testDb.select(testDb.syncOutbox).get();
+
+      await expectLater(
+        () => c.read(updateReminderProvider)(reminderId, exactNow),
+        throwsA(isA<PastReminderTriggerException>()),
+      );
+      final row = await (testDb.select(
+        testDb.reminders,
+      )..where((t) => t.id.equals(reminderId))).getSingle();
+      expect(row.triggerTime, future);
+      expect(
+        (await testDb.select(testDb.syncOutbox).get()).length,
+        outboxBefore.length,
+      );
+
+      final nextFuture = future.add(const Duration(minutes: 5));
+      await c.read(updateReminderProvider)(reminderId, nextFuture);
+      final updated = await (testDb.select(
+        testDb.reminders,
+      )..where((t) => t.id.equals(reminderId))).getSingle();
+      expect(updated.triggerTime, nextFuture);
+    });
+
+    test('ReminderWriter.add remains unblocked for sync replay and restore', () async {
+      final calId = await testDb
+          .into(testDb.calendars)
+          .insert(CalendarsCompanion.insert(name: 'Test'));
+      final todoId = await testDb
+          .into(testDb.todos)
+          .insert(
+            TodosCompanion.insert(
+              calendarId: calId,
+              summary: 'Historical',
+              dueDate: Value(exactNow),
+            ),
+          );
+
+      final id = await RecordScope.run(
+        testDb,
+        (tx) => ReminderWriter.add(
+          testDb,
+          tx,
+          parentType: 'todo',
+          parentId: todoId,
+          triggerTime: earlier,
+        ),
+      );
+      expect(id, greaterThan(0));
     });
   });
 }

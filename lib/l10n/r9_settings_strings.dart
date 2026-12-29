@@ -377,6 +377,10 @@ class R9SettingsStrings {
     '恢复备份前请先退出同步账号，否则恢复内容不会上传并可能被云端覆盖。',
     'Sign out of sync before restoring a backup; otherwise restored changes will not upload and may be overwritten by the server.',
   );
+  String get restoreSyncCheckFailed => _t(
+    '无法确认当前同步状态，已取消恢复，请稍后重试。',
+    'Could not verify sync status. Restore was cancelled; please try again.',
+  );
   String get backupSummaryTitle => _t('备份内容', 'Backup contents');
   String get backupExportedAt => _t('导出于', 'Exported');
   String get remindersLabel => _t('提醒', 'Reminders');

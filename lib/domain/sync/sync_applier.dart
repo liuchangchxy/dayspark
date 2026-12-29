@@ -46,8 +46,18 @@ class SyncApplier {
   static final Expando<Map<String, SyncRecord>> _pendingTagAssociations =
       Expando<Map<String, SyncRecord>>('SyncApplier.pendingTagAssociations');
 
+  /// Child todos that arrived before the parent todo named by their
+  /// `parentSyncId`. Because `todos` has no `parentSyncId` column, parking
+  /// `childSyncId -> parentSyncId` per database lets a later parent apply
+  /// restore the link even from a fresh [SyncApplier] instance.
+  static final Expando<Map<String, String>> _pendingTodoParents =
+      Expando<Map<String, String>>('SyncApplier.pendingTodoParents');
+
   Map<String, SyncRecord> _pendingAssociations() =>
       _pendingTagAssociations[db] ??= <String, SyncRecord>{};
+
+  Map<String, String> _pendingTodoParentMap() =>
+      _pendingTodoParents[db] ??= <String, String>{};
 
   /// Returns false when the record is malformed or is a tombstone with no
   /// local row (nothing to soft-delete); such records are skipped instead
@@ -331,6 +341,7 @@ class SyncApplier {
       previousReference: existing?.startDt,
     );
     await _relinkReminders('event', record.id);
+    await _relinkAttachments('event', record.id);
     return AppliedRemote(duplicate: fold);
   }
 
@@ -341,6 +352,7 @@ class SyncApplier {
     )..where((t) => t.syncId.equals(record.id))).getSingleOrNull();
 
     if (record.deleted) {
+      _pendingTodoParentMap().remove(record.id);
       if (payload['hardDelete'] == true) {
         final applied = await TodoWriter.applyRemoteHardDelete(
           db,
@@ -395,7 +407,15 @@ class SyncApplier {
       }
     }
 
+    final spaceId = _normalizedTodoSpace(
+      optionalString(payload['spaceId']) ??
+          existing?.spaceId ??
+          personalSpaceSlug,
+    );
     var parentId = existing?.parentId;
+    if (existing != null && parentId == existing.id) {
+      parentId = null;
+    }
     if (payload.containsKey('parentSyncId')) {
       final raw = payload['parentSyncId'];
       if (raw == null) {
@@ -403,18 +423,41 @@ class SyncApplier {
         // old local link in place made the two devices' trees diverge
         // permanently because the next remote payload keeps the null.
         parentId = null;
+        _pendingTodoParentMap().remove(record.id);
       } else if (raw is String) {
-        final parent = await (db.select(
-          db.todos,
-        )..where((t) => t.syncId.equals(raw))).getSingleOrNull();
-        // Parent not on this device yet → keep the child top-level rather
-        // than dangling a local integer id that means nothing here. When the
-        // row already has a local parent link (the parent was rekeyed by an
-        // S-10 duplicate fold), keep it: the link is still valid locally.
-        if (parent != null) {
-          parentId = parent.id;
-        } else if (existing == null) {
+        if (raw.isEmpty) {
           parentId = null;
+          _pendingTodoParentMap().remove(record.id);
+        } else if (raw == record.id) {
+          debugPrint('sync applier: ignore self-loop parent link ${record.id}');
+          _pendingTodoParentMap().remove(record.id);
+        } else {
+          final parent = await (db.select(
+            db.todos,
+          )..where((t) => t.syncId.equals(raw))).getSingleOrNull();
+          // Parent not on this device yet → park the mapping and keep the
+          // child top-level (or preserve an existing local link from an S-10
+          // duplicate fold) until the parent lands.
+          if (parent != null) {
+            _pendingTodoParentMap().remove(record.id);
+            if (_normalizedTodoSpace(parent.spaceId) != spaceId) {
+              debugPrint(
+                'sync applier: ignore cross-space parent link '
+                '${record.id} ($spaceId) -> $raw (${parent.spaceId})',
+              );
+            } else if (await _wouldCreateTodoCycle(existing?.id, parent.id)) {
+              debugPrint(
+                'sync applier: ignore cyclic parent link ${record.id} -> $raw',
+              );
+            } else {
+              parentId = parent.id;
+            }
+          } else {
+            _pendingTodoParentMap()[record.id] = raw;
+            if (existing == null) {
+              parentId = null;
+            }
+          }
         }
       }
     }
@@ -443,7 +486,7 @@ class SyncApplier {
         ? normalizeAiAutonomyReasonRead(payload['aiAutonomyReason'])
         : normalizeAiAutonomyReasonRead(existing?.aiAutonomyReason);
     final rawDue = parseIso(payload['dueDate']);
-    final dueHasTime = payload['dueHasTime'] as bool?;
+    final dueHasTime = optionalBool(payload['dueHasTime']);
     final dueDate = resolveDueFromWire(rawDue, explicit: dueHasTime);
     final companion = TodosCompanion(
       calendarId: Value(
@@ -476,11 +519,7 @@ class SyncApplier {
       updatedAt: Value(parseIso(payload['updatedAt']) ?? record.serverTs),
       sortOrder: Value(optionalInt(payload['sortOrder']) ?? 0),
       parentId: Value(parentId),
-      spaceId: Value(
-        optionalString(payload['spaceId']) ??
-            existing?.spaceId ??
-            personalSpaceSlug,
-      ),
+      spaceId: Value(spaceId),
       createdBy: Value(
         optionalString(payload['createdBy']) ??
             existing?.createdBy ??
@@ -518,7 +557,15 @@ class SyncApplier {
     await (db.update(db.taskInstanceStates)
           ..where((row) => row.todoSyncId.equals(record.id)))
         .write(TaskInstanceStatesCompanion(todoId: Value(appliedTodo?.id)));
+    if (appliedTodo != null) {
+      await _relinkChildTodos(
+        record.id,
+        appliedTodo.id,
+        parentSpaceId: _normalizedTodoSpace(appliedTodo.spaceId),
+      );
+    }
     await _relinkReminders('todo', record.id);
+    await _relinkAttachments('todo', record.id);
     return AppliedRemote(duplicate: fold);
   }
 
@@ -638,6 +685,134 @@ class SyncApplier {
       ),
     );
     return const AppliedRemote();
+  }
+
+  /// Returns true when linking [childLocalId] under [candidateParentId] would
+  /// form a self-loop or an ancestor cycle (or walks into a pre-existing loop).
+  Future<bool> _wouldCreateTodoCycle(
+    int? childLocalId,
+    int candidateParentId,
+  ) async {
+    if (childLocalId == null) return false;
+    final visited = <int>{childLocalId};
+    int? currentId = candidateParentId;
+    while (currentId != null) {
+      if (!visited.add(currentId)) return true;
+      final row = await (db.select(
+        db.todos,
+      )..where((t) => t.id.equals(currentId!))).getSingleOrNull();
+      currentId = row?.parentId;
+    }
+    return false;
+  }
+
+  String _normalizedTodoSpace(String? raw) {
+    final trimmed = raw?.trim();
+    return (trimmed == null || trimmed.isEmpty)
+        ? personalSpaceSlug
+        : trimmed;
+  }
+
+  /// Re-links child todos that arrived before this parent todo.
+  Future<void> _relinkChildTodos(
+    String parentSyncId,
+    int parentLocalId, {
+    required String parentSpaceId,
+  }) async {
+    final pending = _pendingTodoParentMap();
+    if (pending.isEmpty) return;
+    final normalizedParentSpace = _normalizedTodoSpace(parentSpaceId);
+    final childSyncIds = [
+      for (final entry in pending.entries)
+        if (entry.value == parentSyncId) entry.key,
+    ];
+    for (final childSyncId in childSyncIds) {
+      final child = await (db.select(
+        db.todos,
+      )..where((row) => row.syncId.equals(childSyncId))).getSingleOrNull();
+      if (child == null) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      // Do not overwrite a local re-parenting or an uncommitted local edit.
+      if (child.parentId != null && child.parentId != parentLocalId) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      final pendingLocalEdit = await (db.select(db.syncOutbox)
+            ..where(
+              (row) =>
+                  row.type.equals(RecordType.todo.wireName) &
+                  row.recordId.equals(childSyncId),
+            )
+            ..limit(1))
+          .getSingleOrNull();
+      if (pendingLocalEdit != null) {
+        pending.remove(childSyncId);
+        continue;
+      }
+      if (_normalizedTodoSpace(child.spaceId) != normalizedParentSpace) {
+        debugPrint(
+          'sync applier: skip cross-space parent link '
+          '$childSyncId (${child.spaceId}) -> $parentSyncId ($normalizedParentSpace)',
+        );
+        pending.remove(childSyncId);
+        continue;
+      }
+      if (await _wouldCreateTodoCycle(child.id, parentLocalId)) {
+        debugPrint(
+          'sync applier: skip cyclic parent link $childSyncId -> $parentSyncId',
+        );
+        pending.remove(childSyncId);
+        continue;
+      }
+      if (child.parentId != parentLocalId) {
+        await (db.update(
+          db.todos,
+        )..where((row) => row.id.equals(child.id))).write(
+          TodosCompanion(parentId: Value(parentLocalId)),
+        );
+      }
+      pending.remove(childSyncId);
+    }
+  }
+
+  /// Re-links attachments that arrived before their event/todo parent.
+  Future<void> _relinkAttachments(
+    String parentType,
+    String parentSyncId,
+  ) async {
+    if (parentSyncId.isEmpty) return;
+    final int parentId;
+    if (parentType == 'event') {
+      final event = await (db.select(
+        db.events,
+      )..where((row) => row.syncId.equals(parentSyncId))).getSingleOrNull();
+      if (event == null) return;
+      parentId = event.id;
+    } else {
+      final todo = await (db.select(
+        db.todos,
+      )..where((row) => row.syncId.equals(parentSyncId))).getSingleOrNull();
+      if (todo == null) return;
+      parentId = todo.id;
+    }
+
+    final rows =
+        await (db.select(db.attachments)..where(
+              (row) =>
+                  row.parentType.equals(parentType) &
+                  row.parentSyncId.equals(parentSyncId) &
+                  row.parentId.equals(parentId).not(),
+            ))
+            .get();
+    for (final row in rows) {
+      await (db.update(
+        db.attachments,
+      )..where((a) => a.id.equals(row.id))).write(
+        AttachmentsCompanion(parentId: Value(parentId)),
+      );
+    }
   }
 
   /// A reminder can be pulled before the todo/event it belongs to. It is

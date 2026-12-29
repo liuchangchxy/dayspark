@@ -298,14 +298,103 @@ class BackupService {
   /// summary is why the confirm can be an informed question, and why the UI
   /// cannot call a package "complete" when it was written before planning and
   /// instance state existed.
+  static List<Map<String, dynamic>> _rows(
+    Map<String, dynamic> data,
+    String key,
+  ) {
+    final raw = data[key];
+    if (raw == null) return const <Map<String, dynamic>>[];
+    if (raw is! List) {
+      throw FormatException('backup field "$key" must be a list');
+    }
+    final result = <Map<String, dynamic>>[];
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      if (item is! Map) {
+        throw FormatException('backup field "$key"[$i] must be an object');
+      }
+      result.add(
+        item is Map<String, dynamic> ? item : Map<String, dynamic>.from(item),
+      );
+    }
+    return result;
+  }
+
+  static int _reqInt(Map<String, dynamic> row, String table, String key) {
+    final value = row[key];
+    if (value is int) return value;
+    throw FormatException('backup $table.$key must be an integer');
+  }
+
+  static int? _optInt(Map<String, dynamic> row, String table, String key) {
+    final value = row[key];
+    if (value == null) return null;
+    if (value is int) return value;
+    throw FormatException('backup $table.$key must be an integer');
+  }
+
+  static String _reqString(
+    Map<String, dynamic> row,
+    String table,
+    String key,
+  ) {
+    final value = row[key];
+    if (value is String) return value;
+    throw FormatException('backup $table.$key must be a string');
+  }
+
+  static String? _optString(
+    Map<String, dynamic> row,
+    String table,
+    String key,
+  ) {
+    final value = row[key];
+    if (value == null) return null;
+    if (value is String) return value;
+    throw FormatException('backup $table.$key must be a string');
+  }
+
+  static bool? _optBool(Map<String, dynamic> row, String table, String key) {
+    final value = row[key];
+    if (value == null) return null;
+    if (value is bool) return value;
+    throw FormatException('backup $table.$key must be a boolean');
+  }
+
+  static DateTime _reqDateTime(
+    Map<String, dynamic> row,
+    String table,
+    String key,
+  ) {
+    final raw = _reqString(row, table, key);
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) {
+      throw FormatException('backup $table.$key is not a valid ISO-8601 date');
+    }
+    return parsed.toUtc();
+  }
+
+  static DateTime? _optDateTime(
+    Map<String, dynamic> row,
+    String table,
+    String key,
+  ) {
+    final raw = _optString(row, table, key);
+    if (raw == null) return null;
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) {
+      throw FormatException('backup $table.$key is not a valid ISO-8601 date');
+    }
+    return parsed.toUtc();
+  }
+
   static BackupSummary inspect(Map<String, dynamic> data) {
-    int count(String key) => (data[key] as List<dynamic>? ?? []).length;
+    int count(String key) => _rows(data, key).length;
     bool isDeleted(Map<String, dynamic> row) => row['deletedAt'] != null;
-    final version = data['version'] as int? ?? 1;
-    final todos = (data['todos'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>();
-    final events = (data['events'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>();
+    final version = _optInt(data, 'backup', 'version') ?? 1;
+    final exportedAtRaw = _optString(data, 'backup', 'exportedAt');
+    final todos = _rows(data, 'todos');
+    final events = _rows(data, 'events');
     final trashedTodos = todos.where(isDeleted).length;
     final trashedEvents = events.where(isDeleted).length;
     final unfinishedTodos = todos
@@ -318,9 +407,7 @@ class BackupService {
         .length;
     return BackupSummary(
       version: version,
-      exportedAt: DateTime.tryParse(
-        data['exportedAt'] as String? ?? '',
-      )?.toLocal(),
+      exportedAt: DateTime.tryParse(exportedAtRaw ?? '')?.toLocal(),
       calendars: count('calendars'),
       events: events.length,
       todos: todos.length,
@@ -370,8 +457,9 @@ class BackupService {
     archive.addFile(ArchiveFile(dbEntryName, json.length, json));
     final attachments = await _db.select(_db.attachments).get();
     for (final a in attachments) {
-      final bytes = await _files.read(a.filePath);
-      if (bytes == null) continue;
+      final local = await _files.readOwned(a.filePath);
+      if (local == null) continue;
+      final bytes = local.bytes;
       archive.addFile(
         ArchiveFile(
           attachmentEntryName(id: a.id, syncId: a.syncId, fileName: a.fileName),
@@ -447,8 +535,7 @@ class BackupService {
       final stagedFiles = <_StagedAttachment>[];
       try {
       await _db.transaction(() async {
-      List<Map<String, dynamic>> rows(String key) =>
-          (data[key] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+      List<Map<String, dynamic>> rows(String key) => _rows(data, key);
 
       // ---------------------------------------------------------------- ids
       final localCalendars = await _db.select(_db.calendars).get();
@@ -572,27 +659,30 @@ class BackupService {
         final rawSlug = sp['slug'];
         final slug = rawSlug is String ? normalizeSpaceSlug(rawSlug) : null;
         if (slug == null || isBuiltInSpaceSlug(slug)) continue;
-        final backupId = sp['id'] as int?;
-        final syncId = sp['syncId'] as String?;
+        final backupId = _optInt(sp, 'spaces', 'id');
+        final syncId = _optString(sp, 'spaces', 'syncId');
         final now = DateTime.now();
-        final name = (sp['name'] as String?)?.trim();
+        final name = _optString(sp, 'spaces', 'name')?.trim();
         final companion = SpacesCompanion(
           slug: Value(slug),
           name: Value(name == null || name.isEmpty ? slug : name),
-          description: Value(sp['description'] as String?),
+          description: Value(_optString(sp, 'spaces', 'description')),
           kind: const Value('project'),
-          color: Value(sp['color'] as String? ?? '#5F7183'),
-          sortOrder: Value(sp['sortOrder'] as int? ?? 2),
+          color: Value(_optString(sp, 'spaces', 'color') ?? '#5F7183'),
+          sortOrder: Value(_optInt(sp, 'spaces', 'sortOrder') ?? 2),
           createdAt: Value(
-            DateTime.tryParse(sp['createdAt'] as String? ?? '')?.toUtc() ??
+            DateTime.tryParse(_optString(sp, 'spaces', 'createdAt') ?? '')
+                    ?.toUtc() ??
                 now,
           ),
           updatedAt: Value(
-            DateTime.tryParse(sp['updatedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.tryParse(_optString(sp, 'spaces', 'updatedAt') ?? '')
+                    ?.toUtc() ??
                 now,
           ),
           deletedAt: Value(
-            DateTime.tryParse(sp['deletedAt'] as String? ?? '')?.toUtc(),
+            DateTime.tryParse(_optString(sp, 'spaces', 'deletedAt') ?? '')
+                ?.toUtc(),
           ),
           syncId: Value(syncId),
         );
@@ -635,9 +725,11 @@ class BackupService {
       int? fallbackDefaultIndex() {
         if (backupCalendars.isEmpty) return null;
         var bestIndex = 0;
-        var bestSort = backupCalendars[0]['sortOrder'] as int? ?? 0;
+        var bestSort =
+            _optInt(backupCalendars[0], 'calendars', 'sortOrder') ?? 0;
         for (var i = 1; i < backupCalendars.length; i++) {
-          final sort = backupCalendars[i]['sortOrder'] as int? ?? 0;
+          final sort =
+              _optInt(backupCalendars[i], 'calendars', 'sortOrder') ?? 0;
           if (sort < bestSort) {
             bestSort = sort;
             bestIndex = i;
@@ -668,16 +760,16 @@ class BackupService {
       }
 
       int? legacyMatchIdFor(Map<String, dynamic> c) {
-        final backupId = c['id'] as int;
-        final syncId = c['syncId'] as String?;
+        final backupId = _reqInt(c, 'calendars', 'id');
+        final syncId = _optString(c, 'calendars', 'syncId');
         if (syncId != null) return null;
         // Legacy local-only calendars have no syncId. Recognising an
         // unedited same-id match by identity fields avoids a duplicate without
         // treating two unrelated same-id calendars as one.
         final local = calendarById[backupId];
         if (local == null || local.syncId != null) return null;
-        final color = c['color'] as String? ?? '#2563EB';
-        final timezone = c['timezone'] as String? ?? 'UTC';
+        final color = _optString(c, 'calendars', 'color') ?? '#2563EB';
+        final timezone = _optString(c, 'calendars', 'timezone') ?? 'UTC';
         return local.name == c['name'] &&
                 local.color == color &&
                 local.timezone == timezone
@@ -700,8 +792,8 @@ class BackupService {
 
       for (var i = 0; i < backupCalendars.length; i++) {
         final c = backupCalendars[i];
-        final backupId = c['id'] as int;
-        final syncId = c['syncId'] as String?;
+        final backupId = _reqInt(c, 'calendars', 'id');
+        final syncId = _optString(c, 'calendars', 'syncId');
         final match = i == seedReuseIndex && seedCalendar != null
             ? seedCalendar.id
             : (syncId == null ? legacyMatchIdFor(c) : calendarBySync[syncId]);
@@ -710,11 +802,11 @@ class BackupService {
             ? i == targetDefaultIndex
             : (matchedLocal?.isDefault ?? false);
         final companion = CalendarsCompanion(
-          name: Value(c['name'] as String),
-          color: Value(c['color'] as String? ?? '#2563EB'),
-          timezone: Value(c['timezone'] as String? ?? 'UTC'),
-          isActive: Value(c['isActive'] as bool? ?? true),
-          sortOrder: Value(c['sortOrder'] as int? ?? 0),
+          name: Value(_reqString(c, 'calendars', 'name')),
+          color: Value(_optString(c, 'calendars', 'color') ?? '#2563EB'),
+          timezone: Value(_optString(c, 'calendars', 'timezone') ?? 'UTC'),
+          isActive: Value(_optBool(c, 'calendars', 'isActive') ?? true),
+          sortOrder: Value(_optInt(c, 'calendars', 'sortOrder') ?? 0),
           isDefault: Value(isDefault),
           syncId: Value(syncId),
         );
@@ -738,11 +830,11 @@ class BackupService {
 
       // ---------------------------------------------------------------- tags
       for (final tg in rows('tags')) {
-        final backupId = tg['id'] as int;
-        final syncId = tg['syncId'] as String?;
+        final backupId = _reqInt(tg, 'tags', 'id');
+        final syncId = _optString(tg, 'tags', 'syncId');
         final companion = TagsCompanion(
-          name: Value(tg['name'] as String),
-          color: Value(tg['color'] as String? ?? '#6B7280'),
+          name: Value(_reqString(tg, 'tags', 'name')),
+          color: Value(_optString(tg, 'tags', 'color') ?? '#6B7280'),
           syncId: Value(syncId),
         );
         final match = syncId == null ? null : tagBySync[syncId];
@@ -766,32 +858,28 @@ class BackupService {
 
       // -------------------------------------------------------------- events
       for (final e in rows('events')) {
-        final backupId = e['id'] as int;
-        final mappedCalendar = calendarMap[e['calendarId'] as int];
+        final backupId = _reqInt(e, 'events', 'id');
+        final mappedCalendar = calendarMap[_reqInt(e, 'events', 'calendarId')];
         if (mappedCalendar == null) continue;
-        final syncId = e['syncId'] as String?;
-        final isAllDay = e['isAllDay'] as bool? ?? false;
-        final rawStart = DateTime.parse(e['startDt'] as String).toUtc();
-        final rawEnd = DateTime.parse(e['endDt'] as String).toUtc();
+        final syncId = _optString(e, 'events', 'syncId');
+        final isAllDay = _optBool(e, 'events', 'isAllDay') ?? false;
+        final rawStart = _reqDateTime(e, 'events', 'startDt');
+        final rawEnd = _reqDateTime(e, 'events', 'endDt');
         final companion = EventsCompanion(
           calendarId: Value(mappedCalendar),
-          summary: Value(e['summary'] as String),
-          description: Value(e['description'] as String?),
+          summary: Value(_reqString(e, 'events', 'summary')),
+          description: Value(_optString(e, 'events', 'description')),
           startDt: Value(isAllDay ? civilDateFromInstant(rawStart)! : rawStart),
           endDt: Value(isAllDay ? civilDateFromInstant(rawEnd)! : rawEnd),
-          isAllDay: Value(e['isAllDay'] as bool? ?? false),
-          location: Value(e['location'] as String?),
-          rrule: Value(e['rrule'] as String?),
+          isAllDay: Value(isAllDay),
+          location: Value(_optString(e, 'events', 'location')),
+          rrule: Value(_optString(e, 'events', 'rrule')),
           // Excluding one occurrence is a user decision about the series;
           // a backup that drops it resurrects the occurrence on restore.
-          exdates: Value(e['exdates'] as String?),
-          deletedAt: Value(
-            e['deletedAt'] == null
-                ? null
-                : DateTime.parse(e['deletedAt'] as String).toUtc(),
-          ),
+          exdates: Value(_optString(e, 'events', 'exdates')),
+          deletedAt: Value(_optDateTime(e, 'events', 'deletedAt')),
           syncId: Value(syncId),
-          icsUid: Value(e['icsUid'] as String?),
+          icsUid: Value(_optString(e, 'events', 'icsUid')),
         );
         final match = syncId == null ? null : eventBySync[syncId];
         final int targetId;
@@ -815,75 +903,73 @@ class BackupService {
       // --------------------------------------------------------------- todos
       final pendingParents = <(int, int)>[];
       for (final t in rows('todos')) {
-        final backupId = t['id'] as int;
-        final mappedCalendar = calendarMap[t['calendarId'] as int];
+        final backupId = _reqInt(t, 'todos', 'id');
+        final mappedCalendar = calendarMap[_reqInt(t, 'todos', 'calendarId')];
         if (mappedCalendar == null) continue;
-        final syncId = t['syncId'] as String?;
+        final syncId = _optString(t, 'todos', 'syncId');
         // R9.1 §53: read-boundary tolerant; an unjudged task has no reason,
         // and older backups without the keys restore as null.
         final aiAutonomy = normalizeAiAutonomyRead(t['aiAutonomy']);
         final aiAutonomyReason = aiAutonomy == null
             ? null
             : normalizeAiAutonomyReasonRead(t['aiAutonomyReason']);
-        final dueHasTime = t['dueHasTime'] as bool?;
-        final rawDue = t['dueDate'] == null
-            ? null
-            : DateTime.parse(t['dueDate'] as String).toUtc();
+        final dueHasTime = _optBool(t, 'todos', 'dueHasTime');
+        final rawDue = _optDateTime(t, 'todos', 'dueDate');
         final resolvedDue = resolveDueFromWire(rawDue, explicit: dueHasTime);
         final companion = TodosCompanion(
           calendarId: Value(mappedCalendar),
-          summary: Value(t['summary'] as String),
-          description: Value(t['description'] as String?),
+          summary: Value(_reqString(t, 'todos', 'summary')),
+          description: Value(_optString(t, 'todos', 'description')),
           dueDate: Value(resolvedDue),
-          startDate: Value(
-            t['startDate'] == null
-                ? null
-                : DateTime.parse(t['startDate'] as String).toUtc(),
+          startDate: Value(_optDateTime(t, 'todos', 'startDate')),
+          status: Value(_optString(t, 'todos', 'status') ?? 'NEEDS-ACTION'),
+          completedAt: Value(_optDateTime(t, 'todos', 'completedAt')),
+          priority: Value(_optInt(t, 'todos', 'priority') ?? 0),
+          rrule: Value(_optString(t, 'todos', 'rrule')),
+          recurrenceAnchorSource: Value(
+            _optString(t, 'todos', 'recurrenceAnchorSource'),
           ),
-          status: Value(t['status'] as String? ?? 'NEEDS-ACTION'),
-          completedAt: Value(
-            t['completedAt'] == null
-                ? null
-                : DateTime.parse(t['completedAt'] as String).toUtc(),
+          recurrenceValueType: Value(
+            _optString(t, 'todos', 'recurrenceValueType'),
           ),
-          priority: Value(t['priority'] as int? ?? 0),
-          rrule: Value(t['rrule'] as String?),
-          recurrenceAnchorSource: Value(t['recurrenceAnchorSource'] as String?),
-          recurrenceValueType: Value(t['recurrenceValueType'] as String?),
-          recurrenceAnchorValue: Value(t['recurrenceAnchorValue'] as String?),
-          recurrenceTimeZone: Value(t['recurrenceTimeZone'] as String?),
-          recurrenceRule: Value(t['recurrenceRule'] as String?),
-          recurrenceLegacyState: Value(t['recurrenceLegacyState'] as String?),
-          recurrenceEvidence: Value(t['recurrenceEvidence'] as String?),
-          recurrenceRevision: Value(t['recurrenceRevision'] as int? ?? 0),
-          percentComplete: Value(t['percentComplete'] as int? ?? 0),
+          recurrenceAnchorValue: Value(
+            _optString(t, 'todos', 'recurrenceAnchorValue'),
+          ),
+          recurrenceTimeZone: Value(
+            _optString(t, 'todos', 'recurrenceTimeZone'),
+          ),
+          recurrenceRule: Value(_optString(t, 'todos', 'recurrenceRule')),
+          recurrenceLegacyState: Value(
+            _optString(t, 'todos', 'recurrenceLegacyState'),
+          ),
+          recurrenceEvidence: Value(
+            _optString(t, 'todos', 'recurrenceEvidence'),
+          ),
+          recurrenceRevision: Value(
+            _optInt(t, 'todos', 'recurrenceRevision') ?? 0,
+          ),
+          percentComplete: Value(_optInt(t, 'todos', 'percentComplete') ?? 0),
           effortMinutes: Value(
-            normalizeEffortMinutes(t['effortMinutes'] as int?),
+            normalizeEffortMinutes(_optInt(t, 'todos', 'effortMinutes')),
           ),
-          dueHasTime: Value(t['dueHasTime'] as bool?),
+          dueHasTime: Value(dueHasTime),
           completionReversibleUntil: Value(
-            t['completionReversibleUntil'] == null
-                ? null
-                : DateTime.parse(
-                    t['completionReversibleUntil'] as String,
-                  ).toUtc(),
+            _optDateTime(t, 'todos', 'completionReversibleUntil'),
           ),
-          sortOrder: Value(t['sortOrder'] as int? ?? 0),
-          deletedAt: Value(
-            t['deletedAt'] == null
-                ? null
-                : DateTime.parse(t['deletedAt'] as String).toUtc(),
-          ),
+          sortOrder: Value(_optInt(t, 'todos', 'sortOrder') ?? 0),
+          deletedAt: Value(_optDateTime(t, 'todos', 'deletedAt')),
           syncId: Value(syncId),
-          icsUid: Value(t['icsUid'] as String?),
+          icsUid: Value(_optString(t, 'todos', 'icsUid')),
           spaceId: Value(
             switch (t['spaceId']) {
               final String raw when knownSpaceSlugs.contains(raw) => raw,
               _ => personalSpaceSlug,
             },
           ),
-          createdBy: Value(t['createdBy'] as String? ?? 'human'),
-          lastModifiedBy: Value(t['lastModifiedBy'] as String? ?? 'human'),
+          createdBy: Value(_optString(t, 'todos', 'createdBy') ?? 'human'),
+          lastModifiedBy: Value(
+            _optString(t, 'todos', 'lastModifiedBy') ?? 'human',
+          ),
           aiAutonomy: Value(aiAutonomy),
           aiAutonomyReason: Value(aiAutonomyReason),
           // Parent links are remapped after every todo exists.
@@ -906,7 +992,7 @@ class BackupService {
           todoIds.add(targetId);
         }
         todoMap[backupId] = targetId;
-        final parentId = t['parentId'] as int?;
+        final parentId = _optInt(t, 'todos', 'parentId');
         if (parentId != null) pendingParents.add((targetId, parentId));
       }
       for (final (childId, oldParentId) in pendingParents) {
@@ -918,9 +1004,9 @@ class BackupService {
 
       // ----------------------------------------------------------- reminders
       for (final r in rows('reminders')) {
-        final backupId = r['id'] as int;
-        final parentType = r['parentType'] as String;
-        final parentSyncId = r['parentSyncId'] as String?;
+        final backupId = _reqInt(r, 'reminders', 'id');
+        final parentType = _reqString(r, 'reminders', 'parentType');
+        final parentSyncId = _optString(r, 'reminders', 'parentSyncId');
         int? mappedParent;
         if (parentSyncId != null && parentSyncId.isNotEmpty) {
           mappedParent = parentType == 'event'
@@ -928,18 +1014,16 @@ class BackupService {
               : todoBySync[parentSyncId];
         }
         mappedParent ??= parentType == 'event'
-            ? eventMap[r['parentId'] as int]
-            : todoMap[r['parentId'] as int];
+            ? eventMap[_reqInt(r, 'reminders', 'parentId')]
+            : todoMap[_reqInt(r, 'reminders', 'parentId')];
         if (mappedParent == null) continue;
-        final syncId = r['syncId'] as String?;
+        final syncId = _optString(r, 'reminders', 'syncId');
         final companion = RemindersCompanion(
           parentType: Value(parentType),
           parentId: Value(mappedParent),
-          triggerTime: Value(
-            DateTime.parse(r['triggerTime'] as String).toUtc(),
-          ),
-          offsetSeconds: Value(r['offsetSeconds'] as int?),
-          isTriggered: Value(r['isTriggered'] as bool? ?? false),
+          triggerTime: Value(_reqDateTime(r, 'reminders', 'triggerTime')),
+          offsetSeconds: Value(_optInt(r, 'reminders', 'offsetSeconds')),
+          isTriggered: Value(_optBool(r, 'reminders', 'isTriggered') ?? false),
           syncId: Value(syncId),
           parentSyncId: Value(parentSyncId),
         );
@@ -960,8 +1044,8 @@ class BackupService {
 
       // ---------------------------------------------------------- tag links
       for (final et in rows('eventTags')) {
-        final eventId = eventMap[et['eventId'] as int];
-        final tagId = tagMap[et['tagId'] as int];
+        final eventId = eventMap[_reqInt(et, 'eventTags', 'eventId')];
+        final tagId = tagMap[_reqInt(et, 'eventTags', 'tagId')];
         if (eventId == null || tagId == null) continue;
         await _db
             .into(_db.eventTags)
@@ -969,13 +1053,13 @@ class BackupService {
               EventTagsCompanion(
                 eventId: Value(eventId),
                 tagId: Value(tagId),
-                syncId: Value(et['syncId'] as String?),
+                syncId: Value(_optString(et, 'eventTags', 'syncId')),
               ),
             );
       }
       for (final tt in rows('todoTags')) {
-        final todoId = todoMap[tt['todoId'] as int];
-        final tagId = tagMap[tt['tagId'] as int];
+        final todoId = todoMap[_reqInt(tt, 'todoTags', 'todoId')];
+        final tagId = tagMap[_reqInt(tt, 'todoTags', 'tagId')];
         if (todoId == null || tagId == null) continue;
         await _db
             .into(_db.todoTags)
@@ -983,31 +1067,35 @@ class BackupService {
               TodoTagsCompanion(
                 todoId: Value(todoId),
                 tagId: Value(tagId),
-                syncId: Value(tt['syncId'] as String?),
+                syncId: Value(_optString(tt, 'todoTags', 'syncId')),
               ),
             );
       }
 
       // ---------------------------------------------------- task allocations
       for (final a in rows('taskAllocations')) {
-        final backupId = a['id'] as int;
-        final oldTodoId = a['todoId'] as int?;
-        final todoSyncId = a['todoSyncId'] as String?;
+        final backupId = _reqInt(a, 'taskAllocations', 'id');
+        final oldTodoId = _optInt(a, 'taskAllocations', 'todoId');
+        final todoSyncId = _optString(a, 'taskAllocations', 'todoSyncId');
         final mappedTodo =
             (oldTodoId == null ? null : todoMap[oldTodoId]) ??
             ((todoSyncId != null && todoSyncId.isNotEmpty)
                 ? todoBySync[todoSyncId]
                 : null);
-        final syncId = a['syncId'] as String?;
+        final syncId = _optString(a, 'taskAllocations', 'syncId');
         final companion = TaskAllocationsCompanion(
           todoId: Value(mappedTodo),
           todoSyncId: Value(todoSyncId),
-          occurrenceId: Value(a['occurrenceId'] as String?),
-          startAt: Value(DateTime.parse(a['startAt'] as String).toUtc()),
-          endAt: Value(DateTime.parse(a['endAt'] as String).toUtc()),
-          state: Value(a['state'] as String? ?? 'active'),
-          createdBy: Value(a['createdBy'] as String? ?? 'human'),
-          lastModifiedBy: Value(a['lastModifiedBy'] as String? ?? 'human'),
+          occurrenceId: Value(_optString(a, 'taskAllocations', 'occurrenceId')),
+          startAt: Value(_reqDateTime(a, 'taskAllocations', 'startAt')),
+          endAt: Value(_reqDateTime(a, 'taskAllocations', 'endAt')),
+          state: Value(_optString(a, 'taskAllocations', 'state') ?? 'active'),
+          createdBy: Value(
+            _optString(a, 'taskAllocations', 'createdBy') ?? 'human',
+          ),
+          lastModifiedBy: Value(
+            _optString(a, 'taskAllocations', 'lastModifiedBy') ?? 'human',
+          ),
           syncId: Value(syncId),
         );
         final match = syncId == null ? null : allocationBySync[syncId];
@@ -1029,11 +1117,15 @@ class BackupService {
 
       // ------------------------------------------------ task instance states
       for (final i in rows('taskInstanceStates')) {
-        final backupId = i['id'] as int;
-        final syncId = i['syncId'] as String;
-        final todoSyncId = i['todoSyncId'] as String;
-        final occurrenceId = i['occurrenceId'] as String;
-        final oldTodoId = i['todoId'] as int?;
+        final backupId = _reqInt(i, 'taskInstanceStates', 'id');
+        final syncId = _reqString(i, 'taskInstanceStates', 'syncId');
+        final todoSyncId = _reqString(i, 'taskInstanceStates', 'todoSyncId');
+        final occurrenceId = _reqString(
+          i,
+          'taskInstanceStates',
+          'occurrenceId',
+        );
+        final oldTodoId = _optInt(i, 'taskInstanceStates', 'todoId');
         final mappedTodo =
             (oldTodoId == null ? null : todoMap[oldTodoId]) ??
             todoBySync[todoSyncId];
@@ -1042,13 +1134,13 @@ class BackupService {
           todoSyncId: Value(todoSyncId),
           todoId: Value(mappedTodo),
           occurrenceId: Value(occurrenceId),
-          status: Value(i['status'] as String? ?? 'completed'),
-          completedAt: Value(
-            i['completedAt'] == null
-                ? null
-                : DateTime.parse(i['completedAt'] as String).toUtc(),
+          status: Value(
+            _optString(i, 'taskInstanceStates', 'status') ?? 'completed',
           ),
-          updatedAt: Value(DateTime.parse(i['updatedAt'] as String).toUtc()),
+          completedAt: Value(
+            _optDateTime(i, 'taskInstanceStates', 'completedAt'),
+          ),
+          updatedAt: Value(_reqDateTime(i, 'taskInstanceStates', 'updatedAt')),
         );
         final match =
             instanceBySync[syncId] ??
@@ -1074,7 +1166,7 @@ class BackupService {
       // always restore as new rows, reusing the backup id only when it is free.
       final templateNow = DateTime.now().toUtc();
       for (final tpl in rows('todoTemplates')) {
-        final title = (tpl['title'] as String? ?? '').trim();
+        final title = (_optString(tpl, 'todoTemplates', 'title') ?? '').trim();
         if (title.isEmpty) continue;
         final rawCalendarId = tpl['calendarId'];
         final mappedCalendar = rawCalendarId is int
@@ -1085,15 +1177,21 @@ class BackupService {
             : templateNow;
         final companion = TodoTemplatesCompanion(
           title: Value(title),
-          notes: Value(tpl['notes'] as String?),
-          priority: Value(tpl['priority'] as int? ?? 0),
+          notes: Value(_optString(tpl, 'todoTemplates', 'notes')),
+          priority: Value(_optInt(tpl, 'todoTemplates', 'priority') ?? 0),
           effortMinutes: Value(
-            normalizeEffortMinutes(tpl['effortMinutes'] as int?),
+            normalizeEffortMinutes(
+              _optInt(tpl, 'todoTemplates', 'effortMinutes'),
+            ),
           ),
           calendarId: Value(mappedCalendar),
-          tagsJson: Value(tpl['tagsJson'] as String? ?? '[]'),
-          subtasksJson: Value(tpl['subtasksJson'] as String? ?? '[]'),
-          sortOrder: Value(tpl['sortOrder'] as int? ?? 0),
+          tagsJson: Value(
+            _optString(tpl, 'todoTemplates', 'tagsJson') ?? '[]',
+          ),
+          subtasksJson: Value(
+            _optString(tpl, 'todoTemplates', 'subtasksJson') ?? '[]',
+          ),
+          sortOrder: Value(_optInt(tpl, 'todoTemplates', 'sortOrder') ?? 0),
           createdAt: Value(parseTime(tpl['createdAt'])),
           updatedAt: Value(parseTime(tpl['updatedAt'])),
           deletedAt: Value(
@@ -1115,9 +1213,9 @@ class BackupService {
 
       // ---------------------------------------------------------- attachments
       for (final a in rows('attachments')) {
-        final backupId = a['id'] as int;
-        final parentType = a['parentType'] as String;
-        final parentSyncId = a['parentSyncId'] as String?;
+        final backupId = _reqInt(a, 'attachments', 'id');
+        final parentType = _reqString(a, 'attachments', 'parentType');
+        final parentSyncId = _optString(a, 'attachments', 'parentSyncId');
         int? mappedParent;
         if (parentSyncId != null && parentSyncId.isNotEmpty) {
           mappedParent = parentType == 'event'
@@ -1125,21 +1223,22 @@ class BackupService {
               : todoBySync[parentSyncId];
         }
         mappedParent ??= parentType == 'event'
-            ? eventMap[a['parentId'] as int]
-            : todoMap[a['parentId'] as int];
+            ? eventMap[_reqInt(a, 'attachments', 'parentId')]
+            : todoMap[_reqInt(a, 'attachments', 'parentId')];
         if (mappedParent == null) continue;
-        final fileName = a['fileName'] as String;
-        final syncId = a['syncId'] as String?;
+        final fileName = _reqString(a, 'attachments', 'fileName');
+        final fileSize = _optInt(a, 'attachments', 'fileSize') ?? 0;
+        final syncId = _optString(a, 'attachments', 'syncId');
         final companion = AttachmentsCompanion(
           parentType: Value(parentType),
           parentId: Value(mappedParent),
           filePath: const Value(''),
           fileName: Value(fileName),
-          fileSize: Value(a['fileSize'] as int? ?? 0),
-          mimeType: Value(a['mimeType'] as String?),
+          fileSize: Value(fileSize),
+          mimeType: Value(_optString(a, 'attachments', 'mimeType')),
           syncId: Value(syncId),
           parentSyncId: Value(parentSyncId),
-          serverFileRef: Value(a['serverFileRef'] as String?),
+          serverFileRef: Value(_optString(a, 'attachments', 'serverFileRef')),
         );
         final match = syncId == null ? null : attachmentBySync[syncId];
         final int targetId;
@@ -1165,7 +1264,7 @@ class BackupService {
           storageId: targetId,
           syncId: syncId,
           fileName: fileName,
-          recordedPath: a['filePath'] as String? ?? '',
+          recordedPath: _optString(a, 'attachments', 'filePath') ?? '',
           stagedFiles: stagedFiles,
         );
         await (_db.update(
@@ -1173,7 +1272,7 @@ class BackupService {
         )..where((row) => row.id.equals(targetId))).write(
           AttachmentsCompanion(
             filePath: Value(restored?.path ?? ''),
-            fileSize: Value(restored?.size ?? (a['fileSize'] as int? ?? 0)),
+            fileSize: Value(restored?.size ?? fileSize),
           ),
         );
       }

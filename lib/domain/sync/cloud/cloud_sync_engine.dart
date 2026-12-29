@@ -70,6 +70,7 @@ class CloudSyncEngine {
   bool _stopped = false;
   bool _roundRunning = false;
   bool _roundQueued = false;
+  Completer<bool>? _activeRound;
   final ExponentialBackoff _backoff = ExponentialBackoff(
     initialSeconds: 1,
     maxSeconds: 60,
@@ -97,17 +98,16 @@ class CloudSyncEngine {
   }
 
   /// Manual "sync now": one round, awaited, no retry timer involvement.
-  /// Coalesces with the automatic rounds the same way they coalesce with each
-  /// other, so a tap during an in-flight round cannot start a second one.
+  /// If a round is already running, awaits that in-flight round and returns
+  /// its actual outcome instead of reporting a synthetic success.
   Future<bool> syncNow() async {
     if (_stopped) return false;
-    if (_roundRunning) return true;
-    _roundRunning = true;
-    try {
-      return await _runRound();
-    } finally {
-      _roundRunning = false;
+    if (_roundRunning) {
+      final inFlight = _activeRound?.future;
+      if (inFlight == null) return false;
+      return await inFlight;
     }
+    return _runRoundLoop();
   }
 
   Future<void> requestRound() async {
@@ -116,15 +116,27 @@ class CloudSyncEngine {
       _roundQueued = true;
       return;
     }
+    await _runRoundLoop();
+  }
+
+  Future<bool> _runRoundLoop() async {
+    final completer = Completer<bool>();
+    _activeRound = completer;
     _roundRunning = true;
+    var lastOk = false;
     try {
       do {
         _roundQueued = false;
-        final ok = await _runRound();
-        if (!ok) break;
+        lastOk = await _runRound();
+        if (!lastOk || _stopped) break;
       } while (_roundQueued && !_stopped);
+      return _stopped ? false : lastOk;
     } finally {
       _roundRunning = false;
+      _activeRound = null;
+      if (!completer.isCompleted) {
+        completer.complete(_stopped ? false : lastOk);
+      }
     }
   }
 
@@ -133,11 +145,13 @@ class CloudSyncEngine {
     _kickTimer = Timer(const Duration(milliseconds: 50), () async {
       if (_stopped || !_started) return;
       final pending = await (db.select(db.syncOutbox)).get();
+      if (_stopped || !_started) return;
       if (pending.isNotEmpty) await requestRound();
     });
   }
 
   Future<bool> _runRound() async {
+    if (_stopped) return false;
     final startedAt = _clock();
     try {
       _emit(
@@ -148,6 +162,7 @@ class CloudSyncEngine {
       // so an unprovisioned device facing an encrypted, unreadable, or
       // unreachable remote fails cleanly without mutating the local outbox.
       var file = await backend.read();
+      if (_stopped) return false;
       var remoteWasEncrypted = false;
       var remote = CloudSyncState.empty();
       if (file != null) {
@@ -157,20 +172,27 @@ class CloudSyncEngine {
       }
 
       if (!await stateStore.isProvisioned()) {
+        if (_stopped) return false;
         await _baselineSweep();
+        if (_stopped) return false;
       }
 
       final entries = await (db.select(
         db.syncOutbox,
       )..orderBy([(t) => OrderingTerm.asc(t.createdAt)])).get();
+      if (_stopped) return false;
       final converged = <String>[];
       final ops = await _buildOps(entries, converged);
+      if (_stopped) return false;
       if (converged.isNotEmpty) await _dropOps(converged);
+      if (_stopped) return false;
 
       var directoryReady = false;
       for (var attempt = 0; ; attempt++) {
+        if (_stopped) return false;
         if (attempt > 0) {
           file = await backend.read();
+          if (_stopped) return false;
           remoteWasEncrypted = false;
           if (file == null) {
             remote = CloudSyncState.empty();
@@ -183,6 +205,7 @@ class CloudSyncEngine {
         final outcome = mergeCloudOps(state: remote, ops: ops, now: _clock());
         if (file == null && !directoryReady) {
           await backend.ensureReady();
+          if (_stopped) return false;
           directoryReady = true;
         }
         final needsEncryptUpgrade = _cipher != null && !remoteWasEncrypted;
@@ -190,12 +213,13 @@ class CloudSyncEngine {
           // Nothing local to send: the document is the truth, so apply only
           // what this device has not applied yet. Writing an identical body
           // would bump the validator and make the peer re-read for nothing.
-          await _commit(
+          final committed = await _commit(
             ops: ops,
             outcome: outcome,
             etag: file.etag,
             at: startedAt,
           );
+          if (!committed || _stopped) return false;
           _retryTimer?.cancel();
           _backoff.reset();
           _emit(
@@ -208,13 +232,21 @@ class CloudSyncEngine {
           return true;
         }
         try {
+          if (_stopped) return false;
           final encoded = jsonEncode(outcome.state.toJson());
           final body = _cipher == null ? encoded : _cipher.encrypt(encoded);
           final etag = await backend.write(
             body: body,
             ifMatch: file?.etag,
           );
-          await _commit(ops: ops, outcome: outcome, etag: etag, at: startedAt);
+          if (_stopped) return false;
+          final committed = await _commit(
+            ops: ops,
+            outcome: outcome,
+            etag: etag,
+            at: startedAt,
+          );
+          if (!committed || _stopped) return false;
           _retryTimer?.cancel();
           _backoff.reset();
           _emit(
@@ -228,6 +260,7 @@ class CloudSyncEngine {
           );
           return true;
         } on CloudPreconditionFailed {
+          if (_stopped) return false;
           if (attempt + 1 >= maxMergeRetries) rethrow;
           _emit(
             SyncStatus(
@@ -237,7 +270,10 @@ class CloudSyncEngine {
           );
         }
       }
+    } on _CloudSyncStopped {
+      return false;
     } catch (e) {
+      if (_stopped) return false;
       debugPrint('cloud sync: round failed: $e');
       final failure = _classifyFailure(e);
       _emit(
@@ -295,43 +331,66 @@ class CloudSyncEngine {
     return SyncFailure.other;
   }
 
-  Future<void> _commit({
+  Future<bool> _commit({
     required List<CloudOp> ops,
     required CloudMergeOutcome outcome,
     required String etag,
     required DateTime at,
   }) async {
+    if (_stopped) return false;
     final recordIdByOp = {for (final op in ops) op.opId: op.recordId};
     final conflicted = <String>{
       for (final result in outcome.results)
         if (result.status == CloudOpStatus.conflict)
           if (recordIdByOp[result.opId] != null) recordIdByOp[result.opId]!,
     };
+    final snapshotOps = <({String id, SyncSnapshot? snapshot})>[];
     await RecordScope.run(db, (tx) async {
       for (final entry in outcome.state.records.values) {
+        if (_stopped) throw const _CloudSyncStopped();
         final record = entry.record;
         final snapshot = await snapshots.read(record.id);
         final forced = conflicted.contains(record.id);
         if (!forced && snapshot != null && snapshot.rev == record.rev) {
           continue;
         }
+        if (_stopped) throw const _CloudSyncStopped();
         final applied = await _applier.apply(record, tx);
+        if (_stopped) throw const _CloudSyncStopped();
         if (record.deleted) {
-          await snapshots.remove(record.id);
+          snapshotOps.add((id: record.id, snapshot: null));
         } else if (applied || forced) {
-          await snapshots.write(
-            record.id,
-            SyncSnapshot(rev: record.rev, payload: record.payload),
-          );
+          snapshotOps.add((
+            id: record.id,
+            snapshot: SyncSnapshot(rev: record.rev, payload: record.payload),
+          ));
         }
       }
+      if (_stopped) throw const _CloudSyncStopped();
       await _dropOps([for (final result in outcome.results) result.opId]);
     });
+    if (_stopped) return false;
+    // SharedPreferences is outside SQLite's transaction, so only persist
+    // snapshot changes after RecordScope.run commits and we are still active.
+    for (final op in snapshotOps) {
+      if (_stopped) return false;
+      final snapshot = op.snapshot;
+      if (snapshot == null) {
+        await snapshots.remove(op.id);
+      } else {
+        await snapshots.write(op.id, snapshot);
+      }
+    }
+    if (_stopped) return false;
     await stateStore.writeEtag(etag);
+    if (_stopped) return false;
     if (!await stateStore.isProvisioned()) {
+      if (_stopped) return false;
       await stateStore.markProvisioned();
     }
+    if (_stopped) return false;
     await stateStore.writeLastSyncAt(at);
+    return true;
   }
 
   Future<List<CloudOp>> _buildOps(
@@ -341,9 +400,10 @@ class CloudSyncEngine {
     final ops = <CloudOp>[];
     for (final entry in entries) {
       final type = recordTypeFromJson(entry.type, 'outbox type');
-      var fields = entry.payloadJson == null
+      final rawFields = entry.payloadJson == null
           ? null
           : jsonDecode(entry.payloadJson!) as Map<String, dynamic>;
+      var fields = rawFields;
       if (entry.op == OpType.upsert.name) {
         final snapshot = await snapshots.read(entry.recordId);
         // taskInstanceState is a whole small state (status/completedAt/
@@ -368,11 +428,46 @@ class CloudSyncEngine {
           op: OpType.values.byName(entry.op),
           fields: fields,
           baseRev: entry.baseRev ?? 0,
-          clientTs: entry.createdAt.toUtc(),
+          clientTs: _extractOpClientTs(entry, rawFields),
         ),
       );
     }
     return ops;
+  }
+
+  /// Extracts the latest edit timestamp for tombstone/stale-delete guards.
+  ///
+  /// `SyncOutbox.createdAt` intentionally keeps the oldest timestamp so the
+  /// queue stays ordered, whereas `entry.opId` is a fresh UUIDv7 minted on
+  /// every enqueue/collapse and `payload['updatedAt']` reflects the record's
+  /// latest write time.
+  DateTime _extractOpClientTs(
+    SyncOutboxEntry entry,
+    Map<String, dynamic>? rawFields,
+  ) {
+    final opIdTs = _uuidV7Timestamp(entry.opId);
+    final updatedAt = rawFields == null
+        ? null
+        : parseIso(rawFields['updatedAt']);
+    if (opIdTs != null && updatedAt != null) {
+      return updatedAt.isAfter(opIdTs) ? updatedAt : opIdTs;
+    }
+    return opIdTs ?? updatedAt ?? entry.createdAt.toUtc();
+  }
+
+  DateTime? _uuidV7Timestamp(String id) {
+    if (id.length != 36 ||
+        id[8] != '-' ||
+        id[13] != '-' ||
+        id[14] != '7' ||
+        id[18] != '-' ||
+        id[23] != '-') {
+      return null;
+    }
+    final hex = id.substring(0, 8) + id.substring(9, 13);
+    final ms = int.tryParse(hex, radix: 16);
+    if (ms == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
   }
 
   /// Gives every local row an op so the destination receives the full
@@ -399,4 +494,8 @@ class CloudSyncEngine {
     _status = next;
     if (!_statusController.isClosed) _statusController.add(next);
   }
+}
+
+class _CloudSyncStopped implements Exception {
+  const _CloudSyncStopped();
 }

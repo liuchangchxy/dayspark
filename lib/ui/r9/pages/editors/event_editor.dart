@@ -596,12 +596,43 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
     }
   }
 
+  List<DateTime> _changedOrNewReminderTriggers() {
+    final initialById = {for (final row in _initialReminders) row.id: row};
+    final triggers = <DateTime>[];
+    for (final draft in _reminders) {
+      final id = draft.id;
+      if (id == null) {
+        triggers.add(draft.triggerTime);
+        continue;
+      }
+      final before = initialById[id];
+      if (before != null &&
+          before.triggerTime.millisecondsSinceEpoch !=
+              draft.triggerTime.millisecondsSinceEpoch) {
+        triggers.add(draft.triggerTime);
+      }
+    }
+    return triggers;
+  }
+
   Future<void> _save() async {
     if (_saving || _loading) return;
     final l = R9EditorStrings.of(context);
     final title = _title.text.trim();
     if (title.isEmpty) {
       _showSnack(context, l.titleRequired);
+      return;
+    }
+    final isRecurringTarget = _repeatUnsupported
+        ? (_event.rrule ?? '').trim().isNotEmpty
+        : !_repeat.isNone;
+    if (findPastOneTimeReminder(
+          _changedOrNewReminderTriggers(),
+          isRecurring: isRecurringTarget,
+          now: ref.read(reminderNowProvider)(),
+        ) !=
+        null) {
+      _showSnack(context, l.reminderInPast);
       return;
     }
     final normalizedStart = _allDay
@@ -672,6 +703,11 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
         );
       });
       await ref.read(uploadAttachmentsProvider)(uploaded);
+    } on PastReminderTriggerException catch (error) {
+      await ref.read(discardStagedFilesProvider)(stagedFiles);
+      debugPrint('r9 event editor: reminder in past: $error');
+      if (mounted) _showSnack(context, l.reminderInPast);
+      return;
     } catch (error) {
       await ref.read(discardStagedFilesProvider)(stagedFiles);
       debugPrint('r9 event editor: save failed: $error');

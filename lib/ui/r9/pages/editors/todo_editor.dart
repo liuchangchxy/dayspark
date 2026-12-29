@@ -38,6 +38,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
   bool _loading = true;
   bool _saving = false;
   bool _aiBusy = false;
+  bool _hasActiveParent = false;
+  bool _hasActiveChildren = false;
   String? _loadError;
 
   Todo get _todo => widget.todo;
@@ -93,6 +95,19 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       final attachments = await ref.read(
         todoAttachmentsProvider(_todo.id).future,
       );
+      final db = ref.read(databaseProvider);
+      final activeParent = _todo.parentId == null
+          ? null
+          : await (db.select(db.todos)
+                  ..where((row) => row.id.equals(_todo.parentId!))
+                  ..where((row) => row.deletedAt.isNull()))
+                .getSingleOrNull();
+      final activeChild =
+          await (db.select(db.todos)
+                ..where((row) => row.parentId.equals(_todo.id))
+                ..where((row) => row.deletedAt.isNull())
+                ..limit(1))
+              .getSingleOrNull();
       if (!mounted) return;
       setState(() {
         _tagIds = {for (final tag in tags) tag.id};
@@ -106,6 +121,8 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           for (final row in attachments) R9AttachmentDraft.fromRow(row),
         ];
         _initialAttachments = attachments;
+        _hasActiveParent = activeParent != null;
+        _hasActiveChildren = activeChild != null;
         _loading = false;
         _loadError = null;
       });
@@ -442,6 +459,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     final spaces =
         ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
     final spaceLabel = _spaceLabelFor(l, spaces, _spaceSlug);
+    final spaceLockReason = _spaceLockReason(l, listen: true);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
       child: Column(
@@ -543,12 +561,26 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
           _EditorSection(
             title: l.organizer,
             children: [
-              _EditorField(
-                label: l.space,
-                value: spaceLabel,
-                icon: Icons.workspaces_outline,
-                onTap: _pickSpace,
-              ),
+              spaceLockReason != null
+                  ? R9Field(
+                      label: l.space,
+                      value: spaceLabel,
+                      icon: Icons.workspaces_outline,
+                      mutedValue: true,
+                      trailing: Icon(
+                        Icons.lock_outline,
+                        size: 13,
+                        color: ds.faint,
+                      ),
+                      onTap: () => _showSnack(context, spaceLockReason),
+                    )
+                  : _EditorField(
+                      label: l.space,
+                      value: spaceLabel,
+                      icon: Icons.workspaces_outline,
+                      onTap: _pickSpace,
+                    ),
+              if (spaceLockReason != null) _EditorNote(spaceLockReason),
               const SizedBox(height: 8),
               _EditorField(
                 label: l.calendar,
@@ -815,8 +847,47 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     return slug;
   }
 
+  String? _spaceLockReason(R9EditorStrings l, {required bool listen}) {
+    final hierarchy = listen
+        ? ref.watch(todoHierarchyProvider).valueOrNull
+        : ref.read(todoHierarchyProvider).valueOrNull;
+    final hasActiveParent = hierarchy != null
+        ? (_todo.parentId != null && hierarchy.byId.containsKey(_todo.parentId!))
+        : _hasActiveParent;
+    final hasActiveChildren = hierarchy != null
+        ? hierarchy.childrenOf(_todo.id).isNotEmpty
+        : _hasActiveChildren;
+    if (hasActiveParent) return l.spaceLockedSubtask;
+    if (hasActiveChildren) return l.spaceLockedHasSubtasks;
+    return null;
+  }
+
+  List<DateTime> _changedOrNewReminderTriggers() {
+    final initialById = {for (final row in _initialReminders) row.id: row};
+    final triggers = <DateTime>[];
+    for (final draft in _reminders) {
+      final id = draft.id;
+      if (id == null) {
+        triggers.add(draft.triggerTime);
+        continue;
+      }
+      final before = initialById[id];
+      if (before != null &&
+          before.triggerTime.millisecondsSinceEpoch !=
+              draft.triggerTime.millisecondsSinceEpoch) {
+        triggers.add(draft.triggerTime);
+      }
+    }
+    return triggers;
+  }
+
   Future<void> _pickSpace() async {
     final l = R9EditorStrings.of(context);
+    final lockReason = _spaceLockReason(l, listen: false);
+    if (lockReason != null) {
+      _showSnack(context, lockReason);
+      return;
+    }
     final spaces = await ref.read(spacesProvider.future);
     if (!mounted) return;
     final picked = await _showR9Dialog<String>(
@@ -943,6 +1014,16 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       _showSnack(context, l.recurrenceNeedsDate);
       return;
     }
+    final isRecurringTarget = _unknownLegacy ? r9TodoRecurring(_todo) : _hasRule;
+    if (findPastOneTimeReminder(
+          _changedOrNewReminderTriggers(),
+          isRecurring: isRecurringTarget,
+          now: ref.read(reminderNowProvider)(),
+        ) !=
+        null) {
+      _showSnack(context, l.reminderInPast);
+      return;
+    }
     // Guard before the first await: the calendar read is asynchronous, and two
     // quick taps used to both pass the check and create two writes.
     setState(() => _saving = true);
@@ -1053,6 +1134,16 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
       final db = ref.read(databaseProvider);
 
       if (scoped && scope != _EditScope.entireSeries) {
+        if (scope == _EditScope.thisOccurrence &&
+            findPastOneTimeReminder(
+                  _changedOrNewReminderTriggers(),
+                  isRecurring: false,
+                  now: ref.read(reminderNowProvider)(),
+                ) !=
+                null) {
+          if (mounted) _showSnack(context, l.reminderInPast);
+          return;
+        }
         final dueAnchored =
             existingSpec!.anchor.source == RecurrenceAnchorSource.due;
         // "This occurrence" can move its single deadline freely; "this and
@@ -1171,6 +1262,26 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
         });
       }
       await ref.read(uploadAttachmentsProvider)(uploaded);
+    } on PastReminderTriggerException catch (error) {
+      await ref.read(discardStagedFilesProvider)(stagedFiles);
+      debugPrint('r9 todo editor: reminder in past: $error');
+      if (mounted) _showSnack(context, l.reminderInPast);
+      return;
+    } on ArgumentError catch (error) {
+      await ref.read(discardStagedFilesProvider)(stagedFiles);
+      debugPrint('r9 todo editor: save refused (argument): $error');
+      if (mounted) {
+        final message = '${error.message ?? error}';
+        _showSnack(
+          context,
+          message.contains("subtask must stay in its parent's space")
+              ? l.spaceLockedSubtask
+              : message.contains("space must match its children's space")
+              ? l.spaceLockedHasSubtasks
+              : l.saveFailed,
+        );
+      }
+      return;
     } on StateError catch (error) {
       await ref.read(discardStagedFilesProvider)(stagedFiles);
       debugPrint('r9 todo editor: save refused: $error');
@@ -1399,11 +1510,9 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
     };
     for (final draft in _reminders) {
       final before = draft.id == null ? null : initialReminderById[draft.id];
-      var offsetSeconds =
-          before != null &&
-              draft.triggerTime.isAtSameMomentAs(before.triggerTime)
-          ? before.offsetSeconds
-          : null;
+      final changed =
+          before == null || !draft.triggerTime.isAtSameMomentAs(before.triggerTime);
+      var offsetSeconds = !changed ? before.offsetSeconds : null;
       offsetSeconds ??= formDue?.difference(draft.triggerTime).inSeconds;
       final trigger = newDue != null && offsetSeconds != null
           ? newDue.subtract(Duration(seconds: offsetSeconds))
@@ -1412,6 +1521,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
         parentType: 'todo',
         parentId: newTodoId,
         triggerTime: trigger,
+        validateFuture: changed,
       );
     }
     final copiedById = {

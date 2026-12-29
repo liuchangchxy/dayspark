@@ -137,6 +137,99 @@ final todoRemindersProvider = StreamProvider.family<List<Reminder>, int>((
       .watch();
 });
 
+/// Exception thrown when a user-initiated write tries to add or modify a
+/// one-time reminder whose trigger time is not strictly after [now].
+///
+/// Sync replay and backup restore call [ReminderWriter] directly and are not
+/// blocked by this check.
+class PastReminderTriggerException implements Exception {
+  const PastReminderTriggerException({
+    required this.triggerTime,
+    required this.now,
+  });
+
+  final DateTime triggerTime;
+  final DateTime now;
+
+  @override
+  String toString() =>
+      'Reminder trigger time $triggerTime must be strictly after $now.';
+}
+
+/// Clock seam used by active one-time reminder validation so tests can fix
+/// `now` deterministically.
+final reminderNowProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// Returns `true` when a user-initiated reminder trigger is allowed.
+///
+/// Repeating records (`isRecurring == true`) expand reminders per occurrence in
+/// [ReminderPlanner], so an initial trigger in the past does not invalidate the
+/// whole series. One-time reminders must be strictly after [now].
+bool isActiveReminderTriggerAllowed(
+  DateTime triggerTime, {
+  required bool isRecurring,
+  DateTime? now,
+}) {
+  if (isRecurring) return true;
+  return triggerTime.isAfter(now ?? DateTime.now());
+}
+
+/// Returns the first trigger time that violates the active one-time future
+/// requirement, or `null` when every trigger is allowed.
+DateTime? findPastOneTimeReminder(
+  Iterable<DateTime> triggerTimes, {
+  required bool isRecurring,
+  DateTime? now,
+}) {
+  if (isRecurring) return null;
+  final reference = now ?? DateTime.now();
+  for (final triggerTime in triggerTimes) {
+    if (!triggerTime.isAfter(reference)) return triggerTime;
+  }
+  return null;
+}
+
+/// Shared active-write guard for one-time reminders.
+///
+/// Kept above [ReminderWriter] so sync replay and backup restore can persist
+/// historical reminder rows without rejection.
+void requireFutureOneTimeReminder(
+  DateTime triggerTime, {
+  required bool isRecurring,
+  DateTime? now,
+}) {
+  final reference = now ?? DateTime.now();
+  if (!isActiveReminderTriggerAllowed(
+    triggerTime,
+    isRecurring: isRecurring,
+    now: reference,
+  )) {
+    throw PastReminderTriggerException(
+      triggerTime: triggerTime,
+      now: reference,
+    );
+  }
+}
+
+Future<bool> _isReminderParentRecurring(
+  AppDatabase db, {
+  required String parentType,
+  required int parentId,
+}) async {
+  if (parentType == 'event') {
+    final event = await (db.select(
+      db.events,
+    )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+    return event != null && (event.rrule?.trim().isNotEmpty ?? false);
+  }
+  final todo = await (db.select(
+    db.todos,
+  )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+  if (todo == null) return false;
+  return (todo.rrule?.trim().isNotEmpty ?? false) ||
+      (todo.recurrenceRule?.trim().isNotEmpty ?? false);
+}
+
 /// Create a reminder and schedule a notification.
 final createReminderProvider =
     Provider<
@@ -144,20 +237,37 @@ final createReminderProvider =
         required String parentType,
         required int parentId,
         required DateTime triggerTime,
+        bool validateFuture,
       })
     >((ref) {
       final db = ref.read(databaseProvider);
-      return ({required parentType, required parentId, required triggerTime}) =>
-          RecordScope.run(
+      final readNow = ref.read(reminderNowProvider);
+      return ({
+        required parentType,
+        required parentId,
+        required triggerTime,
+        bool validateFuture = true,
+      }) => RecordScope.run(db, (tx) async {
+        if (validateFuture) {
+          final isRecurring = await _isReminderParentRecurring(
             db,
-            (tx) => ReminderWriter.add(
-              db,
-              tx,
-              parentType: parentType,
-              parentId: parentId,
-              triggerTime: triggerTime,
-            ),
+            parentType: parentType,
+            parentId: parentId,
           );
+          requireFutureOneTimeReminder(
+            triggerTime,
+            isRecurring: isRecurring,
+            now: readNow(),
+          );
+        }
+        return ReminderWriter.add(
+          db,
+          tx,
+          parentType: parentType,
+          parentId: parentId,
+          triggerTime: triggerTime,
+        );
+      });
     });
 
 /// Cancels notifications and deletes reminder rows for a parent.
@@ -175,10 +285,25 @@ final updateReminderProvider = Provider<Future<void> Function(int, DateTime)>((
   ref,
 ) {
   final db = ref.read(databaseProvider);
-  return (int id, DateTime triggerTime) => RecordScope.run(
-    db,
-    (tx) => ReminderWriter.updateTrigger(db, tx, id, triggerTime),
-  );
+  final readNow = ref.read(reminderNowProvider);
+  return (int id, DateTime triggerTime) => RecordScope.run(db, (tx) async {
+    final row = await (db.select(
+      db.reminders,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (row != null) {
+      final isRecurring = await _isReminderParentRecurring(
+        db,
+        parentType: row.parentType,
+        parentId: row.parentId,
+      );
+      requireFutureOneTimeReminder(
+        triggerTime,
+        isRecurring: isRecurring,
+        now: readNow(),
+      );
+    }
+    await ReminderWriter.updateTrigger(db, tx, id, triggerTime);
+  });
 });
 
 /// Delete a reminder and cancel its notification.

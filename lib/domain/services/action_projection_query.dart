@@ -432,7 +432,7 @@ class ActionProjectionQuery {
         .get();
 
     final allTodos = await (db.select(db.todos)
-          ..where((t) => t.deletedAt.isNull() & t.parentId.isNull()))
+          ..where((t) => t.deletedAt.isNull()))
         .get();
 
     final instanceStates = await db.select(db.taskInstanceStates).get();

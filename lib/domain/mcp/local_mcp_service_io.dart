@@ -234,7 +234,30 @@ class _LocalMcpServer implements LocalMcpHandle {
         await request.response.close();
         return;
       }
-      final read = await _readRequestBody(request, maxLocalMcpRequestBodyBytes);
+      final _RequestBodyRead read;
+      try {
+        read = await _readRequestBody(request, maxLocalMcpRequestBodyBytes);
+      } on FormatException {
+        try {
+          request.response
+            ..statusCode = HttpStatus.badRequest
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode(<String, Object?>{
+                'jsonrpc': '2.0',
+                'id': null,
+                'error': <String, Object?>{
+                  'code': -32700,
+                  'message': 'Parse error',
+                },
+              }),
+            );
+          await request.response.close();
+        } on Object {
+          // Response may already be closed.
+        }
+        return;
+      }
       if (read.tooLarge) {
         try {
           request.response
@@ -284,7 +307,10 @@ class _LocalMcpServer implements LocalMcpHandle {
             jsonEncode(<String, Object?>{
               'jsonrpc': '2.0',
               'id': null,
-              'error': <String, Object?>{'code': -32603, 'message': '$error'},
+              'error': <String, Object?>{
+                'code': -32603,
+                'message': 'internal server error',
+              },
             }),
           );
         await request.response.close();

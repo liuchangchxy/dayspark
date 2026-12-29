@@ -86,25 +86,35 @@ WindowExpansion expandRecordsInWindow(
       continue;
     }
 
-    final zone = _resolveTimeZone(payload['timezone']);
+    final zone = isAllDay
+        ? _resolveTimeZone(_fallbackTimeZone)
+        : _resolveTimeZone(payload['timezone']);
     final exdates = _parseExdates(payload['exdates'], zone.location);
 
     final String normalizedRule;
     final RecurrenceSpec spec;
     try {
       normalizedRule = _normalizeRule(rawRrule);
-      final localStart = tz.TZDateTime.from(start, zone.location);
+      // All-day events encode civil dates at UTC midnight (00:00Z); keep
+      // the UTC calendar date instead of shifting it into a negative zone.
+      final LocalDateTime anchorValue;
+      if (isAllDay) {
+        anchorValue = LocalDateTime(start.year, start.month, start.day, 0, 0, 0);
+      } else {
+        final localStart = tz.TZDateTime.from(start, zone.location);
+        anchorValue = LocalDateTime(
+          localStart.year,
+          localStart.month,
+          localStart.day,
+          localStart.hour,
+          localStart.minute,
+          localStart.second,
+        );
+      }
       spec = RecurrenceSpec.parse(
         anchor: RecurrenceAnchor(
           source: RecurrenceAnchorSource.start,
-          value: LocalDateTime(
-            localStart.year,
-            localStart.month,
-            localStart.day,
-            localStart.hour,
-            localStart.minute,
-            localStart.second,
-          ),
+          value: anchorValue,
         ),
         timeZone: zone.name,
         rrule: normalizedRule,

@@ -1,4 +1,5 @@
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/domain/records/todo_template.dart';
 import 'package:dayspark/domain/records/writers/todo_template_writer.dart';
 import 'package:dayspark/ui/r9/composer_draft.dart';
@@ -192,6 +193,11 @@ void main() {
         tester,
         desktop: true,
         initialQuery: const {'composer': 'todo'},
+        overrides: [
+          reminderNowProvider.overrideWithValue(
+            () => DateTime(2026, 12, 20, 16),
+          ),
+        ],
       );
       final secondId = await db.into(db.calendars).insert(
         CalendarsCompanion.insert(

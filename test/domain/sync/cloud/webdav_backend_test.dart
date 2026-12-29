@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:dayspark/domain/sync/cloud/cloud_state_cipher.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_backend.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_webdav_config.dart';
 import 'package:dayspark/domain/sync/cloud/webdav_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Minimal WebDAV: PROPFIND/GET/HEAD/PUT/DELETE/MKCOL with RFC 4918
 /// conditional-write semantics.
@@ -252,5 +254,78 @@ void main() {
       dav.lastAuthorization,
       'Basic ${base64Encode(utf8.encode('me:secret'))}',
     );
+  });
+
+  group('SB-12 path and URL validation', () {
+    test('rejects traversal, query, fragment, backslash, and encoded tricks', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = PrefsCloudWebDavConfigStore(prefs);
+
+      const badPaths = [
+        '/../secret.json',
+        '/dayspark/../state.json',
+        '/dayspark/..',
+        '/%2e%2e/state.json',
+        '/%2E%2E/state.json',
+        '/dayspark/state.json?token=abc',
+        '/dayspark/state.json#section',
+        r'/dayspark\state.json',
+        '/dayspark/a%2fb.json',
+      ];
+      for (final badPath in badPaths) {
+        expect(
+          () => backend(documentPath: badPath),
+          throwsFormatException,
+          reason: 'WebDavBackend must reject path: $badPath',
+        );
+        final config = CloudWebDavConfig(
+          baseUrl: dav.baseUrl,
+          documentPath: badPath,
+        );
+        expect(config.isComplete, isFalse, reason: 'isComplete for $badPath');
+        await expectLater(
+          store.save(config),
+          throwsFormatException,
+          reason: 'store.save must reject path: $badPath',
+        );
+      }
+
+      const badBaseUrls = [
+        'https://dav.example.com?token=abc',
+        'https://dav.example.com/dav#frag',
+        'https://dav.example.com/dav/../other',
+        'ftp://dav.example.com/dav',
+      ];
+      for (final badUrl in badBaseUrls) {
+        expect(
+          () => WebDavBackend(baseUrl: badUrl, documentPath: '/dayspark/state.json'),
+          throwsFormatException,
+          reason: 'WebDavBackend must reject baseUrl: $badUrl',
+        );
+        expect(
+          CloudWebDavConfig(
+            baseUrl: badUrl,
+            documentPath: '/dayspark/state.json',
+          ).isComplete,
+          isFalse,
+          reason: 'isComplete for $badUrl',
+        );
+      }
+    });
+
+    test('allows valid nested paths and double-dot filenames', () {
+      expect(
+        normalizeWebDavDocumentPath('apps/dayspark/my..state.json'),
+        '/apps/dayspark/my..state.json',
+      );
+      expect(
+        CloudWebDavConfig(
+          baseUrl: dav.baseUrl,
+          documentPath: '/apps/dayspark/my..state.json',
+        ).isComplete,
+        isTrue,
+      );
+    });
   });
 }

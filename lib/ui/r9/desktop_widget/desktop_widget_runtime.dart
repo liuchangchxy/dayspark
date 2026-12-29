@@ -133,21 +133,35 @@ class DesktopWidgetRuntime {
     await _sync();
   }
 
-  /// Serializes host reconciliation so overlapping triggers (switch, list
-  /// edits, close, boot restore) can never interleave show/hide calls.
-  Future<void> _sync() {
-    final next = _syncTail.then((_) => _syncNow()).catchError((Object error) {
-      debugPrint('desktop_widget: sync failed: $error');
-    });
+  /// Serializes host reconciliation and state mutations so overlapping
+  /// triggers (switch, list edits, close, remove, boot restore) can never
+  /// interleave show/hide calls or overwrite newer state.
+  Future<T?> _enqueue<T>(
+    String label,
+    Future<T> Function() action, {
+    T? fallback,
+  }) {
+    final completer = Completer<T?>();
+    final next = _syncTail
+        .then((_) async {
+          final result = await action();
+          if (!completer.isCompleted) completer.complete(result);
+        })
+        .catchError((Object error) {
+          debugPrint('desktop_widget: $label failed: $error');
+          if (!completer.isCompleted) completer.complete(fallback);
+        });
     _syncTail = next;
-    return next;
+    return completer.future;
   }
+
+  Future<void> _sync() => _enqueue<void>('sync', _syncNow);
 
   Future<void> _syncNow() async {
     if (_disposed || !_supported || !_restored) return;
     final notifier = _stateNotifier;
     var state = notifier.current;
-    var mutated = false;
+    final createdSlotIds = <String>{};
 
     final desired = <String>[];
     if (_enabled) {
@@ -168,9 +182,10 @@ class DesktopWidgetRuntime {
         // is materialized in the show loop below at its default placement.
         if (existing != null) {
           state = state.upsert(existing.copyWith(visible: true));
-          mutated = true;
+          notifier.replace(state);
           visible = state.visibleInstances;
         } else {
+          createdSlotIds.add(id);
           visible = [
             ...state.visibleInstances,
             DesktopWidgetInstance(
@@ -191,16 +206,23 @@ class DesktopWidgetRuntime {
       if (!desired.contains(id)) {
         await _host.hide(id: id);
         _visibleIds.remove(id);
+        if (_disposed) return;
       }
     }
 
     if (desired.isNotEmpty) {
       final workArea = await _workArea();
+      if (_disposed || !_enabled) return;
       final locked = _ref.read(privacyLockProvider).locked;
       for (final id in desired) {
-        if (_disposed) return;
-        final saved = state.byId(id);
-        final bounds = restoreDesktopWidgetBounds(state, workArea, id: id);
+        if (_disposed || !_enabled) return;
+        // Re-read after every await so concurrent callbacks (bounds/pin) or
+        // deletions are never overwritten or resurrected from a stale snapshot.
+        final current = notifier.current;
+        final saved = current.byId(id);
+        if (saved == null && !createdSlotIds.contains(id)) continue;
+        if (saved != null && !saved.visible) continue;
+        final bounds = restoreDesktopWidgetBounds(current, workArea, id: id);
         final alwaysOnTop = saved?.alwaysOnTop ?? true;
         if (saved == null ||
             saved.x != bounds.left ||
@@ -217,16 +239,18 @@ class DesktopWidgetRuntime {
                 width: bounds.width,
                 height: bounds.height,
               );
-          state = state.upsert(
-            base.copyWith(
-              x: bounds.left,
-              y: bounds.top,
-              width: bounds.width,
-              height: bounds.height,
-              visible: true,
+          notifier.replace(
+            current.upsert(
+              base.copyWith(
+                x: bounds.left,
+                y: bounds.top,
+                width: bounds.width,
+                height: bounds.height,
+                visible: true,
+              ),
             ),
           );
-          mutated = true;
+          createdSlotIds.remove(id);
         }
         // The host only needs a show call when the window is not already on
         // screen; repeated syncs (switch restore racing a list edit) then
@@ -242,8 +266,6 @@ class DesktopWidgetRuntime {
         }
       }
     }
-
-    if (mutated && !_disposed) notifier.replace(state);
   }
 
   /// Adds a new floating panel (P3-1) and turns the widget on when needed.
@@ -253,31 +275,37 @@ class DesktopWidgetRuntime {
     if (_disposed || !_supported) return null;
     await _ensureRestored();
     if (_disposed) return null;
-    final notifier = _stateNotifier;
-    final current = notifier.current;
-    final id = current.nextInstanceId();
-    if (id == null) return null;
-    final workArea = await _workArea();
-    if (_disposed) return null;
-    final bounds = defaultDesktopWidgetBoundsForSlot(
-      workArea,
-      desktopWidgetSlotFor(id),
-    );
-    final instance = DesktopWidgetInstance(
-      id: id,
-      x: bounds.left,
-      y: bounds.top,
-      width: bounds.width,
-      height: bounds.height,
-      alwaysOnTop: true,
-      visible: true,
-    );
-    notifier.replace(current.upsert(instance));
-    _enabled = true;
-    final enabled = _ref.read(desktopWidgetEnabledProvider.notifier);
-    await enabled.set(true);
-    await _sync();
-    return id;
+    return _enqueue<String?>('addInstance', () async {
+      if (_disposed || !_supported || !_restored) return null;
+      final notifier = _stateNotifier;
+      final current = notifier.current;
+      final id = current.nextInstanceId();
+      if (id == null) return null;
+      final workArea = await _workArea();
+      if (_disposed) return null;
+      final latest = notifier.current;
+      final resolvedId = latest.byId(id) == null ? id : latest.nextInstanceId();
+      if (resolvedId == null) return null;
+      final bounds = defaultDesktopWidgetBoundsForSlot(
+        workArea,
+        desktopWidgetSlotFor(resolvedId),
+      );
+      final instance = DesktopWidgetInstance(
+        id: resolvedId,
+        x: bounds.left,
+        y: bounds.top,
+        width: bounds.width,
+        height: bounds.height,
+        alwaysOnTop: true,
+        visible: true,
+      );
+      notifier.replace(latest.upsert(instance));
+      _enabled = true;
+      final enabled = _ref.read(desktopWidgetEnabledProvider.notifier);
+      await enabled.set(true);
+      await _syncNow();
+      return resolvedId;
+    });
   }
 
   /// Shows or hides one instance from the Settings list.
@@ -285,21 +313,24 @@ class DesktopWidgetRuntime {
     if (_disposed || !_supported) return;
     await _ensureRestored();
     if (_disposed) return;
-    final notifier = _stateNotifier;
-    final current = notifier.current;
-    final existing = current.byId(id);
-    if (existing == null || existing.visible == visible) return;
-    final next = current.upsert(existing.copyWith(visible: visible));
-    notifier.replace(next);
-    final enabled = _ref.read(desktopWidgetEnabledProvider.notifier);
-    if (visible) {
-      _enabled = true;
-      await enabled.set(true);
-    } else if (next.visibleInstances.isEmpty) {
-      _enabled = false;
-      await enabled.set(false);
-    }
-    await _sync();
+    await _enqueue<void>('setInstanceVisible', () async {
+      if (_disposed || !_supported || !_restored) return;
+      final notifier = _stateNotifier;
+      final current = notifier.current;
+      final existing = current.byId(id);
+      if (existing == null || existing.visible == visible) return;
+      final next = current.upsert(existing.copyWith(visible: visible));
+      notifier.replace(next);
+      final enabled = _ref.read(desktopWidgetEnabledProvider.notifier);
+      if (visible) {
+        _enabled = true;
+        await enabled.set(true);
+      } else if (next.visibleInstances.isEmpty) {
+        _enabled = false;
+        await enabled.set(false);
+      }
+      await _syncNow();
+    });
   }
 
   /// Removes one instance (P3-1). The native window is hidden immediately and
@@ -309,30 +340,24 @@ class DesktopWidgetRuntime {
     if (_disposed || !_supported) return;
     await _ensureRestored();
     if (_disposed) return;
-    final next = _syncTail
-        .then((_) async {
-          if (_disposed || !_supported || !_restored) return;
-          final notifier = _stateNotifier;
-          final current = notifier.current;
-          if (current.byId(id) == null) return;
-          final updated = current.remove(id);
-          notifier.replace(updated);
-          if (_visibleIds.contains(id)) {
-            await _host.hide(id: id);
-            _visibleIds.remove(id);
-          }
-          if (updated.visibleInstances.isEmpty &&
-              _ref.read(desktopWidgetEnabledProvider)) {
-            _enabled = false;
-            await _ref.read(desktopWidgetEnabledProvider.notifier).set(false);
-          }
-          await _syncNow();
-        })
-        .catchError((Object error) {
-          debugPrint('desktop_widget: removeInstance failed: $error');
-        });
-    _syncTail = next;
-    await next;
+    await _enqueue<void>('removeInstance', () async {
+      if (_disposed || !_supported || !_restored) return;
+      final notifier = _stateNotifier;
+      final current = notifier.current;
+      if (current.byId(id) == null) return;
+      final updated = current.remove(id);
+      notifier.replace(updated);
+      if (_visibleIds.contains(id)) {
+        await _host.hide(id: id);
+        _visibleIds.remove(id);
+      }
+      if (updated.visibleInstances.isEmpty &&
+          _ref.read(desktopWidgetEnabledProvider)) {
+        _enabled = false;
+        await _ref.read(desktopWidgetEnabledProvider.notifier).set(false);
+      }
+      await _syncNow();
+    });
   }
 
   Future<Rect> _workArea() async {
@@ -369,18 +394,24 @@ class DesktopWidgetRuntime {
   }
 
   void _onClose(String id) {
-    final current = _stateNotifier.current;
-    final existing = current.byId(id);
-    if (existing == null) return;
-    _visibleIds.remove(id);
-    final next = current.upsert(existing.copyWith(visible: false));
-    _stateNotifier.replace(next);
-    if (next.visibleInstances.isEmpty &&
-        _ref.read(desktopWidgetEnabledProvider)) {
-      _enabled = false;
-      unawaited(_ref.read(desktopWidgetEnabledProvider.notifier).set(false));
-    }
-    unawaited(_sync());
+    if (_disposed || !_supported) return;
+    unawaited(
+      _enqueue<void>('onClose', () async {
+        if (_disposed || !_supported || !_restored) return;
+        final current = _stateNotifier.current;
+        final existing = current.byId(id);
+        if (existing == null) return;
+        _visibleIds.remove(id);
+        final next = current.upsert(existing.copyWith(visible: false));
+        _stateNotifier.replace(next);
+        if (next.visibleInstances.isEmpty &&
+            _ref.read(desktopWidgetEnabledProvider)) {
+          _enabled = false;
+          await _ref.read(desktopWidgetEnabledProvider.notifier).set(false);
+        }
+        await _syncNow();
+      }),
+    );
   }
 
   Future<void> _onOpenMain(String location) async {

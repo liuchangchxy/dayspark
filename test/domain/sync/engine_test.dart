@@ -1707,4 +1707,51 @@ void main() {
       expect(seam.cancels, isEmpty);
     });
   });
+
+  test(
+    'SB-06: stop() during in-flight push prevents writing cursor or snapshots',
+    () async {
+      final pushGate = Completer<PushResponse>();
+      final gatedApi = _GatedPushSyncApi(pushGate);
+      cursors.value = 5;
+      final gatedEngine = SyncEngine(
+        db: db,
+        api: gatedApi,
+        cursorStore: cursors,
+        tokenStore: MemoryTokenStore(access: 'a', refresh: 'r'),
+        snapshots: snapshots,
+        deviceId: 'dev-1',
+      );
+
+      final roundFuture = gatedEngine.start();
+      await waitUntil(() => gatedApi.pushCalls.length == 1);
+      await gatedEngine.stop();
+      pushGate.complete(
+        PushResponse(
+          results: const [],
+          piggyback: [
+            remoteEvent(id: 'in-flight-ev', startDt: DateTime(2026, 6, 15, 9)),
+          ],
+          cursor: 10,
+        ),
+      );
+      await roundFuture;
+
+      expect(cursors.value, 5);
+      expect(snapshots.values, isEmpty);
+      expect(await db.select(db.events).get(), isEmpty);
+    },
+  );
+}
+
+class _GatedPushSyncApi extends FakeSyncApiClient {
+  _GatedPushSyncApi(this.pushGate);
+
+  final Completer<PushResponse> pushGate;
+
+  @override
+  Future<PushResponse> push(PushRequest request) {
+    pushCalls.add(request);
+    return pushGate.future;
+  }
 }

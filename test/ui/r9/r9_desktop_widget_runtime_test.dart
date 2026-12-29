@@ -378,6 +378,125 @@ void main() {
       expect(container.read(desktopWidgetStateProvider).instances, isEmpty);
       expect(container.read(desktopWidgetEnabledProvider), isFalse);
     });
+
+    test('concurrent bounds edit during stalled sync is preserved', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      SharedPreferences.setMockInitialValues({'desktop_widget_enabled': false});
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _FakeDesktopWidgetHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(_workArea);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      final runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+
+      await runtime.addInstance();
+      await runtime.settled;
+      await runtime.setInstanceVisible('primary', false);
+      await runtime.settled;
+
+      // Re-show stalls at _workArea(); mutate bounds and pin while stalled.
+      gateArmed = true;
+      final showFuture = runtime.setInstanceVisible('primary', true);
+      await workAreaEntered.future;
+
+      const updatedBounds = Rect.fromLTWH(120, 90, 380, 520);
+      host.callbacks!.onBoundsChanged!(
+        const DesktopWidgetBoundsUpdate(id: 'primary', bounds: updatedBounds),
+      );
+      host.callbacks!.onAlwaysOnTopChanged!('primary', false);
+
+      gateArmed = false;
+      workAreaGate.complete(_workArea);
+      await showFuture;
+      await runtime.settled;
+
+      final saved = container.read(desktopWidgetStateProvider).byId('primary')!;
+      expect(saved.bounds, updatedBounds);
+      expect(saved.alwaysOnTop, isFalse);
+    });
+
+    test('addInstance, setInstanceVisible, and onClose wait on _syncTail',
+        () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      SharedPreferences.setMockInitialValues({'desktop_widget_enabled': false});
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _FakeDesktopWidgetHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(_workArea);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      final runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      var addFinished = false;
+      var hideFinished = false;
+      final addFuture = runtime.addInstance().then((id) {
+        addFinished = true;
+        return id;
+      });
+      final hideFuture = runtime.setInstanceVisible('primary', false).then((_) {
+        hideFinished = true;
+      });
+      host.callbacks!.onClose!('primary');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(addFinished, isFalse);
+      expect(hideFinished, isFalse);
+
+      gateArmed = false;
+      workAreaGate.complete(_workArea);
+      final addedId = await addFuture;
+      await hideFuture;
+      await runtime.settled;
+
+      expect(addedId, 'secondary-1');
+      expect(
+        container.read(desktopWidgetStateProvider).byId('primary')!.visible,
+        isFalse,
+      );
+      expect(
+        container.read(desktopWidgetStateProvider).byId('secondary-1')!.visible,
+        isTrue,
+      );
+    });
   });
 
   test('noop shell accepts the tray add-widget callback', () async {
