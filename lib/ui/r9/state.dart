@@ -273,11 +273,12 @@ class R9WorkspaceNotifier extends Notifier<R9Workspace> {
       final autonomy = prefs.getString(_prefsAutonomy);
       final planOpen = prefs.getBool(_prefsPlanOpen);
       final dockOrder = _parseDockOrder(prefs.getString(_prefsDockOrder));
-      final detailPaneWidth = prefs.getDouble(_prefsDetailPaneWidth);
-      final legacyDetailPaneWidth = int.tryParse(
-        '${prefs.get(_prefsDetailPaneWidth) ?? ''}',
-      )?.toDouble();
-      final restoredDetailPane = detailPaneWidth ?? legacyDetailPaneWidth;
+      final rawDetailPaneWidth = prefs.get(_prefsDetailPaneWidth);
+      final restoredDetailPane = switch (rawDetailPaneWidth) {
+        num v => v.toDouble(),
+        String s => double.tryParse(s),
+        _ => null,
+      };
       final startView = parseStartView(prefs.getString(defaultTabPrefKey));
       _browsedThisSession =
           browse != null &&

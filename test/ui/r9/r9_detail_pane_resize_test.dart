@@ -184,6 +184,44 @@ void main() {
   });
 
   r9TestWidgets(
+    'legacy int, string, or invalid width prefs restore safely without aborting',
+    (tester) async {
+      // Legacy int value restores cleanly (and other prefs still restore).
+      await pumpDesktopWithTodo(
+        tester,
+        preferences: {'r9_detail_pane_width': 520, 'r9_plan_open': false},
+      );
+      expect(paneWidth(tester), closeTo(520, 0.01));
+
+      // Legacy string numeric value restores cleanly.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpDesktopWithTodo(
+        tester,
+        preferences: {'r9_detail_pane_width': '540.5'},
+      );
+      expect(paneWidth(tester), closeTo(540.5, 0.01));
+
+      // Unparseable string and wrong type fall back safely to default 400.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpDesktopWithTodo(
+        tester,
+        preferences: {'r9_detail_pane_width': 'not-a-number'},
+      );
+      expect(paneWidth(tester), R9Size.detailPaneWidth);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpDesktopWithTodo(
+        tester,
+        preferences: {'r9_detail_pane_width': true},
+      );
+      expect(paneWidth(tester), R9Size.detailPaneWidth);
+    },
+  );
+
+  r9TestWidgets(
     'narrow desktop detail still replaces the page, without a handle',
     (tester) async {
       await pumpDesktopWithTodo(tester);

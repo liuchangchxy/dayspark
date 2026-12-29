@@ -811,64 +811,80 @@ class R9Field extends StatelessWidget {
                 ],
               ),
             )
-          : Row(
-              children: [
-                // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
-                // 截止`), 6px before the label — not after it.
-                if (icon != null && icon != Icons.chevron_right) ...[
-                  Icon(icon, size: 12, color: ds.faint),
-                  const SizedBox(width: 6),
-                ],
-                // `.field` is space-between with `.fv` right-aligned and shrinking:
-                // the value must be the only flexible child, or a trailing button
-                // (AI 配置与审核 · 打开) drifts to the middle of the row.
-                // The desktop detail pane can narrow to 320px; the key then
-                // ellipsises instead of pushing the value past the edge.
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    softWrap: false,
-                    style: R9Type.fieldLabel.copyWith(color: ds.muted),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          value,
-                          textAlign: TextAlign.right,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: R9Type.fieldValue.copyWith(
-                            color:
-                                valueColor ?? (mutedValue ? ds.faint : ds.ink2),
-                          ),
-                        ),
-                      ),
-                      if (valueTag != null) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          valueTag!,
-                          style: R9Type.micro.copyWith(
-                            fontSize: 10,
-                            color: valueTagColor ?? ds.muted,
-                          ),
-                        ),
-                      ],
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final labelWidget = Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: R9Type.fieldLabel.copyWith(color: ds.muted),
+                );
+                return Row(
+                  children: [
+                    // `.field .fk`: the subject glyph leads the key (`I('calendar', 12)
+                    // 截止`), 6px before the label — not after it.
+                    if (icon != null && icon != Icons.chevron_right) ...[
+                      Icon(icon, size: 12, color: ds.faint),
+                      const SizedBox(width: 6),
                     ],
-                  ),
-                ),
-                if (trailing != null) ...[const SizedBox(width: 6), trailing!],
-                if (icon == Icons.chevron_right) ...[
-                  const SizedBox(width: 5),
-                  Icon(icon, size: 12, color: ds.faint),
-                ],
-              ],
+                    // `.field` is space-between with `.fv` right-aligned and shrinking:
+                    // the value must be the only flexible child, or a trailing button
+                    // (AI 配置与审核 · 打开) drifts to the middle of the row.
+                    // The desktop detail pane can narrow to 320px; cap the label
+                    // at 40% of the row so long keys ellipsis without competing
+                    // with Expanded for remaining width.
+                    if (constraints.maxWidth.isFinite)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * 0.4,
+                        ),
+                        child: labelWidget,
+                      )
+                    else
+                      labelWidget,
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              value,
+                              textAlign: TextAlign.right,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: R9Type.fieldValue.copyWith(
+                                color:
+                                    valueColor ??
+                                    (mutedValue ? ds.faint : ds.ink2),
+                              ),
+                            ),
+                          ),
+                          if (valueTag != null) ...[
+                            const SizedBox(width: 6),
+                            Text(
+                              valueTag!,
+                              style: R9Type.micro.copyWith(
+                                fontSize: 10,
+                                color: valueTagColor ?? ds.muted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 6),
+                      trailing!,
+                    ],
+                    if (icon == Icons.chevron_right) ...[
+                      const SizedBox(width: 5),
+                      Icon(icon, size: 12, color: ds.faint),
+                    ],
+                  ],
+                );
+              },
             ),
     );
     if (onTap == null) return row;

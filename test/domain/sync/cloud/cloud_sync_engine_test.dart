@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/cloud_sync_provider.dart';
+import 'package:dayspark/domain/providers/sync_client_provider.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_state_cipher.dart';
@@ -14,6 +16,8 @@ import 'package:dayspark/domain/sync/sync_outbox.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -516,4 +520,128 @@ void main() {
       ),
     );
   });
+
+  test(
+    'editing or clearing an inactive cloud source preserves active snapshots and sync state',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      );
+      final secure = <String, String>{};
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            final args = call.arguments as Map<dynamic, dynamic>?;
+            final key = args?['key'] as String?;
+            switch (call.method) {
+              case 'read':
+                return key == null ? null : secure[key];
+              case 'write':
+                if (key != null && args?['value'] is String) {
+                  secure[key] = args!['value'] as String;
+                }
+                return null;
+              case 'delete':
+                if (key != null) secure.remove(key);
+                return null;
+              default:
+                return null;
+            }
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'cloud_sync_source': CloudSyncSource.daysparkServer.name,
+        'cloud_webdav_base_url': 'https://dav.example.com',
+        'cloud_webdav_document_path': '/a/state.json',
+        'cloud_s3_endpoint': 'https://s3.example.com',
+        'cloud_s3_bucket': 'my-bucket',
+        'cloud_s3_path_prefix': 'v1',
+        'cloud_s3_force_path_style': true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final snapshots = PrefsSyncSnapshotStore(prefs);
+      final stateStore = PrefsCloudSyncStateStore(prefs);
+      await snapshots.write(
+        'todo:1',
+        const SyncSnapshot(rev: 1, payload: {'summary': 'active baseline'}),
+      );
+      await stateStore.writeEtag('"active-etag"');
+      await stateStore.markProvisioned();
+
+      final container = ProviderContainer(
+        overrides: [
+          syncSettingsProvider.overrideWith(
+            (ref) async => SyncSettings(
+              prefs: prefs,
+              baseUrl: 'https://server.example.com',
+              deviceId: 'dev-1',
+              source: PrefsCloudSyncSourceStore(prefs).read(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(cloudSyncControllerProvider);
+
+      // Inactive WebDAV save & clear must preserve server sync snapshots/state.
+      await controller.saveWebDav(
+        const CloudWebDavConfig(
+          baseUrl: 'https://dav.example.com',
+          documentPath: '/b/state.json',
+        ),
+      );
+      expect((await snapshots.read('todo:1'))?.payload, {
+        'summary': 'active baseline',
+      });
+      expect(await stateStore.readEtag(), '"active-etag"');
+      await controller.clearWebDav();
+      expect((await snapshots.read('todo:1'))?.payload, {
+        'summary': 'active baseline',
+      });
+      expect(await stateStore.readEtag(), '"active-etag"');
+
+      // Inactive S3 save & clear must preserve server sync snapshots/state.
+      await controller.saveS3(
+        const CloudS3Config(
+          endpoint: 'https://s3.example.com',
+          bucket: 'my-bucket',
+          accessKey: '',
+          secretKey: '',
+          pathPrefix: 'v2',
+        ),
+      );
+      expect((await snapshots.read('todo:1'))?.payload, {
+        'summary': 'active baseline',
+      });
+      expect(await stateStore.readEtag(), '"active-etag"');
+      await controller.clearS3();
+      expect((await snapshots.read('todo:1'))?.payload, {
+        'summary': 'active baseline',
+      });
+      expect(await stateStore.readEtag(), '"active-etag"');
+
+      // Switching active source to WebDAV: changing its target clears snapshots/state.
+      await PrefsCloudSyncSourceStore(prefs).write(CloudSyncSource.webdav);
+      await PrefsCloudWebDavConfigStore(prefs).save(
+        const CloudWebDavConfig(
+          baseUrl: 'https://dav.example.com',
+          documentPath: '/a/state.json',
+        ),
+      );
+      container.invalidate(syncSettingsProvider);
+      await controller.saveWebDav(
+        const CloudWebDavConfig(
+          baseUrl: 'https://dav.example.com',
+          documentPath: '/c/state.json',
+        ),
+      );
+      expect(await snapshots.read('todo:1'), isNull);
+      expect(await stateStore.readEtag(), isNull);
+    },
+  );
 }

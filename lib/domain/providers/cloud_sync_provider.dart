@@ -194,7 +194,8 @@ class CloudSyncController {
     final store = PrefsCloudWebDavConfigStore(settings.prefs);
     final previousTarget = store.readTargetUri();
     await store.save(config);
-    if (previousTarget != null &&
+    if (settings.source == CloudSyncSource.webdav &&
+        previousTarget != null &&
         previousTarget != config.documentUri.toString()) {
       await PrefsCloudSyncStateStore(settings.prefs).clear();
       await PrefsSyncSnapshotStore(settings.prefs).clear();
@@ -206,13 +207,16 @@ class CloudSyncController {
     _ref.invalidate(cloudSyncEngineProvider);
   }
 
-  /// Clears WebDAV credentials, passphrase, sync state and diff-base
-  /// snapshots, and stops the cloud engine. Local data is kept intact.
+  /// Clears WebDAV credentials, passphrase, and — when WebDAV is the active
+  /// source — sync state and diff-base snapshots, then stops the cloud engine.
+  /// Local data is kept intact.
   Future<void> clearWebDav() async {
     final settings = await _ref.read(syncSettingsProvider.future);
     await PrefsCloudWebDavConfigStore(settings.prefs).clear();
-    await PrefsCloudSyncStateStore(settings.prefs).clear();
-    await PrefsSyncSnapshotStore(settings.prefs).clear();
+    if (settings.source == CloudSyncSource.webdav) {
+      await PrefsCloudSyncStateStore(settings.prefs).clear();
+      await PrefsSyncSnapshotStore(settings.prefs).clear();
+    }
     _ref.invalidate(cloudWebDavConfigProvider);
     _ref.invalidate(cloudSyncEngineProvider);
   }
@@ -237,7 +241,8 @@ class CloudSyncController {
     final store = PrefsCloudS3ConfigStore(settings.prefs);
     final previousTarget = store.readTargetUri();
     await store.save(config);
-    if (previousTarget != null &&
+    if (settings.source == CloudSyncSource.s3 &&
+        previousTarget != null &&
         previousTarget != config.documentUri.toString()) {
       await PrefsCloudSyncStateStore(settings.prefs).clear();
       await PrefsSyncSnapshotStore(settings.prefs).clear();
@@ -249,13 +254,16 @@ class CloudSyncController {
     _ref.invalidate(cloudSyncEngineProvider);
   }
 
-  /// Clears S3 credentials, passphrase, sync state and diff-base snapshots,
-  /// and stops the cloud engine. Local data is kept intact.
+  /// Clears S3 credentials, passphrase, and — when S3 is the active source —
+  /// sync state and diff-base snapshots, then stops the cloud engine. Local
+  /// data is kept intact.
   Future<void> clearS3() async {
     final settings = await _ref.read(syncSettingsProvider.future);
     await PrefsCloudS3ConfigStore(settings.prefs).clear();
-    await PrefsCloudSyncStateStore(settings.prefs).clear();
-    await PrefsSyncSnapshotStore(settings.prefs).clear();
+    if (settings.source == CloudSyncSource.s3) {
+      await PrefsCloudSyncStateStore(settings.prefs).clear();
+      await PrefsSyncSnapshotStore(settings.prefs).clear();
+    }
     _ref.invalidate(cloudS3ConfigProvider);
     _ref.invalidate(cloudSyncEngineProvider);
   }
