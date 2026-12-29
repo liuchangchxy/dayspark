@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:path/path.dart' as p;
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/todo_template.dart';
@@ -426,6 +428,187 @@ void main() {
         restorer.restoreZip(const <int>[0, 1, 2, 3]),
         throwsA(isA<Exception>()),
       );
+    });
+
+    group('attachment restore safety', () {
+      late Directory sandbox;
+      late Directory root;
+      late File outsideFile;
+      late AttachmentFileStore store;
+      late BackupService svc;
+      late int todoId;
+      late String todoSyncId;
+
+      Future<void> setUpSandbox() async {
+        sandbox = Directory.systemTemp.createTempSync(
+          'dayspark_backup_safety',
+        );
+        root = Directory(p.join(sandbox.path, 'attachments'))
+          ..createSync(recursive: true);
+        outsideFile = File(p.join(sandbox.path, 'outside.txt'))
+          ..writeAsStringSync('secret-outside');
+        store = AttachmentFileStore(root: () async => root);
+        svc = BackupService(db, files: store);
+        final calId = await db
+            .into(db.calendars)
+            .insert(CalendarsCompanion.insert(name: 'Safety'));
+        todoSyncId = 'todo-safety';
+        todoId = await db.into(db.todos).insert(
+          TodosCompanion.insert(
+            calendarId: calId,
+            summary: 'Safety task',
+            syncId: Value(todoSyncId),
+          ),
+        );
+      }
+
+      tearDown(() {
+        if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
+      });
+
+      Future<Map<String, dynamic>> backupJson() async {
+        final data = await svc.exportData();
+        final todoBackupId = (data['todos'] as List).first['id'] as int;
+        data['attachments'] = <Map<String, dynamic>>[
+          {
+            'id': 501,
+            'parentType': 'todo',
+            'parentId': todoBackupId,
+            'filePath': '',
+            'fileName': 'secret.txt',
+            'fileSize': 14,
+            'mimeType': 'text/plain',
+            'syncId': null,
+            'parentSyncId': todoSyncId,
+            'serverFileRef': null,
+          },
+        ];
+        return data;
+      }
+
+      Uint8List zipOf(
+        Map<String, dynamic> data, {
+        Map<String, List<int>> bodies = const {},
+      }) {
+        final archive = Archive();
+        final json = utf8.encode(jsonEncode(data));
+        archive.addFile(ArchiveFile(BackupService.dbEntryName, json.length, json));
+        for (final entry in bodies.entries) {
+          archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+        }
+        return ZipEncoder().encodeBytes(archive);
+      }
+
+      Future<void> wipe() async {
+        await db.delete(db.attachments).go();
+        await db.delete(db.todos).go();
+        await db.delete(db.calendars).go();
+      }
+
+      for (final kind in <String>[
+        'parent-dotdot',
+        'nested-dotdot',
+        'absolute-outside',
+      ]) {
+        test('refuses untrusted recorded path ($kind)', () async {
+          await setUpSandbox();
+          final data = await backupJson();
+          final path = switch (kind) {
+            'parent-dotdot' => p.join('..', 'outside.txt'),
+            'nested-dotdot' =>
+              p.join(root.path, 'sub', '..', '..', 'outside.txt'),
+            _ => outsideFile.path,
+          };
+          (data['attachments'] as List).first['filePath'] = path;
+          await wipe();
+
+          await svc.restoreZip(zipOf(data));
+
+          final restored = await db.select(db.attachments).getSingle();
+          expect(restored.filePath, isEmpty);
+          expect(outsideFile.readAsStringSync(), 'secret-outside');
+        });
+      }
+
+      test('keeps a recorded path only when it lives inside the store', () async {
+        await setUpSandbox();
+        final written = File(
+          await store.write(
+            key: attachmentFileKey(501),
+            fileName: 'secret.txt',
+            bytes: utf8.encode('local-body'),
+          ),
+        );
+        final data = await backupJson();
+        (data['attachments'] as List).first['filePath'] = written.path;
+        await wipe();
+
+        await svc.restoreZip(zipOf(data));
+
+        final restored = await db.select(db.attachments).getSingle();
+        expect(p.equals(restored.filePath, written.path), isTrue);
+        expect(restored.fileSize, utf8.encode('local-body').length);
+      });
+
+      test('rolled-back restore removes staged attachment bodies', () async {
+        await setUpSandbox();
+        final data = await backupJson();
+        final body = utf8.encode('package-body');
+        final entryName = BackupService.attachmentEntryName(
+          id: 501,
+          fileName: 'secret.txt',
+        );
+        // A second attachment row fails after the first body has been staged.
+        (data['attachments'] as List).add({
+          'id': 502,
+          'parentType': 'todo',
+          'parentId': todoId,
+          'filePath': '',
+          'fileName': 123,
+          'fileSize': 0,
+          'mimeType': null,
+          'syncId': null,
+          'parentSyncId': todoSyncId,
+          'serverFileRef': null,
+        });
+        await wipe();
+
+        await expectLater(
+          svc.restoreZip(zipOf(data, bodies: {entryName: body})),
+          throwsA(anything),
+        );
+
+        expect(await db.select(db.attachments).get(), isEmpty);
+        expect(root.listSync(), isEmpty);
+        final destination = p.join(
+          root.path,
+          store.pathFor(key: attachmentFileKey(501), fileName: 'secret.txt'),
+        );
+        expect(File(destination).existsSync(), isFalse);
+      });
+
+      test('committed restore renames staged body and leaves no temp file', () async {
+        await setUpSandbox();
+        final data = await backupJson();
+        final body = utf8.encode('package-body');
+        final entryName = BackupService.attachmentEntryName(
+          id: 501,
+          fileName: 'secret.txt',
+        );
+        await wipe();
+
+        await svc.restoreZip(zipOf(data, bodies: {entryName: body}));
+
+        final restored = await db.select(db.attachments).getSingle();
+        expect(File(restored.filePath).readAsStringSync(), 'package-body');
+        expect(restored.fileSize, body.length);
+        expect(
+          root.listSync().whereType<File>().where(
+            (f) => p.basename(f.path).startsWith('.restore-'),
+          ),
+          isEmpty,
+        );
+      });
     });
   });
 

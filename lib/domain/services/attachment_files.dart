@@ -47,6 +47,104 @@ class AttachmentFileStore {
   String pathFor({required String key, required String fileName}) =>
       '${sanitizeKey(key)}_${sanitizeFileName(fileName)}';
 
+  /// Final path a [write] for [key] would use. Restore needs the destination
+  /// before the database transaction commits, so the body is staged in a
+  /// temporary file and renamed into place only after the commit succeeds.
+  Future<String> destinationPath({
+    required String key,
+    required String fileName,
+  }) async {
+    final dir = await directory();
+    return p.join(dir.path, pathFor(key: key, fileName: fileName));
+  }
+
+  /// Writes [bytes] under a unique temporary name inside the attachment
+  /// directory. A rolled-back restore deletes these instead of leaving bodies
+  /// no row references.
+  Future<String> writeStaged({
+    required String key,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final dir = await directory();
+    final suffix =
+        '${DateTime.now().microsecondsSinceEpoch}-${_stagedCounter++}';
+    final file = File(
+      p.join(
+        dir.path,
+        '.restore-$suffix-${pathFor(key: key, fileName: fileName)}',
+      ),
+    );
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+    } catch (_) {
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+      rethrow;
+    }
+    return file.path;
+  }
+
+  /// Moves a staged body to its final destination after the transaction has
+  /// committed.
+  Future<void> commitStaged({
+    required String stagedPath,
+    required String destination,
+  }) async {
+    await File(stagedPath).rename(destination);
+  }
+
+  /// Removes a staged body; never throws, because it runs on error paths.
+  Future<void> deleteStaged(String stagedPath) async {
+    try {
+      final file = File(stagedPath);
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
+  static int _stagedCounter = 0;
+
+  /// Resolves [path] to its canonical absolute form when it lies inside this
+  /// store's directory, or returns null when it is empty, malformed, or
+  /// escapes that directory.
+  ///
+  /// Paths recorded in a backup or a row are untrusted input: an absolute
+  /// path to another directory or a `../` sequence must never be followed.
+  /// Normalizing before the [p.isWithin] check also refuses paths such as
+  /// `root/sub/../../outside`.
+  Future<String?> resolveOwned(String? path) async {
+    if (path == null || path.isEmpty) return null;
+    try {
+      final dir = await _root();
+      final root = p.canonicalize(dir.path);
+      final absolute = p.normalize(
+        p.isAbsolute(path) ? path : p.join(dir.path, path),
+      );
+      final resolved = p.canonicalize(absolute);
+      if (!p.isWithin(root, resolved)) return null;
+      return absolute;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads [path] only when it points at a file this store owns. Unlike
+  /// [read], which also serves the picker's external source paths, this
+  /// refuses anything outside the attachment root and returns null instead of
+  /// throwing.
+  Future<({String path, Uint8List bytes})?> readOwned(String? path) async {
+    final resolved = await resolveOwned(path);
+    if (resolved == null) return null;
+    try {
+      final file = File(resolved);
+      if (!await file.exists()) return null;
+      return (path: resolved, bytes: await file.readAsBytes());
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> exists(String? path) async {
     if (path == null || path.isEmpty) return false;
     return File(path).exists();
