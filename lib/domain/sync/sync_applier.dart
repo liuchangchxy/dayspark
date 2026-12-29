@@ -39,6 +39,16 @@ class SyncApplier {
 
   final AppDatabase db;
 
+  /// Tag associations that arrived before the tag or parent row they point
+  /// at. Pull is watermark-based, so an association skipped now would never
+  /// be delivered again; parking it per database lets a later apply (even
+  /// from a fresh [SyncApplier] instance) re-link it once dependencies land.
+  static final Expando<Map<String, SyncRecord>> _pendingTagAssociations =
+      Expando<Map<String, SyncRecord>>('SyncApplier.pendingTagAssociations');
+
+  Map<String, SyncRecord> _pendingAssociations() =>
+      _pendingTagAssociations[db] ??= <String, SyncRecord>{};
+
   /// Returns false when the record is malformed or is a tombstone with no
   /// local row (nothing to soft-delete); such records are skipped instead
   /// of failing the whole round.
@@ -54,7 +64,7 @@ class SyncApplier {
     RecordScope tx,
   ) async {
     try {
-      return switch (record.type) {
+      final result = switch (record.type) {
         RecordType.event => await _applyEvent(record, tx),
         RecordType.todo => await _applyTodo(record, tx),
         RecordType.taskAllocation => await _applyTaskAllocation(record, tx),
@@ -69,6 +79,12 @@ class SyncApplier {
         RecordType.calendar => await _applyCalendar(record, tx),
         RecordType.space => await _applySpace(record, tx),
       };
+      // A dependency-bearing record may be exactly what a parked tag
+      // association was waiting for; retry those now that it has landed.
+      if (record.type != RecordType.tagAssociation) {
+        await _flushPendingTagAssociations();
+      }
+      return result;
     } on FormatException catch (e) {
       debugPrint('sync applier: skip ${record.id}: $e');
       return null;
@@ -382,7 +398,12 @@ class SyncApplier {
     var parentId = existing?.parentId;
     if (payload.containsKey('parentSyncId')) {
       final raw = payload['parentSyncId'];
-      if (raw is String) {
+      if (raw == null) {
+        // Explicit null detaches the child on this device too. Leaving the
+        // old local link in place made the two devices' trees diverge
+        // permanently because the next remote payload keeps the null.
+        parentId = null;
+      } else if (raw is String) {
         final parent = await (db.select(
           db.todos,
         )..where((t) => t.syncId.equals(raw))).getSingleOrNull();
@@ -878,6 +899,29 @@ class SyncApplier {
     SyncRecord record,
     RecordScope tx,
   ) async {
+    if (await _tryApplyTagAssociation(record)) {
+      _pendingAssociations().remove(record.id);
+      return const AppliedRemote();
+    }
+    // The tag or parent row has not been applied yet (the server orders
+    // records by write seq, which need not match their dependency order).
+    // Park the association until a later record brings the missing side in.
+    _pendingAssociations()[record.id] = record;
+    return null;
+  }
+
+  Future<void> _flushPendingTagAssociations() async {
+    final pending = _pendingAssociations();
+    if (pending.isEmpty) return;
+    for (final record in List<SyncRecord>.of(pending.values)) {
+      if (await _tryApplyTagAssociation(record)) {
+        pending.remove(record.id);
+      }
+    }
+  }
+
+  /// Returns false when the tag or the parent row is not on this device yet.
+  Future<bool> _tryApplyTagAssociation(SyncRecord record) async {
     final payload = record.payload;
     final parentType = requireString(payload, 'parentType');
     final parentSyncId = requireString(payload, 'parentSyncId');
@@ -886,13 +930,13 @@ class SyncApplier {
     final tag = await (db.select(
       db.tags,
     )..where((t) => t.syncId.equals(tagSyncId))).getSingleOrNull();
-    if (tag == null) return null;
+    if (tag == null) return false;
 
     if (parentType == 'event') {
       final ev = await (db.select(
         db.events,
       )..where((e) => e.syncId.equals(parentSyncId))).getSingleOrNull();
-      if (ev == null) return null;
+      if (ev == null) return false;
       if (record.deleted) {
         await (db.delete(
           db.eventTags,
@@ -913,7 +957,7 @@ class SyncApplier {
       final td = await (db.select(
         db.todos,
       )..where((t) => t.syncId.equals(parentSyncId))).getSingleOrNull();
-      if (td == null) return null;
+      if (td == null) return false;
       if (record.deleted) {
         await (db.delete(
           db.todoTags,
@@ -931,7 +975,7 @@ class SyncApplier {
             );
       }
     }
-    return const AppliedRemote();
+    return true;
   }
 
   Future<AppliedRemote?> _applyAttachment(

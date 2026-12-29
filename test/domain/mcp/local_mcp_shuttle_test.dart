@@ -246,6 +246,64 @@ void main() {
     expect((moved['task'] as Map)['parent_id'], siblingId);
   });
 
+  test(
+    'update_task parent_id: null clears the parent on the app row and the '
+    'read-back rev advances',
+    () async {
+      final parent = await callTool('create_task', <String, Object?>{
+        'title': 'Parent container',
+      });
+      final parentId = (parent['task'] as Map)['task_id'] as String;
+      final child = await callTool('create_task', <String, Object?>{
+        'title': 'Nested child',
+        'parent_id': parentId,
+      });
+      final childTask = child['task'] as Map;
+      final childId = childTask['task_id'] as String;
+      expect(childTask['parent_id'], parentId);
+      final parentRow = (await db.select(db.todos).get())
+          .singleWhere((todo) => todo.syncId == parentId);
+
+      final cleared = await callTool('update_task', <String, Object?>{
+        'task_id': childId,
+        'parent_id': null,
+      });
+      expect((cleared['task'] as Map)['parent_id'], isNull);
+
+      // Read back through MCP: the cleared parent and advanced rev persisted.
+      final fetched = await callTool('get_task', <String, Object?>{
+        'task_id': childId,
+      });
+      final fetchedTask = fetched['task'] as Map;
+      expect(fetchedTask['parent_id'], isNull);
+      expect(fetchedTask['rev'], greaterThanOrEqualTo(1));
+
+      final listed = await callTool('list_tasks', <String, Object?>{});
+      final listedTask = (listed['tasks'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((task) => task['task_id'] == childId);
+      expect(listedTask['parent_id'], isNull);
+
+      // The app row keeps the local parent cleared and the remote baseRev at
+      // the last server-acknowledged rev (0 here), while the local MCP rev
+      // overlay carries the incremented revision.
+      final childRow = (await db.select(db.todos).get())
+          .singleWhere((todo) => todo.syncId == childId);
+      expect(childRow.parentId, isNull);
+      expect(childRow.serverRev, 0);
+      expect(parentRow.id, isPositive);
+      expect(fetchedTask['rev'], greaterThan((childTask['rev'] as int? ?? 0)));
+
+      // expected_rev matches the rev get_task reports.
+      final stale = await callToolError('update_task', <String, Object?>{
+        'task_id': childId,
+        'title': 'should conflict',
+        'expected_rev': 0,
+      });
+      expect(stale['code'], 'WRITE_CONFLICT');
+    },
+  );
+
   test('spaces scope tasks, keep shared visible, and record provenance',
       () async {
     await db.into(db.spaces).insert(

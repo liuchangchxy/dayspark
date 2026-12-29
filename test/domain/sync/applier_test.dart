@@ -403,6 +403,262 @@ void main() {
     expect(child.parentId, isNull);
   });
 
+  test('remote parentSyncId=null detaches a locally linked child', () async {
+    final parentLocalId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendarId,
+            summary: 'Parent',
+            syncId: const Value('parent-unlink'),
+          ),
+        );
+    final childLocalId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendarId,
+            summary: 'Child',
+            syncId: const Value('child-unlink'),
+            parentId: Value(parentLocalId),
+          ),
+        );
+    Map<String, Object?> childPayload(String? parentSyncId) =>
+        <String, Object?>{
+          'calendarId': calendarId,
+          'summary': 'Child',
+          'dueDate': null,
+          'startDate': null,
+          'priority': 0,
+          'status': 'NEEDS-ACTION',
+          'description': null,
+          'rrule': null,
+          'completedAt': null,
+          'percentComplete': 0,
+          'deletedAt': null,
+          'createdAt': '2026-09-01T00:00:00.000Z',
+          'updatedAt': '2026-09-22T00:00:00.000Z',
+          'sortOrder': 0,
+          'parentSyncId': parentSyncId,
+        };
+
+    // Link first, then detach on the "other device".
+    await applyRecord(
+      SyncRecord(
+        id: 'child-unlink',
+        type: RecordType.todo,
+        payload: childPayload('parent-unlink'),
+        rev: 2,
+        deleted: false,
+        serverTs: DateTime.utc(2026, 9, 23, 8),
+      ),
+    );
+    var child = await (db.select(
+      db.todos,
+    )..where((t) => t.id.equals(childLocalId))).getSingle();
+    expect(child.parentId, parentLocalId);
+
+    final applied = await applyRecord(
+      SyncRecord(
+        id: 'child-unlink',
+        type: RecordType.todo,
+        payload: childPayload(null),
+        rev: 3,
+        deleted: false,
+        serverTs: DateTime.utc(2026, 9, 23, 9),
+      ),
+    );
+    expect(applied, true);
+    child = await (db.select(
+      db.todos,
+    )..where((t) => t.id.equals(childLocalId))).getSingle();
+    expect(child.parentId, isNull);
+    expect(child.serverRev, 3);
+  });
+
+  test(
+    'tag association arriving before its tag and parent is re-linked once '
+    'dependencies land',
+    () async {
+      final assoc = SyncRecord(
+        id: 'tagassoc_todo_todo-late_tag-late',
+        type: RecordType.tagAssociation,
+        payload: const <String, Object?>{
+          'parentType': 'todo',
+          'parentSyncId': 'todo-late',
+          'tagSyncId': 'tag-late',
+        },
+        rev: 1,
+        deleted: false,
+        serverTs: DateTime.utc(2026, 9, 23, 8),
+      );
+
+      // Association first: neither dependency exists yet.
+      expect(await applyRecord(assoc), false);
+      expect(await db.select(db.todoTags).get(), isEmpty);
+
+      // Tag arrives later on a fresh applier instance (as a new pull batch).
+      final freshApplier = SyncApplier(db);
+      final tagOk = await RecordScope.run(
+        db,
+        (tx) => freshApplier.apply(
+          SyncRecord(
+            id: 'tag-late',
+            type: RecordType.tag,
+            payload: const <String, Object?>{'name': 'late', 'color': '#111111'},
+            rev: 1,
+            deleted: false,
+            serverTs: DateTime.utc(2026, 9, 23, 8, 0, 1),
+          ),
+          tx,
+        ),
+      );
+      expect(tagOk, true);
+      expect(await db.select(db.todoTags).get(), isEmpty);
+
+      // Todo parent arrives even later: the parked association binds now.
+      final todoOk = await RecordScope.run(
+        db,
+        (tx) => freshApplier.apply(
+          SyncRecord(
+            id: 'todo-late',
+            type: RecordType.todo,
+            payload: <String, Object?>{
+              'calendarId': calendarId,
+              'summary': 'Late parent',
+              'priority': 0,
+              'status': 'NEEDS-ACTION',
+              'percentComplete': 0,
+              'createdAt': '2026-09-01T00:00:00.000Z',
+              'updatedAt': '2026-09-22T00:00:00.000Z',
+              'sortOrder': 0,
+              'parentSyncId': null,
+            },
+            rev: 1,
+            deleted: false,
+            serverTs: DateTime.utc(2026, 9, 23, 8, 0, 2),
+          ),
+          tx,
+        ),
+      );
+      expect(todoOk, true);
+
+      final todo = await (db.select(
+        db.todos,
+      )..where((t) => t.syncId.equals('todo-late'))).getSingle();
+      final tag = await (db.select(
+        db.tags,
+      )..where((t) => t.syncId.equals('tag-late'))).getSingle();
+      final links = await db.select(db.todoTags).get();
+      expect(links, hasLength(1));
+      expect(links.single.todoId, todo.id);
+      expect(links.single.tagId, tag.id);
+      expect(links.single.syncId, 'tagassoc_todo_todo-late_tag-late');
+      expect(links.single.serverRev, 1);
+    },
+  );
+
+  test('tag association arriving before its event parent re-links', () async {
+    final tagId = await db
+        .into(db.tags)
+        .insert(
+          TagsCompanion.insert(
+            name: 'event-late',
+            syncId: const Value('tag-event-late'),
+          ),
+        );
+    final assoc = SyncRecord(
+      id: 'tagassoc_event_ev-late_tag-event-late',
+      type: RecordType.tagAssociation,
+      payload: const <String, Object?>{
+        'parentType': 'event',
+        'parentSyncId': 'ev-late',
+        'tagSyncId': 'tag-event-late',
+      },
+      rev: 2,
+      deleted: false,
+      serverTs: DateTime.utc(2026, 9, 23, 8),
+    );
+    expect(await applyRecord(assoc), false);
+    expect(tagId, isPositive);
+    expect(await db.select(db.eventTags).get(), isEmpty);
+
+    await applyRecord(
+      SyncRecord(
+        id: 'ev-late',
+        type: RecordType.event,
+        payload: eventPayload(summary: 'Late event'),
+        rev: 1,
+        deleted: false,
+        serverTs: DateTime.utc(2026, 9, 23, 8, 0, 1),
+      ),
+    );
+
+    final ev = await (db.select(
+      db.events,
+    )..where((e) => e.syncId.equals('ev-late'))).getSingle();
+    final links = await db.select(db.eventTags).get();
+    expect(links, hasLength(1));
+    expect(links.single.eventId, ev.id);
+    expect(links.single.tagId, tagId);
+    expect(links.single.syncId, 'tagassoc_event_ev-late_tag-event-late');
+    expect(links.single.serverRev, 2);
+  });
+
+  test('parked tag association deletion unlinks once dependencies land', () async {
+    final todoId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendarId,
+            summary: 'Tagged todo',
+          ),
+        );
+    final tagId = await db
+        .into(db.tags)
+        .insert(TagsCompanion.insert(name: 'late-delete'));
+    await db.into(db.todoTags).insert(
+      TodoTagsCompanion.insert(todoId: todoId, tagId: tagId),
+    );
+
+    // Deletion arrives before the todo/tag carry sync identities.
+    final deletion = SyncRecord(
+      id: 'tagassoc_todo_todo-del_tag-del',
+      type: RecordType.tagAssociation,
+      payload: const <String, Object?>{
+        'parentType': 'todo',
+        'parentSyncId': 'todo-del',
+        'tagSyncId': 'tag-del',
+      },
+      rev: 2,
+      deleted: true,
+      serverTs: DateTime.utc(2026, 9, 23, 8),
+    );
+    expect(await applyRecord(deletion), false);
+
+    await RecordScope.run(db, (tx) async {
+      await db.update(db.todos).write(
+        const TodosCompanion(syncId: Value('todo-del')),
+      );
+      await db.update(db.tags).write(
+        const TagsCompanion(syncId: Value('tag-del')),
+      );
+    });
+
+    await applyRecord(
+      SyncRecord(
+        id: 'tag-del',
+        type: RecordType.tag,
+        payload: const <String, Object?>{'name': 'late-delete'},
+        rev: 1,
+        deleted: false,
+        serverTs: DateTime.utc(2026, 9, 23, 8, 0, 1),
+      ),
+    );
+
+    expect(await db.select(db.todoTags).get(), isEmpty);
+  });
+
   test('todo hard-delete tombstone removes the local row and its children', () async {
     final todoId = await db
         .into(db.todos)
