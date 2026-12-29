@@ -130,6 +130,24 @@ class PrefsCloudS3ConfigStore implements CloudS3ConfigStore {
   final SharedPreferences _prefs;
   final FlutterSecureStorage _storage;
 
+  /// Returns the currently stored destination URI without touching platform
+  /// secure storage, so target-change detection can run safely everywhere.
+  String? readTargetUri() {
+    final endpoint = _prefs.getString(_endpointKey);
+    if (endpoint == null || endpoint.isEmpty) return null;
+    final bucket = _prefs.getString(_bucketKey) ?? '';
+    final pathPrefix = _prefs.getString(_pathPrefixKey) ?? '';
+    final forcePathStyle = _prefs.getBool(_forcePathStyleKey) ?? true;
+    return CloudS3Config(
+      endpoint: endpoint,
+      bucket: bucket,
+      accessKey: '',
+      secretKey: '',
+      pathPrefix: pathPrefix,
+      forcePathStyle: forcePathStyle,
+    ).documentUri.toString();
+  }
+
   @override
   Future<CloudS3Config?> load() async {
     final endpoint = _prefs.getString(_endpointKey);

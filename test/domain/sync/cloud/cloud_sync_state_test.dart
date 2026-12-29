@@ -7,6 +7,7 @@ CloudOp _upsert({
   String recordId = 'todo-1',
   RecordType type = RecordType.todo,
   Map<String, dynamic>? fields,
+  DateTime? clientTs,
 }) => CloudOp(
   opId: opId,
   recordId: recordId,
@@ -14,6 +15,7 @@ CloudOp _upsert({
   op: OpType.upsert,
   fields: fields ?? const {'summary': 'from-a'},
   baseRev: 0,
+  clientTs: clientTs,
 );
 
 CloudOp _delete({
@@ -234,6 +236,116 @@ void main() {
     expect(
       () => CloudSyncState.fromJson(const {'format': 'something-else'}),
       throwsFormatException,
+    );
+  });
+
+  test('an older offline edit with clientTs does not resurrect a tombstone', () {
+    final tombstoneAt = DateTime.utc(2026, 11, 14, 10, 0, 10);
+    final state = CloudSyncState(
+      seq: 2,
+      mergedAt: tombstoneAt,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {'summary': 'deleted'},
+            rev: 2,
+            deleted: true,
+            serverTs: tombstoneAt,
+          ),
+          lastOpId: 'op-del',
+        ),
+      },
+    );
+    // Wall clock is later than the tombstone, so nextCloudWriteTime advances
+    // past mergedAt, but the edit itself happened before the delete.
+    final outcome = mergeCloudOps(
+      state: state,
+      ops: [
+        _upsert(
+          opId: 'op-z-offline',
+          fields: const {'summary': 'stale edit'},
+          clientTs: DateTime.utc(2026, 11, 14, 10, 0, 5),
+        ),
+      ],
+      now: DateTime.utc(2026, 11, 14, 10, 5),
+    );
+    expect(outcome.conflictedOpIds, ['op-z-offline']);
+    expect(outcome.state.records['todo-1']!.record.deleted, isTrue);
+    expect(outcome.state.records['todo-1']!.record.rev, 2);
+  });
+
+  test('a newer edit with clientTs after the tombstone resurrects it', () {
+    final tombstoneAt = DateTime.utc(2026, 11, 14, 10, 0, 10);
+    final state = CloudSyncState(
+      seq: 2,
+      mergedAt: tombstoneAt,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {'summary': 'deleted'},
+            rev: 2,
+            deleted: true,
+            serverTs: tombstoneAt,
+          ),
+          lastOpId: 'op-del',
+        ),
+      },
+    );
+    final outcome = mergeCloudOps(
+      state: state,
+      ops: [
+        _upsert(
+          opId: 'op-a-restore',
+          fields: const {'summary': 'restored'},
+          clientTs: DateTime.utc(2026, 11, 14, 10, 0, 15),
+        ),
+      ],
+      now: DateTime.utc(2026, 11, 14, 10, 5),
+    );
+    expect(outcome.appliedOpIds, ['op-a-restore']);
+    expect(outcome.state.records['todo-1']!.record.deleted, isFalse);
+    expect(outcome.state.records['todo-1']!.record.payload['summary'], 'restored');
+  });
+
+  test('a same-second clientTs tie against a tombstone is decided by opId', () {
+    final tombstoneAt = DateTime.utc(2026, 11, 14, 10, 0, 10);
+    final state = CloudSyncState(
+      seq: 2,
+      mergedAt: tombstoneAt,
+      records: {
+        'todo-1': CloudRecordEntry(
+          record: SyncRecord(
+            id: 'todo-1',
+            type: RecordType.todo,
+            payload: const {},
+            rev: 2,
+            deleted: true,
+            serverTs: tombstoneAt,
+          ),
+          lastOpId: 'op-m',
+        ),
+      },
+    );
+    final laterNow = DateTime.utc(2026, 11, 14, 10, 5);
+    expect(
+      mergeCloudOps(
+        state: state,
+        ops: [_upsert(opId: 'op-a', clientTs: tombstoneAt)],
+        now: laterNow,
+      ).conflictedOpIds,
+      ['op-a'],
+    );
+    expect(
+      mergeCloudOps(
+        state: state,
+        ops: [_upsert(opId: 'op-n', clientTs: tombstoneAt)],
+        now: laterNow,
+      ).appliedOpIds,
+      ['op-n'],
     );
   });
 }

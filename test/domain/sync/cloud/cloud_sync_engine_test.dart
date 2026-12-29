@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_state_cipher.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_engine.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_state.dart';
+import 'package:dayspark/domain/sync/cloud/cloud_webdav_config.dart';
 import 'package:dayspark/domain/sync/sync_config.dart';
 import 'package:dayspark/domain/sync/sync_engine.dart' show SyncPhase;
 import 'package:dayspark/domain/sync/sync_outbox.dart';
@@ -409,6 +411,109 @@ void main() {
     expect(
       () => switcher.switchTo(CloudSyncSource.quark),
       throwsArgumentError,
+    );
+  });
+
+  test('an older offline edit does not resurrect a record deleted on peer', () async {
+    final a = _Device.open(backend);
+    final b = _Device.open(backend);
+    addTearDown(a.close);
+    addTearDown(b.close);
+
+    final idOnA = await a.seedTodo('shared task');
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    final onB = await b.todoBySummary('shared task');
+    expect(onB, isNotNull);
+
+    // Device B edits offline with an earlier createdAt than A's tombstone.
+    await b.editSummary(onB!.id, 'offline edit');
+    await (b.db.update(b.db.syncOutbox)
+          ..where((t) => t.recordId.equals(onB.syncId!)))
+        .write(SyncOutboxCompanion(createdAt: Value(DateTime.utc(2026, 11, 14, 9, 59))));
+
+    // Device A deletes and pushes at 10:00 (after B's offline edit).
+    await a.softDelete(idOnA);
+    await a.engine.syncNow();
+
+    // Device B reconnects later; tombstone wins and local row is soft-deleted.
+    expect(await b.engine.syncNow(), isTrue);
+    expect(b.engine.status.lastRejected, ['conflict']);
+    final remoteDoc = CloudSyncState.fromJson(
+      jsonDecode(backend.body!) as Map<String, dynamic>,
+    );
+    expect(remoteDoc.records[onB.syncId!]!.record.deleted, isTrue);
+    final afterOnB = await (b.db.select(
+      b.db.todos,
+    )..where((t) => t.syncId.equals(onB.syncId!))).getSingle();
+    expect(afterOnB.deletedAt, isNotNull);
+    expect(await (b.db.select(b.db.syncOutbox)).get(), isEmpty);
+  });
+
+  test('an unprovisioned device failing to decrypt does not run baseline sweep', () async {
+    final cipher = CloudStateCipher.fromPassphrase(
+      'vault-secret',
+      iterations: 1000,
+    );
+    final a = _Device.open(backend, cipher: cipher);
+    final bNoKey = _Device.open(backend);
+    addTearDown(a.close);
+    addTearDown(bNoKey.close);
+
+    await a.seedTodo('encrypted item');
+    expect(await a.engine.syncNow(), isTrue);
+
+    final idOnB = await bNoKey.seedTodo('local item');
+    await (bNoKey.db.update(bNoKey.db.todos)..where((t) => t.id.equals(idOnB)))
+        .write(const TodosCompanion(serverRev: Value(5)));
+
+    expect(await bNoKey.engine.syncNow(), isFalse);
+    expect(bNoKey.engine.status.lastError, contains('Remote document is encrypted'));
+    expect(await (bNoKey.db.select(bNoKey.db.syncOutbox)).get(), isEmpty);
+    final rowOnB = await (bNoKey.db.select(
+      bNoKey.db.todos,
+    )..where((t) => t.id.equals(idOnB))).getSingle();
+    expect(rowOnB.serverRev, 5);
+  });
+
+  test('readTargetUri detects WebDAV and S3 target changes without secure storage', () async {
+    SharedPreferences.setMockInitialValues({
+      'cloud_webdav_base_url': 'https://dav.example.com',
+      'cloud_webdav_document_path': '/a/state.json',
+      'cloud_s3_endpoint': 'https://s3.example.com',
+      'cloud_s3_bucket': 'my-bucket',
+      'cloud_s3_path_prefix': 'v1',
+      'cloud_s3_force_path_style': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final davStore = PrefsCloudWebDavConfigStore(prefs);
+    expect(davStore.readTargetUri(), 'https://dav.example.com/a/state.json');
+    expect(
+      davStore.readTargetUri(),
+      isNot(
+        const CloudWebDavConfig(
+          baseUrl: 'https://dav.example.com',
+          documentPath: '/b/state.json',
+        ).documentUri.toString(),
+      ),
+    );
+
+    final s3Store = PrefsCloudS3ConfigStore(prefs);
+    expect(
+      s3Store.readTargetUri(),
+      'https://s3.example.com/my-bucket/v1/dayspark/state.json',
+    );
+    expect(
+      s3Store.readTargetUri(),
+      isNot(
+        const CloudS3Config(
+          endpoint: 'https://s3.example.com',
+          bucket: 'my-bucket',
+          accessKey: '',
+          secretKey: '',
+          pathPrefix: 'v2',
+        ).documentUri.toString(),
+      ),
     );
   });
 }

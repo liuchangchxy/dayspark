@@ -66,6 +66,19 @@ class PrefsCloudWebDavConfigStore implements CloudWebDavConfigStore {
   final SharedPreferences _prefs;
   final FlutterSecureStorage _storage;
 
+  /// Returns the currently stored destination URI without touching platform
+  /// secure storage, so target-change detection can run safely everywhere.
+  String? readTargetUri() {
+    final baseUrl = _prefs.getString(_baseUrlKey);
+    if (baseUrl == null || baseUrl.isEmpty) return null;
+    final path =
+        _prefs.getString(_documentPathKey) ??
+        CloudWebDavConfig.defaultDocumentPath;
+    return CloudWebDavConfig(baseUrl: baseUrl, documentPath: path)
+        .documentUri
+        .toString();
+  }
+
   @override
   Future<CloudWebDavConfig?> load() async {
     final baseUrl = _prefs.getString(_baseUrlKey);
