@@ -29,6 +29,15 @@ class R9DesktopWidgetStrings {
   String get showInstance => _t('显示悬浮窗', 'Show panel');
   String get hideInstance => _t('隐藏悬浮窗', 'Hide panel');
   String get removeInstance => _t('移除悬浮窗', 'Remove panel');
+  String get removeInstanceTitle => _t('移除这个悬浮窗？', 'Remove this panel?');
+  String get removeInstanceBody => _t(
+    '移除后这个悬浮窗关闭，并忘记它的位置、尺寸与置顶状态，不能撤销。待办数据不受影响。',
+    'The panel closes and its position, size and pin state are forgotten. This cannot be undone; your to-dos are not affected.',
+  );
+  String get disabledHint => _t(
+    '请先打开上方「显示桌面悬浮窗」总开关。',
+    'Turn on “Show desktop widget” above first.',
+  );
 
   String instanceLabel(int number) =>
       _t('悬浮窗 $number', 'Panel $number');

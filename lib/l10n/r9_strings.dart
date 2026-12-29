@@ -122,7 +122,7 @@ class R9Strings {
   String get newShortcut => zh ? '按 N 新建' : 'Press N to create';
   String get toggleTheme => zh ? '切换深浅主题' : 'Toggle light / dark';
   String get aiAssistant => zh ? 'AI 助手' : 'AI assistant';
-  String get accountAndSync => zh ? '账号与同步' : 'Account & sync';
+  String get accountAndSync => zh ? '同步' : 'Sync';
   String get accountMenu => zh ? '账号与更多' : 'Account and more';
   String minutes(int value) => zh ? '$value 分钟' : '$value min';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
@@ -531,8 +531,8 @@ class R9Strings {
 
   // ── AI ───────────────────────────────────────────────────────────────────
   String get aiIntro => zh
-      ? '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥只保存在本机安全存储里。'
-      : 'Connect an OpenAI-compatible Chat Completions API. The key stays in this device’s secure storage.';
+      ? '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥加密保存在本机系统安全存储中，发起请求时作为鉴权头发送到你配置的接口地址。'
+      : 'Connect an OpenAI-compatible Chat Completions API. The key is kept in this device’s secure storage and is sent as an Authorization header to the endpoint you configure when a request is made.';
   String currentConfig(String baseUrl, String model) =>
       zh ? '当前：$baseUrl · $model' : 'Current: $baseUrl · $model';
   String get model => zh ? '模型' : 'Model';

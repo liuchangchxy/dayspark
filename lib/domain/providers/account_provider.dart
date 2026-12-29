@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,6 +20,9 @@ enum AccountAuthError {
   passwordTooShort,
   emailExists,
   invalidCredentials,
+  registrationDisabled,
+  rateLimited,
+  serverError,
   failed,
 }
 
@@ -49,6 +55,66 @@ final accountAuthApiFactoryProvider = Provider<AuthApi Function(String baseUrl)>
 });
 
 const _accountEmailKey = 'account_email';
+
+/// What the server's public `/health` endpoint reports about self-registration.
+/// [openRegister] is null when the response omits the field (older server) or
+/// the server could not be reached, so the UI can only act on a definite false.
+class ServerHealth {
+  const ServerHealth({required this.ok, this.openRegister, this.version});
+
+  final bool ok;
+  final bool? openRegister;
+  final String? version;
+}
+
+/// Lightweight probe seam for `GET /health`. Tests override it so no network
+/// call is made while the account form is open.
+final accountServerHealthProbeProvider =
+    Provider<Future<ServerHealth?> Function(String baseUrl)>((ref) {
+      return probeServerHealth;
+    });
+
+/// Reads `GET /health` from [baseUrl]. Returns null when the server cannot be
+/// reached or the body is not the expected JSON envelope.
+Future<ServerHealth?> probeServerHealth(String baseUrl) async {
+  try {
+    final transport = DioSyncTransport(
+      baseUrl: baseUrl,
+      dio: Dio(
+        BaseOptions(
+          baseUrl: baseUrl,
+          connectTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+          responseType: ResponseType.plain,
+        ),
+      ),
+    );
+    final response = await transport.send(method: 'GET', path: '/health');
+    return parseServerHealth(response.statusCode, response.body);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Parses a `/health` response. Non-200 or malformed bodies yield null; an
+/// older server that omits `openRegister` keeps it null so callers do not
+/// treat "unknown" as "closed".
+ServerHealth? parseServerHealth(int statusCode, String body) {
+  if (statusCode != 200) return null;
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) return null;
+    final open = decoded['openRegister'];
+    final version = decoded['version'];
+    return ServerHealth(
+      ok: decoded['ok'] == true,
+      openRegister: open is bool ? open : null,
+      version: version is String ? version : null,
+    );
+  } on FormatException {
+    return null;
+  }
+}
 
 /// Previous sync identity (normalized baseUrl + userId), compared at
 /// every login to decide whether the stored watermark still belongs to
@@ -157,7 +223,9 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
       await _restartEngine();
       state = AsyncData(AccountAuthState(email: trimmedEmail));
     } on SyncApiException catch (e) {
-      state = AsyncData(previous.copyWith(error: _mapApiError(e)));
+      state = AsyncData(
+        previous.copyWith(error: _mapApiError(e, registering: registering)),
+      );
     } catch (_) {
       state = AsyncData(previous.copyWith(error: AccountAuthError.failed));
     }
@@ -226,10 +294,29 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
     return null;
   }
 
-  AccountAuthError? _mapApiError(SyncApiException e) {
-    if (e.statusCode == 409) return AccountAuthError.emailExists;
-    if (e.statusCode == 401) return AccountAuthError.invalidCredentials;
-    return AccountAuthError.failed;
+  AccountAuthError? _mapApiError(
+    SyncApiException e, {
+    required bool registering,
+  }) {
+    switch (e.statusCode) {
+      case 409:
+        return AccountAuthError.emailExists;
+      case 401:
+        return AccountAuthError.invalidCredentials;
+      case 403:
+        // The server reports closed self-registration as 403
+        // `registration_disabled`. Any other 403 on the register path is the
+        // same policy enforced by a proxy; elsewhere it is a server rejection.
+        if (e.code == 'registration_disabled' || registering) {
+          return AccountAuthError.registrationDisabled;
+        }
+        return AccountAuthError.serverError;
+      case 429:
+        return AccountAuthError.rateLimited;
+      default:
+        if (e.statusCode >= 400) return AccountAuthError.serverError;
+        return AccountAuthError.failed;
+    }
   }
 }
 

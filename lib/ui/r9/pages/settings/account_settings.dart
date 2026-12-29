@@ -47,6 +47,14 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   final _s3SecretKey = TextEditingController();
   final _s3Passphrase = TextEditingController();
   bool _seeded = false;
+  bool _seedingServer = false;
+  /// Result of the last `/health` probe for the server URL in the form.
+  /// null = unknown (no probe yet, unreachable, or an older server that does
+  /// not report `openRegister`); the register button is only disabled on an
+  /// explicit false.
+  bool? _openRegister;
+  String? _probedServer;
+  bool _confirmingSwitch = false;
   bool _davSeeded = false;
   bool _davSaving = false;
   bool _davTesting = false;
@@ -64,7 +72,14 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
   String? _s3Notice;
 
   @override
+  void initState() {
+    super.initState();
+    _server.addListener(_onServerChanged);
+  }
+
+  @override
   void dispose() {
+    _server.removeListener(_onServerChanged);
     _server.dispose();
     _email.dispose();
     _password.dispose();
@@ -97,7 +112,9 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
     final settings = ref.watch(syncSettingsProvider).valueOrNull;
     if (!_seeded && settings?.baseUrl != null) {
+      _seedingServer = true;
       _server.text = settings!.baseUrl!;
+      _seedingServer = false;
       _seeded = true;
     }
     final source = settings?.source ?? CloudSyncSource.daysparkServer;
@@ -125,6 +142,13 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       _s3Seeded = true;
     }
     final loggedIn = state?.email != null;
+    if (!loggedIn && !webDav && !s3 && _probedServer == null) {
+      // Once the signed-out server form is visible, check its health so the
+      // create-user button can reflect closed registration before a submit.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onServerChanged();
+      });
+    }
     final configured = switch (source) {
       CloudSyncSource.webdav => davConfig?.isComplete ?? false,
       CloudSyncSource.s3 => s3Config?.isComplete ?? false,
@@ -233,12 +257,14 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
           ],
         ),
         R9SettingsNote(s.syncSourceNote),
+        R9SettingsNote(s.webDavScopeNote),
       ],
     );
   }
 
   Future<void> _selectSource(CloudSyncSource next) async {
-    if (_switchingSource ||
+    if (_confirmingSwitch ||
+        _switchingSource ||
         _davSaving ||
         _davTesting ||
         _s3Saving ||
@@ -251,6 +277,24 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
         ref.read(syncSettingsProvider).valueOrNull?.source ??
         CloudSyncSource.daysparkServer;
     if (current == next) return;
+    // Switching migrates: the cursor, diff snapshots and validator are reset
+    // and every local record is re-queued for the new destination. Ask first
+    // whenever sync is already configured so the reset is expected.
+    if (ref.read(syncConfiguredProvider)) {
+      _confirmingSwitch = true;
+      final bool confirmed;
+      try {
+        confirmed = await r9Confirm(
+          context,
+          title: context.r9s.switchSourceConfirmTitle,
+          body: context.r9s.switchSourceConfirmBody,
+          confirmLabel: context.r9s.switchSourceConfirmAction,
+        );
+      } finally {
+        _confirmingSwitch = false;
+      }
+      if (!confirmed || !mounted) return;
+    }
     setState(() {
       _switchingSource = true;
       _davError = null;
@@ -399,7 +443,6 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
           ),
         ],
         R9SettingsNote(s.webDavSecurityNote),
-        R9SettingsNote(s.webDavScopeNote),
       ],
     );
   }
@@ -745,7 +788,6 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
         ],
         R9SettingsNote(s.s3SecurityNote),
         R9SettingsNote(s.s3ConditionalNote),
-        R9SettingsNote(s.webDavScopeNote),
       ],
     );
   }
@@ -942,12 +984,50 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
     return s.webDavSyncFailed;
   }
 
+  /// Probes the server URL currently typed in the form. Any valid change
+  /// resets the previous answer so a stale "registration closed" never sticks
+  /// to a different server; results from superseded URLs are ignored.
+  void _onServerChanged() {
+    if (_seedingServer) return;
+    final raw = _server.text.trim().replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse(raw);
+    final valid =
+        uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.isScheme('http') || uri.isScheme('https'));
+    if (!valid) {
+      _probedServer = null;
+      if (_openRegister != null && mounted) {
+        setState(() => _openRegister = null);
+      }
+      return;
+    }
+    if (raw == _probedServer) return;
+    _probedServer = raw;
+    if (_openRegister != null && mounted) {
+      setState(() => _openRegister = null);
+    }
+    ref.read(accountServerHealthProbeProvider)(raw).then((health) {
+      if (!mounted || _probedServer != raw) return;
+      if (health?.openRegister != _openRegister) {
+        setState(() => _openRegister = health?.openRegister);
+      }
+    }, onError: (Object _) {
+      if (!mounted || _probedServer != raw) return;
+      if (_openRegister != null) setState(() => _openRegister = null);
+    });
+  }
+
   Widget _loggedOut(
     BuildContext context,
     R9SettingsStrings s,
     AccountAuthState? state,
   ) {
     final busy = state?.busy ?? false;
+    final registrationClosed = _openRegister == false;
+    final showClosedHint =
+        registrationClosed &&
+        state?.error != AccountAuthError.registrationDisabled;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -974,6 +1054,11 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
             ),
             if (state?.error != null)
               R9SettingsFormError(_errorText(s, state!.error!)),
+            if (showClosedHint)
+              R9SettingsFormError(
+                s.registrationDisabled,
+                key: const ValueKey('account:registration-disabled-note'),
+              ),
           ],
         ),
         const SizedBox(height: 16),
@@ -981,10 +1066,11 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
           children: [
             Expanded(
               child: R9Button(
+                key: const ValueKey('account:register'),
                 label: s.register,
                 large: true,
                 stretch: true,
-                onPressed: busy
+                onPressed: busy || registrationClosed
                     ? null
                     : () => _submit(context, registering: true),
               ),
@@ -1209,8 +1295,11 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       ref.invalidate(syncEngineProvider);
       await ref.read(accountAuthProvider.notifier).logout();
       if (!context.mounted) return;
+      _seedingServer = true;
       _server.text = url;
+      _seedingServer = false;
       _seeded = true;
+      _onServerChanged();
       r9Toast(context, s.changeServerBody);
     } catch (error) {
       debugPrint('settings: change server failed: $error');
@@ -1298,6 +1387,9 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
       AccountAuthError.passwordTooShort => s.passwordTooShort,
       AccountAuthError.emailExists => s.emailExists,
       AccountAuthError.invalidCredentials => s.invalidCredentials,
+      AccountAuthError.registrationDisabled => s.registrationDisabled,
+      AccountAuthError.rateLimited => s.rateLimitedError,
+      AccountAuthError.serverError => s.serverError,
       AccountAuthError.failed => s.authFailed,
     };
   }

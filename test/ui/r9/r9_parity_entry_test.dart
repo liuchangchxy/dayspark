@@ -81,7 +81,7 @@ void main() {
         desktop: true,
         initialQuery: const {'open': 'settings'},
       );
-      final accountNav = find.text('Account & sync');
+      final accountNav = find.text('Sync');
       await tester.ensureVisible(accountNav);
       await tester.pumpAndSettle();
       await tester.tap(accountNav);
@@ -143,7 +143,7 @@ void main() {
       tester.element(syncPill),
     );
 
-    // Tapping the sync pill opens Settings directly on the Account & sync rail item.
+    // Tapping the sync pill opens Settings directly on the Sync rail item.
     await tester.tap(syncPill);
     await tester.pumpAndSettle();
     expect(find.byType(R9SettingsPage), findsOneWidget);

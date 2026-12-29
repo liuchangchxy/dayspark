@@ -601,7 +601,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get login => '登录';
 
   @override
-  String get register => '注册';
+  String get register => '在此服务器创建用户';
 
   @override
   String get logout => '退出登录';
@@ -862,7 +862,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get general => '通用';
 
   @override
-  String get accountAndSync => '账号与同步';
+  String get accountAndSync => '同步';
 
   @override
   String get allDayLabel => '全天';

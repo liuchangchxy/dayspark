@@ -76,6 +76,15 @@ class R9PrivacyStrings {
     '两次输入的 PIN 码不一致',
     'PINs do not match',
   );
+  String get pinSameAsCurrent => _t(
+    '新 PIN 码不能与当前 PIN 码相同',
+    'The new PIN must be different from the current PIN',
+  );
+  String get lockNow => _t('立即锁定', 'Lock now');
+  String get lockNowDesc => _t(
+    '立刻锁定应用并显示解锁界面；需要输入 PIN 码或使用生物识别解锁。',
+    'Lock the app immediately and show the unlock screen; your PIN or biometrics unlock it.',
+  );
   String get pinChanged => _t('PIN 码已更新', 'PIN updated');
   String get privacyEnabled => _t('隐私锁已开启', 'Privacy lock turned on');
   String get privacyDisabled => _t('隐私锁已关闭', 'Privacy lock turned off');

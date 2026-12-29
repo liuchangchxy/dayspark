@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -120,6 +122,18 @@ class _R9PrivacySettingsState extends ConsumerState<R9PrivacySettings> {
     }
   }
 
+  /// Desktop windows have no background pause cycle, so an enabled lock
+  /// needs an explicit way to lock immediately.
+  Future<void> _lockNow() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(privacyLockProvider.notifier).lock();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _showError(R9PrivacyStrings s) {
     final error = ref.read(privacyLockProvider).error;
     final message = switch (error) {
@@ -139,6 +153,11 @@ class _R9PrivacySettingsState extends ConsumerState<R9PrivacySettings> {
     final bioAvailable =
         ref.watch(biometricAvailableProvider).valueOrNull ??
         lock.biometricAvailable;
+    // Same desktop triple the lock provider uses for its lifecycle handling.
+    final desktop =
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux;
     return R9SettingsScroll(
       children: [
         R9SettingsHeader(title: s.privacyTitle, intro: s.privacyIntro),
@@ -172,6 +191,14 @@ class _R9PrivacySettingsState extends ConsumerState<R9PrivacySettings> {
                 enabled: !_busy,
                 onTap: _changePin,
               ),
+              if (desktop && !lock.locked)
+                _PrivacyActionRow(
+                  key: const ValueKey('privacy:lock-now'),
+                  label: s.lockNow,
+                  description: s.lockNowDesc,
+                  enabled: !_busy,
+                  onTap: _lockNow,
+                ),
               _PrivacyActionRow(
                 key: const ValueKey('privacy:disable-lock'),
                 label: s.disableLock,
@@ -349,9 +376,10 @@ class _PinDialogState extends State<_PinDialog> {
           return;
         }
         if (current == next) {
-          // A new PIN equal to the current one changes nothing; treat as format
-          // feedback instead of silently succeeding.
-          setState(() => _error = s.pinMismatchError);
+          // A new PIN equal to the current one changes nothing; say so
+          // instead of reusing the "PINs do not match" message, which would
+          // point at the wrong field.
+          setState(() => _error = s.pinSameAsCurrent);
           return;
         }
         Navigator.of(context).pop(_PinChange(current, next));

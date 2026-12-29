@@ -1,3 +1,4 @@
+import 'package:dayspark/domain/providers/account_provider.dart';
 import 'package:dayspark/domain/providers/cloud_sync_provider.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_s3_config.dart';
 import 'package:dayspark/domain/sync/cloud/cloud_sync_settings.dart';
@@ -23,15 +24,23 @@ void main() {
     backend = MemoryCloudBackend();
   });
 
+  // The account form probes GET /health as soon as it is visible; tests never
+  // touch the network, so answer with an open-registering server by default.
+  var openRegister = true;
+  String? probedUrl;
   List<Override> overrides() => [
     cloudSyncBackendFactoryProvider.overrideWithValue((config) => backend),
     cloudS3BackendFactoryProvider.overrideWithValue((config) => backend),
+    accountServerHealthProbeProvider.overrideWithValue((baseUrl) async {
+      probedUrl = baseUrl;
+      return ServerHealth(ok: true, openRegister: openRegister);
+    }),
   ];
 
   Future<void> openAccount(WidgetTester tester) async {
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Account & sync').first);
+    await tester.tap(find.text('Sync').first);
     await tester.pumpAndSettle();
   }
 
@@ -401,10 +410,10 @@ void main() {
         findsOneWidget,
       );
 
-      // Leave and reopen Account & sync: restored switch stays false.
+      // Leave and reopen Sync: restored switch stays false.
       await tester.tap(find.byIcon(Icons.arrow_back).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Account & sync').first);
+      await tester.tap(find.text('Sync').first);
       await tester.pumpAndSettle();
       expect(tester.widget<R9Switch>(find.byType(R9Switch)).value, isFalse);
 
@@ -436,7 +445,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('without mixing in content from the previous account'),
+      find.textContaining('not deleted automatically'),
       findsOneWidget,
     );
   });
@@ -457,8 +466,110 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('不会混入旧账号内容'),
+      find.textContaining('不会自动删除'),
       findsOneWidget,
     );
+  });
+
+  r9TestWidgets('closed registration disables create-user and explains why', (
+    tester,
+  ) async {
+    openRegister = false;
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      initialQuery: const {'open': 'account'},
+      overrides: overrides(),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'https://sync.example.com');
+    await tester.pumpAndSettle();
+
+    expect(probedUrl, 'https://sync.example.com');
+    final register = find.byKey(const ValueKey('account:register'));
+    expect(register, findsOneWidget);
+    expect(find.descendant(of: register, matching: find.text('Create server user')), findsOneWidget);
+    expect(tester.widget<R9Button>(register).onPressed, isNull);
+    expect(
+      find.text(
+        'This server has closed open registration. Contact the administrator or sign in with an existing account.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Sign in'), findsOneWidget);
+  });
+
+  r9TestWidgets('a server without openRegister in health keeps create-user enabled', (
+    tester,
+  ) async {
+    probedUrl = null;
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      initialQuery: const {'open': 'account'},
+      overrides: [
+        cloudSyncBackendFactoryProvider.overrideWithValue((config) => backend),
+        cloudS3BackendFactoryProvider.overrideWithValue((config) => backend),
+        accountServerHealthProbeProvider.overrideWithValue((baseUrl) async {
+          probedUrl = baseUrl;
+          return const ServerHealth(ok: true);
+        }),
+      ],
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'https://old.example.com');
+    await tester.pumpAndSettle();
+
+    expect(probedUrl, 'https://old.example.com');
+    final register = find.byKey(const ValueKey('account:register'));
+    expect(tester.widget<R9Button>(register).onPressed, isNotNull);
+    expect(
+      find.byKey(const ValueKey('account:registration-disabled-note')),
+      findsNothing,
+    );
+  });
+
+  r9TestWidgets('changing sync source asks for confirmation when sync is configured', (
+    tester,
+  ) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('en'),
+      initialQuery: const {'open': 'account'},
+      overrides: overrides(),
+    );
+    await tester.pumpAndSettle();
+    await chooseS3(tester);
+
+    // Fill and save S3 so the S3 source is configured.
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://s3.example.com');
+    await tester.enterText(fields.at(2), 'my-bucket');
+    await tester.enterText(fields.at(4), 'ak');
+    await tester.enterText(fields.at(5), 'sk');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    // Switching to WebDAV with a configured source asks first; cancelling keeps S3.
+    await tester.ensureVisible(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch sync source?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(PrefsCloudSyncSourceStore(prefs).read(), CloudSyncSource.s3);
+
+    await tester.ensureVisible(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Switch'));
+    await tester.pumpAndSettle();
+    expect(PrefsCloudSyncSourceStore(prefs).read(), CloudSyncSource.webdav);
+    expect(find.text('WebDAV address'), findsOneWidget);
   });
 }

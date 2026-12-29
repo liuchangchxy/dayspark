@@ -1238,7 +1238,7 @@ abstract class AppLocalizations {
   /// No description provided for @register.
   ///
   /// In en, this message translates to:
-  /// **'Register'**
+  /// **'Create server user'**
   String get register;
 
   /// No description provided for @logout.
@@ -1724,7 +1724,7 @@ abstract class AppLocalizations {
   /// No description provided for @accountAndSync.
   ///
   /// In en, this message translates to:
-  /// **'Account & Sync'**
+  /// **'Sync'**
   String get accountAndSync;
 
   /// No description provided for @allDayLabel.

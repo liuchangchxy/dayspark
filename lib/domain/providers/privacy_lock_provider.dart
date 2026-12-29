@@ -287,6 +287,18 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
     }
   }
 
+  /// Locks immediately when privacy lock is enabled (no-op otherwise). Shows
+  /// the interactive lock screen directly instead of the app-switcher cover,
+  /// so a manual desktop lock can be unlocked right away.
+  Future<void> lock() async {
+    await initialize();
+    if (!state.enabled) return;
+    await _lock();
+    if (state.locked && state.showAppSwitcherCover) {
+      state = state.copyWith(showAppSwitcherCover: false);
+    }
+  }
+
   void clearError() {
     if (state.error == null) return;
     state = state.copyWith(error: null);

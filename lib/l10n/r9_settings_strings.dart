@@ -58,7 +58,7 @@ class R9SettingsStrings {
   String itemsCount(int count) =>
       _t('$count 项', '$count item${count == 1 ? '' : 's'}');
 
-  String get accountAndSync => _t('账号与同步', 'Account & sync');
+  String get accountAndSync => _t('同步', 'Sync');
   String get statTodos => _t('待办', 'Todos');
   String get statEvents => _t('日程', 'Events');
   String get statCalendars => _t('日历', 'Calendars');
@@ -316,8 +316,8 @@ class R9SettingsStrings {
 
   String get dataTitle => _t('数据', 'Data');
   String get dataIntro => _t(
-    '导入、导出与恢复是六个独立工作流；都会先预览，再确认。',
-    'Import, export and restore are six independent workflows, each previewed before anything is written.',
+    '导入、导出与恢复是六个独立工作流：导入会先预览再确认，导出点击即生成文件，恢复会先校验并展示内容清单再确认。',
+    'Import, export and restore are six independent workflows: imports preview before writing, exports produce the file on tap, and restore validates and lists the contents before you confirm.',
   );
   String get importIcs => _t('导入 ICS', 'Import ICS');
   String get importTabular => _t('导入 Excel / CSV', 'Import Excel / CSV');
@@ -337,13 +337,15 @@ class R9SettingsStrings {
       _t('外部日历互操作', 'Bring in calendars from other apps');
   String get exportIcsDesc =>
       _t('用于其他日历应用', 'Open your calendars in another app');
-  String get exportBackupDesc =>
-      _t('完整 JSON 迁移包', 'A complete migration package');
+  String get exportBackupDesc => _t(
+    '完整 .zip 迁移包（含本机可读附件）',
+    'A complete .zip package with locally readable attachments',
+  );
   String get restoreBackupDesc => _t('校验后恢复当前数据', 'Validate, then restore');
   String get currentData => _t('当前数据', 'Current data');
   String get dataBackupNote => _t(
-    '备份包含待办（含计划执行与重复状态）、日程、日历、标签、待办模板与回收站；附件二进制与账号令牌不包含。',
-    'Backups include todos (with planning and recurrence state), events, calendars, tags, todo templates and the trash. Attachment binaries and account tokens are not included.',
+    '备份是 .zip 迁移包：包含待办（含计划执行与重复状态）、日程、日历、标签、空间、提醒、待办模板、回收站，以及本机仍可读取的附件文件。已不在本机或仅存在服务器上的附件、账号令牌不包含。',
+    'The backup is a .zip package: todos (with planning and recurrence state), events, calendars, tags, spaces, reminders, todo templates, the trash, and attachment files still readable on this device. Attachments no longer on this device or only on the server, and account tokens, are not included.',
   );
   String get exportFailed => _t('导出失败，请重试。', 'Export failed. Try again.');
   String get importFailed =>
@@ -369,8 +371,8 @@ class R9SettingsStrings {
   );
   String get importResultTitle => _t('导入结果', 'Import result');
   String get restoreConfirmBody => _t(
-    '将校验这个备份并恢复其中的日历、待办、日程、标签与待办模板。现有数据会保留并合并；已永久删除的回收站内容不会回来。',
-    'This backup will be validated, then its calendars, todos, events, tags and todo templates restored. Existing data is kept and merged; items already permanently deleted do not come back.',
+    '将校验这个备份并恢复其中的空间、日历、待办、日程、标签、提醒、附件、待办模板与回收站。现有数据会保留并合并；已永久删除的回收站内容不会回来。',
+    'This backup will be validated, then its spaces, calendars, todos, events, tags, reminders, attachments, todo templates and trash restored. Existing data is kept and merged; items already permanently deleted do not come back.',
   );
   String get restoreDone => _t('备份已恢复。', 'Backup restored.');
   String get restoreSignOutFirst => _t(
@@ -386,6 +388,15 @@ class R9SettingsStrings {
   String get remindersLabel => _t('提醒', 'Reminders');
   String get attachmentsLabel => _t('附件', 'Attachments');
   String get planningLabel => _t('计划执行', 'Planned blocks');
+  String get unfinishedTodosLabel => _t('其中未完成', 'Unfinished');
+  String get currentDataNote => _t(
+    '当前数据只统计未删除的条目：待办包含子任务，回收站单列。导出的备份包含全部记录（含回收站条目）。',
+    'Current data counts live records only: to-dos include subtasks, and the trash is listed separately. An exported backup contains every record, including trashed ones.',
+  );
+  String get backupTrashIncludedNote => _t(
+    '待办与日程总数已包含回收站条目，回收站单独列出以便核对。',
+    'The to-do and event totals already include trashed rows; the trash is listed separately for reference.',
+  );
   String get templatesLabel => _t('待办模板', 'Todo templates');
   String get instancesLabel => _t('重复记录', 'Recurring instances');
   String get trashLabel => _t('回收站', 'Trash');
@@ -493,6 +504,7 @@ class R9SettingsStrings {
     '还没有排程的提醒：在待办或日程里添加一个未来的提醒。',
     'Nothing scheduled yet — add a future reminder to a to-do or event.',
   );
+  String get nextRingLoading => _t('正在读取提醒排程…', 'Reading the reminder schedule…');
   String get nextRingUnsupported =>
       _t('当前环境不支持本地提醒。', 'Local reminders are not available here.');
   String get nextRingError =>
@@ -606,8 +618,8 @@ class R9SettingsStrings {
   );
   String get remindersSection => _t('提醒', 'Reminders');
   String get remindersNote => _t(
-    '在编辑页点「提醒 → 添加提醒」设置；默认日程提前 5/15 分钟，待办提前 1 小时/1 天。需开启通知权限，需要响铃时再开「提醒响铃」。',
-    'Set reminders in the editor via Reminder → Add reminder. Defaults: events 5 & 15 min before; to-dos 1 hr & 1 day before. Allow notifications above; turn on Reminder ringing to ring.',
+    '在编辑页点「提醒 → 添加提醒」手动添加提醒；新建时若已设置「新建默认提醒时间」，会自动带上该时间的提醒。需开启通知权限，需要响铃时再开「提醒响铃」。',
+    'Add reminders manually in the editor via Reminder → Add reminder; new items also pick up a reminder at your default reminder time when one is set. Allow notifications above; turn on Reminder ringing to ring.',
   );
   String get notificationsPermissionNote => _t(
     '定时通知、稍后提醒与通知栏操作由系统提供，可用选项取决于当前设备。',
@@ -754,19 +766,25 @@ class R9SettingsStrings {
 
   // ----------------------------------------------------------------- account
 
-  String get accountTitle => _t('账号与同步', 'Account & sync');
+  String get accountTitle => _t('同步', 'Sync');
   String get accountIntro => _t(
-    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器、WebDAV 目录或 S3 兼容对象存储（均支持端到端加密）。',
-    'Local first: every feature works without sync. Choose a self-hosted DaySpark server, a WebDAV folder or S3-compatible object storage (with optional end-to-end encryption).',
+    '本地优先：不配置也能完整使用所有功能。可选择自托管 DaySpark 服务器、WebDAV 目录或 S3 兼容对象存储。WebDAV 与 S3 支持可选的端到端加密（AES-256-GCM）；自托管 Server 只是传输加密与你自己的服务器存储，不是端到端加密。',
+    'Local first: every feature works without sync. Choose a self-hosted DaySpark server, a WebDAV folder or S3-compatible object storage. WebDAV and S3 support optional end-to-end encryption (AES-256-GCM); a self-hosted Server is transport encryption on storage you run, not end-to-end encryption.',
   );
 
   // ----------------------------------------------------------------- sources
 
   String get syncSourceTitle => _t('同步源', 'Sync source');
   String get syncSourceNote => _t(
-    '切换后会在新位置重新同步，本机内容不会删除。',
-    'Switching starts syncing at the new destination. Local content is not deleted.',
+    '切换同步源会重置本机同步游标与差异快照，并把本机现存记录排入队列上传到新位置；本机内容不会删除。',
+    'Switching resets local sync cursors and diff snapshots, and queues existing records for upload to the new destination. Local content is not deleted.',
   );
+  String get switchSourceConfirmTitle => _t('切换同步源？', 'Switch sync source?');
+  String get switchSourceConfirmBody => _t(
+    '切换会重置本机同步游标与差异快照，并把本机现存记录重新排入队列上传到新的同步源；本机数据不会被删除，已配置的凭据也会保留。',
+    'Switching resets local sync cursors and diff snapshots, then re-queues existing records to upload to the new source. Local data is not deleted, and saved credentials are kept.',
+  );
+  String get switchSourceConfirmAction => _t('切换', 'Switch');
   String get sourceServerTitle => _t('自托管 Server', 'Self-hosted Server');
   String get sourceServerSubtitle => _t(
     '登录你运行的 DaySpark 服务端',
@@ -854,12 +872,12 @@ class R9SettingsStrings {
     'Sync failed. Check the address, network and server.',
   );
   String get webDavSecurityNote => _t(
-    '用户名、密码与加密口令仅保存在系统安全存储中，不写入业务数据、云端文档、日志或仓库。',
-    'Credentials and the encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
+    '用户名保存在本机应用设置中；密码与加密口令仅保存在系统安全存储中，不写入业务数据、云端文档、日志或仓库。',
+    'The username is stored in this app’s settings on this device; the password and encryption passphrase stay in platform secure storage and are never written to business data, the cloud document, logs or the repository.',
   );
   String get webDavScopeNote => _t(
-    '支持自托管 Server、WebDAV 与 S3 兼容对象存储，均可选端到端加密。',
-    'Supports self-hosted Server, WebDAV and S3-compatible storage, all with optional end-to-end encryption.',
+    '端到端加密（AES-256-GCM）仅适用于 WebDAV 与 S3 兼容对象存储；自托管 Server 的数据由你的服务器保存，不做端到端加密。',
+    'End-to-end encryption (AES-256-GCM) applies to WebDAV and S3-compatible storage only; a self-hosted Server stores your data on your server without end-to-end encryption.',
   );
 
   String get s3Endpoint => _t('Endpoint 地址', 'Endpoint');
@@ -921,11 +939,18 @@ class R9SettingsStrings {
   String get serverUrlHint =>
       _t('https://sync.example.com', 'https://sync.example.com');
   String get email => _t('邮箱', 'Email');
-  String get emailHint => _t('you@example.com', 'you@example.com');
+  String get emailHint => _t(
+    '仅作该服务器登录标识，不会发送验证邮件',
+    'Only a sign-in name for this server; no verification email is sent',
+  );
   String get password => _t('密码', 'Password');
   String get passwordHint => _t('至少 8 位', 'At least 8 characters');
   String get login => _t('登录', 'Sign in');
-  String get register => _t('注册', 'Register');
+  String get register => _t('在此服务器创建用户', 'Create server user');
+  String get registrationDisabled => _t(
+    '该服务器已关闭开放注册，请联系管理员或改用已有账号登录。',
+    'This server has closed open registration. Contact the administrator or sign in with an existing account.',
+  );
   String get logout => _t('退出登录', 'Sign out');
   String get signInAgain => _t('重新登录', 'Sign in again');
   String get confirmLogoutTitle => _t('退出登录？', 'Sign out?');
@@ -945,8 +970,8 @@ class R9SettingsStrings {
   String get changeServer => _t('更改', 'Change');
   String get changeServerTitle => _t('服务器地址', 'Server address');
   String get changeServerBody => _t(
-    '切换服务器后需要重新登录；本机数据与待同步改动会保留。',
-    'Changing the server requires signing in again. Local data and pending changes are kept.',
+    '切换服务器后需要重新登录。用新服务器登录时会按新身份重置同步：清空本机待发同步队列与同步游标；本机已有记录保留，旧服务器上的记录不会自动删除。',
+    'Changing the server requires signing in again. Signing in to the new server resets sync for the new identity: the pending sync queue and sync cursors on this device are cleared. Local records are kept, and records on the old server are not deleted automatically.',
   );
   String get devices => _t('已连接设备', 'Connected devices');
   String get devicesEmpty => _t('还没有已连接设备。', 'No connected devices yet.');
@@ -961,8 +986,8 @@ class R9SettingsStrings {
     'Local first: every feature works without an account; nothing is synced to other devices until you sign in.',
   );
   String get accountSignInNote => _t(
-    '这里连接的是你自己搭建的 DaySpark 服务器，数据保存在你的自托管服务端。切换账号后会在新账号重新同步，不会混入旧账号内容。',
-    'This connects to your own DaySpark server, where your data is stored. Switching accounts starts a fresh sync without mixing in content from the previous account.',
+    '这里连接的是你自己搭建的 DaySpark 服务器，数据保存在你的自托管服务端。切换到其他服务器或账号并重新登录时，本机待发同步队列与同步游标会按新身份重置；本机已有记录保留，旧服务器或旧账号上的记录不会自动删除。',
+    'This connects to your own DaySpark server, where your data is stored. Signing in to a different server or account resets the pending sync queue and sync cursors on this device for the new identity; local records are kept, and records on the old server or account are not deleted automatically.',
   );
   String get invalidUrl => _t(
     '服务器地址需要是完整的 http(s) 地址。',
@@ -976,6 +1001,14 @@ class R9SettingsStrings {
       _t('这个邮箱已经注册过了。', 'That email is already registered.');
   String get invalidCredentials =>
       _t('邮箱或密码不对。', 'The email or password is incorrect.');
+  String get rateLimitedError => _t(
+    '请求过于频繁，请稍后再试。',
+    'Too many requests. Try again later.',
+  );
+  String get serverError => _t(
+    '服务器返回了错误，请稍后再试。',
+    'The server returned an error. Try again later.',
+  );
   String get authFailed => _t(
     '连接失败，请检查服务器和网络。',
     'Could not connect. Check the server and your network.',
@@ -995,10 +1028,14 @@ class R9SettingsStrings {
 
   String get aiTitle => _t('AI 助手', 'AI assistant');
   String get aiIntro => _t(
-    '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥只保存在本机安全存储里。',
-    'Connect an OpenAI-compatible Chat Completions endpoint. The key stays in this device’s secure storage.',
+    '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥加密保存在本机系统安全存储中，发起请求时作为鉴权头发送到你配置的接口地址。',
+    'Connect an OpenAI-compatible Chat Completions endpoint. The key is kept in this device’s secure storage and is sent as an Authorization header to the endpoint you configure when a request is made.',
   );
   String get enableAi => _t('启用 AI 助手', 'Enable AI assistant');
+  String get aiConfigDisabledNote => _t(
+    '总开关已关闭：仍然可以编辑并保存接口配置，但保存不会自动开启总开关。',
+    'The switch above is off: you can still edit and save the endpoint, but saving will not turn the switch on.',
+  );
   String get aiToggleScope => _t(
     '控制范围：在线生成与在线对话（云端模型）',
     'Scope: online generation & online chat (cloud model)',
@@ -1033,12 +1070,12 @@ class R9SettingsStrings {
   String currentConfig(String baseUrl, String model) =>
       _t('当前：$baseUrl · $model', 'Current: $baseUrl · $model');
   String get aiConfigNote => _t(
-    '保存的密钥不会离开本机。清除配置会同时删除密钥、地址与模型。',
-    'The saved key never leaves this device. Clearing the configuration removes the key, endpoint and model together.',
+    'API 密钥加密保存在本机系统安全存储中，不写入业务数据或日志；发起 AI 请求时会作为鉴权头发送至你配置的接口地址。清除配置会同时删除密钥、地址与模型。',
+    'The API key is kept in this device’s secure storage and never written to business data or logs; when an AI request is made it is sent as an Authorization header to the endpoint you configured. Clearing the configuration removes the key, endpoint and model together.',
   );
   String get aiToggleNote => _t(
-    '本地规则提案始终可用；关闭只停用云端生成与在线对话。保存配置会自动开启。',
-    'Local rule proposals always work; turning this off stops cloud generation and chat only. Saving a configuration turns it on.',
+    '本地规则提案始终可用；关闭只停用云端生成与在线对话。保存或清除接口配置不会改变上方总开关。',
+    'Local rule proposals always work; turning this off stops cloud generation and chat only. Saving or clearing the endpoint configuration never changes the switch above.',
   );
 
   // ------------------------------------------------------------------ spaces
@@ -1063,8 +1100,8 @@ class R9SettingsStrings {
       _t('这个空间放什么任务？', 'What tasks belong here?');
   String get spaceBuiltIn => _t('内置', 'Built in');
   String get spaceBuiltInNote => _t(
-    '内置空间不能改名或删除。日常是未指定时的默认空间，共享收件箱对所有空间可见。',
-    'Built-in spaces cannot be renamed or deleted. Personal is the default when nothing is specified; the shared inbox is visible to every space.',
+    '内置空间不能改名或删除。日常是未指定时的默认空间。每条待办只属于一个空间，按空间筛选时只显示精确属于该空间的待办。共享收件箱是给 Agent 会话的显式共享空间：Agent 默认读取会话空间加共享收件箱。',
+    'Built-in spaces cannot be renamed or deleted. Personal is the default when nothing is specified. Each to-do belongs to exactly one space, and filtering by a space shows only to-dos in that space. The shared inbox is an explicit space for agent sessions: agents read their session space plus the shared inbox by default.',
   );
   String get spaceAgentsNote => _t(
     'Agent 只能在已有空间中读写任务，不能创建、改名、删除空间，也不能把任务移动到其他空间；这些只能在应用里完成。',
@@ -1100,8 +1137,10 @@ class R9SettingsStrings {
   String get spacePersonalName => _t('日常', 'Personal');
   String get spaceSharedName => _t('共享收件箱', 'Shared inbox');
   String get spacePersonalDesc => _t('个人和日常任务', 'Personal and daily tasks');
-  String get spaceSharedDesc =>
-      _t('所有空间都能看到的共享收件箱', 'Shared inbox visible to every space');
+  String get spaceSharedDesc => _t(
+    'Agent 会话默认可见的共享收件箱',
+    'Shared inbox visible to every agent session by default',
+  );
 
   // ---------------------------------------------------------------- helpers
 

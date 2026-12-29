@@ -120,7 +120,7 @@ void main() {
     expect(find.byType(R9SettingsPage), findsNothing);
   });
 
-  r9TestWidgets('saving an AI configuration turns on the global entry', (
+  r9TestWidgets('saving an AI configuration keeps the master switch untouched', (
     tester,
   ) async {
     await pumpR9App(tester, locale: const Locale('en'), desktop: true);
@@ -134,11 +134,29 @@ void main() {
     // Base URL, API key, model — the key is the second field.
     await tester.enterText(find.byType(TextField).at(1), 'sk-new');
     await tester.pump();
+    expect(find.textContaining('The switch above is off'), findsOneWidget);
     await tester.tap(find.text('Save configuration'));
     await tester.pumpAndSettle();
 
+    // The switch stays off: saving must not flip it on behind the user's back.
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool('feature_aiAssistant'), isTrue);
+    expect(prefs.getBool('feature_aiAssistant') ?? false, isFalse);
+    expect(find.text('AI configuration saved'), findsOneWidget);
+    expect(
+      find.textContaining('Current: https://api.openai.com/v1'),
+      findsOneWidget,
+    );
+
+    // Clearing removes the saved config and leaves the switch off too.
+    await tester.ensureVisible(find.text('Clear configuration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear configuration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear configuration').last);
+    await tester.pumpAndSettle();
+    expect(find.text('AI configuration cleared'), findsOneWidget);
+    expect(prefs.getBool('feature_aiAssistant') ?? false, isFalse);
+    expect(find.textContaining('Current:'), findsNothing);
 
     final container = ProviderScope.containerOf(
       tester.element(find.byType(R9AppShell)),
