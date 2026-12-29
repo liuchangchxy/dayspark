@@ -127,7 +127,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
         else -> ui?.today ?: context.getString(R.string.widget_today)
       }
       val total = current.total + overdueRows.size
-      views.setTextViewText(R.id.todos_mode, if (size == WidgetSize.SMALL) modeLabel else context.getString(R.string.widget_todos_name))
+      // Medium/Large use the localized title baked into the snapshot's ui
+      // block so the header matches the card's other labels even when the OS
+      // locale differs from the in-app language.
+      val todosName = ui?.todos?.ifEmpty { null }
+        ?: context.getString(R.string.widget_todos_name)
+      views.setTextViewText(R.id.todos_mode, if (size == WidgetSize.SMALL) modeLabel else todosName)
       views.setTextViewText(R.id.todos_count, total.toString())
       WidgetSupport.textColor(views, R.id.todos_mode, theme, "textPrimary", primary)
       WidgetSupport.textColor(views, R.id.todos_count, theme, "textSecondary", secondary)

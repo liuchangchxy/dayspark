@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppLifecycleState, Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +32,8 @@ import 'domain/providers/locale_provider.dart';
 import 'domain/providers/privacy_lock_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
 import 'infrastructure/platform/desktop_shell_service.dart';
+import 'infrastructure/platform/desktop_shell_service_windows.dart'
+    show WindowsDesktopShellService;
 import 'infrastructure/platform/home_widget_interactivity.dart';
 import 'infrastructure/platform/notification_service.dart';
 import 'ui/r9/desktop_capture.dart';
@@ -172,9 +174,23 @@ void main() async {
           ),
         );
       },
+      onHideToTray: () async {
+        final lockNotifier = container.read(privacyLockProvider.notifier);
+        await lockNotifier.initialize(applySurfaces: false);
+        if (container.read(privacyLockProvider).enabled) {
+          await lockNotifier.onLifecycleChanged(AppLifecycleState.paused);
+        }
+      },
       onQuit: shutdownCore,
     ),
   );
+  // Native tray labels are baked into the OS menu at setup time; rebuild them
+  // whenever the in-app language changes.
+  container.listen<Locale?>(localeProvider, (_, next) {
+    if (desktopShell is WindowsDesktopShellService) {
+      unawaited(desktopShell.refreshTrayLocale(locale: next));
+    }
+  });
   if (container.read(privacyLockProvider).enabled) {
     unawaited(container.read(privacyLockProvider.notifier).applySurfaces());
   }

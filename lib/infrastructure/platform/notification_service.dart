@@ -64,6 +64,15 @@ final class BackgroundSnooze {
   final NotificationPayload payload;
 }
 
+/// Action label shown on the Linux notification's default "click" action.
+/// Derived from the localized "Open DaySpark to update" label so the Linux
+/// shell does not hardcode English while the rest of the UI follows the app
+/// language; falls back to 'Open' when no translation is available.
+String linuxDefaultActionName(AppLocalizations l) {
+  final prefix = l.widgetOpenToUpdate.split(' ').first.trim();
+  return prefix.isEmpty ? 'Open' : prefix;
+}
+
 /// Schedules local notifications for event/todo reminders.
 class NotificationService implements NotificationGateway {
   static final NotificationService _instance = NotificationService._();
@@ -156,8 +165,8 @@ class NotificationService implements NotificationGateway {
       ],
     );
 
-    const linuxSettings = LinuxInitializationSettings(
-      defaultActionName: 'Open',
+    final linuxSettings = LinuxInitializationSettings(
+      defaultActionName: linuxDefaultActionName(l),
     );
 
     // Unpackaged Windows apps register this AUMID under HKCU; the GUID is the

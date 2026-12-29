@@ -3,9 +3,9 @@
     "short_name": "DaySpark",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FCFCFA",
+    "theme_color": "#C2410C",
+    "description": "DaySpark — AI 驱动的跨平台日程与待办应用，按时间优先组织今天、待办与月历。",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

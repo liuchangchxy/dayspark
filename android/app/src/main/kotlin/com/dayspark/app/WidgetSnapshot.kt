@@ -242,6 +242,7 @@ data class WidgetSnapshot(val json: JSONObject) {
     return UiStrings(
       locale = o.optString("locale", ""),
       today = o.optString("today", ""),
+      todos = o.optString("todos", ""),
       inbox = o.optString("inbox", ""),
       all = o.optString("all", ""),
       noTodos = o.optString("noTodos", ""),
@@ -288,6 +289,7 @@ data class WidgetSnapshot(val json: JSONObject) {
   data class UiStrings(
     val locale: String,
     val today: String,
+    val todos: String,
     val inbox: String,
     val all: String,
     val noTodos: String,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show PhysicalKeyboardKey;
@@ -17,6 +18,7 @@ import 'desktop_shell_service_contract.dart';
 
 const String _trayIconAsset = 'windows/runner/resources/app_icon.ico';
 const String _trayTooltip = 'DaySpark';
+const String _windowTitle = 'DaySpark';
 // Compact L0 capture window (R12 B3.6): frameless, so the whole 420x180 is
 // the capture card. It opens next to the cursor and hides on blur.
 const Size _captureWindowSize = Size(420, 180);
@@ -38,6 +40,7 @@ class WindowsDesktopShellService
   VoidCallback? _onCaptureDismissed;
   VoidCallback? _onAddDesktopWidget;
   Future<void> Function()? _onQuit;
+  Future<void> Function()? _onHideToTray;
   HotKey? _captureHotKey;
   bool _captureActive = false;
   bool _captureFocused = false;
@@ -52,6 +55,7 @@ class WindowsDesktopShellService
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
     VoidCallback? onAddDesktopWidget,
+    Future<void> Function()? onHideToTray,
   }) async {
     if (!isWindows || _initialized) return;
     _initialized = true;
@@ -59,6 +63,7 @@ class WindowsDesktopShellService
     _onCaptureDismissed = onCaptureDismissed;
     _onAddDesktopWidget = onAddDesktopWidget;
     _onQuit = onQuit;
+    _onHideToTray = onHideToTray;
     try {
       await windowManager.ensureInitialized();
       // Creates the ITaskbarList3 used by setSkipTaskbar; without this the
@@ -67,19 +72,28 @@ class WindowsDesktopShellService
       windowManager.addListener(this);
       // Closing the main window hides it to the tray instead of exiting.
       await windowManager.setPreventClose(true);
+      await windowManager.setTitle(_windowTitle);
     } catch (error) {
       debugPrint('desktop shell: window initialization failed: $error');
     }
-    await _setupTray();
+    await refreshTrayLocale();
     await _registerCaptureHotKey();
   }
 
-  Future<void> _setupTray() async {
+  /// Rebuilds the tray context menu for the current in-app locale. Called at
+  /// initialization and whenever the user switches language in Settings, so
+  /// the native menu does not stay stuck on the startup language.
+  Future<void> refreshTrayLocale({Locale? locale}) async {
+    if (!isWindows || !_initialized) return;
+    await _setupTray(locale: locale);
+  }
+
+  Future<void> _setupTray({Locale? locale}) async {
     try {
       trayManager.addListener(this);
       await trayManager.setIcon(_trayIconAsset);
       await trayManager.setToolTip(_trayTooltip);
-      final l10n = await _trayStrings();
+      final l10n = await _trayStrings(locale: locale);
       final menu = Menu(
         items: [
           MenuItem(
@@ -112,14 +126,16 @@ class WindowsDesktopShellService
     }
   }
 
-  Future<AppLocalizations> _trayStrings() async {
-    var locale = WidgetsBinding.instance.platformDispatcher.locale;
-    try {
-      locale = await resolveAppLocale();
-    } on Object {
-      // SharedPreferences unavailable (fresh profile / tests): use system locale.
+  Future<AppLocalizations> _trayStrings({Locale? locale}) async {
+    var resolved = locale ?? WidgetsBinding.instance.platformDispatcher.locale;
+    if (locale == null) {
+      try {
+        resolved = await resolveAppLocale();
+      } on Object {
+        // SharedPreferences unavailable (fresh profile / tests): use system locale.
+      }
     }
-    return lookupAppLocalizations(locale);
+    return lookupAppLocalizations(resolved);
   }
 
   Future<void> _registerCaptureHotKey() async {
@@ -216,6 +232,11 @@ class WindowsDesktopShellService
       await windowManager.setSkipTaskbar(true);
     } catch (error) {
       debugPrint('desktop shell: hide failed: $error');
+    }
+    try {
+      await _onHideToTray?.call();
+    } catch (error) {
+      debugPrint('desktop shell: privacy lock on hide failed: $error');
     }
   }
 

@@ -64,6 +64,7 @@ class WidgetUiStrings {
   const WidgetUiStrings({
     required this.locale,
     required this.today,
+    required this.todos,
     required this.inbox,
     required this.all,
     required this.noTodos,
@@ -95,6 +96,7 @@ class WidgetUiStrings {
 
   final String locale;
   final String today;
+  final String todos;
   final String inbox;
   final String all;
   final String noTodos;
@@ -126,6 +128,7 @@ class WidgetUiStrings {
   Map<String, Object?> toBlock() => {
     'locale': locale,
     'today': today,
+    'todos': todos,
     'inbox': inbox,
     'all': all,
     'noTodos': noTodos,
@@ -963,6 +966,7 @@ class HomeWidgetService {
     return WidgetUiStrings(
       locale: resolved.toLanguageTag(),
       today: l.today,
+      todos: l.todos,
       inbox: l.inbox,
       all: l.widgetAll,
       noTodos: l.widgetNoTodos,
