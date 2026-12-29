@@ -737,6 +737,7 @@ class _PlanningSheetBodyState extends ConsumerState<_PlanningSheetBody> {
                 R9IconButton(
                   icon: Icons.close,
                   iconSize: 15,
+                  tooltip: r9s.close,
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],

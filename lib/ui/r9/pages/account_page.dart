@@ -37,6 +37,7 @@ class R9AccountPage extends ConsumerWidget {
     final back = R9IconButton(
       icon: Icons.arrow_back,
       iconSize: 18,
+      tooltip: s.back,
       onPressed: () => ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
     );
     return Column(

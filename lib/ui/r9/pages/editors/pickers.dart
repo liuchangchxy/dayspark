@@ -57,7 +57,12 @@ class _DialogHead extends StatelessWidget {
               style: R9Type.sheetTitle.copyWith(color: ds.ink),
             ),
           ),
-          R9IconButton(icon: Icons.close, iconSize: 15, onPressed: onClose),
+          R9IconButton(
+            icon: Icons.close,
+            iconSize: 15,
+            tooltip: R9EditorStrings.of(context).close,
+            onPressed: onClose,
+          ),
         ],
       ),
     );
@@ -1123,6 +1128,7 @@ class _ReminderDialogState extends State<_ReminderDialog> {
                             R9IconButton(
                               icon: Icons.close,
                               iconSize: 13,
+                              tooltip: l.remove,
                               onPressed: () =>
                                   setState(() => _items.remove(item)),
                             ),

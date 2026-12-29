@@ -234,6 +234,7 @@ class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
     final back = R9IconButton(
       icon: Icons.arrow_back,
       iconSize: 18,
+      tooltip: R9EditorStrings.of(context).back,
       onPressed: () => ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
     );
     final title = Text(

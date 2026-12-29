@@ -1080,21 +1080,9 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
         }
         return KeyEventResult.handled;
       case ShortcutAction.close:
-        // Prototype precedence: overlay → search → mobile page stack → detail
-        // → auxiliary surface → composer.
-        if (workspace.overlay != R9Overlay.none) {
-          if (!_closeSettingsSubpage(workspace)) notifier.closeOverlay();
-        } else if (workspace.hasDetail) {
-          notifier.closeDetail();
-        } else if (workspace.hasViewHistory) {
-          notifier.popView();
-        } else if (composerOpen) {
-          if (draft.capture) {
-            cancelR9Capture(ref);
-          } else {
-            ref.read(r9ComposerOpenProvider.notifier).state = false;
-          }
-        }
+        // Match system back precedence: composer → overlay → detail →
+        // view history (and restore Search when composer opened from Search).
+        _handleBack();
         return KeyEventResult.handled;
       case ShortcutAction.newTodo:
         // N creates what the visible workspace creates: an event on Calendar,

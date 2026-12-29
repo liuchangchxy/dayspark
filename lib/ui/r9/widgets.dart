@@ -499,7 +499,12 @@ class R9TodoRow extends ConsumerWidget {
         // mobile.js `mRow`: the square on the right is the arrange action; the
         // deadline itself now lives under the row's meta line.
         if (!selectionMode && compact && onArrange != null)
-          R9IconButton(icon: R9Icons.plan, iconSize: 17, onPressed: onArrange),
+          R9IconButton(
+            icon: R9Icons.plan,
+            iconSize: 17,
+            tooltip: r9s.arrangeToTime,
+            onPressed: onArrange,
+          ),
         if (_hasRowMenu && !compact)
           PopupMenuButton<R9RowMenuAction>(
             tooltip: r9s.more,

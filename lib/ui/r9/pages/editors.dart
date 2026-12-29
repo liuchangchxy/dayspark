@@ -33,6 +33,7 @@ import '../../../domain/utils/effort.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../data.dart';
 import '../feedback.dart';
+import '../format.dart';
 import '../primitives.dart';
 import 'pickers/date_pickers.dart';
 import '../tokens.dart';
@@ -300,7 +301,12 @@ class _EditorHeader extends StatelessWidget {
             ),
           ),
           ...actions,
-          R9IconButton(icon: Icons.close, iconSize: 16, onPressed: onClose),
+          R9IconButton(
+            icon: Icons.close,
+            iconSize: 16,
+            tooltip: R9EditorStrings.of(context).close,
+            onPressed: onClose,
+          ),
         ],
       ),
     );

@@ -267,6 +267,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
           R9IconButton(
             icon: Icons.arrow_back,
             iconSize: 18,
+            tooltip: r9s.back,
             onPressed: () =>
                 ref.read(r9WorkspaceProvider.notifier).closeOverlay(),
           ),

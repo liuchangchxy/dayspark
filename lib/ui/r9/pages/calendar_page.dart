@@ -382,6 +382,7 @@ class CalendarPage extends ConsumerWidget {
                       ),
                       R9IconButton(
                         icon: Icons.close,
+                        tooltip: r9s.close,
                         onPressed: () => Navigator.of(sheetContext).pop(),
                       ),
                     ],
@@ -731,6 +732,7 @@ class CalendarPage extends ConsumerWidget {
                   R9IconButton(
                     icon: Icons.close,
                     iconSize: 15,
+                    tooltip: r9s.close,
                     onPressed: () => Navigator.of(sheetContext).pop(),
                   ),
                 ],
@@ -3929,10 +3931,8 @@ class _ResizeHandleState extends State<_ResizeHandle> {
   void _update(double dy) {
     _dy += dy;
     final delta = (_dy / _hourHeight * 60).round();
-    final next = _snap(
-      widget.endMin + delta,
-      15,
-    ).clamp(widget.startMin + 15, 24 * 60);
+    final minEnd = math.min(widget.startMin + 15, 24 * 60);
+    final next = _snap(widget.endMin + delta, 15).clamp(minEnd, 24 * 60);
     setState(() => _preview = next);
   }
 

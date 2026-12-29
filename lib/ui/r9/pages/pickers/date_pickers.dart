@@ -76,6 +76,7 @@ class _PickerShell extends StatelessWidget {
                     R9IconButton(
                       icon: Icons.close,
                       iconSize: 15,
+                      tooltip: r9s.close,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
@@ -1407,7 +1408,7 @@ class _EventTimePickerState extends State<_EventTimePicker> {
         _start.minute,
       );
       _end = _allDay
-          ? r9Day(day).add(Duration(days: dayCount + 1))
+          ? r9AddDays(r9Day(day), dayCount + 1)
           : _start.add(Duration(minutes: length));
       _month = day;
       _error = null;
@@ -1419,7 +1420,7 @@ class _EventTimePickerState extends State<_EventTimePicker> {
     setState(() {
       _allDay = value;
       _end = value
-          ? r9Day(_start).add(const Duration(days: 1))
+          ? r9AddDays(r9Day(_start), 1)
           : _start.add(const Duration(hours: 1));
       _error = null;
     });
@@ -1500,7 +1501,7 @@ class _EventTimePickerState extends State<_EventTimePicker> {
                       );
                       if (picked == null) return;
                       setState(() {
-                        _end = r9Day(picked).add(const Duration(days: 1));
+                        _end = r9AddDays(r9Day(picked), 1);
                       });
                     },
                   ),

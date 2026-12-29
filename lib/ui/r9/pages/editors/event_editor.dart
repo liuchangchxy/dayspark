@@ -538,7 +538,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
         _start = startDay;
         _end = endDay.isAfter(startDay)
             ? endDay
-            : startDay.add(const Duration(days: 1));
+            : r9AddDays(startDay, 1);
       } else {
         _start = DateTime(_start.year, _start.month, _start.day, 9);
         _end = _start.add(const Duration(hours: 1));
@@ -643,7 +643,7 @@ class _EventEditorSheetState extends ConsumerState<_EventEditorSheet> {
         : _end;
     if (!normalizedEnd.isAfter(normalizedStart)) {
       normalizedEnd = _allDay
-          ? normalizedStart.add(const Duration(days: 1))
+          ? r9AddDays(normalizedStart, 1)
           : normalizedStart.add(const Duration(hours: 1));
     }
     // Take the guard before the first await: two quick taps must not both get

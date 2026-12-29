@@ -285,6 +285,7 @@ class _DetailHeader extends StatelessWidget {
                 R9IconButton(
                   icon: Icons.arrow_back,
                   iconSize: 19,
+                  tooltip: r9s.back,
                   onPressed: onClose,
                 ),
                 Expanded(
@@ -351,7 +352,12 @@ class _DetailHeader extends StatelessWidget {
               tooltip: editTooltip,
               onPressed: onEdit,
             ),
-          R9IconButton(icon: Icons.close, iconSize: 15, onPressed: onClose),
+          R9IconButton(
+            icon: Icons.close,
+            iconSize: 15,
+            tooltip: r9s.close,
+            onPressed: onClose,
+          ),
         ],
       ),
     );
@@ -1482,6 +1488,7 @@ class _TodoDetailBody extends ConsumerWidget {
                   R9IconButton(
                     icon: Icons.close,
                     iconSize: 15,
+                    tooltip: r9s.close,
                     onPressed: () => Navigator.of(sheetContext).pop(),
                   ),
                 ],

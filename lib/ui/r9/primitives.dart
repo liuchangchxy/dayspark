@@ -540,37 +540,42 @@ class _Segment extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: style,
     );
-    return GestureDetector(
-      onTap: disabled ? null : onTap,
-      child: AnimatedContainer(
-        duration: R9Motion.of(context, R9Motion.fast),
-        curve: R9Motion.enter,
-        height: inline ? 32 : (mini ? 30 : (large ? 40 : 38)),
-        padding: EdgeInsets.symmetric(
-          horizontal: inline ? 10 : (mini ? 8 : (large ? 13 : 11)),
-        ),
-        decoration: BoxDecoration(
-          color: selected ? ds.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(mini ? 4 : ds.r(R9Size.r3)),
-          boxShadow: selected && !mini ? R9Shadows.one(context) : null,
-        ),
-        alignment: Alignment.center,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (accent != null && selected) ...[
-              Container(
-                width: 5,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: disabled ? ds.faint : accent,
-                  shape: BoxShape.circle,
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: !disabled,
+      child: GestureDetector(
+        onTap: disabled ? null : onTap,
+        child: AnimatedContainer(
+          duration: R9Motion.of(context, R9Motion.fast),
+          curve: R9Motion.enter,
+          height: inline ? 32 : (mini ? 30 : (large ? 40 : 38)),
+          padding: EdgeInsets.symmetric(
+            horizontal: inline ? 10 : (mini ? 8 : (large ? 13 : 11)),
+          ),
+          decoration: BoxDecoration(
+            color: selected ? ds.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(mini ? 4 : ds.r(R9Size.r3)),
+            boxShadow: selected && !mini ? R9Shadows.one(context) : null,
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (accent != null && selected) ...[
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: disabled ? ds.faint : accent,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
+                const SizedBox(width: 4),
+              ],
+              if (constrained) Flexible(child: text) else text,
             ],
-            if (constrained) Flexible(child: text) else text,
-          ],
+          ),
         ),
       ),
     );
@@ -586,41 +591,45 @@ class R9Switch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onChanged(!value),
-      // The visual track stays compact (38×22), but the touch target is the
-      // phone minimum 44×44. Rows that already flip on a whole-row tap keep
-      // doing so; this only makes standalone switches reachable.
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: Center(
-          child: AnimatedContainer(
-            duration: R9Motion.of(context, R9Motion.fast),
-            curve: R9Motion.enter,
-            // base.css `button.sw`: 38×22 track, 18px knob, accent when on. The
-            // prototype's every real toggle is a <button class="sw">, so it takes
-            // the accent fill — the ink variant only styled the 6px meta dot.
-            width: 38,
-            height: 22,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: value ? ds.primary : ds.surface3,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: value ? ds.primary : ds.line),
-            ),
-            child: AnimatedAlign(
+    return Semantics(
+      button: true,
+      toggled: value,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!value),
+        // The visual track stays compact (38×22), but the touch target is the
+        // phone minimum 44×44. Rows that already flip on a whole-row tap keep
+        // doing so; this only makes standalone switches reachable.
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
               duration: R9Motion.of(context, R9Motion.fast),
               curve: R9Motion.enter,
-              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: value ? ds.onPrimary : ds.surface,
-                  shape: BoxShape.circle,
-                  boxShadow: R9Shadows.one(context),
+              // base.css `button.sw`: 38×22 track, 18px knob, accent when on. The
+              // prototype's every real toggle is a <button class="sw">, so it takes
+              // the accent fill — the ink variant only styled the 6px meta dot.
+              width: 38,
+              height: 22,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: value ? ds.primary : ds.surface3,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: value ? ds.primary : ds.line),
+              ),
+              child: AnimatedAlign(
+                duration: R9Motion.of(context, R9Motion.fast),
+                curve: R9Motion.enter,
+                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: value ? ds.onPrimary : ds.surface,
+                    shape: BoxShape.circle,
+                    boxShadow: R9Shadows.one(context),
+                  ),
                 ),
               ),
             ),
@@ -648,6 +657,7 @@ class R9Check extends StatelessWidget {
     final ds = context.r9;
     return Semantics(
       button: true,
+      checked: done,
       label: semanticLabel,
       child: SizedBox(
         width: 44,
