@@ -994,6 +994,45 @@ final class R9EditorStrings {
   String templateSubtaskCount(int count) =>
       zh ? '$count 个子任务' : '$count subtask${count == 1 ? '' : 's'}';
   String get templateLoadFailed => zh ? '模板读取失败' : 'Could not load templates';
+  String get manageCalendars => zh ? '管理日历' : 'Manage calendars';
+  String downloadStarted(String name) =>
+      zh ? '已开始下载 $name' : 'Started downloading $name';
+  String attachmentShareUnsupported(String name) => zh
+      ? '当前平台暂不支持打开或分享附件：$name'
+      : 'Opening or sharing attachments is not supported on this platform.';
+  String get firstOccurrenceEditSeries => zh
+      ? '这是第一次重复，请直接编辑整个系列。'
+      : 'This is the first occurrence; edit the entire series instead.';
+  String get recurringCompleteNeedsOccurrence => zh
+      ? '重复待办需要选择具体实例完成。'
+      : 'Select a specific occurrence to complete a recurring to-do.';
+  String get recurringCompletePerOccurrence => zh
+      ? '重复待办需要逐次完成'
+      : 'Recurring to-dos must be completed per occurrence.';
+  String get recurringFieldsNeedEditor => zh
+      ? '请通过完整编辑器修改重复待办的规则或日期。'
+      : 'Edit recurring to-do fields in the full editor.';
+  String get invalidRecurrenceAdjust => zh
+      ? '重复规则无效，请调整后再保存'
+      : 'The repeat rule is invalid. Adjust it before saving.';
+  String get incompleteRecurrenceAdjust => zh
+      ? '重复规则不完整，请调整重复设置后再保存。'
+      : 'The repeat rule is incomplete. Adjust it before saving.';
+  String get incompleteRecurrenceFullEditor => zh
+      ? '重复规则不完整，请在完整编辑器中设置。'
+      : 'The repeat rule is incomplete. Configure it in the full editor.';
+  String get startAfterDuePeriod => zh
+      ? '开始日期不能晚于截止日期。'
+      : 'Start cannot be after the due date.';
+  String get subtaskParentSpaceError => zh
+      ? '子任务必须与父任务保持在同一空间。'
+      : 'A subtask must stay in its parent\'s space.';
+  String get moveSubtasksBeforeSpaceSwitch => zh
+      ? '请先移动或拆分其子任务后再切换空间。'
+      : 'Move or detach child subtasks before switching spaces.';
+  String get targetCalendarMissing => zh
+      ? '目标日历已不存在，请重新选择'
+      : 'Target calendar no longer exists.';
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 

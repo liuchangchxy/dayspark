@@ -1330,9 +1330,7 @@ class _TodoEditorSheetState extends ConsumerState<_TodoEditorSheet> {
               : message.startsWith('A completed occurrence is history')
               ? l.scopeCompletedLocked
               : message.startsWith('This is the first occurrence')
-              ? (l.zh
-                    ? '这是第一次重复，请直接编辑整个系列。'
-                    : 'This is the first occurrence; edit the entire series instead.')
+              ? l.firstOccurrenceEditSeries
               : message.startsWith('A confirmed recurrence is required')
               ? l.legacyRecurrenceLocked
               : message.startsWith('Occurrence does not belong')

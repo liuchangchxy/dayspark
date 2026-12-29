@@ -1142,6 +1142,44 @@ class R9SettingsStrings {
     'Shared inbox visible to every agent session by default',
   );
 
+  // ---------------------------------------------------------------- trash
+  String get trashSearchHint => _t('搜索回收站…', 'Search trash…');
+  String get trashClearSearch => _t('清除搜索', 'Clear search');
+  String get trashFilterAll => _t('全部', 'All');
+  String get trashFilterTodos => _t('待办', 'To-dos');
+  String get trashFilterEvents => _t('日程', 'Events');
+  String get trashSelect => _t('多选', 'Select');
+  String get trashDoneSelecting => _t('完成', 'Done');
+  String get trashSelectAll => _t('全选', 'Select all');
+  String get trashDeselectAll => _t('取消全选', 'Deselect all');
+  String trashSelectedCount(int n) => _t('已选 $n 项', '$n selected');
+  String get trashBatchRestore => _t('恢复所选', 'Restore selected');
+  String get trashBatchDelete => _t('删除所选', 'Delete selected');
+  String trashBatchRestoreDone(int n) => _t('已恢复 $n 项', 'Restored $n items');
+  String trashBatchRestoreWithSkipped(int restored, int skipped) => _t(
+    '已恢复 $restored 项，跳过 $skipped 项（需单独处理）',
+    'Restored $restored items, skipped $skipped (restore individually)',
+  );
+  String get trashBatchDeleteTitle => _t('永久删除所选条目', 'Delete selected items');
+  String trashBatchDeleteBody(int n) => _t(
+    '确定要永久删除所选的 $n 项吗？此操作无法撤销，并会同步从多端删除。',
+    'Permanently delete $n selected items? This cannot be undone and removes them across synced devices.',
+  );
+  String trashBatchDeleteDone(int n) =>
+      _t('已永久删除 $n 项', 'Permanently deleted $n items');
+  String get trashRetentionConfirmTitle =>
+      _t('缩短自动清理周期', 'Shorten auto-clean period');
+  String trashRetentionConfirmBody(int days, int count) => _t(
+    '缩短为 $days 天后，将立即永久删除 $count 条已过期记录。此操作无法撤销，并会同步从多端删除。是否继续？',
+    'Changing auto-clean to $days days will immediately and permanently delete $count expired items. This cannot be undone and removes them across synced devices. Continue?',
+  );
+  String get trashRetentionConfirmAction => _t('确认并清理', 'Confirm & clean');
+  String get trashNoMatchTitle => _t('没有匹配的条目', 'No matching items');
+  String get trashNoMatchBody => _t(
+    '试试更换关键词或切换类型筛选。',
+    'Try another keyword or switch the type filter.',
+  );
+
   // ---------------------------------------------------------------- helpers
 
   /// A language-neutral numeric date, so both locales read the same value.

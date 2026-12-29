@@ -1646,12 +1646,7 @@ Future<void> r9OpenAttachmentDraft(
         mimeType: mime,
       );
       if (context.mounted) {
-        _showSnack(
-          context,
-          l.zh
-              ? '已开始下载 ${draft.fileName}'
-              : 'Started downloading ${draft.fileName}',
-        );
+        _showSnack(context, l.downloadStarted(draft.fileName));
       }
       return;
     }
@@ -1662,12 +1657,7 @@ Future<void> r9OpenAttachmentDraft(
     } on UnimplementedError catch (error) {
       debugPrint('r9 editor: draft share unsupported: $error');
       if (context.mounted) {
-        _showSnack(
-          context,
-          l.zh
-              ? '当前平台暂不支持打开或分享附件：${draft.fileName}'
-              : 'Opening or sharing attachments is not supported on this platform.',
-        );
+        _showSnack(context, l.attachmentShareUnsupported(draft.fileName));
       }
     }
   } catch (error) {

@@ -16,47 +16,6 @@ import 'settings_undo.dart';
 
 enum _TrashTypeFilter { all, todos, events }
 
-class _TrashLocalStrings {
-  const _TrashLocalStrings(this.zh);
-
-  final bool zh;
-
-  static _TrashLocalStrings of(BuildContext context) =>
-      _TrashLocalStrings(Localizations.localeOf(context).languageCode == 'zh');
-
-  String get searchHint => zh ? '搜索回收站…' : 'Search trash…';
-  String get clearSearch => zh ? '清除搜索' : 'Clear search';
-  String get filterAll => zh ? '全部' : 'All';
-  String get filterTodos => zh ? '待办' : 'To-dos';
-  String get filterEvents => zh ? '日程' : 'Events';
-  String get select => zh ? '多选' : 'Select';
-  String get doneSelecting => zh ? '完成' : 'Done';
-  String get selectAll => zh ? '全选' : 'Select all';
-  String get deselectAll => zh ? '取消全选' : 'Deselect all';
-  String selectedCount(int n) => zh ? '已选 $n 项' : '$n selected';
-  String get batchRestore => zh ? '恢复所选' : 'Restore selected';
-  String get batchDelete => zh ? '删除所选' : 'Delete selected';
-  String batchRestoreDone(int n) => zh ? '已恢复 $n 项' : 'Restored $n items';
-  String batchRestoreWithSkipped(int restored, int skipped) => zh
-      ? '已恢复 $restored 项，跳过 $skipped 项（需单独处理）'
-      : 'Restored $restored items, skipped $skipped (restore individually)';
-  String get batchDeleteTitle => zh ? '永久删除所选条目' : 'Delete selected items';
-  String batchDeleteBody(int n) => zh
-      ? '确定要永久删除所选的 $n 项吗？此操作无法撤销，并会同步从多端删除。'
-      : 'Permanently delete $n selected items? This cannot be undone and removes them across synced devices.';
-  String batchDeleteDone(int n) =>
-      zh ? '已永久删除 $n 项' : 'Permanently deleted $n items';
-  String get retentionConfirmTitle =>
-      zh ? '缩短自动清理周期' : 'Shorten auto-clean period';
-  String retentionConfirmBody(int days, int count) => zh
-      ? '缩短为 $days 天后，将立即永久删除 $count 条已过期记录。此操作无法撤销，并会同步从多端删除。是否继续？'
-      : 'Changing auto-clean to $days days will immediately and permanently delete $count expired items. This cannot be undone and removes them across synced devices. Continue?';
-  String get retentionConfirmAction => zh ? '确认并清理' : 'Confirm & clean';
-  String get noMatchTitle => zh ? '没有匹配的条目' : 'No matching items';
-  String get noMatchBody =>
-      zh ? '试试更换关键词或切换类型筛选。' : 'Try another keyword or switch the type filter.';
-}
-
 /// Settings · 回收站. Restore is guarded: a missing calendar asks for a live
 /// one, and an orphaned subtask can be restored independently.
 class R9TrashSettings extends ConsumerStatefulWidget {
@@ -111,7 +70,6 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
   @override
   Widget build(BuildContext context) {
     final s = context.r9s;
-    final ls = _TrashLocalStrings.of(context);
     final ds = context.r9;
     final deletedTodos = ref.watch(deletedTodosProvider);
     final deletedEvents = ref.watch(deletedEventsProvider);
@@ -208,7 +166,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
-                      hintText: ls.searchHint,
+                      hintText: s.trashSearchHint,
                       hintStyle: R9Type.body.copyWith(
                         fontSize: 13,
                         color: ds.faint,
@@ -223,7 +181,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                     icon: Icons.close,
                     iconSize: 15,
                     size: 28,
-                    tooltip: ls.clearSearch,
+                    tooltip: s.trashClearSearch,
                     onPressed: () {
                       _searchController.clear();
                       setState(() => _searchQuery = '');
@@ -245,9 +203,9 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                 value: _filter,
                 onChanged: (value) => setState(() => _filter = value),
                 options: [
-                  R9SegmentedOption(_TrashTypeFilter.all, ls.filterAll),
-                  R9SegmentedOption(_TrashTypeFilter.todos, ls.filterTodos),
-                  R9SegmentedOption(_TrashTypeFilter.events, ls.filterEvents),
+                  R9SegmentedOption(_TrashTypeFilter.all, s.trashFilterAll),
+                  R9SegmentedOption(_TrashTypeFilter.todos, s.trashFilterTodos),
+                  R9SegmentedOption(_TrashTypeFilter.events, s.trashFilterEvents),
                 ],
               ),
               Row(
@@ -260,7 +218,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                   const SizedBox(width: 8),
                   R9Button(
                     key: const ValueKey('trash:select-toggle'),
-                    label: _selecting ? ls.doneSelecting : ls.select,
+                    label: _selecting ? s.trashDoneSelecting : s.trashSelect,
                     variant: R9ButtonVariant.ghost,
                     small: true,
                     onPressed: _anyBusy
@@ -307,15 +265,15 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        ls.selectedCount(selectedCount),
+                        s.trashSelectedCount(selectedCount),
                         style: R9Type.meta.copyWith(color: ds.ink),
                       ),
                       const SizedBox(width: 8),
                       R9Button(
                         key: const ValueKey('trash:select-all'),
                         label: allVisibleSelected
-                            ? ls.deselectAll
-                            : ls.selectAll,
+                            ? s.trashDeselectAll
+                            : s.trashSelectAll,
                         variant: R9ButtonVariant.ghost,
                         small: true,
                         onPressed: visibleKeys.isEmpty || _anyBusy
@@ -335,7 +293,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                     children: [
                       R9Button(
                         key: const ValueKey('trash:batch-restore'),
-                        label: ls.batchRestore,
+                        label: s.trashBatchRestore,
                         small: true,
                         onPressed: selectedCount == 0 || _anyBusy
                             ? null
@@ -349,7 +307,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
                       const SizedBox(width: 6),
                       R9Button(
                         key: const ValueKey('trash:batch-delete'),
-                        label: ls.batchDelete,
+                        label: s.trashBatchDelete,
                         variant: R9ButtonVariant.danger,
                         small: true,
                         onPressed: selectedCount == 0 || _anyBusy
@@ -369,8 +327,8 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
           ],
           if (filteredTodos.isEmpty && filteredEvents.isEmpty)
             R9EmptyState(
-              title: ls.noMatchTitle,
-              body: ls.noMatchBody,
+              title: s.trashNoMatchTitle,
+              body: s.trashNoMatchBody,
               compact: true,
             ),
           if (filteredTodos.isNotEmpty) ...[
@@ -496,12 +454,12 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
       final affected = expiredTodos.length + expiredEvents.length;
       if (affected > 0) {
         if (!context.mounted) return;
-        final ls = _TrashLocalStrings.of(context);
+        final s = context.r9s;
         final confirmed = await r9Confirm(
           context,
-          title: ls.retentionConfirmTitle,
-          body: ls.retentionConfirmBody(value, affected),
-          confirmLabel: ls.retentionConfirmAction,
+          title: s.trashRetentionConfirmTitle,
+          body: s.trashRetentionConfirmBody(value, affected),
+          confirmLabel: s.trashRetentionConfirmAction,
           danger: true,
         );
         if (!confirmed) return;
@@ -524,7 +482,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
     List<Event> selectedEvents,
   ) async {
     if (_anyBusy) return;
-    final ls = _TrashLocalStrings.of(context);
+    final s = context.r9s;
     final calendars = ref.read(calendarsProvider).valueOrNull ?? const [];
     final liveCalendarIds = {for (final c in calendars) c.id};
     final liveTodos =
@@ -564,8 +522,8 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
         r9Toast(
           context,
           skipped > 0
-              ? ls.batchRestoreWithSkipped(restored, skipped)
-              : ls.batchRestoreDone(restored),
+              ? s.trashBatchRestoreWithSkipped(restored, skipped)
+              : s.trashBatchRestoreDone(restored),
         );
       }
     } catch (error) {
@@ -584,14 +542,14 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
   ) async {
     final total = selectedTodos.length + selectedEvents.length;
     if (total == 0 || _anyBusy) return;
-    final ls = _TrashLocalStrings.of(context);
+    final s = context.r9s;
     setState(() => _emptying = true);
     try {
       final confirmed = await r9Confirm(
         context,
-        title: ls.batchDeleteTitle,
-        body: ls.batchDeleteBody(total),
-        confirmLabel: ls.batchDelete,
+        title: s.trashBatchDeleteTitle,
+        body: s.trashBatchDeleteBody(total),
+        confirmLabel: s.trashBatchDelete,
         danger: true,
       );
       if (!confirmed || !mounted) return;
@@ -607,7 +565,7 @@ class _R9TrashSettingsState extends ConsumerState<R9TrashSettings> {
           _selecting = false;
         });
       }
-      if (context.mounted) r9Toast(context, ls.batchDeleteDone(total));
+      if (context.mounted) r9Toast(context, s.trashBatchDeleteDone(total));
     } catch (error) {
       debugPrint('settings: batch permanent delete failed: $error');
       if (context.mounted) r9Toast(context, context.r9s.error);

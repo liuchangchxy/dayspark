@@ -543,6 +543,14 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<PrivacyLockState>(privacyLockProvider, (previous, next) {
+      bool isBlocked(PrivacyLockState s) =>
+          !s.initialized || s.locked || (s.enabled && s.showAppSwitcherCover);
+      final wasBlocked = previous == null || isBlocked(previous);
+      if (wasBlocked && !isBlocked(next)) {
+        _restoreShellFocusIfIdle();
+      }
+    });
     ref.listen(localeProvider, (previous, next) {
       if (previous != next) {
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -875,6 +883,12 @@ class _R9AppShellState extends ConsumerState<R9AppShell>
   void _restoreShellFocusIfIdle() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final lock = ref.read(privacyLockProvider);
+      if (!lock.initialized ||
+          lock.locked ||
+          (lock.enabled && lock.showAppSwitcherCover)) {
+        return;
+      }
       final route = ModalRoute.of(context);
       if (route != null && !route.isCurrent) return;
       if (isEditingFocusActive()) return;

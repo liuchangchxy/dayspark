@@ -235,7 +235,7 @@ void main() {
     await rightClick(tester, find.text('Right click task'));
     expect(find.text('Open details'), findsOneWidget);
     expect(find.text('Schedule a time'), findsOneWidget);
-    expect(find.text('Delete whole series'), findsOneWidget);
+    expect(find.text('Move to trash'), findsOneWidget);
 
     await tester.tap(find.text('Open details').last);
     await tester.pumpAndSettle();
@@ -263,7 +263,7 @@ void main() {
     await rightClick(tester, find.text('Compact right click'));
     expect(find.text('Open details'), findsOneWidget);
     expect(find.text('Schedule a time'), findsOneWidget);
-    expect(find.text('Delete whole series'), findsOneWidget);
+    expect(find.text('Move to trash'), findsOneWidget);
 
     await tester.tap(find.text('Open details').last);
     await tester.pumpAndSettle();

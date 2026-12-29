@@ -244,6 +244,7 @@ void main() {
         final db = await pumpR9App(
           tester,
           desktop: true,
+          preferences: const {'feature_aiAssistant': true},
           overrides: [
             aiConfigProvider.overrideWith(
               (ref) async => AiConfig(

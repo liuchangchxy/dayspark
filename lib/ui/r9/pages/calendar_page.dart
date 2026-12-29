@@ -19,6 +19,7 @@ import '../../../domain/providers/task_allocations_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/todo_occurrence.dart';
 import '../../../l10n/r9_calendar_strings.dart';
+import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../ai_entry.dart';
 import '../composer_draft.dart';
@@ -365,7 +366,6 @@ class CalendarPage extends ConsumerWidget {
         builder: (sheetContext, sheetRef, _) => StatefulBuilder(
           builder: (sheetContext, setState) {
             final ds = sheetContext.r9;
-            final zh = Localizations.localeOf(sheetContext).languageCode == 'zh';
             final systemCalendars =
                 sheetRef.watch(systemCalendarCalendarsProvider).valueOrNull ??
                 const <ExternalCalendarInfo>[];
@@ -377,9 +377,7 @@ class CalendarPage extends ConsumerWidget {
                 systemCalendars
                     .where((c) => !draftSystemDisabled.contains(c.id))
                     .length;
-            final lastVisibleMessage = zh
-                ? '至少需要保留一个可见日历'
-                : 'At least one calendar must stay visible.';
+            final lastVisibleMessage = r9s.keepOneCalendarVisible;
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1039,42 +1037,33 @@ class CalendarPage extends ConsumerWidget {
     } catch (error) {
       debugPrint('r9 calendar: drop failed: $error');
       if (context.mounted) {
-        final zh = Localizations.localeOf(context).languageCode == 'zh';
-        final msg = _calendarDomainError(zh, error) ?? strings.moveFailed;
+        final msg =
+            _calendarDomainError(R9EditorStrings.of(context), error) ??
+            strings.moveFailed;
         messenger?.showR9SnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
 
-  static String? _calendarDomainError(bool zh, Object error) {
+  static String? _calendarDomainError(R9EditorStrings l, Object error) {
     if (error is ArgumentError) {
       final msg = '${error.message ?? error}';
       if (msg.contains('startDate cannot be after dueDate')) {
-        return zh
-            ? '开始日期不能晚于截止日期。'
-            : 'Start cannot be after the due date.';
+        return l.startAfterDuePeriod;
       }
     } else if (error is StateError) {
       final msg = error.message;
       if (msg.contains('Only active TaskAllocations')) {
-        return zh
-            ? '该计划已不再处于有效状态。'
-            : 'This planned block is no longer active.';
+        return r9s.allocationNoLongerActive;
       }
       if (msg.contains('Unresolved TaskAllocation')) {
-        return zh
-            ? '该计划关联的重复实例无效，无法移动。'
-            : 'This planned block refers to an unresolved occurrence.';
+        return r9s.allocationUnresolvedOccurrence;
       }
       if (msg.contains('Recurring Todo requires an occurrenceId')) {
-        return zh
-            ? '重复待办必须先选择具体实例后再安排。'
-            : 'Select a specific occurrence before scheduling a recurring to-do.';
+        return r9s.recurringScheduleNeedsOccurrence;
       }
       if (msg.contains('Occurrence does not belong')) {
-        return zh
-            ? '所选实例不属于当前重复系列。'
-            : 'That occurrence does not belong to the current series.';
+        return r9s.occurrenceNotInSeries;
       }
     }
     return null;
@@ -1121,8 +1110,9 @@ class CalendarPage extends ConsumerWidget {
     } catch (error) {
       debugPrint('r9 calendar: dropped plan failed: $error');
       if (context.mounted) {
-        final zh = Localizations.localeOf(context).languageCode == 'zh';
-        final msg = _calendarDomainError(zh, error) ?? strings.moveFailed;
+        final msg =
+            _calendarDomainError(R9EditorStrings.of(context), error) ??
+            strings.moveFailed;
         messenger?.showR9SnackBar(SnackBar(content: Text(msg)));
       }
     }
@@ -4538,16 +4528,13 @@ class _AgendaPanel extends StatelessWidget {
         ),
     ];
 
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
     final body = digest.isEmpty
         ? R9EmptyState(
             title: hasHiddenCalendars
-                ? (zh ? '当前有已隐藏的日历' : 'Some calendars are hidden')
+                ? r9s.someCalendarsHiddenTitle
                 : strings.agendaEmptyTitle,
             body: hasHiddenCalendars
-                ? (zh
-                      ? '这天的部分安排可能位于已隐藏的日历中，可在顶部筛选中重新显示。'
-                      : 'Some items for this day may be in hidden calendars. Re-enable them in the calendar filter.')
+                ? r9s.calendarHiddenAgendaBody
                 : strings.agendaEmptyBody,
             compact: true,
           )

@@ -1715,12 +1715,12 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         case R9ComposerSubmitFailure.noCalendar:
           final workspace = ref.read(r9WorkspaceProvider.notifier);
           final composerOpen = ref.read(r9ComposerOpenProvider.notifier);
-          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          final editorStrings = R9EditorStrings.of(context);
           _toast(
             context,
             r9s.noCalendarYet,
             action: SnackBarAction(
-              label: zh ? '管理日历' : 'Manage calendars',
+              label: editorStrings.manageCalendars,
               onPressed: () {
                 composerOpen.state = false;
                 workspace.openOverlay(
@@ -1735,35 +1735,23 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
         case R9ComposerSubmitFailure.reminderInPast:
           _toast(context, r9s.reminderInPast);
         case R9ComposerSubmitFailure.invalidRecurrence:
-          final zh = Localizations.localeOf(context).languageCode == 'zh';
-          _toast(
-            context,
-            zh
-                ? '重复规则无效，请调整后再保存'
-                : 'The repeat rule is invalid. Adjust it before saving.',
-          );
+          _toast(context, R9EditorStrings.of(context).invalidRecurrenceAdjust);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:
           final err = result.error;
-          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          final l = R9EditorStrings.of(context);
           String? domainMsg;
           if (err is ArgumentError) {
             final msg = '${err.message ?? err}';
             if (msg.contains('startDate cannot be after dueDate')) {
-              domainMsg = zh
-                  ? '开始日期不能晚于截止日期。'
-                  : 'Start cannot be after the due date.';
+              domainMsg = l.startAfterDuePeriod;
             } else if (msg.contains("subtask must stay in its parent's space")) {
-              domainMsg = zh
-                  ? '子任务必须与父任务保持在同一空间。'
-                  : 'A subtask must stay in its parent\'s space.';
+              domainMsg = l.subtaskParentSpaceError;
             }
           } else if (err is StateError &&
               err.message.contains('Recurring Todo creation requires')) {
-            domainMsg = zh
-                ? '重复规则不完整，请调整重复设置后再保存。'
-                : 'The repeat rule is incomplete. Adjust it before saving.';
+            domainMsg = l.incompleteRecurrenceAdjust;
           }
           _toast(context, domainMsg ?? r9s.saveFailed(err ?? ''));
       }

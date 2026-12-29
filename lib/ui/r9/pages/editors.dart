@@ -160,12 +160,7 @@ Future<void> openR9Attachment(
         mimeType: mime,
       );
       if (context.mounted) {
-        _showSnack(
-          context,
-          l.zh
-              ? '已开始下载 ${attachment.fileName}'
-              : 'Started downloading ${attachment.fileName}',
-        );
+        _showSnack(context, l.downloadStarted(attachment.fileName));
       }
       return;
     }
@@ -180,12 +175,7 @@ Future<void> openR9Attachment(
     } on UnimplementedError catch (error) {
       debugPrint('r9 detail: share unsupported: $error');
       if (context.mounted) {
-        _showSnack(
-          context,
-          l.zh
-              ? '当前平台暂不支持打开或分享附件：${attachment.fileName}'
-              : 'Opening or sharing attachments is not supported on this platform.',
-        );
+        _showSnack(context, l.attachmentShareUnsupported(attachment.fileName));
       }
     }
   } catch (error) {
@@ -207,7 +197,7 @@ void _showNoCalendarSnack(
       SnackBar(
         content: Text(l.noCalendar),
         action: SnackBarAction(
-          label: l.zh ? '管理日历' : 'Manage calendars',
+          label: l.manageCalendars,
           onPressed: () {
             if (navigator.canPop()) navigator.pop();
             workspace.openOverlay(

@@ -587,9 +587,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
                   : (_submitting ? null : _submit),
               child: Text(
                 _noCalendarError
-                    ? (Localizations.localeOf(context).languageCode == 'zh'
-                          ? '管理日历'
-                          : 'Manage calendars')
+                    ? R9EditorStrings.of(context).manageCalendars
                     : r9s.retry,
                 style: R9Type.meta.copyWith(
                   color: _noCalendarError ? ds.primary : ds.danger,
@@ -699,8 +697,8 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
     final workspace = ref.read(r9WorkspaceProvider.notifier);
     final deleteTodo = ref.read(deleteTodoProvider);
     final deleteEvent = ref.read(deleteEventProvider);
-    final undoLabel = R9EditorStrings.of(context).undo;
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final editorStrings = R9EditorStrings.of(context);
+    final undoLabel = editorStrings.undo;
     try {
       final result = await submitR9ComposerDraft(
         context: context,
@@ -759,17 +757,14 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
         case R9ComposerSubmitFailure.reminderInPast:
           setState(() => _error = r9s.reminderInPast);
         case R9ComposerSubmitFailure.invalidRecurrence:
-          setState(
-            () => _error = zh
-                ? '重复规则无效，请调整后再保存'
-                : 'The repeat rule is invalid. Adjust it before saving.',
-          );
+          setState(() => _error = editorStrings.invalidRecurrenceAdjust);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:
           // Failure keeps the draft/input intact and offers an inline retry.
           final err = result.error;
-          final msg = _captureDomainError(zh, err) ?? r9s.saveFailedRetry;
+          final msg =
+              _captureDomainError(editorStrings, err) ?? r9s.saveFailedRetry;
           setState(() => _error = msg);
       }
     } finally {
@@ -777,25 +772,19 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
     }
   }
 
-  String? _captureDomainError(bool zh, Object? error) {
+  String? _captureDomainError(R9EditorStrings l, Object? error) {
     if (error is ArgumentError) {
       final msg = '${error.message ?? error}';
       if (msg.contains('startDate cannot be after dueDate')) {
-        return zh
-            ? '开始日期不能晚于截止日期。'
-            : 'Start cannot be after the due date.';
+        return l.startAfterDuePeriod;
       }
       if (msg.contains("subtask must stay in its parent's space")) {
-        return zh
-            ? '子任务必须与父任务保持在同一空间。'
-            : 'A subtask must stay in its parent\'s space.';
+        return l.subtaskParentSpaceError;
       }
     } else if (error is StateError) {
       final msg = error.message;
       if (msg.contains('Recurring Todo creation requires')) {
-        return zh
-            ? '重复规则不完整，请在完整编辑器中设置。'
-            : 'The repeat rule is incomplete. Configure it in the full editor.';
+        return l.incompleteRecurrenceFullEditor;
       }
     }
     return null;

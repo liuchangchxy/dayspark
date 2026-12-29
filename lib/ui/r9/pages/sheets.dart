@@ -26,10 +26,9 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
   var tagId = workspace.tagFilterId;
   var autonomy = workspace.autonomyFilter;
 
-  String spaceLabel(BuildContext context, SpaceRecord space) {
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    if (space.slug == personalSpaceSlug) return zh ? '个人' : 'Personal';
-    if (space.slug == sharedSpaceSlug) return zh ? '共享' : 'Shared';
+  String spaceLabel(SpaceRecord space) {
+    if (space.slug == personalSpaceSlug) return r9s.spaceFilterPersonal;
+    if (space.slug == sharedSpaceSlug) return r9s.spaceFilterShared;
     return space.name;
   }
 
@@ -53,13 +52,7 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (spaces.isNotEmpty) ...[
-                      R9SectionHead(
-                        label:
-                            Localizations.localeOf(sheetContext).languageCode ==
-                                'zh'
-                            ? '空间'
-                            : 'Spaces',
-                      ),
+                      R9SectionHead(label: r9s.spaces),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
@@ -71,7 +64,7 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) async {
                           ),
                           for (final space in spaces)
                             R9Chip(
-                              label: spaceLabel(sheetContext, space),
+                              label: spaceLabel(space),
                               selected: spaceFilter == space.slug,
                               leading: R9Dot(
                                 color: r9ColorFromHex(space.color),

@@ -3243,9 +3243,7 @@ String _detailBusinessError(
   } else if (error is StateError) {
     final msg = error.message;
     if (msg.contains('Recurring Todo completion requires')) {
-      return l.zh
-          ? '重复待办需要选择具体实例完成。'
-          : 'Select a specific occurrence to complete a recurring to-do.';
+      return l.recurringCompleteNeedsOccurrence;
     }
     if (msg.startsWith('The new rule cannot represent')) {
       return l.seriesHistoryConflict;
@@ -3254,9 +3252,7 @@ String _detailBusinessError(
       return l.scopeCompletedLocked;
     }
     if (msg.startsWith('Recurring Todo fields must be updated')) {
-      return l.zh
-          ? '请通过完整编辑器修改重复待办的规则或日期。'
-          : 'Edit recurring to-do fields in the full editor.';
+      return l.recurringFieldsNeedEditor;
     }
   }
   return fallback;

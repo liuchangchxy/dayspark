@@ -741,9 +741,7 @@ class TodayPage extends ConsumerWidget {
                       Expanded(
                         child: Text(
                           hiddenHasTimeline
-                              ? _todayZh(context)
-                                    ? '部分日程或计划位于已隐藏的日历中'
-                                    : 'Some items are in hidden calendars'
+                              ? r9s.todayHiddenTimelineNote
                               : r9s.noTimelineToday,
                           style: R9Type.body.copyWith(
                             fontSize: 12,
@@ -882,11 +880,7 @@ class TodayPage extends ConsumerWidget {
         if (dueRows.isEmpty && pinned('today').isEmpty)
           _none(
             context,
-            hiddenHasDue
-                ? _todayZh(context)
-                      ? '今天没有可见的截止待办（部分日历已隐藏）'
-                      : 'No visible due to-dos today (some calendars are hidden)'
-                : r9s.noDueToday,
+            hiddenHasDue ? r9s.todayHiddenDueEmpty : r9s.noDueToday,
           )
         else
           ...(dueOpen ? dueRows : dueRows.take(3)),
@@ -1498,14 +1492,10 @@ class TodayPage extends ConsumerWidget {
         if (items.isEmpty && allDay.isEmpty)
           R9EmptyState(
             title: hiddenHasTimeline
-                ? _todayZh(context)
-                      ? '当前有已隐藏的日历'
-                      : 'Some calendars are hidden'
+                ? r9s.someCalendarsHiddenTitle
                 : r9s.nothingPlanned,
             body: hiddenHasTimeline
-                ? _todayZh(context)
-                      ? '今天的安排位于已隐藏的日历中，可在日历筛选中重新显示。'
-                      : 'Today’s scheduled items belong to hidden calendars. Re-enable them in Calendar filters.'
+                ? r9s.todayHiddenTimelineBody
                 : r9s.todayEmptyBodyWide,
           ),
         if (items.isEmpty && allDay.isEmpty) R9NowLine(now: now),
@@ -1540,34 +1530,25 @@ class TodayPage extends ConsumerWidget {
   }
 
   String _todayErrorMessage(bool zh, Object error, String fallback) {
+    final l = R9EditorStrings.language(zh ? 'zh' : 'en');
     if (error is ArgumentError) {
       final msg = '${error.message ?? error}';
       if (msg.contains("subtask must stay in its parent's space")) {
-        return zh
-            ? '子任务必须与父任务保持在同一空间。'
-            : 'A subtask must stay in its parent\'s space.';
+        return l.subtaskParentSpaceError;
       }
       if (msg.contains("space must match its children's space")) {
-        return zh
-            ? '请先移动或拆分其子任务后再切换空间。'
-            : 'Move or detach child subtasks before switching spaces.';
+        return l.moveSubtasksBeforeSpaceSwitch;
       }
       if (msg.contains('startDate cannot be after dueDate')) {
-        return zh
-            ? '开始日期不能晚于截止日期。'
-            : 'Start cannot be after the due date.';
+        return l.startAfterDuePeriod;
       }
     } else if (error is StateError) {
       final msg = error.message;
       if (msg.contains('Recurring Todo completion requires')) {
-        return zh
-            ? '重复待办需要选择具体实例完成。'
-            : 'Select a specific occurrence to complete a recurring to-do.';
+        return l.recurringCompleteNeedsOccurrence;
       }
       if (msg.startsWith('A completed occurrence is history')) {
-        return zh
-            ? '这一次已完成，属于历史，不能单独修改。'
-            : 'This occurrence is completed; its record is history and cannot be edited alone.';
+        return l.scopeCompletedLocked;
       }
     }
     return fallback;
@@ -2136,15 +2117,12 @@ class _RolloverBanner extends ConsumerWidget {
     } catch (error) {
       debugPrint('r9 today: rollover failed: $error');
       if (context.mounted) {
-        final zh = Localizations.localeOf(context).languageCode == 'zh';
         final msg =
             error is ArgumentError &&
                 '${error.message ?? ''}'.contains(
                   'startDate cannot be after dueDate',
                 )
-            ? (zh
-                  ? '开始日期不能晚于截止日期。'
-                  : 'Start cannot be after the due date.')
+            ? R9EditorStrings.of(context).startAfterDuePeriod
             : r9s.rolloverFailed;
         ScaffoldMessenger.maybeOf(
           context,

@@ -209,6 +209,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     required Object error,
     required String fallback,
   }) {
+    final l = R9EditorStrings.language(zh ? 'zh' : 'en');
     if (error is ArgumentError) {
       final msg = '${error.message ?? error}';
       if (msg.contains("subtask must stay in its parent's space")) {
@@ -218,29 +219,21 @@ class _TodoPageState extends ConsumerState<TodoPage> {
         return spaceLockedHasSubtasks;
       }
       if (msg.contains('startDate cannot be after dueDate')) {
-        return zh
-            ? '开始日期不能晚于截止日期。'
-            : 'Start cannot be after the due date.';
+        return l.startAfterDuePeriod;
       }
       if (msg.contains('does not exist')) {
-        return zh ? '目标日历已不存在，请重新选择' : 'Target calendar no longer exists.';
+        return l.targetCalendarMissing;
       }
     } else if (error is StateError) {
       final msg = error.message;
       if (msg.contains('Recurring Todo completion requires')) {
-        return zh
-            ? '重复待办需要逐次完成'
-            : 'Recurring to-dos must be completed per occurrence.';
+        return l.recurringCompletePerOccurrence;
       }
       if (msg.startsWith('The new rule cannot represent')) {
-        return zh
-            ? '新设置无法保留已完成的记录，请选择「整个系列」。'
-            : 'The new settings cannot keep completed occurrences; choose “Entire series”.';
+        return l.seriesHistoryConflict;
       }
       if (msg.startsWith('A completed occurrence is history')) {
-        return zh
-            ? '这一次已完成，属于历史，不能单独修改。'
-            : 'This occurrence is completed; its record is history and cannot be edited alone.';
+        return l.scopeCompletedLocked;
       }
     }
     return fallback;
