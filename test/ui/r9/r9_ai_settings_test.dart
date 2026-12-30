@@ -198,6 +198,175 @@ void main() {
     expect(find.text(_savedSecret), findsNothing);
   });
 
+  r9TestWidgets('empty key with trailing-slash-only gateway change keeps the saved key', (
+    tester,
+  ) async {
+    final writes = <Map<String, String>>[];
+    FlutterSecureStorage.setMockInitialValues({..._savedConfig});
+
+    await openAiSettings(
+      tester,
+      secureStorage: _savedConfig,
+      overrides: [
+        saveAiConfigProvider.overrideWith(
+          (ref) => ({required apiKey, required baseUrl, required model}) async {
+            writes.add({
+              'apiKey': apiKey,
+              'baseUrl': baseUrl,
+              'model': model,
+            });
+            await FlutterSecureStorage().write(key: _savedKey, value: apiKey);
+            await FlutterSecureStorage().write(key: 'ai_base_url', value: baseUrl);
+            await FlutterSecureStorage().write(key: 'ai_model', value: model);
+            ref.invalidate(aiConfigProvider);
+          },
+        ),
+      ],
+    );
+    final t = const R9AiSettingsStrings(Locale('en'));
+
+    await enterEditor(tester, action: t.editConfig);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '$_savedBase/');
+    await tester.enterText(fields.at(2), 'same-gateway-model');
+    await tester.tap(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+
+    expect(writes, hasLength(1));
+    expect(writes.single['apiKey'], _savedSecret);
+    expect(writes.single['baseUrl'], '$_savedBase/');
+    expect(writes.single['model'], 'same-gateway-model');
+    expect(find.text(t.overviewTitle), findsOneWidget);
+  });
+
+  r9TestWidgets('saving a new gateway with an empty key is blocked and never sends the old key', (
+    tester,
+  ) async {
+    final writes = <Map<String, String>>[];
+    FlutterSecureStorage.setMockInitialValues({..._savedConfig});
+
+    await openAiSettings(
+      tester,
+      secureStorage: _savedConfig,
+      overrides: [
+        saveAiConfigProvider.overrideWith(
+          (ref) => ({required apiKey, required baseUrl, required model}) async {
+            writes.add({
+              'apiKey': apiKey,
+              'baseUrl': baseUrl,
+              'model': model,
+            });
+            await FlutterSecureStorage().write(key: _savedKey, value: apiKey);
+            await FlutterSecureStorage().write(key: 'ai_base_url', value: baseUrl);
+            await FlutterSecureStorage().write(key: 'ai_model', value: model);
+            ref.invalidate(aiConfigProvider);
+          },
+        ),
+      ],
+    );
+    final t = const R9AiSettingsStrings(Locale('en'));
+
+    await enterEditor(tester, action: t.editConfig);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://new-gateway.example/v1');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+
+    expect(writes, isEmpty);
+    expect(find.text(t.apiKeyRequiredForNewBase), findsOneWidget);
+    expect(find.text(t.cancelEdit), findsOneWidget);
+
+    final keyField = fields.at(1);
+    await tester.ensureVisible(keyField);
+    await tester.enterText(keyField, 'sk-new-gateway');
+    await tester.ensureVisible(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save configuration'));
+    await tester.pumpAndSettle();
+
+    expect(writes, hasLength(1));
+    expect(writes.single['apiKey'], 'sk-new-gateway');
+    expect(writes.single['baseUrl'], 'https://new-gateway.example/v1');
+    expect(writes.single['apiKey'], isNot(_savedSecret));
+    expect(find.text(t.overviewTitle), findsOneWidget);
+  });
+
+  r9TestWidgets('detecting models with an empty key never sends the saved key to a new gateway', (
+    tester,
+  ) async {
+    final calls = <(String, String)>[];
+    FlutterSecureStorage.setMockInitialValues({..._savedConfig});
+
+    await openAiSettings(
+      tester,
+      secureStorage: _savedConfig,
+      overrides: [
+        fetchModelsProvider.overrideWithValue((
+          String baseUrl,
+          String apiKey,
+        ) async {
+          calls.add((baseUrl, apiKey));
+          return const ['alpha-model'];
+        }),
+      ],
+    );
+    final t = const R9AiSettingsStrings(Locale('en'));
+
+    await enterEditor(tester, action: t.editConfig);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'https://new-gateway.example/v1');
+    await tester.tap(find.text('Detect models'));
+    await tester.pumpAndSettle();
+
+    expect(calls, isEmpty);
+    expect(find.text(t.apiKeyRequiredForNewBase), findsOneWidget);
+
+    await tester.enterText(fields.at(1), 'sk-new-gateway');
+    await tester.tap(find.text('Detect models'));
+    await tester.pumpAndSettle();
+
+    expect(calls, hasLength(1));
+    expect(calls.single.$1, 'https://new-gateway.example/v1');
+    expect(calls.single.$2, 'sk-new-gateway');
+    expect(find.textContaining('alpha-model'), findsWidgets);
+  });
+
+  r9TestWidgets('detecting models on the same gateway still reuses the saved key', (
+    tester,
+  ) async {
+    final calls = <(String, String)>[];
+    FlutterSecureStorage.setMockInitialValues({..._savedConfig});
+
+    await openAiSettings(
+      tester,
+      secureStorage: _savedConfig,
+      overrides: [
+        fetchModelsProvider.overrideWithValue((
+          String baseUrl,
+          String apiKey,
+        ) async {
+          calls.add((baseUrl, apiKey));
+          return const ['alpha-model'];
+        }),
+      ],
+    );
+    final t = const R9AiSettingsStrings(Locale('en'));
+
+    await enterEditor(tester, action: t.editConfig);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '$_savedBase/');
+    await tester.tap(find.text('Detect models'));
+    await tester.pumpAndSettle();
+
+    expect(calls, hasLength(1));
+    expect(calls.single.$1, '$_savedBase/');
+    expect(calls.single.$2, _savedSecret);
+    expect(find.textContaining('alpha-model'), findsWidgets);
+  });
+
   r9TestWidgets('saving a new configuration does not enable the online switch and returns to overview', (
     tester,
   ) async {

@@ -39,9 +39,12 @@ class R9AiSettingsStrings {
   String get cancelEdit => _t('取消编辑', 'Cancel editing');
   String get verify => _t('验证连接', 'Verify connection');
   String get verifying => _t('验证中…', 'Verifying…');
-  String get verifySuccess => _t('连接成功，可用模型：', 'Connected. Available models: ');
-  String get verifyEmpty =>
-      _t('连接成功，但该接口没有返回模型列表。', 'Connected, but the endpoint returned no models.');
+  String get verifySuccess =>
+      _t('模型列表响应成功，可用模型：', 'Model list response succeeded. Available models: ');
+  String get verifyEmpty => _t(
+    '模型列表响应成功，但该接口没有返回模型。',
+    'Model list response succeeded, but the endpoint returned no models.',
+  );
   String get verifyFailed =>
       _t('验证失败：请检查地址、密钥与网络。', 'Verification failed. Check the endpoint, key and network.');
   String get clearConfigTitle => _t('清除 AI 配置？', 'Clear AI configuration?');
@@ -62,8 +65,10 @@ class R9AiSettingsStrings {
     '密钥只保存在本机系统安全存储中，不会写入业务数据或日志；验证与在线请求会把它作为鉴权头发送到你填写的接口地址。',
     'The key stays in this device’s secure storage and is never written to business data or logs; verification and online requests send it as an Authorization header to the endpoint you enter.',
   );
-  String get keepKeyHint =>
-      _t('留空则保留已保存的密钥。', 'Leave blank to keep the saved key.');
+  String get keepKeyHint => _t(
+    '接口地址不变时留空可保留已保存的密钥；更换地址必须重新填写密钥。',
+    'Leave blank to keep the saved key only while the endpoint is unchanged; changing the endpoint requires a new key.',
+  );
 
   /// Loading and error states.
   String get loading => _t('正在读取本机配置…', 'Reading saved configuration…');
@@ -78,4 +83,8 @@ class R9AiSettingsStrings {
       _t('Base URL 需要是完整的 http(s) 地址。', 'Base URL must be a complete http(s) address.');
   String get apiKeyRequired =>
       _t('请填写 API Key。', 'Enter an API key.');
+  String get apiKeyRequiredForNewBase => _t(
+    '接口地址已变更，请填写新网关的 API Key；旧密钥不会发送到新地址。',
+    'The endpoint changed. Enter an API key for the new gateway; the saved key is never sent there.',
+  );
 }

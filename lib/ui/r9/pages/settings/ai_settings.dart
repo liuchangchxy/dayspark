@@ -18,6 +18,10 @@ enum _AiSettingsMode { overview, editor }
 /// local rule proposals never read it. Saving a configuration stores the
 /// OpenAI-compatible endpoint, key and model on this device — it never proves
 /// the endpoint is reachable and never flips the switch on.
+///
+/// A saved key may only be reused when the gateway address is unchanged after
+/// normalizing trailing slashes. Changing the gateway requires explicitly
+/// entering a key, so a credential is never sent to a different endpoint.
 class R9AiSettings extends ConsumerStatefulWidget {
   const R9AiSettings({super.key});
 
@@ -434,6 +438,11 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         : trimmed;
   }
 
+  /// Keys are bound to the gateway they were saved for; only trailing slashes
+  /// are ignored when deciding whether that gateway is unchanged.
+  static bool _sameGateway(String a, String b) =>
+      _normalized(a) == _normalized(b);
+
   Future<void> _pickProvider(BuildContext context) async {
     final s = context.r9s;
     final picked = await showR9SettingsSheet<String>(
@@ -465,18 +474,22 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
   Future<void> _detectModels(AiConfig? existing) async {
     final s = context.r9s;
     final t = _t;
-    final key = _key.text.trim().isNotEmpty
-        ? _key.text.trim()
-        : (existing?.apiKey ?? '');
-    final base = _base.text.trim().isEmpty
-        ? 'https://api.openai.com/v1'
-        : _base.text.trim();
-    if (key.isEmpty) {
-      r9Toast(context, s.detectNeedsKey);
-      return;
-    }
+    final enteredKey = _key.text.trim();
+    final base = _base.text.trim();
     if (_safeHost(base).isEmpty) {
       setState(() => _error = t.invalidBaseUrl);
+      return;
+    }
+    final key = enteredKey.isNotEmpty
+        ? enteredKey
+        : (existing != null && _sameGateway(base, existing.baseUrl)
+            ? existing.apiKey
+            : '');
+    if (key.isEmpty) {
+      setState(() => _error = enteredKey.isEmpty && existing != null
+          ? t.apiKeyRequiredForNewBase
+          : t.apiKeyRequired);
+      r9Toast(context, s.detectNeedsKey);
       return;
     }
     setState(() {
@@ -553,16 +566,21 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
   Future<void> _save(AiConfig? existing) async {
     final t = _t;
     var key = _key.text.trim();
-    if (key.isEmpty) key = existing?.apiKey ?? '';
-    if (key.isEmpty) {
-      setState(() => _error = t.apiKeyRequired);
-      return;
-    }
-    final base = _base.text.trim().isEmpty
-        ? 'https://api.openai.com/v1'
-        : _base.text.trim();
+    final base = _base.text.trim();
     if (_safeHost(base).isEmpty) {
       setState(() => _error = t.invalidBaseUrl);
+      return;
+    }
+    // Reusing a saved key is only safe for the same normalized gateway.
+    if (key.isEmpty &&
+        existing != null &&
+        _sameGateway(base, existing.baseUrl)) {
+      key = existing.apiKey;
+    }
+    if (key.isEmpty) {
+      setState(() => _error = existing != null
+          ? t.apiKeyRequiredForNewBase
+          : t.apiKeyRequired);
       return;
     }
     final model = _model.text.trim().isEmpty
