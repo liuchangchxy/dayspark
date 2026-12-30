@@ -61,14 +61,27 @@ List<String> parseModelIds(Object? payload) {
   return models;
 }
 
+typedef FetchModels = Future<List<String>> Function(
+  String baseUrl,
+  String apiKey,
+);
+
+/// Normalize an OpenAI-compatible API base URL by trimming surrounding
+/// whitespace and trailing slashes while preserving any custom path prefix.
+String normalizeAiBaseUrl(String baseUrl) =>
+    baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+
+String _aiEndpointUrl(String baseUrl, String path) {
+  final base = normalizeAiBaseUrl(baseUrl);
+  final segment = path.replaceFirst(RegExp(r'^/+'), '');
+  return '$base/$segment';
+}
+
 /// Fetch available models from an OpenAI-compatible /models endpoint.
 Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   final dio = Dio()..options.connectTimeout = const Duration(seconds: 5);
-  final base = baseUrl.endsWith('/')
-      ? baseUrl.substring(0, baseUrl.length - 1)
-      : baseUrl;
   final resp = await dio.get<dynamic>(
-    '$base/models',
+    _aiEndpointUrl(baseUrl, '/models'),
     options: Options(
       headers: {
         'Authorization': 'Bearer $apiKey',
@@ -79,6 +92,10 @@ Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   return parseModelIds(resp.data);
 }
 
+/// The model-discovery call as a provider, so settings tests can exercise
+/// user-initiated verification without a network.
+final fetchModelsProvider = Provider<FetchModels>((ref) => fetchModels);
+
 /// AI configuration state.
 class AiConfig {
   final String apiKey;
@@ -86,6 +103,24 @@ class AiConfig {
   final String model;
 
   AiConfig({required this.apiKey, required this.baseUrl, required this.model});
+}
+
+/// Log a storage failure without echoing the raw exception: on some platforms
+/// its message can embed key material (for example write payloads or URLs).
+void _logStorageError(String operation, Object error) {
+  debugPrint('ai: $operation failed: ${error.runtimeType}');
+}
+
+/// Log an AI request failure without echoing the raw exception, request
+/// headers, URL, or response body (gateways may embed API keys in errors).
+void _logAiRequestError(String operation, Object error) {
+  if (error is DioException) {
+    final status = error.response?.statusCode;
+    final statusPart = status == null ? '' : ' status=$status';
+    debugPrint('ai: $operation failed: ${error.type}$statusPart');
+    return;
+  }
+  debugPrint('ai: $operation failed: ${error.runtimeType}');
 }
 
 /// Current AI config (read from secure storage).
@@ -103,8 +138,8 @@ final aiConfigProvider = FutureProvider<AiConfig?>((ref) async {
       model: model ?? 'gpt-4o-mini',
     );
   } catch (e) {
-    debugPrint('ai: readConfig error: $e');
-    return null;
+    _logStorageError('readConfig', e);
+    rethrow;
   }
 });
 
@@ -134,7 +169,7 @@ final saveAiConfigProvider =
           await storage.write(key: _keyAiBaseUrl, value: baseUrl);
           await storage.write(key: _keyAiModel, value: model);
         } catch (e) {
-          debugPrint('ai: saveConfig error: $e');
+          _logStorageError('saveConfig', e);
           ref.invalidate(aiConfigProvider);
           rethrow;
         }
@@ -151,7 +186,7 @@ final deleteAiConfigProvider = Provider<Future<void> Function()>((ref) {
       await storage.delete(key: _keyAiBaseUrl);
       await storage.delete(key: _keyAiModel);
     } catch (e) {
-      debugPrint('ai: deleteConfig error: $e');
+      _logStorageError('deleteConfig', e);
       ref.invalidate(aiConfigProvider);
       rethrow;
     }
@@ -168,7 +203,7 @@ Future<String> callAiApi({
 }) async {
   final dio = Dio();
   final response = await dio.post<void>(
-    '${config.baseUrl}/chat/completions',
+    _aiEndpointUrl(config.baseUrl, '/chat/completions'),
     options: Options(
       headers: {
         'Authorization': 'Bearer ${config.apiKey}',
@@ -287,10 +322,10 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       _replacePlaceholder(AiChatMessage(role: 'assistant', content: response));
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) return;
-      debugPrint('ai: chat request failed: $e');
+      _logAiRequestError('chat', e);
       _failPlaceholder();
     } catch (e) {
-      debugPrint('ai: chat error: $e');
+      _logAiRequestError('chat', e);
       _failPlaceholder();
     }
   }

@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -34,6 +35,29 @@ const int kDesktopWidgetMaxInstances = 3;
 const Size kDesktopWidgetDefaultSize = Size(320, 420);
 const Size kDesktopWidgetMinSize = Size(260, 200);
 const Size kDesktopWidgetMaxSize = Size(720, 960);
+
+/// Window opacity bounds for the Windows floating panel. 25% keeps the note
+/// legible while letting the desktop show through; 100% is fully opaque.
+const int kDesktopWidgetMinOpacityPercent = 25;
+const int kDesktopWidgetMaxOpacityPercent = 100;
+const int kDesktopWidgetDefaultOpacityPercent = 100;
+const String kDesktopWidgetOpacityPrefKey = 'desktop_widget_opacity';
+
+/// Normalizes a persisted or user-selected opacity percentage to the safe
+/// 25..100 range. Missing, non-integer and out-of-range values fall back to
+/// [fallback] (also normalized), so a corrupt preference never makes a panel
+/// invisible or crashes the settings UI.
+int normalizeDesktopWidgetOpacity(
+  Object? raw, {
+  int fallback = kDesktopWidgetDefaultOpacityPercent,
+}) {
+  final safeFallback =
+      fallback.clamp(kDesktopWidgetMinOpacityPercent,
+          kDesktopWidgetMaxOpacityPercent);
+  if (raw is! int || raw.isNaN) return safeFallback;
+  return raw.clamp(kDesktopWidgetMinOpacityPercent,
+      kDesktopWidgetMaxOpacityPercent);
+}
 
 /// One floating widget window's remembered state. Geometry is in logical
 /// (96-DPI) pixels so it survives display scaling changes.
@@ -475,4 +499,113 @@ class DesktopWidgetLoadedNotifier extends Notifier<bool> {
 final desktopWidgetLoadedProvider =
     NotifierProvider<DesktopWidgetLoadedNotifier, bool>(
       DesktopWidgetLoadedNotifier.new,
+    );
+
+/// Device-local floating window opacity percentage (25..100), shared by every
+/// panel. Writes go through the single setter so the persisted preference and
+/// the native windows always agree; persisted independently of
+/// `desktop_widget_state` so older saved JSON stays valid.
+class DesktopWidgetOpacityNotifier extends Notifier<int> {
+  bool _loaded = false;
+  bool _dirtyBeforeLoad = false;
+  bool _disposed = false;
+  int? _persisted;
+  int _persistVersion = 0;
+  Future<void>? _loading;
+
+  @override
+  int build() {
+    ref.onDispose(() => _disposed = true);
+    Future.microtask(loaded);
+    return kDesktopWidgetDefaultOpacityPercent;
+  }
+
+  /// Monotonic generation incremented on every committed persist request.
+  int get persistVersion => _persistVersion;
+
+  /// Reserves a persist slot synchronously so a queued write can detect
+  /// whether a newer commit superseded it before executing.
+  int reservePersist() => ++_persistVersion;
+
+  /// Completes once the persisted opacity has been read. Settings and the
+  /// runtime await this so a restart never briefly applies 100% over a
+  /// remembered lower value.
+  Future<void> loaded() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getInt(kDesktopWidgetOpacityPrefKey);
+      final stored = normalizeDesktopWidgetOpacity(raw);
+      _persisted = raw;
+      if (!_loaded) {
+        _loaded = true;
+        if (!_dirtyBeforeLoad && !_disposed && stored != state) state = stored;
+      }
+    } on Object catch (error) {
+      _loaded = true;
+      debugPrint('desktop_widget: load opacity failed: $error');
+    }
+  }
+
+  /// Updates the live opacity value without writing SharedPreferences.
+  /// Used during continuous slider drags so every frame previews immediately
+  /// without amplifying full-file writes on Windows.
+  void preview(int percent) {
+    final next = normalizeDesktopWidgetOpacity(percent);
+    _dirtyBeforeLoad = true;
+    if (state != next) state = next;
+  }
+
+  /// Persists [percent] only if [version] is still the latest committed write.
+  /// Never modifies live [state], so a queued write cannot revert a newer
+  /// preview or trigger rebuilds during widget disposal.
+  Future<void> persistIfLatest(int percent, int version) async {
+    if (_disposed) return;
+    _dirtyBeforeLoad = true;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    await loaded();
+    if (_disposed || version != _persistVersion || _persisted == next) return;
+    _persisted = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed || version != _persistVersion) return;
+      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
+    } on Object catch (error) {
+      if (_persisted == next && version == _persistVersion) _persisted = null;
+      debugPrint('desktop_widget: save opacity failed: $error');
+    }
+  }
+
+  /// Commits a preview value on widget disposal if neither a newer persist
+  /// nor a different live value replaced it while dragging.
+  void commitPreviewIfUnchanged(int percent, int expectedPersistVersion) {
+    if (_disposed) return;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    if (expectedPersistVersion != _persistVersion || state != next) return;
+    final version = reservePersist();
+    unawaited(persistIfLatest(next, version));
+  }
+
+  /// Applies [percent] and persists it when it differs from the last stored
+  /// value. Safe to call after [preview] with the same final value.
+  Future<void> set(int percent, {bool persist = true}) async {
+    if (!persist) {
+      preview(percent);
+      return;
+    }
+    _dirtyBeforeLoad = true;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    final version = reservePersist();
+    if (state != next) state = next;
+    await persistIfLatest(next, version);
+  }
+}
+
+final desktopWidgetOpacityProvider =
+    NotifierProvider<DesktopWidgetOpacityNotifier, int>(
+      DesktopWidgetOpacityNotifier.new,
     );

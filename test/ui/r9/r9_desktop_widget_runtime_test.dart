@@ -30,6 +30,7 @@ class _FakeDesktopWidgetHost implements DesktopWidgetHostService {
   final List<({String id, Rect bounds, bool alwaysOnTop, bool locked})> shown = [];
   final List<String?> hidden = [];
   final List<bool> lockedCalls = [];
+  final List<int> opacityCalls = [];
   int refreshCalls = 0;
   int disposeCalls = 0;
 
@@ -44,6 +45,7 @@ class _FakeDesktopWidgetHost implements DesktopWidgetHostService {
     required Rect bounds,
     required bool alwaysOnTop,
     required bool locked,
+    int opacityPercent = 100,
   }) async {
     shown.add((id: id, bounds: bounds, alwaysOnTop: alwaysOnTop, locked: locked));
   }
@@ -59,6 +61,11 @@ class _FakeDesktopWidgetHost implements DesktopWidgetHostService {
   @override
   Future<void> setLocked(bool locked) async {
     lockedCalls.add(locked);
+  }
+
+  @override
+  Future<void> setOpacity(int opacityPercent) async {
+    opacityCalls.add(opacityPercent);
   }
 
   @override
@@ -83,6 +90,12 @@ class _FakeWidgetController extends ValueNotifier<int>
   bool get alwaysOnTop => true;
 
   @override
+  int get opacityPercent => 100;
+
+  @override
+  int get dataRevision => value;
+
+  @override
   Future<DesktopWidgetSnapshot> loadSnapshot() async =>
       DesktopWidgetSnapshot(date: DateTime(2026, 12, 30));
 
@@ -103,6 +116,9 @@ class _FakeWidgetController extends ValueNotifier<int>
 
   @override
   Future<void> startDrag() async {}
+
+  @override
+  Future<void> setOpacity(int percent, {bool persist = true}) async {}
 
   @override
   Future<void> startResize(DesktopWidgetResizeEdge edge) async {}

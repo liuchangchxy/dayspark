@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/security/privacy_lock_store.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/database_provider.dart';
+import '../../../domain/providers/desktop_widget_provider.dart'
+    show kDesktopWidgetDefaultOpacityPercent, normalizeDesktopWidgetOpacity;
 import '../../../domain/providers/locale_provider.dart' show appLocalePrefKey;
 import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
@@ -232,12 +234,14 @@ class WidgetEngineController extends ChangeNotifier
   }
 
   bool _alwaysOnTop = true;
+  int _opacityPercent = kDesktopWidgetDefaultOpacityPercent;
   // Fail closed until persisted lock state or an explicit host message confirms
   // unlocked, preventing plaintext flash on cold start while locked.
   bool _locked = true;
   bool _lockResolved = false;
   Future<bool>? _lockResolveFuture;
   int _overdueLookbackDays = 30;
+  int _dataRevision = 0;
   bool _disposed = false;
 
   Future<bool> _ensureLockResolved() {
@@ -261,39 +265,102 @@ class WidgetEngineController extends ChangeNotifier
   @override
   bool get alwaysOnTop => _alwaysOnTop;
 
+  @override
+  int get opacityPercent => _opacityPercent;
+
+  @override
+  int get dataRevision => _dataRevision;
+
   void attachChannel() {
     desktopWidgetChannel.setMethodCallHandler((call) async {
       final args = call.arguments;
       final map = args is Map ? args : const <Object?, Object?>{};
       switch (call.method) {
+        case 'setOpacity':
+          final value = map['opacityPercent'];
+          if (value is int) {
+            final percent = normalizeDesktopWidgetOpacity(
+              value,
+              fallback: _opacityPercent,
+            );
+            if (percent != _opacityPercent) {
+              _opacityPercent = percent;
+              _notifyStateOnly();
+            }
+          }
         case 'state':
-          if (map['alwaysOnTop'] is bool) {
-            _alwaysOnTop = map['alwaysOnTop'] as bool;
-          }
-          if (map['locked'] is bool) {
-            _locked = map['locked'] as bool;
-            _lockResolved = true;
-          }
-          _notify();
+          final lockChanged = _applyHostState(map);
+          if (lockChanged) _notifyDataChanged();
         case 'setLocked':
           final value = map['locked'];
           if (value is bool && (!_lockResolved || value != _locked)) {
             _locked = value;
             _lockResolved = true;
-            _notify();
+            _notifyDataChanged();
           }
         case 'refresh':
           unawaited(_reloadAndNotify());
       }
       return null;
     });
-    unawaited(_invoke('ready'));
+    unawaited(_requestInitialState());
+  }
+
+  Future<void> _requestInitialState() async {
+    try {
+      final raw = await desktopWidgetChannel.invokeMethod<Object?>('ready');
+      if (_disposed || raw is! Map) return;
+      final lockChanged = _applyHostState(raw);
+      if (lockChanged) _notifyDataChanged();
+    } on MissingPluginException {
+      // Tests / unsupported hosts.
+    } on PlatformException catch (error) {
+      debugPrint('desktop_widget: ready failed: $error');
+    }
+  }
+
+  /// Applies host-owned window state (`alwaysOnTop`, `locked`,
+  /// `opacityPercent`). Returns true when lock state changed and snapshot data
+  /// must be reloaded.
+  bool _applyHostState(Map<Object?, Object?> map) {
+    var stateChanged = false;
+    var lockChanged = false;
+    if (map['alwaysOnTop'] is bool) {
+      final next = map['alwaysOnTop'] as bool;
+      if (next != _alwaysOnTop) {
+        _alwaysOnTop = next;
+        stateChanged = true;
+      }
+    }
+    if (map['locked'] is bool) {
+      final next = map['locked'] as bool;
+      if (!_lockResolved || next != _locked) {
+        _locked = next;
+        _lockResolved = true;
+        stateChanged = true;
+        lockChanged = true;
+      }
+    }
+    if (map['opacityPercent'] is int) {
+      final next = normalizeDesktopWidgetOpacity(
+        map['opacityPercent'] as int,
+        fallback: _opacityPercent,
+      );
+      if (next != _opacityPercent) {
+        _opacityPercent = next;
+        stateChanged = true;
+      }
+    }
+    if (stateChanged && !lockChanged) {
+      _notifyStateOnly();
+    }
+    return lockChanged;
   }
 
   Future<void> _reloadAndNotify() async {
     if (_disposed) return;
     await _reloadAppearanceAndLocale();
-    _notify();
+    _notifyDataChanged();
   }
 
   Future<void> _reloadAppearanceAndLocale() async {
@@ -323,8 +390,14 @@ class WidgetEngineController extends ChangeNotifier
     }
   }
 
-  void _notify() {
+  void _notifyStateOnly() {
     if (_disposed) return;
+    notifyListeners();
+  }
+
+  void _notifyDataChanged() {
+    if (_disposed) return;
+    _dataRevision++;
     notifyListeners();
   }
 
@@ -366,7 +439,7 @@ class WidgetEngineController extends ChangeNotifier
     final ok = await actions.toggle(row);
     if (ok) {
       await _invoke('notifyDataChanged');
-      _notify();
+      _notifyDataChanged();
     }
     return ok;
   }
@@ -379,7 +452,7 @@ class WidgetEngineController extends ChangeNotifier
       final id = await actions.quickAdd(text);
       if (id == null) return false;
       await _invoke('notifyDataChanged');
-      _notify();
+      _notifyDataChanged();
       return true;
     } on Object catch (error) {
       debugPrint('desktop_widget: quick add failed: $error');
@@ -389,9 +462,28 @@ class WidgetEngineController extends ChangeNotifier
 
   @override
   Future<void> setAlwaysOnTop(bool value) async {
+    if (_alwaysOnTop == value) return;
     _alwaysOnTop = value;
-    _notify();
+    _notifyStateOnly();
     await _invoke('setAlwaysOnTop', {'value': value});
+  }
+
+  @override
+  Future<void> setOpacity(int percent, {bool persist = true}) async {
+    final next = normalizeDesktopWidgetOpacity(
+      percent,
+      fallback: _opacityPercent,
+    );
+    final changed = next != _opacityPercent;
+    if (!changed && !persist) return;
+    if (changed) {
+      _opacityPercent = next;
+      _notifyStateOnly();
+    }
+    await _invoke('setOpacity', {
+      'opacityPercent': next,
+      'persist': persist,
+    });
   }
 
   @override

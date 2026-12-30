@@ -33,10 +33,15 @@ class DesktopWidgetWindow {
       std::function<void(const std::string&, flutter::EncodableMap)> callback) {
     notify_host_ = std::move(callback);
   }
+  void set_on_opacity_changed(
+      std::function<void(const std::string&, int, bool)> callback) {
+    on_opacity_changed_ = std::move(callback);
+  }
 
   const std::string& id() const { return id_; }
   bool always_on_top() const { return always_on_top_; }
   bool locked() const { return locked_; }
+  int opacity_percent() const { return opacity_percent_; }
 
   // Creates the window + engine on first call, then positions and shows it.
   // Geometry is in logical (96-DPI) pixels.
@@ -46,6 +51,7 @@ class DesktopWidgetWindow {
   bool IsVisible() const;
   void SetAlwaysOnTop(bool value, bool notify_host);
   void SetLocked(bool locked);
+  void SetOpacity(int percent, bool notify_widget);
   void Refresh();
 
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
@@ -56,6 +62,7 @@ class DesktopWidgetWindow {
                          LPARAM lparam);
   bool CreateWindowAndEngine();
   void LayoutChild();
+  void ApplyOpacity();
   void ReportBounds();
   void CloseFromUi();
   void StartDrag();
@@ -74,6 +81,7 @@ class DesktopWidgetWindow {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       widget_channel_;
   std::function<void(const std::string&, flutter::EncodableMap)> notify_host_;
+  std::function<void(const std::string&, int, bool)> on_opacity_changed_;
 
   double x_ = 0;
   double y_ = 0;
@@ -82,6 +90,7 @@ class DesktopWidgetWindow {
   bool always_on_top_ = true;
   bool locked_ = false;
   bool visible_ = false;
+  int opacity_percent_ = 100;
   UINT dpi_ = 96;
 };
 
@@ -108,6 +117,8 @@ class DesktopWidgetManager {
   void OnHostCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void ApplyOpacityFromWidget(const std::string& source_id, int percent,
+                              bool persist);
   void NotifyHost(const std::string& method, flutter::EncodableMap args);
   void HideAll();
 
@@ -115,6 +126,7 @@ class DesktopWidgetManager {
       host_channel_;
   std::map<std::string, std::unique_ptr<DesktopWidgetWindow>> windows_;
   bool locked_ = false;
+  int opacity_percent_ = 100;
 };
 
 #endif  // RUNNER_DESKTOP_WIDGET_WINDOW_H_

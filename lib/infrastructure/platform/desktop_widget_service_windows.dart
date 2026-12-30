@@ -62,6 +62,13 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
         case 'onOpenMain':
           final location = map['location'];
           if (location is String) callbacks.onOpenMain?.call(location);
+        case 'onOpacityChanged':
+          final id = map['id'];
+          final opacity = map['opacityPercent'];
+          final persist = map['persist'] is bool ? map['persist'] as bool : true;
+          if (id is String && opacity is int) {
+            callbacks.onOpacityChanged?.call(id, opacity, persist);
+          }
         case 'onDataChanged':
           callbacks.onDataChanged?.call();
       }
@@ -75,6 +82,7 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
     required Rect bounds,
     required bool alwaysOnTop,
     required bool locked,
+    int opacityPercent = 100,
   }) async {
     if (!isWindows) return;
     try {
@@ -86,6 +94,7 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
         'height': bounds.height,
         'alwaysOnTop': alwaysOnTop,
         'locked': locked,
+        'opacityPercent': opacityPercent,
       });
     } on MissingPluginException {
       // Runner without the desktop widget bridge (tests / older builds).
@@ -134,6 +143,20 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
       // Ignored.
     } on PlatformException catch (error) {
       debugPrint('desktop_widget: setLocked failed: $error');
+    }
+  }
+
+  @override
+  Future<void> setOpacity(int opacityPercent) async {
+    if (!isWindows) return;
+    try {
+      await desktopWidgetHostChannel.invokeMethod<void>('setOpacity', {
+        'opacityPercent': opacityPercent,
+      });
+    } on MissingPluginException {
+      // Ignored.
+    } on PlatformException catch (error) {
+      debugPrint('desktop_widget: setOpacity failed: $error');
     }
   }
 

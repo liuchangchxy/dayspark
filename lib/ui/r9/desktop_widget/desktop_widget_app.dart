@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,6 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/theme/app_colors.dart' show DsColors;
 import '../../../core/theme/app_theme.dart';
+import '../../../domain/providers/desktop_widget_provider.dart'
+    show
+        kDesktopWidgetDefaultOpacityPercent,
+        kDesktopWidgetMaxOpacityPercent,
+        kDesktopWidgetMinOpacityPercent,
+        normalizeDesktopWidgetOpacity;
 import '../../../domain/providers/theme_provider.dart'
     show
         AppAccent,
@@ -36,6 +44,13 @@ enum DesktopWidgetResizeEdge {
 abstract interface class DesktopWidgetController implements Listenable {
   bool get alwaysOnTop;
 
+  /// Current authoritative window opacity (25..100 percent) from the host.
+  int get opacityPercent;
+
+  /// Increments only when snapshot data or lock state needs reloading, so
+  /// pure UI state changes (opacity / pin) never re-query the database.
+  int get dataRevision;
+
   /// Loads the rows for the widget, or a content-free locked placeholder.
   Future<DesktopWidgetSnapshot> loadSnapshot();
 
@@ -46,6 +61,11 @@ abstract interface class DesktopWidgetController implements Listenable {
   Future<bool> quickAdd(String text);
 
   Future<void> setAlwaysOnTop(bool value);
+
+  /// Continuously updates the native window opacity (25..100 percent).
+  /// When [persist] is false, previews the change without asking the main
+  /// engine to write SharedPreferences.
+  Future<void> setOpacity(int percent, {bool persist = true});
 
   Future<void> close();
 
@@ -130,6 +150,7 @@ class DesktopWidgetApp extends StatelessWidget {
     );
   }
 
+
   Widget _buildMaterialApp(DesktopWidgetAppearance current) {
     return MaterialApp(
       title: 'DaySpark',
@@ -184,6 +205,10 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
   DesktopWidgetSnapshot? _snapshot;
   bool _locked = false;
   bool _alwaysOnTop = true;
+  int _opacityPercent = kDesktopWidgetDefaultOpacityPercent;
+  bool _opacityBarVisible = false;
+  bool _draggingOpacity = false;
+  int _lastDataRevision = 0;
   bool _busy = false;
   bool _adding = false;
   bool _addFailed = false;
@@ -195,12 +220,20 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
   void initState() {
     super.initState();
     _alwaysOnTop = widget.controller.alwaysOnTop;
+    _opacityPercent = normalizeDesktopWidgetOpacity(
+      widget.controller.opacityPercent,
+    );
+    _lastDataRevision = widget.controller.dataRevision;
     widget.controller.addListener(_onHostRefresh);
     _refresh();
   }
 
   @override
   void dispose() {
+    if (_draggingOpacity) {
+      _draggingOpacity = false;
+      unawaited(widget.controller.setOpacity(_opacityPercent, persist: true));
+    }
     widget.controller.removeListener(_onHostRefresh);
     _quickAdd.dispose();
     _quickAddFocus.dispose();
@@ -209,8 +242,22 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   void _onHostRefresh() {
     if (!mounted) return;
-    setState(() => _alwaysOnTop = widget.controller.alwaysOnTop);
-    _refresh();
+    final nextTop = widget.controller.alwaysOnTop;
+    final nextOpacity = normalizeDesktopWidgetOpacity(
+      widget.controller.opacityPercent,
+      fallback: _opacityPercent,
+    );
+    final nextRevision = widget.controller.dataRevision;
+    if (nextTop != _alwaysOnTop || nextOpacity != _opacityPercent) {
+      setState(() {
+        _alwaysOnTop = nextTop;
+        _opacityPercent = nextOpacity;
+      });
+    }
+    if (nextRevision != _lastDataRevision) {
+      _lastDataRevision = nextRevision;
+      _refresh();
+    }
   }
 
   Future<void> _refresh() async {
@@ -264,6 +311,19 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
     }
   }
 
+  Future<void> _setOpacity(int percent, {bool persist = true}) async {
+    final next = normalizeDesktopWidgetOpacity(
+      percent,
+      fallback: _opacityPercent,
+    );
+    final changed = next != _opacityPercent;
+    if (!changed && !persist) return;
+    if (changed) {
+      setState(() => _opacityPercent = next);
+    }
+    await widget.controller.setOpacity(next, persist: persist);
+  }
+
   Future<void> _togglePin() async {
     final next = !_alwaysOnTop;
     setState(() => _alwaysOnTop = next);
@@ -297,6 +357,7 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
               Column(
                 children: [
                   _header(ds, t),
+                  _opacityBar(ds, t),
                   _quickAddField(ds, t),
                   Expanded(child: _body(ds, t)),
                   _footer(ds, t),
@@ -352,12 +413,30 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
             Text(t.title, style: R9Type.blockTitle.copyWith(color: ds.ink)),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                '${r9Md(now)} · ${r9WeekdayShort(now)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: R9Type.meta.copyWith(color: ds.muted),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${r9Md(now)} · ${r9WeekdayShort(now)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: R9Type.meta.copyWith(color: ds.muted),
+                  ),
+                ),
               ),
+            ),
+            const SizedBox(width: 4),
+            R9IconButton(
+              key: const ValueKey('desktop-widget:opacity'),
+              icon: Icons.opacity,
+              tooltip: t.opacityControlLabel,
+              active: _opacityBarVisible || _opacityPercent < kDesktopWidgetMaxOpacityPercent,
+              onPressed: () =>
+                  setState(() => _opacityBarVisible = !_opacityBarVisible),
+              size: 32,
+              iconSize: 15,
             ),
             R9IconButton(
               key: const ValueKey('desktop-widget:pin'),
@@ -374,6 +453,106 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
               onPressed: _close,
               size: 32,
               iconSize: 16,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _opacityBar(DsColors ds, R9DesktopWidgetStrings t) {
+    if (!_opacityBarVisible) return const SizedBox.shrink();
+    const min = kDesktopWidgetMinOpacityPercent;
+    const max = kDesktopWidgetMaxOpacityPercent;
+    return Semantics(
+      label: t.opacityControlLabel,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 4),
+        decoration: BoxDecoration(
+          color: ds.surface2,
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      t.opacityLabel,
+                      style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      t.opacityPercent(_opacityPercent),
+                      key: const ValueKey('desktop-widget:opacity-value'),
+                      style: R9Type.micro.copyWith(
+                        fontSize: 11,
+                        color: ds.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                TextButton(
+                  key: const ValueKey('desktop-widget:opacity-reset'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 24),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _opacityPercent == max
+                      ? null
+                      : () => _setOpacity(max, persist: true),
+                  child: Text(
+                    t.resetOpacity,
+                    style: R9Type.micro.copyWith(
+                      fontSize: 11,
+                      color: _opacityPercent == max ? ds.faint : ds.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                activeTrackColor: ds.primary,
+                inactiveTrackColor: ds.line,
+                thumbColor: ds.primary,
+                overlayColor: ds.primarySoft,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 7,
+                  pressedElevation: 0,
+                  elevation: 0,
+                ),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                tickMarkShape:
+                    const RoundSliderTickMarkShape(tickMarkRadius: 0),
+              ),
+              child: Slider(
+                key: const ValueKey('desktop-widget:opacity-slider'),
+                min: min.toDouble(),
+                max: max.toDouble(),
+                divisions: max - min,
+                value: _opacityPercent.clamp(min, max).toDouble(),
+                label: t.opacityPercent(_opacityPercent),
+                onChangeStart: (_) => _draggingOpacity = true,
+                onChanged: (value) => _setOpacity(
+                  value.round(),
+                  persist: !_draggingOpacity,
+                ),
+                onChangeEnd: (value) {
+                  _draggingOpacity = false;
+                  _setOpacity(value.round(), persist: true);
+                },
+              ),
             ),
           ],
         ),
@@ -579,8 +758,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   Widget _emptyBody(DsColors ds, R9DesktopWidgetStrings t) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -605,8 +784,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   Widget _lockedBody(DsColors ds, R9DesktopWidgetStrings t) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -16,6 +16,7 @@ class _RecordingHost implements DesktopWidgetHostService {
 
   final List<String> shown = [];
   final List<String?> hidden = [];
+  final List<int> opacityCalls = [];
   int refreshCalls = 0;
 
   @override
@@ -27,6 +28,7 @@ class _RecordingHost implements DesktopWidgetHostService {
     required Rect bounds,
     required bool alwaysOnTop,
     required bool locked,
+    int opacityPercent = 100,
   }) async {
     shown.add(id);
   }
@@ -41,6 +43,11 @@ class _RecordingHost implements DesktopWidgetHostService {
 
   @override
   Future<void> setLocked(bool locked) async {}
+
+  @override
+  Future<void> setOpacity(int opacityPercent) async {
+    opacityCalls.add(opacityPercent);
+  }
 
   @override
   Future<void> refresh() async {

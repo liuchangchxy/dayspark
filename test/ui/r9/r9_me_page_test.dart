@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:dayspark/data/local/database/app_database.dart';
+import 'package:dayspark/domain/providers/ai_provider.dart';
+import 'package:dayspark/domain/providers/feature_flags_provider.dart';
+import 'package:dayspark/ui/r9/pages/ai_page.dart';
 import 'package:dayspark/ui/r9/pages/settings_page.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -109,7 +114,7 @@ void main() {
     );
     await openMe(tester);
 
-    expect(find.text('Not configured'), findsOneWidget);
+    expect(find.text('Online not configured'), findsOneWidget);
     await tester.tap(find.text('AI assistant').last);
     await tester.pumpAndSettle();
     expect(find.text('One sentence'), findsOneWidget);
@@ -128,10 +133,163 @@ void main() {
     await pumpR9App(tester, locale: const Locale('en'));
     await openMe(tester);
 
-    // Off: local stays available, online is off — never a bare "On".
-    expect(find.text('Online off · local available'), findsOneWidget);
+    // No saved config (even with the switch off): reports unconfigured, never
+    // "Online off" or a bare "On", and keeps the offline AI entry tappable.
+    expect(find.text('Online not configured'), findsOneWidget);
     expect(find.text('On'), findsNothing);
+    expect(find.text('Online connected'), findsNothing);
+    await tester.tap(find.text('AI assistant').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
   });
+
+  r9TestWidgets('AI row shows configured-off state (zh)', (tester) async {
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      preferences: const {'feature_aiAssistant': false},
+      secureStorage: const {
+        'ai_api_key': 'sk-test',
+        'ai_base_url': 'https://api.example.com/v1',
+        'ai_model': 'mock-off',
+      },
+    );
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('在线已关闭'), findsOneWidget);
+    expect(find.textContaining('在线已连接'), findsNothing);
+    await tester.tap(find.text('AI 助手').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(R9AiPage), findsOneWidget);
+  });
+
+  r9TestWidgets(
+    'AI row shows enabled state without claiming connected (zh)',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        preferences: const {'feature_aiAssistant': true},
+        secureStorage: const {
+          'ai_api_key': 'sk-test',
+          'ai_base_url': 'https://api.example.com/v1',
+          'ai_model': 'mock-on',
+        },
+      );
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      expect(find.text('在线已启用'), findsOneWidget);
+      expect(find.textContaining('在线已连接'), findsNothing);
+    },
+  );
+
+  r9TestWidgets(
+    'AI row shows unconfigured when switch is off and no config exists (zh)',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        preferences: const {'feature_aiAssistant': false},
+      );
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      expect(find.text('在线未配置'), findsOneWidget);
+      expect(find.text('在线已关闭'), findsNothing);
+    },
+  );
+
+  r9TestWidgets('AI row shows loading while AI config is reading (zh)', (
+    tester,
+  ) async {
+    final configCompleter = Completer<AiConfig?>();
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      preferences: const {'feature_aiAssistant': true},
+      overrides: [
+        aiConfigProvider.overrideWith((ref) => configCompleter.future),
+      ],
+    );
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('正在检查在线状态…'), findsOneWidget);
+    expect(find.text('在线未配置'), findsNothing);
+    expect(find.text('在线已关闭'), findsNothing);
+    configCompleter.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('在线未配置'), findsOneWidget);
+  });
+
+  r9TestWidgets('AI row shows loading while feature flags are reading (zh)', (
+    tester,
+  ) async {
+    final flagsCompleter = Completer<FeatureFlags>();
+    await pumpR9App(
+      tester,
+      locale: const Locale('zh'),
+      overrides: [
+        featureFlagsProvider.overrideWith((ref) => flagsCompleter.future),
+      ],
+    );
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('正在检查在线状态…'), findsOneWidget);
+    flagsCompleter.complete(FeatureFlags(const {}));
+    await tester.pumpAndSettle();
+    expect(find.text('在线未配置'), findsOneWidget);
+  });
+
+  r9TestWidgets(
+    'AI row surfaces config read error and keeps offline AI entry accessible (zh)',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        preferences: const {'feature_aiAssistant': true},
+        overrides: [
+          aiConfigProvider.overrideWith(
+            (ref) async => throw Exception('secure storage failed'),
+          ),
+        ],
+      );
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      expect(find.text('在线状态读取失败'), findsOneWidget);
+      expect(find.text('在线未配置'), findsNothing);
+      expect(find.text('在线已关闭'), findsNothing);
+      expect(find.textContaining('在线已连接'), findsNothing);
+
+      // Offline AI entry remains tappable during read errors.
+      await tester.tap(find.text('AI 助手').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9AiPage), findsOneWidget);
+      expect(find.text('一句话'), findsOneWidget);
+    },
+  );
+
+  r9TestWidgets(
+    'AI row surfaces feature flags read error and keeps offline AI entry accessible (en)',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        overrides: [
+          featureFlagsProvider.overrideWith(
+            (ref) async => throw Exception('prefs failed'),
+          ),
+        ],
+      );
+      await openMe(tester);
+      expect(find.text('Online status unavailable'), findsOneWidget);
+      expect(find.text('Online not configured'), findsNothing);
+      expect(find.text('Online off'), findsNothing);
+      await tester.tap(find.text('AI assistant').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(R9AiPage), findsOneWidget);
+    },
+  );
 
   r9TestWidgets('Appearance is a first-level Me entry, not under Preferences', (
     tester,

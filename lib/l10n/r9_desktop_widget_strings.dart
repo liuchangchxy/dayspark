@@ -66,6 +66,17 @@ class R9DesktopWidgetStrings {
   String get resizeHint => _t('拖动调整大小', 'Drag to resize');
   String get dragHint => _t('拖动移动窗口', 'Drag to move');
 
+  String get opacityLabel => _t('不透明度', 'Opacity');
+  String get opacityDescription => _t(
+    '连续调节悬浮窗透明度，最低 25% 保证可读；重启后保持。',
+    'Adjust panel transparency smoothly, down to 25% for legibility; remembered after restart.',
+  );
+  String get reduceOpacity => _t('降低不透明度', 'Decrease opacity');
+  String get increaseOpacity => _t('提高不透明度', 'Increase opacity');
+  String get resetOpacity => _t('恢复 100%', 'Reset to 100%');
+  String opacityPercent(int percent) => '$percent%';
+  String get opacityControlLabel => _t('调节不透明度', 'Adjust opacity');
+
   String completeTask(String summary) =>
       _t('完成 $summary', 'Complete $summary');
   String uncompleteTask(String summary) =>

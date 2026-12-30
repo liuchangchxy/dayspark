@@ -1,29 +1,52 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/theme/app_colors.dart';
 import '../../../domain/providers/ai_provider.dart';
 import '../../../domain/providers/feature_flags_provider.dart';
-import '../../../l10n/r9_strings.dart';
 import '../../../l10n/r9_ai_strings.dart';
+import '../../../l10n/r9_strings.dart';
 import '../feedback.dart';
 import '../primitives.dart';
 import '../state.dart';
 import '../tokens.dart';
 import 'ai_proposal.dart';
 import 'ai_review.dart';
+import 'ai_widgets.dart';
 
 enum _AiMode { proposal, chat }
 
+enum _OnlineState {
+  loading,
+  error,
+  unconfigured,
+  configuredDisabled,
+  ready,
+}
+
+/// Per-container session memory so drafts and an explicit mode choice survive
+/// the `R9Overlay.ai → R9Overlay.settings → R9Overlay.ai` remount without
+/// leaking across tests or auto-sending anything.
+class _AiSession {
+  String proposalDraft = '';
+  String chatDraft = '';
+  bool returningFromSettings = false;
+  _AiMode? savedMode;
+}
+
+final _r9AiSessionProvider = Provider<_AiSession>((ref) => _AiSession());
+
 /// R9.1 AI assistant.
 ///
-/// Two surfaces share one page:
-/// - 提案: the prototype's local, deterministic proposer over the real store —
-///   one sentence, a review card, then a guarded write. It never reads the
-///   online switch and always works offline.
-/// - 对话: the product's remote chat, using the OpenAI-compatible endpoint and
-///   key configured from Settings · AI (reached via the mode's single
-///   configure entry). Chat never writes records.
+/// Two surfaces share one page with explicit data and write boundaries:
+/// - 提案: the local, deterministic proposer over the real store — offline,
+///   never sends content to an external model, and always passes through a
+///   review card before writing.
+/// - 对话: the online remote chat using the OpenAI-compatible endpoint and
+///   model configured in Settings · AI. It never edits records.
+///
+/// When online AI is enabled and configured, opening the default entry lands
+/// directly in ready-to-type online chat while respecting explicit mode
+/// switches, unsent drafts, and round-trips through Settings.
 class R9AiPage extends ConsumerStatefulWidget {
   const R9AiPage({super.key, this.startInChat = false});
 
@@ -37,25 +60,141 @@ class R9AiPage extends ConsumerStatefulWidget {
 class _R9AiPageState extends ConsumerState<R9AiPage> {
   final _input = TextEditingController();
   final _chatInput = TextEditingController();
+  final _proposalFocus = FocusNode();
+  final _chatFocus = FocusNode();
   final _proposalScroll = ScrollController();
   final _chatScroll = ScrollController();
-  _AiMode _mode = _AiMode.proposal;
+  final _chatEmptyScroll = ScrollController();
+
+  _AiMode? _userMode;
   bool _busy = false;
   bool _chatBusy = false;
+  bool _seedingDrafts = false;
+
+  _AiSession get _session => ref.read(_r9AiSessionProvider);
 
   @override
   void initState() {
     super.initState();
-    _mode = widget.startInChat ? _AiMode.chat : _AiMode.proposal;
+    final session = _session;
+    _seedingDrafts = true;
+    _input.text = session.proposalDraft;
+    _chatInput.text = session.chatDraft;
+    _seedingDrafts = false;
+
+    if (widget.startInChat) {
+      _userMode = _AiMode.chat;
+    } else if (session.returningFromSettings) {
+      _userMode = session.savedMode;
+      session.returningFromSettings = false;
+      session.savedMode = null;
+    }
+
+    _input.addListener(_onProposalDraftChanged);
+    _chatInput.addListener(_onChatDraftChanged);
   }
 
   @override
   void dispose() {
+    _input.removeListener(_onProposalDraftChanged);
+    _chatInput.removeListener(_onChatDraftChanged);
     _input.dispose();
     _chatInput.dispose();
+    _proposalFocus.dispose();
+    _chatFocus.dispose();
     _proposalScroll.dispose();
     _chatScroll.dispose();
+    _chatEmptyScroll.dispose();
     super.dispose();
+  }
+
+  void _onProposalDraftChanged() {
+    if (_seedingDrafts) return;
+    _session.proposalDraft = _input.text;
+    // If the user starts typing a proposal draft before async status settles,
+    // keep them on Proposals so the cursor and draft are never yanked away.
+    if (_userMode == null && _input.text.isNotEmpty) {
+      _userMode = _AiMode.proposal;
+    }
+  }
+
+  void _onChatDraftChanged() {
+    if (_seedingDrafts) return;
+    _session.chatDraft = _chatInput.text;
+    if (_userMode == null && _chatInput.text.isNotEmpty) {
+      _userMode = _AiMode.chat;
+    }
+  }
+
+  _OnlineState _resolveOnlineState(
+    AsyncValue<FeatureFlags> flagsAsync,
+    AsyncValue<AiConfig?> configAsync,
+  ) {
+    if (flagsAsync.hasError || configAsync.hasError) return _OnlineState.error;
+    if (!flagsAsync.hasValue || !configAsync.hasValue) {
+      return _OnlineState.loading;
+    }
+    final aiEnabled = flagsAsync.requireValue.isEnabled(FeatureFlag.aiAssistant);
+    final config = configAsync.requireValue;
+    if (config == null) return _OnlineState.unconfigured;
+    return aiEnabled ? _OnlineState.ready : _OnlineState.configuredDisabled;
+  }
+
+  _AiMode? _effectiveMode(_OnlineState onlineState) {
+    if (_userMode != null) return _userMode;
+    return switch (onlineState) {
+      _OnlineState.ready => _AiMode.chat,
+      _OnlineState.loading => null,
+      _OnlineState.error ||
+      _OnlineState.unconfigured ||
+      _OnlineState.configuredDisabled => _AiMode.proposal,
+    };
+  }
+
+  void _selectMode(_AiMode mode) {
+    setState(() => _userMode = mode);
+  }
+
+  void _retryOnlineLoad() {
+    ref.invalidate(featureFlagsProvider);
+    ref.invalidate(aiConfigProvider);
+  }
+
+  void _fillDraft(
+    TextEditingController controller,
+    FocusNode focusNode,
+    String text,
+  ) {
+    void apply() {
+      controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      focusNode.requestFocus();
+    }
+
+    if (controller.text.trim().isEmpty) {
+      apply();
+      return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) {
+      return;
+    }
+    messenger.hideCurrentSnackBar();
+    messenger.showR9SnackBar(
+      SnackBar(
+        content: Text(r9s.aiDraftKeptNotice),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: r9s.aiDraftReplaceAction,
+          onPressed: () {
+            if (!mounted) return;
+            apply();
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _generate() async {
@@ -139,9 +278,9 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
       );
   }
 
-  Future<void> _sendChat() async {
+  Future<void> _sendChat(_OnlineState onlineState) async {
     final text = _chatInput.text.trim();
-    if (text.isEmpty || _chatBusy) return;
+    if (text.isEmpty || _chatBusy || onlineState != _OnlineState.ready) return;
     _chatInput.clear();
     setState(() => _chatBusy = true);
     try {
@@ -184,7 +323,23 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     ref.read(aiChatProvider.notifier).clear();
   }
 
-  void _openAiSettings() {
+  void _openAiSettings(_AiMode? currentMode) {
+    final session = _session;
+    session.proposalDraft = _input.text;
+    session.chatDraft = _chatInput.text;
+    session.returningFromSettings = true;
+    // Preserve explicit choice and active drafts across the Settings round-trip.
+    // Leaving `savedMode` null when opening from an untouched Proposals screen
+    // lets returning after setup land directly in ready online chat.
+    if (currentMode == _AiMode.chat) {
+      session.savedMode = _AiMode.chat;
+    } else if (_userMode != null) {
+      session.savedMode = _userMode;
+    } else if (_input.text.trim().isNotEmpty) {
+      session.savedMode = _AiMode.proposal;
+    } else {
+      session.savedMode = null;
+    }
     ref
         .read(r9WorkspaceProvider.notifier)
         .openOverlay(R9Overlay.settings, settingsSection: 'ai');
@@ -192,22 +347,44 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
 
   @override
   Widget build(BuildContext context) {
-    final config = ref.watch(aiConfigProvider).valueOrNull;
-    final flags = ref.watch(featureFlagsProvider).valueOrNull;
-    final aiEnabled = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
-    final configured = config != null;
+    final flagsAsync = ref.watch(featureFlagsProvider);
+    final configAsync = ref.watch(aiConfigProvider);
+    final onlineState = _resolveOnlineState(flagsAsync, configAsync);
+    final aiEnabled =
+        flagsAsync.valueOrNull?.isEnabled(FeatureFlag.aiAssistant) ?? false;
+    final config = configAsync.valueOrNull;
+    final mode = _effectiveMode(onlineState);
+    final segmentedValue = mode ?? _AiMode.proposal;
+
     return Column(
       children: [
-        _header(context, aiEnabled: aiEnabled, configured: configured),
-        _modeBar(context, aiEnabled: aiEnabled, configured: configured),
+        _header(
+          context,
+          onlineState: onlineState,
+          mode: mode,
+        ),
+        _modeBar(
+          context,
+          onlineState: onlineState,
+          aiEnabled: aiEnabled,
+          mode: segmentedValue,
+        ),
         Expanded(
-          child: _mode == _AiMode.proposal
-              ? _proposalBody(context)
-              : _chatBody(
-                  context,
-                  aiEnabled: aiEnabled,
-                  configured: configured,
-                ),
+          child: switch (mode) {
+            null => _loadingBody(context),
+            _AiMode.proposal => _proposalBody(
+              context,
+              onlineState: onlineState,
+              aiEnabled: aiEnabled,
+              config: config,
+            ),
+            _AiMode.chat => _chatBody(
+              context,
+              onlineState: onlineState,
+              aiEnabled: aiEnabled,
+              config: config,
+            ),
+          },
         ),
       ],
     );
@@ -215,8 +392,8 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
 
   Widget _header(
     BuildContext context, {
-    required bool aiEnabled,
-    required bool configured,
+    required _OnlineState onlineState,
+    required _AiMode? mode,
   }) {
     final ds = context.r9;
     final desktop = context.r9Desktop;
@@ -235,7 +412,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
               color: ds.ink,
             ),
     );
-    final clear = _mode == _AiMode.chat && ref.watch(aiChatProvider).isNotEmpty
+    final clear = mode == _AiMode.chat && ref.watch(aiChatProvider).isNotEmpty
         ? R9IconButton(
             icon: Icons.delete_outline,
             iconSize: 17,
@@ -244,16 +421,16 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
           )
         : null;
     // One configure entry per mode, never two at once. Proposals own the
-    // bottom "配置" button; a disabled or unconfigured chat owns the empty
-    // state's settings button. Only a ready chat — whose empty state carries
-    // no action — keeps this header icon, so configuration is always reachable.
-    final chatReady = _mode == _AiMode.chat && aiEnabled && configured;
+    // bottom "配置" button; a disabled or unconfigured chat owns the state
+    // card's settings button. Only a ready chat — whose empty state carries
+    // no action — keeps this header icon.
+    final chatReady = mode == _AiMode.chat && onlineState == _OnlineState.ready;
     final configure = chatReady
         ? R9IconButton(
             icon: Icons.tune,
             iconSize: 17,
             tooltip: r9s.aiConfig,
-            onPressed: _openAiSettings,
+            onPressed: () => _openAiSettings(mode),
           )
         : null;
     return Container(
@@ -291,82 +468,143 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
 
   Widget _modeBar(
     BuildContext context, {
+    required _OnlineState onlineState,
     required bool aiEnabled,
-    required bool configured,
+    required _AiMode mode,
   }) {
     final ds = context.r9;
-    final statusColor = !aiEnabled
-        ? ds.faint
-        : (configured ? ds.ok : ds.warn);
+    final desktop = context.r9Desktop;
+    final (statusColor, statusText) = switch (onlineState) {
+      _OnlineState.loading => (ds.faint, r9s.aiStatusLoadingLine),
+      _OnlineState.error => (ds.danger, r9s.aiStatusErrorLine),
+      _OnlineState.unconfigured => (
+        ds.warn,
+        r9s.aiStatusLine(enabled: aiEnabled, configured: false),
+      ),
+      _OnlineState.configuredDisabled => (
+        ds.faint,
+        r9s.aiStatusLine(enabled: false, configured: true),
+      ),
+      _OnlineState.ready => (
+        ds.primary,
+        r9s.aiStatusLine(enabled: true, configured: true),
+      ),
+    };
+    final status = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            statusText,
+            style: R9Type.meta.copyWith(fontSize: 11.5, color: ds.muted),
+          ),
+        ),
+      ],
+    );
+    final segmented = R9Segmented<_AiMode>(
+      value: mode,
+      options: [
+        R9SegmentedOption(_AiMode.proposal, r9s.aiModeProposal),
+        R9SegmentedOption(_AiMode.chat, r9s.aiModeChat),
+      ],
+      onChanged: _selectMode,
+    );
+    final shortViewport = MediaQuery.sizeOf(context).height < 700;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        context.r9Desktop ? 30 : 20,
-        14,
-        context.r9Desktop ? 30 : 20,
+        desktop ? 30 : 20,
+        shortViewport ? 10 : 14,
+        desktop ? 30 : 20,
         0,
       ),
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 920),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              R9Segmented<_AiMode>(
-                value: _mode,
-                options: [
-                  R9SegmentedOption(_AiMode.proposal, r9s.aiModeProposal),
-                  R9SegmentedOption(_AiMode.chat, r9s.aiModeChat),
-                ],
-                onChanged: (mode) => setState(() => _mode = mode),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final largeText = MediaQuery.textScalerOf(context).scale(14) > 16;
+              final stack = constraints.maxWidth < 500 || largeText;
+              if (stack) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        r9s.aiStatusLine(
-                          enabled: aiEnabled,
-                          configured: configured,
-                        ),
-                        style: R9Type.meta.copyWith(
-                          fontSize: 11.5,
-                          color: ds.muted,
-                        ),
-                      ),
-                    ),
+                    segmented,
+                    const SizedBox(height: 8),
+                    status,
                   ],
-                ),
-              ),
-            ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  segmented,
+                  const SizedBox(width: 12),
+                  Expanded(child: status),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
-  Widget _proposalBody(BuildContext context) {
+  Widget _loadingBody(BuildContext context) {
+    final ds = context.r9;
+    final desktop = context.r9Desktop;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        desktop ? 30 : 20,
+        18,
+        desktop ? 30 : 20,
+        28,
+      ),
+      children: [
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920),
+            child: R9AiStatePanel(
+              title: r9s.aiLoadingTitle,
+              body: r9s.aiLoadingBody,
+              iconColor: ds.primary,
+              loading: true,
+              footer: const R9AiCapabilityCompare(onlineActive: false),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _proposalBody(
+    BuildContext context, {
+    required _OnlineState onlineState,
+    required bool aiEnabled,
+    required AiConfig? config,
+  }) {
     final ds = context.r9;
     final records = ref.watch(r9AiProposalsProvider);
     final desktop = context.r9Desktop;
+    final shortViewport = MediaQuery.sizeOf(context).height < 700;
+    final hasOnlineSettingsAction =
+        onlineState == _OnlineState.unconfigured ||
+        (onlineState == _OnlineState.configuredDisabled && config != null);
     return Scrollbar(
       controller: _proposalScroll,
       child: ListView(
         controller: _proposalScroll,
         padding: EdgeInsets.fromLTRB(
           desktop ? 30 : 20,
-          18,
+          shortViewport ? 12 : 18,
           desktop ? 30 : 20,
           28,
         ),
@@ -394,8 +632,108 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                     r9s.aiLocalIntro,
                     style: R9Type.body.copyWith(color: ds.muted),
                   ),
-                  const SizedBox(height: 18),
-                  _composeBox(context),
+                  SizedBox(height: shortViewport ? 10 : 12),
+                  R9AiContextStrip(
+                    icon: Icons.offline_pin_outlined,
+                    badgeLabel: r9s.aiBoundaryLocalBadge,
+                    note: r9s.aiBoundaryLocalNote,
+                    accentColor: ds.ok,
+                    compact: shortViewport,
+                    trailing: onlineState == _OnlineState.ready && config != null
+                        ? R9Button(
+                            label: r9s.aiProposalSwitchToChatAction,
+                            icon: Icons.chat_bubble_outline,
+                            small: true,
+                            onPressed: () => _selectMode(_AiMode.chat),
+                          )
+                        : onlineState == _OnlineState.error
+                        ? R9Button(
+                            label: r9s.aiChatRetry,
+                            icon: Icons.refresh,
+                            small: true,
+                            onPressed: _retryOnlineLoad,
+                          )
+                        : null,
+                  ),
+                  if (onlineState == _OnlineState.unconfigured) ...[
+                    const SizedBox(height: 8),
+                    R9AiContextStrip(
+                      key: const ValueKey('r9-ai-online-status-strip'),
+                      icon: Icons.cloud_outlined,
+                      badgeLabel: r9s.aiStatusOnlineNeedConfig,
+                      note: r9s.aiProposalOnlineUnconfiguredNote(
+                        switchEnabled: aiEnabled,
+                      ),
+                      accentColor: ds.warn,
+                      backgroundColor: ds.warnSoft,
+                      borderColor: ds.warn.withValues(alpha: 0.3),
+                      compact: shortViewport,
+                      trailing: Tooltip(
+                        message: r9s.aiConfig,
+                        child: R9Button(
+                          label: r9s.aiGoConfigure,
+                          icon: Icons.arrow_forward,
+                          small: true,
+                          onPressed: () => _openAiSettings(_AiMode.proposal),
+                        ),
+                      ),
+                    ),
+                  ] else if (onlineState == _OnlineState.configuredDisabled &&
+                      config != null) ...[
+                    const SizedBox(height: 8),
+                    R9AiContextStrip(
+                      key: const ValueKey('r9-ai-online-status-strip'),
+                      icon: Icons.cloud_off_outlined,
+                      badgeLabel: r9s.aiStatusOnlineOff,
+                      badgeTrailing: R9AiPill(
+                        key: const ValueKey('r9-ai-saved-model-pill'),
+                        icon: Icons.memory_outlined,
+                        label: r9s.aiSavedModelBadge(
+                          _modelWithHost(config),
+                        ),
+                        foreground: ds.ink2,
+                        background: ds.surface2,
+                        borderColor: ds.line,
+                        maxWidth: desktop
+                            ? 320
+                            : (MediaQuery.sizeOf(context).width >= 560
+                                  ? 280
+                                  : null),
+                      ),
+                      note: r9s.aiProposalOnlineDisabledNote(config.model),
+                      accentColor: ds.muted,
+                      backgroundColor: ds.surface,
+                      borderColor: ds.line,
+                      compact: shortViewport,
+                      trailing: Tooltip(
+                        message: r9s.aiConfig,
+                        child: R9Button(
+                          label: r9s.aiGoEnable,
+                          icon: Icons.power_settings_new,
+                          small: true,
+                          onPressed: () => _openAiSettings(_AiMode.proposal),
+                        ),
+                      ),
+                    ),
+                  ] else if (onlineState == _OnlineState.ready &&
+                      config != null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: R9AiPill(
+                        icon: Icons.memory_outlined,
+                        label: r9s.aiProposalSwitchToChat(config.model),
+                        foreground: ds.primary,
+                        background: ds.primarySoft,
+                        borderColor: ds.primary.withValues(alpha: 0.25),
+                      ),
+                    ),
+                  ],
+                  SizedBox(height: shortViewport ? 12 : 16),
+                  _composeBox(
+                    context,
+                    showConfigureButton: !hasOnlineSettingsAction,
+                  ),
                   const SizedBox(height: 10),
                   // me.js `aiInner`: 提案记录 is a `.section-h` — an 11px
                   // letterspaced label with the count beside it, not a 13px row title.
@@ -409,7 +747,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                   Text(
                     r9s.aiHistoryNote,
                     style: R9Type.micro.copyWith(
-                      fontSize: 10.5,
+                      fontSize: 11,
                       height: 1.5,
                       color: ds.faint,
                     ),
@@ -423,7 +761,10 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                     )
                   else
                     for (final record in records.reversed)
-                      _historyCard(context, record),
+                      R9AiHistoryCard(
+                        record: record,
+                        onUndo: () => _undo(record),
+                      ),
                 ],
               ),
             ),
@@ -433,8 +774,17 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     );
   }
 
-  Widget _composeBox(BuildContext context) {
+  String _modelWithHost(AiConfig config) {
+    final host = r9AiEndpointHost(config.baseUrl);
+    return host == null ? config.model : '${config.model} · $host';
+  }
+
+  Widget _composeBox(
+    BuildContext context, {
+    required bool showConfigureButton,
+  }) {
     final ds = context.r9;
+    final examples = r9s.aiProposalExamples;
     return R9Surface(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -447,6 +797,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
           const SizedBox(height: 6),
           TextField(
             controller: _input,
+            focusNode: _proposalFocus,
             minLines: 1,
             maxLines: 3,
             onSubmitted: (_) => _generate(),
@@ -472,34 +823,66 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             ),
           ),
           const SizedBox(height: 10),
-          // base.css `.form-acts`: two flex:1 36px buttons across the box.
-          Row(
-            children: [
-              Expanded(
-                flex: 1,
+          // Keep the two actions side by side on normal widths; stack cleanly
+          // only on extremely narrow viewports so labels never crush.
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final generateBtn = R9Button(
+                label: _busy ? '…' : r9s.aiGenerate,
+                icon: Icons.auto_awesome,
+                variant: R9ButtonVariant.primary,
+                large: true,
+                stretch: true,
+                onPressed: _busy ? null : _generate,
+              );
+              // Keeps the single proposal-mode configure entry discoverable
+              // by the same "Configure" tooltip the page used historically.
+              final configBtn = Tooltip(
+                message: r9s.aiConfig,
                 child: R9Button(
-                  label: _busy ? '…' : r9s.aiGenerate,
-                  icon: Icons.auto_awesome,
-                  variant: R9ButtonVariant.primary,
+                  label: r9s.aiConfig,
                   large: true,
                   stretch: true,
-                  onPressed: _busy ? null : _generate,
+                  onPressed: () => _openAiSettings(_AiMode.proposal),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                // Keeps the single proposal-mode configure entry discoverable
-                // by the same "Configure" tooltip the page used historically.
-                child: Tooltip(
-                  message: r9s.aiConfig,
-                  child: R9Button(
-                    label: r9s.aiConfig,
-                    large: true,
-                    stretch: true,
-                    onPressed: _openAiSettings,
-                  ),
+              );
+              if (!showConfigureButton) {
+                return generateBtn;
+              }
+              if (constraints.maxWidth < 260) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    generateBtn,
+                    const SizedBox(height: 8),
+                    configBtn,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: generateBtn),
+                  const SizedBox(width: 8),
+                  Expanded(child: configBtn),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Text(
+            r9s.aiProposalExampleHint,
+            style: R9Type.micro.copyWith(fontSize: 11, color: ds.faint),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final example in examples)
+                R9AiExampleChip(
+                  label: example,
+                  onTap: () => _fillDraft(_input, _proposalFocus, example),
                 ),
-              ),
             ],
           ),
         ],
@@ -509,15 +892,23 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
 
   Widget _chatBody(
     BuildContext context, {
+    required _OnlineState onlineState,
     required bool aiEnabled,
-    required bool configured,
+    required AiConfig? config,
   }) {
+    final ds = context.r9;
     final desktop = context.r9Desktop;
-    if (!aiEnabled || !configured) {
+    final shortViewport = MediaQuery.sizeOf(context).height < 700;
+
+    if (onlineState == _OnlineState.loading) {
+      return _loadingBody(context);
+    }
+
+    if (onlineState == _OnlineState.error) {
       return ListView(
         padding: EdgeInsets.fromLTRB(
           desktop ? 30 : 20,
-          22,
+          shortViewport ? 14 : 22,
           desktop ? 30 : 20,
           28,
         ),
@@ -526,46 +917,137 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 920),
-              child: R9EmptyState(
-                title: r9s.aiModeChat,
-                body: aiEnabled ? r9s.aiChatNeedConfig : r9s.aiChatNeedEnable,
+              child: R9AiStatePanel(
+                title: r9s.aiLoadErrorTitle,
+                body: r9s.aiLoadErrorBody,
+                icon: Icons.error_outline,
+                iconColor: ds.danger,
                 action: R9Button(
-                  label: r9s.aiChatOpenSettings,
+                  label: r9s.aiChatRetry,
+                  icon: Icons.refresh,
                   variant: R9ButtonVariant.primary,
-                  onPressed: _openAiSettings,
+                  onPressed: _retryOnlineLoad,
                 ),
+                footer: const R9AiCapabilityCompare(onlineActive: false),
               ),
             ),
           ),
         ],
       );
     }
-    final ds = context.r9;
+
+    if (onlineState != _OnlineState.ready || config == null) {
+      final unconfigured = onlineState == _OnlineState.unconfigured;
+      final savedModelNote =
+          onlineState == _OnlineState.configuredDisabled && config != null
+          ? r9s.aiChatSavedModelHint(
+              config.model,
+              host: r9AiEndpointHost(config.baseUrl),
+            )
+          : null;
+      return ListView(
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 30 : 20,
+          shortViewport ? 14 : 22,
+          desktop ? 30 : 20,
+          28,
+        ),
+        children: [
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: R9AiStatePanel(
+                title: unconfigured
+                    ? r9s.aiChatNeedConfigTitle
+                    : r9s.aiChatNeedEnableTitle,
+                body: unconfigured
+                    ? (aiEnabled
+                          ? r9s.aiChatNeedConfig
+                          : r9s.aiChatNeedConfigSwitchOff)
+                    : r9s.aiChatNeedEnable,
+                icon: unconfigured
+                    ? Icons.cloud_outlined
+                    : Icons.cloud_off_outlined,
+                iconColor: unconfigured ? ds.warn : ds.muted,
+                note: savedModelNote,
+                action: R9Button(
+                  label: unconfigured ? r9s.aiGoConfigure : r9s.aiGoEnable,
+                  variant: R9ButtonVariant.primary,
+                  onPressed: () => _openAiSettings(_AiMode.chat),
+                ),
+                footer: const R9AiCapabilityCompare(onlineActive: false),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final modelBadge = _modelWithHost(config);
     final messages = ref.watch(aiChatProvider);
-    final hasError = messages.isNotEmpty && messages.last.isError;
+    final hasTrailingError = messages.isNotEmpty && messages.last.isError;
+
     return Column(
       children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            desktop ? 30 : 20,
+            shortViewport ? 8 : 12,
+            desktop ? 30 : 20,
+            0,
+          ),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: R9AiContextStrip(
+                icon: Icons.public,
+                badgeLabel: r9s.aiBoundaryChatBadge,
+                note: r9s.aiBoundaryChatNote,
+                accentColor: ds.primary,
+                compact: shortViewport,
+                trailing: R9AiPill(
+                  key: const ValueKey('r9-ai-model-pill'),
+                  icon: Icons.memory_outlined,
+                  label: modelBadge,
+                  foreground: ds.primary,
+                  background: ds.surface,
+                  borderColor: ds.primary.withValues(alpha: 0.3),
+                  maxWidth: desktop
+                      ? 320
+                      : (MediaQuery.sizeOf(context).width >= 560 ? 280 : null),
+                ),
+              ),
+            ),
+          ),
+        ),
         Expanded(
           child: messages.isEmpty
-              ? ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    desktop ? 30 : 20,
-                    22,
-                    desktop ? 30 : 20,
-                    28,
-                  ),
-                  children: [
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 920),
-                        child: R9EmptyState(
-                          title: r9s.aiChatEmpty,
-                          body: r9s.aiChatEmptyBody,
+              ? Scrollbar(
+                  controller: _chatEmptyScroll,
+                  child: ListView(
+                    controller: _chatEmptyScroll,
+                    padding: EdgeInsets.fromLTRB(
+                      desktop ? 30 : 20,
+                      shortViewport ? 12 : 20,
+                      desktop ? 30 : 20,
+                      16,
+                    ),
+                    children: [
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 920),
+                          child: _chatEmptyContent(
+                            context,
+                            config: config,
+                            compact: shortViewport,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 )
               : Scrollbar(
                   controller: _chatScroll,
@@ -574,31 +1056,42 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                     reverse: true,
                     padding: EdgeInsets.fromLTRB(
                       desktop ? 30 : 20,
-                      16,
+                      14,
                       desktop ? 30 : 20,
-                      16,
+                      14,
                     ),
                     itemCount: messages.length + (_chatBusy ? 1 : 0),
                     itemBuilder: (context, index) {
-                      final bubble = _chatBusy && index == 0
-                          ? _chatBubble(
-                              context,
+                      final isThinking = _chatBusy && index == 0;
+                      final bubble = isThinking
+                          ? R9AiChatBubble(
                               role: 'assistant',
+                              roleLabel: config.model,
                               text: r9s.aiChatThinking,
-                              muted: true,
+                              thinking: true,
                             )
                           : () {
-                              final message =
-                                  messages[messages.length -
-                                      1 -
-                                      (index - (_chatBusy ? 1 : 0))];
-                              return _chatBubble(
-                                context,
+                              final msgIndex =
+                                  messages.length -
+                                  1 -
+                                  (index - (_chatBusy ? 1 : 0));
+                              final message = messages[msgIndex];
+                              final isLatestError =
+                                  message.isError &&
+                                  msgIndex == messages.length - 1 &&
+                                  hasTrailingError;
+                              return R9AiChatBubble(
                                 role: message.role,
+                                roleLabel: message.role == 'user'
+                                    ? r9s.aiChatRoleUser
+                                    : config.model,
                                 text: message.isError
                                     ? r9s.aiChatFailed
                                     : message.content,
                                 error: message.isError,
+                                onRetry: isLatestError && !_chatBusy
+                                    ? _retryChat
+                                    : null,
                               );
                             }();
                       return Align(
@@ -612,243 +1105,292 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                   ),
                 ),
         ),
-        if (hasError)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: desktop ? 30 : 20),
-            child: Align(
-              alignment: Alignment.center,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 920),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: R9Button(
-                    label: r9s.aiChatRetry,
-                    small: true,
-                    onPressed: _chatBusy ? null : _retryChat,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        Container(
-          padding: EdgeInsets.fromLTRB(
-            desktop ? 30 : 16,
-            10,
-            desktop ? 30 : 16,
-            14,
-          ),
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: ds.line)),
-          ),
-          child: Align(
-            alignment: Alignment.center,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 920),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _chatInput,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _sendChat(),
-                      style: R9Type.body.copyWith(fontSize: 14, color: ds.ink),
-                      decoration: InputDecoration(
-                        hintText: r9s.aiChatPlaceholder,
-                        hintStyle: R9Type.body.copyWith(color: ds.faint),
-                        filled: true,
-                        fillColor: ds.surface2,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 11,
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-                          borderSide: BorderSide(color: ds.line),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
-                          borderSide: BorderSide(color: ds.primary),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  R9Button(
-                    label: r9s.aiChatSend,
-                    icon: Icons.arrow_upward,
-                    variant: R9ButtonVariant.primary,
-                    onPressed: _chatBusy ? null : _sendChat,
-                  ),
-                ],
-              ),
-            ),
-          ),
+        _chatComposer(
+          context,
+          onlineState: onlineState,
+          compact: shortViewport,
         ),
       ],
     );
   }
 
-  Widget _chatBubble(
+  Widget _chatEmptyContent(
     BuildContext context, {
-    required String role,
-    required String text,
-    bool error = false,
-    bool muted = false,
+    required AiConfig config,
+    required bool compact,
   }) {
     final ds = context.r9;
-    final mine = role == 'user';
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-        constraints: const BoxConstraints(maxWidth: 520),
-        decoration: BoxDecoration(
-          color: error
-              ? ds.danger.withValues(alpha: 0.08)
-              : mine
-              ? ds.primarySoft
-              : ds.surface,
-          border: Border.all(color: error ? ds.danger : ds.line),
-          borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
-        ),
-        child: SelectableText(
-          text,
-          style: R9Type.body.copyWith(
-            fontSize: 13.5,
-            height: 1.6,
-            color: error
-                ? ds.danger
-                : muted
-                ? ds.muted
-                : ds.ink,
+    final prompts = r9s.aiChatPromptItems;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        R9Surface(
+          padding: EdgeInsets.fromLTRB(
+            compact ? 14 : 18,
+            compact ? 14 : 18,
+            compact ? 14 : 18,
+            compact ? 14 : 18,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: compact ? 30 : 36,
+                    height: compact ? 30 : 36,
+                    decoration: BoxDecoration(
+                      color: ds.primarySoft,
+                      borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.auto_awesome_outlined,
+                      size: compact ? 16 : 18,
+                      color: ds.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r9s.aiChatEmpty,
+                          style: R9Type.sectionTitle.copyWith(
+                            fontSize: compact ? 15.5 : 17,
+                            color: ds.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${r9s.aiChatActiveModel}: ${config.model}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: R9Type.meta.copyWith(
+                            fontSize: 12,
+                            color: ds.primary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: compact ? 8 : 10),
+              Text(
+                r9s.aiChatEmptyBody,
+                style: R9Type.body.copyWith(
+                  fontSize: 13.5,
+                  height: 1.55,
+                  color: ds.muted,
+                ),
+              ),
+              SizedBox(height: compact ? 10 : 14),
+              Text(
+                r9s.aiChatExampleHint,
+                style: R9Type.micro.copyWith(fontSize: 11.5, color: ds.faint),
+              ),
+              const SizedBox(height: 8),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 600) {
+                    return Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: R9AiPromptCard(
+                                label: prompts[0].label,
+                                prompt: prompts[0].prompt,
+                                compact: compact,
+                                onTap: () => _fillDraft(
+                                  _chatInput,
+                                  _chatFocus,
+                                  prompts[0].prompt,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: R9AiPromptCard(
+                                label: prompts[1].label,
+                                prompt: prompts[1].prompt,
+                                compact: compact,
+                                onTap: () => _fillDraft(
+                                  _chatInput,
+                                  _chatFocus,
+                                  prompts[1].prompt,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: R9AiPromptCard(
+                                label: prompts[2].label,
+                                prompt: prompts[2].prompt,
+                                compact: compact,
+                                onTap: () => _fillDraft(
+                                  _chatInput,
+                                  _chatFocus,
+                                  prompts[2].prompt,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: R9AiPromptCard(
+                                label: prompts[3].label,
+                                prompt: prompts[3].prompt,
+                                compact: compact,
+                                onTap: () => _fillDraft(
+                                  _chatInput,
+                                  _chatFocus,
+                                  prompts[3].prompt,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < prompts.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        R9AiPromptCard(
+                          label: prompts[i].label,
+                          prompt: prompts[i].prompt,
+                          compact: compact,
+                          onTap: () => _fillDraft(
+                            _chatInput,
+                            _chatFocus,
+                            prompts[i].prompt,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ],
           ),
         ),
-      ),
+        if (!compact) ...[
+          const SizedBox(height: 12),
+          const R9AiCapabilityCompare(onlineActive: true),
+        ],
+      ],
     );
   }
 
-  Widget _historyCard(BuildContext context, R9ProposalRecord record) {
+  Widget _chatComposer(
+    BuildContext context, {
+    required _OnlineState onlineState,
+    required bool compact,
+  }) {
     final ds = context.r9;
+    final desktop = context.r9Desktop;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: ds.surface,
-        border: Border.all(color: ds.line),
-        borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
+        color: ds.bg,
+        border: Border(top: BorderSide(color: ds.line)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            record.query,
-            style: R9Type.body.copyWith(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: ds.ink,
-            ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            desktop ? 30 : 16,
+            compact ? 8 : 10,
+            desktop ? 30 : 16,
+            compact ? 10 : 12,
           ),
-          const SizedBox(height: 6),
-          for (final item in record.items)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: Row(
+          child: Align(
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    margin: const EdgeInsets.only(top: 2),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: ds.surface3,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: Text(
-                      item.kindLabel,
-                      style: R9Type.micro.copyWith(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w600,
-                        color: ds.ink2,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('r9-ai-chat-input'),
+                          controller: _chatInput,
+                          focusNode: _chatFocus,
+                          minLines: 1,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _sendChat(onlineState),
+                          style: R9Type.body.copyWith(
+                            fontSize: 14,
+                            color: ds.ink,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: r9s.aiChatPlaceholder,
+                            hintStyle: R9Type.body.copyWith(color: ds.faint),
+                            filled: true,
+                            fillColor: ds.surface2,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                ds.r(R9Size.r4),
+                              ),
+                              borderSide: BorderSide(color: ds.line),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                ds.r(R9Size.r4),
+                              ),
+                              borderSide: BorderSide(color: ds.primary),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      item.text,
-                      style: R9Type.micro.copyWith(
-                        fontSize: 11.5,
-                        color: ds.muted,
-                        height: 1.5,
+                      const SizedBox(width: 8),
+                      R9Button(
+                        label: r9s.aiChatSend,
+                        icon: Icons.arrow_upward,
+                        variant: R9ButtonVariant.primary,
+                        onPressed: _chatBusy
+                            ? null
+                            : () => _sendChat(onlineState),
                       ),
-                    ),
+                    ],
                   ),
-                  if (_statusLabel(item.status) != null) ...[
-                    const SizedBox(width: 6),
+                  if (!compact) ...[
+                    const SizedBox(height: 5),
                     Text(
-                      _statusLabel(item.status)!,
+                      r9s.aiChatSendHint,
                       style: R9Type.micro.copyWith(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: _statusColor(ds, item.status),
+                        fontSize: 11,
+                        color: ds.faint,
                       ),
                     ),
                   ],
                 ],
               ),
             ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Text(
-                record.undone
-                    ? r9s.aiItemRevoked
-                    : (record.applied
-                          ? r9s.aiItemApplied
-                          : r9s.aiItemNotApplied),
-                style: R9Type.micro.copyWith(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: record.undone
-                      ? ds.muted
-                      : (record.applied ? ds.ok : ds.muted),
-                ),
-              ),
-              const Spacer(),
-              if (record.applied && !record.undone)
-                R9Button(
-                  label: r9s.aiUndoThis,
-                  small: true,
-                  variant: R9ButtonVariant.ghost,
-                  onPressed: () => _undo(record),
-                ),
-            ],
           ),
-        ],
+        ),
       ),
     );
-  }
-
-  String? _statusLabel(R9ProposalStatus status) => switch (status) {
-    R9ProposalStatus.applied => null,
-    R9ProposalStatus.skipped => r9s.aiItemSkipped,
-    R9ProposalStatus.failed => r9s.aiItemFailed,
-    R9ProposalStatus.revoked => r9s.aiItemRevoked,
-    R9ProposalStatus.pending => null,
-  };
-
-  Color _statusColor(DsColors ds, R9ProposalStatus status) {
-    return switch (status) {
-      R9ProposalStatus.failed => ds.danger,
-      R9ProposalStatus.revoked => ds.muted,
-      R9ProposalStatus.skipped => ds.muted,
-      _ => ds.muted,
-    };
   }
 }

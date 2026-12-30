@@ -48,7 +48,7 @@ class R9MePage extends ConsumerWidget {
       _ => s.sourceWebDavTitle,
     };
     final pendingSync = ref.watch(r9PendingSyncCountProvider).valueOrNull ?? 0;
-    final flags = ref.watch(featureFlagsProvider).valueOrNull;
+    final flagsAsync = ref.watch(featureFlagsProvider);
     final style = ref.watch(themeStyleProvider);
     final accent = ref.watch(themeColorProvider);
     final calendars = ref.watch(calendarsProvider).valueOrNull ?? const [];
@@ -60,8 +60,8 @@ class R9MePage extends ConsumerWidget {
     final deletedEvents =
         ref.watch(deletedEventsProvider).valueOrNull ?? const [];
     final hideCompleted = ref.watch(hideCompletedProvider).valueOrNull ?? false;
-    final aiOn = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
-    final aiConfigured = ref.watch(isAiConfiguredProvider).valueOrNull ?? false;
+    final aiConfigAsync = ref.watch(aiConfigProvider);
+    final aiEntryValue = _aiEntryValue(s, flagsAsync, aiConfigAsync);
     final privacy = ref.watch(privacyLockProvider);
     final email = account?.email;
     final loggedIn = email != null;
@@ -104,9 +104,7 @@ class R9MePage extends ConsumerWidget {
           _MeEntry(
             icon: Icons.auto_awesome_outlined,
             label: s.meEntryAi,
-            value: aiOn
-                ? (aiConfigured ? s.meAiOn : s.meAiNeedConfig)
-                : s.meAiOff,
+            value: aiEntryValue,
             onTap: () => ref
                 .read(r9WorkspaceProvider.notifier)
                 .openOverlay(R9Overlay.ai),
@@ -309,6 +307,21 @@ class R9MePage extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Mirrors `R9AiPage._resolveOnlineState`: never swallows read errors or
+/// loading states with `valueOrNull`, and never claims live connectivity.
+String _aiEntryValue(
+  R9SettingsStrings s,
+  AsyncValue<FeatureFlags> flagsAsync,
+  AsyncValue<AiConfig?> configAsync,
+) {
+  if (flagsAsync.hasError || configAsync.hasError) return s.meAiError;
+  if (!flagsAsync.hasValue || !configAsync.hasValue) return s.meAiLoading;
+  final aiEnabled = flagsAsync.requireValue.isEnabled(FeatureFlag.aiAssistant);
+  final config = configAsync.requireValue;
+  if (config == null) return s.meAiNeedConfig;
+  return aiEnabled ? s.meAiEnabled : s.meAiOff;
 }
 
 class _AccountCard extends StatelessWidget {

@@ -22,7 +22,7 @@ void main() {
     // Me → AI assistant row reports the enabled-but-unconfigured state.
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('Not configured'), findsOneWidget);
+    expect(find.text('Online not configured'), findsOneWidget);
 
     // Open the assistant page, then its single proposal-mode configure entry.
     await tester.tap(find.text('AI assistant').last);
@@ -40,24 +40,29 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('feature_aiAssistant'), isFalse);
 
-    // Back from settings lands on the assistant page with the online-off
-    // status, and the AI page still offers local proposals.
+    // Back from settings lands on the assistant page still explicitly noting
+    // unconfigured (since no model config is saved), while offering proposals.
     await tester.tap(find.byIcon(Icons.arrow_back).first);
     await tester.pumpAndSettle();
     expect(find.byType(R9AiPage), findsOneWidget);
-    expect(find.text('Local rules available · Online off'), findsOneWidget);
+    expect(
+      find.text('Local rules available · Online not configured'),
+      findsOneWidget,
+    );
 
-    // Back to Me: the row reflects the off state instead of a stale "On".
+    // Back to Me: with no model configured, the row stays unconfigured rather
+    // than claiming "Online off" or a stale "On".
     await tester.tap(find.byIcon(Icons.arrow_back).first);
     await tester.pumpAndSettle();
-    expect(find.text('Online off · local available'), findsOneWidget);
-    expect(find.text('Not configured'), findsNothing);
+    expect(find.text('Online not configured'), findsOneWidget);
+    expect(find.text('Online off'), findsNothing);
+    expect(find.text('Online enabled'), findsNothing);
 
     // The global AI entry stays visible while the switch is off.
     expect(find.byKey(const ValueKey('r9-ai-entry')), findsOneWidget);
   });
 
-  r9TestWidgets('configured and enabled shows connected in Me and on the AI page', (
+  r9TestWidgets('configured and enabled shows enabled in Me and on the AI page without claiming connected', (
     tester,
   ) async {
     await pumpR9App(
@@ -73,10 +78,15 @@ void main() {
 
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Online enabled'), findsOneWidget);
+    expect(find.text('Online'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
     await tester.pumpAndSettle();
-    expect(find.text('Local rules available · Online connected'), findsOneWidget);
+    expect(
+      find.text('Local rules available · Online enabled'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Online connected'), findsNothing);
   });
 }

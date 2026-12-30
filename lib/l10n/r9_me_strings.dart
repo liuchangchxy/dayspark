@@ -39,9 +39,14 @@ extension R9MeStrings on R9SettingsStrings {
   String get meEntryData => tr('数据', 'Data');
   String get meEntryAbout => tr('关于', 'About');
 
-  String get meAiOn => tr('在线已连接', 'Online');
-  String get meAiNeedConfig => tr('待配置', 'Not configured');
-  String get meAiOff => tr('在线已关闭 · 本地可用', 'Online off · local available');
+  // Mirrors R9AiStrings.aiStatusOnline* using Localizations.localeOf(context)
+  // so the Me hub and AI page report the same five online states without
+  // claiming live connectivity.
+  String get meAiEnabled => tr('在线已启用', 'Online enabled');
+  String get meAiNeedConfig => tr('在线未配置', 'Online not configured');
+  String get meAiOff => tr('在线已关闭', 'Online off');
+  String get meAiLoading => tr('正在检查在线状态…', 'Checking online status…');
+  String get meAiError => tr('在线状态读取失败', 'Online status unavailable');
   String meCount(int count) =>
       tr('$count 个', '$count');
   String meItems(int count) => tr('$count 项', '$count');
