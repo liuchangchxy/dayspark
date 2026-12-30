@@ -97,6 +97,12 @@ class AiConfig {
   AiConfig({required this.apiKey, required this.baseUrl, required this.model});
 }
 
+/// Log a storage failure without echoing the raw exception: on some platforms
+/// its message can embed key material (for example write payloads or URLs).
+void _logStorageError(String operation, Object error) {
+  debugPrint('ai: $operation failed: ${error.runtimeType}');
+}
+
 /// Current AI config (read from secure storage).
 final aiConfigProvider = FutureProvider<AiConfig?>((ref) async {
   try {
@@ -112,8 +118,8 @@ final aiConfigProvider = FutureProvider<AiConfig?>((ref) async {
       model: model ?? 'gpt-4o-mini',
     );
   } catch (e) {
-    debugPrint('ai: readConfig error: $e');
-    return null;
+    _logStorageError('readConfig', e);
+    rethrow;
   }
 });
 
@@ -143,7 +149,7 @@ final saveAiConfigProvider =
           await storage.write(key: _keyAiBaseUrl, value: baseUrl);
           await storage.write(key: _keyAiModel, value: model);
         } catch (e) {
-          debugPrint('ai: saveConfig error: $e');
+          _logStorageError('saveConfig', e);
           ref.invalidate(aiConfigProvider);
           rethrow;
         }
@@ -160,7 +166,7 @@ final deleteAiConfigProvider = Provider<Future<void> Function()>((ref) {
       await storage.delete(key: _keyAiBaseUrl);
       await storage.delete(key: _keyAiModel);
     } catch (e) {
-      debugPrint('ai: deleteConfig error: $e');
+      _logStorageError('deleteConfig', e);
       ref.invalidate(aiConfigProvider);
       rethrow;
     }
