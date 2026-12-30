@@ -44,7 +44,7 @@ void registerSyncRoutes(
   router.post(
     '/sync/push',
     auth.requireAuth((request, context) async {
-      final body = await readJsonObject(request);
+      final body = await readJsonObject(request, maxBytes: maxSyncPushBytes);
       final PushRequest push;
       try {
         push = PushRequest.fromJson(body);

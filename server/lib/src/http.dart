@@ -25,12 +25,17 @@ class ApiException implements Exception {
   final String message;
 }
 
-Future<Map<String, dynamic>> readJsonObject(Request request) async {
+Future<Map<String, dynamic>> readJsonObject(
+  Request request, {
+  int? maxBytes,
+}) async {
   try {
-    // Route through the shared cap (readBodyBytes) so /auth/* and
-    // /sync/push get the same 413 ceiling as the OAuth POSTs — two of
-    // these callers are unauthenticated.
-    final decoded = jsonDecode(utf8.decode(await readBodyBytes(request)));
+    // Route through the shared cap (readBodyBytes) so callers get the 413
+    // ceiling; /sync/push opts into maxSyncPushBytes while /auth/* and
+    // /devices/* stay on the 256 KiB default.
+    final decoded = jsonDecode(
+      utf8.decode(await readBodyBytes(request, maxBytes: maxBytes)),
+    );
     if (decoded is! Map<String, dynamic>) {
       throw ApiException(400, errValidation, 'body must be a JSON object');
     }
@@ -42,14 +47,18 @@ Future<Map<String, dynamic>> readJsonObject(Request request) async {
   }
 }
 
-// Shared request-body ceiling for every endpoint that reads a body (POST
-// /mcp, all four OAuth POSTs, and every readJsonObject caller —
-// /auth/register, /auth/login, /auth/refresh, /sync/push): content-length
-// fast path plus streaming accumulation with early abort, so an oversized
-// upload is never buffered whole. Over-cap throws ApiException(413) →
-// catchApiErrors renders the standard {"error":{"code":"validation",...}}
-// envelope.
+// Shared request-body ceiling for control endpoints (POST /mcp, all four
+// OAuth POSTs, and default readJsonObject callers — /auth/register,
+// /auth/login, /auth/refresh, /devices/register): content-length fast path
+// plus streaming accumulation with early abort, so an oversized upload is
+// never buffered whole. Over-cap throws ApiException(413) → catchApiErrors
+// renders the standard {"error":{"code":"validation",...}} envelope.
 const int maxRequestBodyBytes = 256 * 1024;
+
+/// Initial full-sync batches can legitimately exceed the 256 KiB control
+/// ceiling; keep /sync/push bounded at 4 MiB while leaving auth/OAuth/MCP
+/// endpoints on [maxRequestBodyBytes].
+const int maxSyncPushBytes = 4 * 1024 * 1024;
 
 /// Attachment uploads carry user files, not control messages — the shared
 /// 256KB ceiling would reject any real photo or PDF. Still bounded so a
