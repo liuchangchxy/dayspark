@@ -61,6 +61,11 @@ List<String> parseModelIds(Object? payload) {
   return models;
 }
 
+typedef FetchModels = Future<List<String>> Function(
+  String baseUrl,
+  String apiKey,
+);
+
 /// Fetch available models from an OpenAI-compatible /models endpoint.
 Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   final dio = Dio()..options.connectTimeout = const Duration(seconds: 5);
@@ -78,6 +83,10 @@ Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   );
   return parseModelIds(resp.data);
 }
+
+/// The model-discovery call as a provider, so settings tests can exercise
+/// user-initiated verification without a network.
+final fetchModelsProvider = Provider<FetchModels>((ref) => fetchModels);
 
 /// AI configuration state.
 class AiConfig {

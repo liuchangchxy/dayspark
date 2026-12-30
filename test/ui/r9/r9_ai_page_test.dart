@@ -97,11 +97,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('ENDPOINT & MODEL'), findsOneWidget);
-    expect(find.widgetWithText(TextField, 'demo-model'), findsOneWidget);
-    expect(
-      find.widgetWithText(TextField, 'https://api.example.com/v1'),
-      findsOneWidget,
-    );
+    expect(find.text('Saved configuration'), findsOneWidget);
+    expect(find.text('demo-model'), findsOneWidget);
+    expect(find.text('Saved (hidden)'), findsOneWidget);
+    expect(find.textContaining('api.example.com'), findsWidgets);
 
     // Back returns to the assistant page, not a settings landing.
     await tester.tap(find.byIcon(Icons.arrow_back).first);
@@ -174,32 +173,37 @@ void main() {
     await tester.tap(find.text('AI assistant').last);
     await tester.pumpAndSettle();
 
+    expect(find.text('No online model configured'), findsOneWidget);
+    expect(find.textContaining('The switch above is off'), findsOneWidget);
+    await tester.ensureVisible(find.text('Add configuration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add configuration'));
+    await tester.pumpAndSettle();
+
     // Base URL, API key, model — the key is the second field.
     await tester.enterText(find.byType(TextField).at(1), 'sk-new');
     await tester.pump();
-    expect(find.textContaining('The switch above is off'), findsOneWidget);
     await tester.tap(find.text('Save configuration'));
     await tester.pumpAndSettle();
 
     // The switch stays off: saving must not flip it on behind the user's back.
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('feature_aiAssistant') ?? false, isFalse);
-    expect(find.text('AI configuration saved'), findsOneWidget);
-    expect(
-      find.textContaining('Current: https://api.openai.com/v1'),
-      findsOneWidget,
-    );
+    expect(find.text('Saved configuration'), findsOneWidget);
+    expect(find.text('OpenAI · api.openai.com'), findsOneWidget);
+    expect(find.text('gpt-4o-mini'), findsOneWidget);
+    expect(find.text('sk-new'), findsNothing);
 
     // Clearing removes the saved config and leaves the switch off too.
     await tester.ensureVisible(find.text('Clear configuration'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear configuration'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear configuration').last);
+    await tester.tap(find.text('Clear').last);
     await tester.pumpAndSettle();
     expect(find.text('AI configuration cleared'), findsOneWidget);
     expect(prefs.getBool('feature_aiAssistant') ?? false, isFalse);
-    expect(find.textContaining('Current:'), findsNothing);
+    expect(find.text('No online model configured'), findsOneWidget);
 
     final container = ProviderScope.containerOf(
       tester.element(find.byType(R9AppShell)),
