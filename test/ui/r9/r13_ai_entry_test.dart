@@ -22,7 +22,7 @@ void main() {
     // Me → AI assistant row reports the enabled-but-unconfigured state.
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('Not configured'), findsOneWidget);
+    expect(find.text('Online not configured'), findsOneWidget);
 
     // Open the assistant page, then its single proposal-mode configure entry.
     await tester.tap(find.text('AI assistant').last);
@@ -50,11 +50,13 @@ void main() {
       findsOneWidget,
     );
 
-    // Back to Me: the row reflects the off state instead of a stale "On".
+    // Back to Me: with no model configured, the row stays unconfigured rather
+    // than claiming "Online off" or a stale "On".
     await tester.tap(find.byIcon(Icons.arrow_back).first);
     await tester.pumpAndSettle();
-    expect(find.text('Online off · local available'), findsOneWidget);
-    expect(find.text('Not configured'), findsNothing);
+    expect(find.text('Online not configured'), findsOneWidget);
+    expect(find.text('Online off'), findsNothing);
+    expect(find.text('Online enabled'), findsNothing);
 
     // The global AI entry stays visible while the switch is off.
     expect(find.byKey(const ValueKey('r9-ai-entry')), findsOneWidget);
@@ -76,7 +78,8 @@ void main() {
 
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Online enabled'), findsOneWidget);
+    expect(find.text('Online'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
     await tester.pumpAndSettle();
