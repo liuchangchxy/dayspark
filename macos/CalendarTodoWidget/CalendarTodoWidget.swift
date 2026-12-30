@@ -2,7 +2,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// MARK: - Snapshot v5 contract
+// MARK: - Snapshot v6 contract
 // Mirrors lib/infrastructure/platform/home_widget_service.dart. Missing fields
 // decode as nil so a partially-written blob can never crash the extension.
 
@@ -141,6 +141,8 @@ struct WidgetUi: Decodable {
     let save: String?
     let saveFailed: String?
     let allDay: String?
+    let locked: String?
+    let lockedHint: String?
 
     func withCount(_ template: String?, _ count: Int) -> String {
         (template ?? "{n}").replacingOccurrences(of: "{n}", with: "\(count)")
@@ -167,11 +169,40 @@ struct WidgetSnapshot: Decodable {
     let version: Int
     let generatedAt: String?
     let today: String?
+    let locked: Bool
+    let lockedHint: String?
     let action: WidgetActionBlock?
     let todos: WidgetTodosBlock?
     let month: WidgetMonth?
     let ui: WidgetUi?
     let theme: WidgetTheme?
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case generatedAt
+        case today
+        case locked
+        case lockedHint
+        case action
+        case todos
+        case month
+        case ui
+        case theme
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        generatedAt = try container.decodeIfPresent(String.self, forKey: .generatedAt)
+        today = try container.decodeIfPresent(String.self, forKey: .today)
+        locked = try container.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        lockedHint = try container.decodeIfPresent(String.self, forKey: .lockedHint)
+        action = try container.decodeIfPresent(WidgetActionBlock.self, forKey: .action)
+        todos = try container.decodeIfPresent(WidgetTodosBlock.self, forKey: .todos)
+        month = try container.decodeIfPresent(WidgetMonth.self, forKey: .month)
+        ui = try container.decodeIfPresent(WidgetUi.self, forKey: .ui)
+        theme = try container.decodeIfPresent(WidgetTheme.self, forKey: .theme)
+    }
 
     var todayIso: String {
         if let today, !today.isEmpty { return today }
@@ -579,6 +610,8 @@ enum WidgetCopy {
     static let all = chinese ? "全部" : "All"
     static let backToMonth = chinese ? "月" : "Month"
     static let allDay = chinese ? "全天" : "All day"
+    static let locked = chinese ? "已锁定" : "Locked"
+    static let lockedHint = chinese ? "打开应用解锁" : "Open the app to unlock"
 }
 
 // MARK: - Theme
@@ -768,6 +801,44 @@ private func priorityColor(_ priority: Int?, palette: WidgetPalette) -> Color? {
     return nil
 }
 
+// MARK: - Locked placeholder
+
+private struct LockedWidgetView: View {
+    let snapshot: WidgetSnapshot
+    let ui: WidgetUi?
+    let palette: WidgetPalette
+
+    private var title: String {
+        if let locked = ui?.locked, !locked.isEmpty { return locked }
+        return WidgetCopy.locked
+    }
+
+    private var hint: String {
+        if let lockedHint = snapshot.lockedHint, !lockedHint.isEmpty { return lockedHint }
+        if let lockedHint = ui?.lockedHint, !lockedHint.isEmpty { return lockedHint }
+        return WidgetCopy.lockedHint
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Image(systemName: "lock.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(palette.accent)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+                .multilineTextAlignment(.center)
+            Text(hint)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.textSecondary)
+                .multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 // MARK: - Action
 
 struct ActionWidgetView: View {
@@ -790,7 +861,11 @@ struct ActionWidgetView: View {
     var body: some View {
         Group {
             if let snapshot {
-                content(snapshot)
+                if snapshot.locked == true {
+                    LockedWidgetView(snapshot: snapshot, ui: ui, palette: palette)
+                } else {
+                    content(snapshot)
+                }
             } else {
                 emptyState
             }
@@ -1120,7 +1195,11 @@ struct TodosWidgetView: View {
     var body: some View {
         Group {
             if let snapshot {
-                content(snapshot)
+                if snapshot.locked == true {
+                    LockedWidgetView(snapshot: snapshot, ui: ui, palette: palette)
+                } else {
+                    content(snapshot)
+                }
             } else {
                 VStack(alignment: .leading) {
                     Spacer(minLength: 0)
@@ -1397,18 +1476,24 @@ struct CalendarWidgetView: View {
 
     var body: some View {
         let model = month
-        VStack(alignment: .leading, spacing: 4) {
-            header(model: model)
-            if !dayMode {
-                weekdayHeader
-                grid(model)
-            }
-            if large {
-                Divider().overlay(palette.border)
-                selectedDayList(model: model)
-            } else if dayMode {
-                dayHeader
-                selectedDayList(model: model)
+        Group {
+            if let snapshot, snapshot.locked == true {
+                LockedWidgetView(snapshot: snapshot, ui: ui, palette: palette)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    header(model: model)
+                    if !dayMode {
+                        weekdayHeader
+                        grid(model)
+                    }
+                    if large {
+                        Divider().overlay(palette.border)
+                        selectedDayList(model: model)
+                    } else if dayMode {
+                        dayHeader
+                        selectedDayList(model: model)
+                    }
+                }
             }
         }
         .padding(large ? 10 : 8)

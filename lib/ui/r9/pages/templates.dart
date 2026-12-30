@@ -236,6 +236,7 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
     text: widget.draft.title.trim(),
   );
   String? _error;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -244,6 +245,7 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
   }
 
   void _submit(R9SaveTemplateChoice choice) {
+    if (_submitting) return;
     final l = R9EditorStrings.of(context);
     final name = _name.text.trim();
     if (name.isEmpty) {
@@ -254,6 +256,7 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
       setState(() => _error = l.templateNameTooLong);
       return;
     }
+    setState(() => _submitting = true);
     Navigator.of(context).pop(R9SaveTemplateResult(choice, title: name));
   }
 
@@ -273,61 +276,73 @@ class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
         constraints: const BoxConstraints(maxWidth: 440),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                l.saveTemplateTitle,
-                style: R9Type.sectionTitle.copyWith(color: ds.ink),
-              ),
-              const SizedBox(height: 12),
-              _LabeledField(
-                label: l.templateNameLabel,
-                controller: _name,
-                hint: l.templateNameHint,
-                autofocus: true,
-                onSubmitted: bound
-                    ? null
-                    : (_) => _submit(R9SaveTemplateChoice.saveNew),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text(l.cancel),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l.saveTemplateTitle,
+                  style: R9Type.sectionTitle.copyWith(color: ds.ink),
+                ),
+                const SizedBox(height: 12),
+                _LabeledField(
+                  label: l.templateNameLabel,
+                  controller: _name,
+                  hint: l.templateNameHint,
+                  autofocus: true,
+                  onSubmitted: (_) => _submit(
+                    bound
+                        ? R9SaveTemplateChoice.updateExisting
+                        : R9SaveTemplateChoice.saveNew,
                   ),
-                  if (bound)
-                    R9Button(
-                      label: l.saveAsNewTemplate,
-                      onPressed: () => _submit(R9SaveTemplateChoice.saveNew),
-                    ),
-                  if (bound)
-                    R9Button(
-                      label: l.updateTemplateNamed(
-                        widget.appliedTemplateTitle ?? widget.draft.title,
-                      ),
-                      variant: R9ButtonVariant.primary,
-                      onPressed: () =>
-                          _submit(R9SaveTemplateChoice.updateExisting),
-                    )
-                  else
-                    R9Button(
-                      label: l.save,
-                      variant: R9ButtonVariant.primary,
-                      onPressed: () => _submit(R9SaveTemplateChoice.saveNew),
-                    ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_error!, style: R9Type.meta.copyWith(color: ds.danger)),
                 ],
-              ),
-            ],
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: _submitting
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                      child: Text(l.cancel),
+                    ),
+                    if (bound)
+                      R9Button(
+                        label: l.saveAsNewTemplate,
+                        onPressed: _submitting
+                            ? null
+                            : () => _submit(R9SaveTemplateChoice.saveNew),
+                      ),
+                    if (bound)
+                      R9Button(
+                        label: l.updateTemplateNamed(
+                          widget.appliedTemplateTitle ?? widget.draft.title,
+                        ),
+                        variant: R9ButtonVariant.primary,
+                        onPressed: _submitting
+                            ? null
+                            : () =>
+                                  _submit(R9SaveTemplateChoice.updateExisting),
+                      )
+                    else
+                      R9Button(
+                        label: l.save,
+                        variant: R9ButtonVariant.primary,
+                        onPressed: _submitting
+                            ? null
+                            : () => _submit(R9SaveTemplateChoice.saveNew),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

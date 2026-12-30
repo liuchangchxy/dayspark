@@ -55,9 +55,14 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
     final ds = context.r9;
     final flags = ref.watch(featureFlagsProvider).valueOrNull;
     final enabled = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
-    final configured = ref.watch(isAiConfiguredProvider).valueOrNull ?? false;
-    final existing = ref.watch(aiConfigProvider).valueOrNull;
-    if (!_seeded && existing != null) {
+    final configured =
+        ref.watch(isAiConfiguredProvider).valueOrNull ?? false;
+    final existingAsync = ref.watch(aiConfigProvider);
+    final existing = existingAsync.valueOrNull;
+    // Seed the form once the stored config has actually loaded; a previous
+    // value kept during a refresh (e.g. right after clearing) must not be
+    // written back into the fields after the user cleared them.
+    if (!_seeded && existingAsync.hasValue && existing != null) {
       _seeded = true;
       _seedingText = true;
       _base.text = existing.baseUrl;
@@ -153,6 +158,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
               ),
           ],
         ),
+        if (!enabled) R9SettingsNote(s.aiConfigDisabledNote),
         R9SettingsNote(s.aiConfigNote),
       ],
     );
@@ -273,13 +279,12 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         baseUrl: base,
         model: model,
       );
-      // A saved endpoint is ready to use: turn the online layer on so the
-      // global AI entry shows the connected state without a second trip to
-      // the toggle (and the switch can still turn it off again later, keeping
-      // the config).
-      await ref.read(setFeatureFlagProvider)(FeatureFlag.aiAssistant, true);
+      // Saving stores the endpoint only. The master switch above is the one
+      // place that decides whether the online layer runs, so saving never
+      // flips it on behind the user's back.
       if (!mounted) return;
       _key.clear();
+      _seeded = true;
       setState(() => _saving = false);
       r9Toast(context, s.configSaved);
     } catch (error) {
@@ -303,8 +308,19 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
     if (!confirmed) return;
     try {
       await ref.read(deleteAiConfigProvider)();
+      // Write through the config provider and wait for its derived state so
+      // the "configured" flag, the current-config line and the form fields
+      // all agree the moment the toast appears.
+      ref.invalidate(aiConfigProvider);
+      final remaining = await ref.read(aiConfigProvider.future);
       if (!context.mounted) return;
       _key.clear();
+      _seedingText = true;
+      _base.text = 'https://api.openai.com/v1';
+      _model.text = 'gpt-4o-mini';
+      _seedingText = false;
+      _seeded = remaining != null;
+      _error = null;
       r9Toast(context, s.configCleared);
     } catch (error) {
       debugPrint('settings: clear AI config failed: $error');

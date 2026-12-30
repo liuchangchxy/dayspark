@@ -120,7 +120,7 @@ class AppServer {
 
   Handler _buildHandler() {
     final router = Router();
-    registerHealthRoutes(router);
+    registerHealthRoutes(router, config: config);
     registerAuthRoutes(router, db: db, auth: auth);
     registerOauthRoutes(router, db: db, auth: auth);
     registerDeviceRoutes(router, db: db, auth: auth);

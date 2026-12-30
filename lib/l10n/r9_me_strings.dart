@@ -14,9 +14,9 @@ extension R9MeStrings on R9SettingsStrings {
   String get meDataGroup => tr('数据与应用', 'Data & app');
 
   String get meNotSignedIn => tr('未登录', 'Not signed in');
-  String get meLocalAccount => tr('本地账号', 'Local account');
+  String get meLocalAccount => tr('已登录', 'Signed in');
 
-  String get meEntryAccount => tr('账号与同步', 'Account & sync');
+  String get meEntryAccount => tr('同步', 'Sync');
   String get meEntryAi => tr('AI 助手', 'AI assistant');
   String get meEntryStats => tr('统计与复盘', 'Review & stats');
   String get meStatsValue => tr('完成率与趋势', 'Rate & trends');

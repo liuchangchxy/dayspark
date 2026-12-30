@@ -1713,15 +1713,47 @@ class _R9ComposerSurfaceState extends ConsumerState<R9ComposerSurface> {
           _toast(context, r9s.composerTitleRequired);
           _titleFocus.requestFocus();
         case R9ComposerSubmitFailure.noCalendar:
-          _toast(context, r9s.noCalendarYet);
+          final workspace = ref.read(r9WorkspaceProvider.notifier);
+          final composerOpen = ref.read(r9ComposerOpenProvider.notifier);
+          final editorStrings = R9EditorStrings.of(context);
+          _toast(
+            context,
+            r9s.noCalendarYet,
+            action: SnackBarAction(
+              label: editorStrings.manageCalendars,
+              onPressed: () {
+                composerOpen.state = false;
+                workspace.openOverlay(
+                  R9Overlay.settings,
+                  settingsSection: R9SettingsSection.calendar.name,
+                );
+              },
+            ),
+          );
         case R9ComposerSubmitFailure.eventEndAfterStart:
           _toast(context, r9s.eventEndAfterStart);
         case R9ComposerSubmitFailure.reminderInPast:
           _toast(context, r9s.reminderInPast);
+        case R9ComposerSubmitFailure.invalidRecurrence:
+          _toast(context, R9EditorStrings.of(context).invalidRecurrenceAdjust);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:
-          _toast(context, r9s.saveFailed(result.error ?? ''));
+          final err = result.error;
+          final l = R9EditorStrings.of(context);
+          String? domainMsg;
+          if (err is ArgumentError) {
+            final msg = '${err.message ?? err}';
+            if (msg.contains('startDate cannot be after dueDate')) {
+              domainMsg = l.startAfterDuePeriod;
+            } else if (msg.contains("subtask must stay in its parent's space")) {
+              domainMsg = l.subtaskParentSpaceError;
+            }
+          } else if (err is StateError &&
+              err.message.contains('Recurring Todo creation requires')) {
+            domainMsg = l.incompleteRecurrenceAdjust;
+          }
+          _toast(context, domainMsg ?? r9s.saveFailed(err ?? ''));
       }
     } finally {
       if (mounted) setState(() => _submitting = false);

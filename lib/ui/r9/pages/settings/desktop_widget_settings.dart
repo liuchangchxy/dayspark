@@ -53,18 +53,25 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
                     'settings:desktop-widget:instance:${instance.id}',
                   ),
                   instance: instance,
+                  enabled: enabled,
                   label: t.instanceLabel(desktopWidgetSlotFor(instance.id) + 1),
                   showLabel: t.showInstance,
                   hideLabel: t.hideInstance,
                   removeLabel: t.removeInstance,
-                  onVisibleChanged: (value) {
-                    final runtime = ref.read(desktopWidgetRuntimeProvider);
-                    runtime.setInstanceVisible(instance.id, value);
-                  },
-                  onRemove: () {
-                    final runtime = ref.read(desktopWidgetRuntimeProvider);
-                    runtime.removeInstance(instance.id);
-                  },
+                  onVisibleChanged: enabled
+                      ? (value) {
+                          final runtime = ref.read(desktopWidgetRuntimeProvider);
+                          runtime.setInstanceVisible(instance.id, value);
+                        }
+                      : null,
+                  onRemove: enabled
+                      ? () => _confirmRemove(
+                          context,
+                          ref,
+                          t,
+                          instance.id,
+                        )
+                      : null,
                 ),
           ],
         ),
@@ -78,7 +85,7 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
               icon: Icons.add,
               variant: R9ButtonVariant.standard,
               small: true,
-              onPressed: canAdd
+              onPressed: canAdd && enabled
                   ? () {
                       final runtime = ref.read(desktopWidgetRuntimeProvider);
                       runtime.addInstance();
@@ -87,9 +94,29 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
             ),
           ),
         ],
+        if (loaded && !enabled) R9SettingsNote(t.disabledHint),
         R9SettingsNote(t.note),
       ],
     );
+  }
+
+  /// Removing a panel forgets its geometry and closes its window, so ask
+  /// first; the row actions are disabled while the master switch is off.
+  Future<void> _confirmRemove(
+    BuildContext context,
+    WidgetRef ref,
+    R9DesktopWidgetStrings t,
+    String id,
+  ) async {
+    final confirmed = await r9Confirm(
+      context,
+      title: t.removeInstanceTitle,
+      body: t.removeInstanceBody,
+      confirmLabel: t.removeInstance,
+      danger: true,
+    );
+    if (!confirmed) return;
+    ref.read(desktopWidgetRuntimeProvider).removeInstance(id);
   }
 }
 
@@ -97,6 +124,7 @@ class _DesktopWidgetInstanceRow extends StatelessWidget {
   const _DesktopWidgetInstanceRow({
     super.key,
     required this.instance,
+    required this.enabled,
     required this.label,
     required this.showLabel,
     required this.hideLabel,
@@ -106,12 +134,13 @@ class _DesktopWidgetInstanceRow extends StatelessWidget {
   });
 
   final DesktopWidgetInstance instance;
+  final bool enabled;
   final String label;
   final String showLabel;
   final String hideLabel;
   final String removeLabel;
-  final ValueChanged<bool> onVisibleChanged;
-  final VoidCallback onRemove;
+  final ValueChanged<bool>? onVisibleChanged;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +164,7 @@ class _DesktopWidgetInstanceRow extends StatelessWidget {
             icon: Icons.delete_outline,
             tooltip: removeLabel,
             iconSize: 17,
-            onPressed: onRemove,
+            onPressed: enabled ? onRemove : null,
           ),
           const SizedBox(width: 4),
           Semantics(
@@ -144,7 +173,8 @@ class _DesktopWidgetInstanceRow extends StatelessWidget {
             child: R9Switch(
               key: ValueKey('settings:desktop-widget:visible:${instance.id}'),
               value: instance.visible,
-              onChanged: onVisibleChanged,
+              enabled: enabled,
+              onChanged: enabled ? onVisibleChanged : null,
             ),
           ),
         ],

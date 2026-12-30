@@ -181,10 +181,7 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
           },
           child: R9SettingsStatStrip(
             stats: [
-              (
-                s.statTodos,
-                todos.where((todo) => todo.parentId == null).length,
-              ),
+              (s.statTodos, todos.length),
               (s.statEvents, events.length),
               (s.statCalendars, calendars.length),
               (s.statTags, tags.length),
@@ -192,6 +189,7 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
             ],
           ),
         ),
+        R9SettingsNote(s.currentDataNote),
         R9SettingsNote(s.dataBackupNote),
       ],
     );
@@ -333,23 +331,27 @@ class _R9DataSettingsState extends ConsumerState<R9DataSettings> {
           children: [
             R9Field(label: s.statCalendars, value: '${summary.calendars}'),
             R9Field(label: s.statEvents, value: '${summary.events}'),
+            R9Field(label: s.statTodos, value: '${summary.todos}'),
             R9Field(
-              label: s.statTodos,
-              value: '${summary.todos} (${summary.unfinishedTodos})',
+              label: s.unfinishedTodosLabel,
+              value: '${summary.unfinishedTodos}',
             ),
             R9Field(label: s.statTags, value: '${summary.tags}'),
             if (summary.templates > 0)
               R9Field(label: s.templatesLabel, value: '${summary.templates}'),
             R9Field(label: s.remindersLabel, value: '${summary.reminders}'),
             R9Field(label: s.attachmentsLabel, value: '${summary.attachments}'),
-            R9Field(label: s.planningLabel, value: '${summary.allocations}'),
-            R9Field(
-              label: s.instancesLabel,
-              value: '${summary.instanceStates}',
-            ),
+            if (summary.coversPlanning) ...[
+              R9Field(label: s.planningLabel, value: '${summary.allocations}'),
+              R9Field(
+                label: s.instancesLabel,
+                value: '${summary.instanceStates}',
+              ),
+            ],
             R9Field(label: s.trashLabel, value: '${summary.trashItems}'),
           ],
         ),
+        R9SettingsNote(s.backupTrashIncludedNote),
         R9SettingsNote(
           summary.coversPlanning ? s.restoreConfirmBody : s.olderPackageNote,
         ),

@@ -24,6 +24,7 @@ class _FakeDesktopShell implements DesktopShellService {
     required Future<void> Function() onQuit,
     VoidCallback? onCaptureDismissed,
     VoidCallback? onAddDesktopWidget,
+    Future<void> Function()? onHideToTray,
   }) async {}
 
   @override

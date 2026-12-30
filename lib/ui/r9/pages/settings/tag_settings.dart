@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../data/local/database/app_database.dart';
+import '../../../../domain/providers/database_provider.dart';
 import '../../../../domain/providers/tags_provider.dart';
 import '../../primitives.dart';
 import '../../state.dart';
@@ -18,6 +19,87 @@ void _clearDeletedTagFilter(WidgetRef ref, int tagId) {
           autonomy: workspace.autonomyFilter,
         );
   }
+}
+
+Future<bool> _deleteTagWithUndo(
+  BuildContext context,
+  WidgetRef ref,
+  Tag tag, {
+  VoidCallback? beforeToast,
+}) async {
+  final s = context.r9s;
+  final confirmed = await r9Confirm(
+    context,
+    title: s.deleteTag,
+    body: s.tagDeleteBody(tag.name),
+    confirmLabel: s.delete,
+    danger: true,
+  );
+  if (!confirmed || !context.mounted) return false;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ds = context.r9;
+  final tagRef = r9CapturedContainer(context);
+  final before = tag;
+  final db = ref.read(databaseProvider);
+  // Capture all tag associations before deletion so undo restores both the
+  // tag and its original todo/event links honestly.
+  final todoTagRows = await (db.select(
+    db.todoTags,
+  )..where((t) => t.tagId.equals(tag.id))).get();
+  final eventTagRows = await (db.select(
+    db.eventTags,
+  )..where((t) => t.tagId.equals(tag.id))).get();
+  final todoIds = {for (final row in todoTagRows) row.todoId};
+  final eventIds = {for (final row in eventTagRows) row.eventId};
+
+  await ref.read(deleteTagProvider)(tag.id);
+  _clearDeletedTagFilter(ref, tag.id);
+  beforeToast?.call();
+  if (messenger == null) return true;
+  r9UndoToastOn(
+    messenger,
+    ds,
+    s,
+    s.deletedTag(tag.name),
+    success: s.undoDone,
+    undo: () async {
+      final undoDb = tagRef.read(databaseProvider);
+      final existingById = await (undoDb.select(
+        undoDb.tags,
+      )..where((t) => t.id.equals(before.id))).getSingleOrNull();
+      if (existingById != null) {
+        return s.undoRestoreAgainDeleted(before.name);
+      }
+      try {
+        final newTagId = await tagRef.read(createTagProvider)(
+          name: before.name,
+          color: before.color,
+        );
+        final addTodoTag = tagRef.read(addTagToTodoProvider);
+        for (final todoId in todoIds) {
+          final exists = await (undoDb.select(
+            undoDb.todos,
+          )..where((t) => t.id.equals(todoId))).getSingleOrNull();
+          if (exists != null) {
+            await addTodoTag(todoId: todoId, tagId: newTagId);
+          }
+        }
+        final addEventTag = tagRef.read(addTagToEventProvider);
+        for (final eventId in eventIds) {
+          final exists = await (undoDb.select(
+            undoDb.events,
+          )..where((e) => e.id.equals(eventId))).getSingleOrNull();
+          if (exists != null) {
+            await addEventTag(eventId: eventId, tagId: newTagId);
+          }
+        }
+        return null;
+      } catch (error) {
+        return s.undoFailed('$error');
+      }
+    },
+  );
+  return true;
 }
 
 /// Settings · 标签. The list is the CRUD surface; the editor is the one shared
@@ -141,49 +223,11 @@ class R9TagSettings extends ConsumerWidget {
     WidgetRef ref,
     Tag tag,
   ) async {
-    final s = context.r9s;
-    final confirmed = await r9Confirm(
-      context,
-      title: s.deleteTag,
-      body: s.tagDeleteBody(tag.name),
-      confirmLabel: s.delete,
-      danger: true,
-    );
-    if (!confirmed || !context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final ds = context.r9;
-    final tagRef = r9CapturedContainer(context);
-    final before = tag;
     try {
-      await ref.read(deleteTagProvider)(tag.id);
-      _clearDeletedTagFilter(ref, tag.id);
-      if (!context.mounted) return;
-      if (messenger == null) return;
-      r9UndoToastOn(
-        messenger,
-        ds,
-        s,
-        s.deletedTag(tag.name),
-        success: s.undoDone,
-        undo: () async {
-          final live = tagRef.read(tagsProvider).valueOrNull ?? const [];
-          if (live.any((row) => row.id == before.id)) {
-            return s.undoRestoreAgainDeleted(before.name);
-          }
-          try {
-            await tagRef.read(createTagProvider)(
-              name: before.name,
-              color: before.color,
-            );
-            return null;
-          } catch (error) {
-            return s.undoFailed('$error');
-          }
-        },
-      );
+      await _deleteTagWithUndo(context, ref, tag);
     } catch (error) {
       debugPrint('settings: delete tag failed: $error');
-      if (context.mounted) r9Toast(context, s.error);
+      if (context.mounted) r9Toast(context, context.r9s.error);
     }
   }
 }
@@ -351,14 +395,24 @@ class _TagEditorState extends ConsumerState<_TagEditor> {
           s.createdTag(name),
           success: s.undoDone,
           undo: () async {
-            final live = tagRef.read(tagsProvider).valueOrNull ?? const [];
-            if (!live.any((row) => row.id == id)) {
+            final undoDb = tagRef.read(databaseProvider);
+            final exists = await (undoDb.select(
+              undoDb.tags,
+            )..where((t) => t.id.equals(id))).getSingleOrNull();
+            if (exists == null) {
               return s.undoRestoreAgainDeleted(name);
             }
-            final map =
-                tagRef.read(todoTagIdsMapProvider).valueOrNull ?? const {};
-            final used = map.values.any((ids) => ids.contains(id));
-            if (used) return s.undoCannotUsedTag(name);
+            final usedInTodos = await (undoDb.select(undoDb.todoTags)
+                  ..where((t) => t.tagId.equals(id))
+                  ..limit(1))
+                .get();
+            final usedInEvents = await (undoDb.select(undoDb.eventTags)
+                  ..where((t) => t.tagId.equals(id))
+                  ..limit(1))
+                .get();
+            if (usedInTodos.isNotEmpty || usedInEvents.isNotEmpty) {
+              return s.undoCannotUsedTag(name);
+            }
             try {
               await tagRef.read(deleteTagProvider)(id);
               return null;
@@ -401,53 +455,24 @@ class _TagEditorState extends ConsumerState<_TagEditor> {
   }
 
   Future<void> _delete(Tag tag) async {
-    final s = context.r9s;
-    final confirmed = await r9Confirm(
-      context,
-      title: s.deleteTag,
-      body: s.tagDeleteBody(tag.name),
-      confirmLabel: s.delete,
-      danger: true,
-    );
-    if (!confirmed || !mounted) return;
-    final ds = context.r9;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final tagRef = r9CapturedContainer(context);
-    final before = tag;
     setState(() => _busy = true);
     try {
-      await ref.read(deleteTagProvider)(tag.id);
-      _clearDeletedTagFilter(ref, tag.id);
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      if (messenger == null) return;
-      r9UndoToastOn(
-        messenger,
-        ds,
-        s,
-        s.deletedTag(tag.name),
-        success: s.undoDone,
-        undo: () async {
-          final live = tagRef.read(tagsProvider).valueOrNull ?? const [];
-          if (live.any((row) => row.id == before.id)) {
-            return s.undoRestoreAgainDeleted(before.name);
-          }
-          try {
-            await tagRef.read(createTagProvider)(
-              name: before.name,
-              color: before.color,
-            );
-            return null;
-          } catch (error) {
-            return s.undoFailed('$error');
-          }
+      final deleted = await _deleteTagWithUndo(
+        context,
+        ref,
+        tag,
+        beforeToast: () {
+          if (mounted) Navigator.of(context).pop();
         },
       );
+      if (!deleted && mounted) {
+        setState(() => _busy = false);
+      }
     } catch (error) {
       debugPrint('settings: tag delete failed: $error');
       if (!mounted) return;
       setState(() => _busy = false);
-      r9Toast(context, s.error);
+      r9Toast(context, context.r9s.error);
     }
   }
 

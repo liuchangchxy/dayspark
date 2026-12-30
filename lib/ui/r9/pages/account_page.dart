@@ -66,16 +66,7 @@ class R9AccountPage extends ConsumerWidget {
                   ],
                 ),
         ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              // Prototype `.aux-in>*` clamps the account body to 640px.
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: const R9AccountSettings(),
-            ),
-          ),
-        ),
+        const Expanded(child: R9AccountSettings()),
       ],
     );
   }

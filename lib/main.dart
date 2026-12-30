@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppLifecycleState, Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +32,8 @@ import 'domain/providers/locale_provider.dart';
 import 'domain/providers/privacy_lock_provider.dart';
 import 'infrastructure/platform/alarm_service.dart';
 import 'infrastructure/platform/desktop_shell_service.dart';
+import 'infrastructure/platform/desktop_shell_service_windows.dart'
+    show WindowsDesktopShellService;
 import 'infrastructure/platform/home_widget_interactivity.dart';
 import 'infrastructure/platform/notification_service.dart';
 import 'ui/r9/desktop_capture.dart';
@@ -47,6 +49,21 @@ import 'ui/r9/privacy/privacy_lock_gate.dart';
 /// it.
 @pragma('vm:entry-point')
 Future<void> desktopWidgetMain(List<String> args) => runDesktopWidgetEntry(args);
+
+/// Handles the tray's "Add desktop widget" action. When the privacy lock is
+/// unresolved or locked, brings the main window forward to unlock instead of
+/// opening a new floating panel.
+Future<void> handleTrayAddDesktopWidget({
+  required PrivacyLockState lock,
+  required DesktopShellService desktopShell,
+  required Future<Object?> Function() addInstance,
+}) async {
+  if (!lock.initialized || (lock.enabled && lock.locked)) {
+    await desktopShell.showMainWindow();
+    return;
+  }
+  await addInstance();
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -146,13 +163,34 @@ void main() async {
       },
       onAddDesktopWidget: () {
         // P3-1: the tray's "Add desktop widget" adds one floating panel (or
-        // re-shows the next free slot) and turns the widget switch on.
-        final runtime = container.read(desktopWidgetRuntimeProvider);
-        unawaited(runtime.addInstance());
+        // re-shows the next free slot) and turns the widget switch on. When
+        // locked, wake the main window to unlock instead.
+        unawaited(
+          handleTrayAddDesktopWidget(
+            lock: container.read(privacyLockProvider),
+            desktopShell: desktopShell,
+            addInstance: () =>
+                container.read(desktopWidgetRuntimeProvider).addInstance(),
+          ),
+        );
+      },
+      onHideToTray: () async {
+        final lockNotifier = container.read(privacyLockProvider.notifier);
+        await lockNotifier.initialize(applySurfaces: false);
+        if (container.read(privacyLockProvider).enabled) {
+          await lockNotifier.onLifecycleChanged(AppLifecycleState.paused);
+        }
       },
       onQuit: shutdownCore,
     ),
   );
+  // Native tray labels are baked into the OS menu at setup time; rebuild them
+  // whenever the in-app language changes.
+  container.listen<Locale?>(localeProvider, (_, next) {
+    if (desktopShell is WindowsDesktopShellService) {
+      unawaited(desktopShell.refreshTrayLocale(locale: next));
+    }
+  });
   if (container.read(privacyLockProvider).enabled) {
     unawaited(container.read(privacyLockProvider.notifier).applySurfaces());
   }

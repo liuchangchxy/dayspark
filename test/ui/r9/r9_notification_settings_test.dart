@@ -12,6 +12,10 @@ import 'package:dayspark/ui/r9/shell.dart';
 import '../../support/fake_notification_os.dart';
 import '../../support/r9_harness.dart';
 
+import 'dart:async';
+
+import 'package:dayspark/domain/records/reminder_summary.dart';
+
 final class _FakeAppSettingsOpener implements AppSettingsOpener {
   int calls = 0;
   bool answer = true;
@@ -147,6 +151,99 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Scheduled through'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  r9TestWidgets('next ring shows loading copy while the schedule is read', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final pending = Completer<ReminderSummary?>();
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        initialQuery: const {'open': 'settings', 'section': 'notifications'},
+        overrides: [
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          reminderSummaryProvider.overrideWith((ref) => pending.future),
+        ],
+      );
+      await tester.pump();
+      final loading = find.byKey(const ValueKey('settings:next-ring-loading'));
+      expect(loading, findsOneWidget);
+      expect(find.text('Reading the reminder schedule…'), findsOneWidget);
+      expect(find.textContaining('Nothing scheduled yet'), findsNothing);
+
+      pending.complete(null);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings:next-ring-loading')),
+        findsNothing,
+      );
+      expect(find.textContaining('Nothing scheduled yet'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  r9TestWidgets('granted permission hides the request button on Android', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final os = FakeNotificationOs()..permission = R9NotificationPermission.granted;
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        initialQuery: const {'open': 'settings', 'section': 'notifications'},
+        overrides: [notificationServiceProvider.overrideWithValue(os)],
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings:request-notification-permission')),
+        findsNothing,
+      );
+      expect(find.text('Granted'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  r9TestWidgets('granted permission hides the request button on iOS', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      final os = FakeNotificationOs()..permission = R9NotificationPermission.granted;
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        initialQuery: const {'open': 'settings', 'section': 'notifications'},
+        overrides: [notificationServiceProvider.overrideWithValue(os)],
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings:request-notification-permission')),
+        findsNothing,
+      );
+
+      // Not granted yet on iOS still offers the request button.
+      final pendingOs = FakeNotificationOs()
+        ..permission = R9NotificationPermission.notGranted;
+      await pumpR9App(
+        tester,
+        locale: const Locale('en'),
+        initialQuery: const {'open': 'settings', 'section': 'notifications'},
+        overrides: [notificationServiceProvider.overrideWithValue(pendingOs)],
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings:request-notification-permission')),
+        findsOneWidget,
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

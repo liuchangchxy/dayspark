@@ -21,6 +21,8 @@ enum R9SettingsSection {
   tags,
   spaces,
   templates,
+  recurring,
+  account,
   data,
   notifications,
   privacy,
@@ -42,6 +44,8 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.tags => s.sectionTags,
     R9SettingsSection.spaces => s.sectionSpaces,
     R9SettingsSection.templates => s.sectionTemplates,
+    R9SettingsSection.recurring => s.meEntryRecurring,
+    R9SettingsSection.account => s.accountAndSync,
     R9SettingsSection.data => s.sectionData,
     R9SettingsSection.notifications => s.sectionNotificationsNav,
     R9SettingsSection.privacy => s.sectionPrivacy,
@@ -60,6 +64,8 @@ extension R9SettingsSectionNav on R9SettingsSection {
     R9SettingsSection.tags => Icons.sell_outlined,
     R9SettingsSection.spaces => Icons.workspaces_outline,
     R9SettingsSection.templates => Icons.bookmarks_outlined,
+    R9SettingsSection.recurring => R9Icons.repeat,
+    R9SettingsSection.account => Icons.sync_outlined,
     R9SettingsSection.data => Icons.inventory_2_outlined,
     R9SettingsSection.notifications => R9Icons.reminder,
     R9SettingsSection.privacy => Icons.lock_outline,
@@ -94,7 +100,7 @@ class R9SettingsScroll extends StatefulWidget {
   const R9SettingsScroll({
     super.key,
     required this.children,
-    this.maxWidth = 720,
+    this.maxWidth = 880,
   });
 
   final List<Widget> children;
@@ -168,7 +174,7 @@ class R9SettingsHeader extends StatelessWidget {
           ),
           const SizedBox(height: 5),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
+            constraints: const BoxConstraints(maxWidth: 640),
             child: Text(
               intro,
               style: R9Type.body.copyWith(
@@ -819,6 +825,9 @@ Future<bool> r9Confirm(
     builder: (ctx) {
       final ds = ctx.r9;
       final strings = ctx.r9s;
+      final size = MediaQuery.sizeOf(ctx);
+      final inset = MediaQuery.viewInsetsOf(ctx).bottom;
+      final maxHeight = (size.height - inset - 48.0).clamp(180.0, 640.0);
       return Dialog(
         backgroundColor: ds.surface,
         surfaceTintColor: Colors.transparent,
@@ -827,7 +836,7 @@ Future<bool> r9Confirm(
           borderRadius: BorderRadius.circular(ds.r(R9Size.r6)),
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
+          constraints: BoxConstraints(maxWidth: 440, maxHeight: maxHeight),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
             child: Column(
@@ -836,12 +845,16 @@ Future<bool> r9Confirm(
               children: [
                 Text(title, style: R9Type.sectionTitle.copyWith(color: ds.ink)),
                 const SizedBox(height: 8),
-                Text(
-                  body,
-                  style: R9Type.body.copyWith(
-                    fontSize: 13,
-                    color: ds.ink2,
-                    height: 1.6,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Text(
+                      body,
+                      style: R9Type.body.copyWith(
+                        fontSize: 13,
+                        color: ds.ink2,
+                        height: 1.6,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 18),

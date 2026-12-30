@@ -607,7 +607,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get login => 'Login';
 
   @override
-  String get register => 'Register';
+  String get register => 'Create server user';
 
   @override
   String get logout => 'Logout';
@@ -868,7 +868,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get general => 'General';
 
   @override
-  String get accountAndSync => 'Account & Sync';
+  String get accountAndSync => 'Sync';
 
   @override
   String get allDayLabel => 'All day';

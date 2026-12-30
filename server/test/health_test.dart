@@ -19,7 +19,8 @@ void main() {
     await app.close();
   });
 
-  test('GET /health returns ok and version', () async {
+  test('GET /health returns ok, version and closed registration by default',
+      () async {
     final response = await app.handler(Request('GET', _uri('/health')));
 
     expect(response.statusCode, 200);
@@ -27,9 +28,10 @@ void main() {
         jsonDecode(await response.readAsString()) as Map<String, dynamic>;
     expect(body['ok'], true);
     expect(body['version'], serverVersion);
+    expect(body['openRegister'], false);
   });
 
-  test('POST /health returns ok and version', () async {
+  test('POST /health returns ok, version and openRegister', () async {
     final response = await app.handler(Request('POST', _uri('/health')));
 
     expect(response.statusCode, 200);
@@ -37,6 +39,35 @@ void main() {
         jsonDecode(await response.readAsString()) as Map<String, dynamic>;
     expect(body['ok'], true);
     expect(body['version'], serverVersion);
+    expect(body['openRegister'], false);
+  });
+
+  group('openRegister reflects ALLOW_OPEN_REGISTER', () {
+    for (final entry in const [
+      ('0', false),
+      ('1', true),
+    ]) {
+      test('ALLOW_OPEN_REGISTER=${entry.$1} -> ${entry.$2}', () async {
+        final configured = AppServer(
+          Config.fromEnv({
+            'JWT_SECRET': 'test-secret',
+            'DB_PATH': ':memory:',
+            'PORT': '0',
+            'ALLOW_OPEN_REGISTER': entry.$1,
+          }),
+        );
+        addTearDown(configured.close);
+        final response =
+            await configured.handler(Request('GET', _uri('/health')));
+
+        expect(response.statusCode, 200);
+        final body =
+            jsonDecode(await response.readAsString()) as Map<String, dynamic>;
+        expect(body['ok'], true);
+        expect(body['version'], serverVersion);
+        expect(body['openRegister'], entry.$2);
+      });
+    }
   });
 
   test('unknown route returns 404 error envelope', () async {

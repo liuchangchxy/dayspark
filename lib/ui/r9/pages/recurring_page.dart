@@ -25,16 +25,27 @@ import 'editors.dart';
 /// existing CANCELLED status through [TodoWriter.updateTodo]; ending reuses
 /// [TodoSeriesWriter.endSeries] for to-dos and cuts the rule for events.
 class R9RecurringPage extends ConsumerStatefulWidget {
-  const R9RecurringPage({super.key});
+  const R9RecurringPage({super.key, this.embedded = false});
+
+  /// True when rendered inside the desktop Settings right pane, where the
+  /// Settings column already owns navigation and back.
+  final bool embedded;
 
   @override
   ConsumerState<R9RecurringPage> createState() => _R9RecurringPageState();
 }
 
 class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
+  final _scroll = ScrollController();
   bool _selecting = false;
   bool _busy = false;
   final Set<String> _selected = <String>{};
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   /// Evaluates "next occurrence" in five-minute buckets so the shell's 30s
   /// clock does not resubscribe the overview stream on every tick.
@@ -183,10 +194,13 @@ class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
 
   void _openDetail(RecurringSeriesItem item) {
     final workspace = ref.read(r9WorkspaceProvider.notifier);
+    final returnOverlay = widget.embedded
+        ? R9Overlay.settings
+        : R9Overlay.recurring;
     if (item.kind == RecurringKind.todo) {
-      workspace.openTodo(item.id, returnOverlay: R9Overlay.recurring);
+      workspace.openTodo(item.id, returnOverlay: returnOverlay);
     } else {
-      workspace.openEvent(item.id, returnOverlay: R9Overlay.recurring);
+      workspace.openEvent(item.id, returnOverlay: returnOverlay);
     }
   }
 
@@ -261,84 +275,142 @@ class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
           )
         : null;
 
-    final body = ListView(
-      padding: EdgeInsets.fromLTRB(
-        desktop ? 26 : 16,
-        desktop ? 18 : 12,
-        desktop ? 26 : 16,
-        28,
-      ),
-      children: [
-        Text(
-          s.intro,
-          style: R9Type.meta.copyWith(color: ds.muted, height: 1.55),
+    final body = Scrollbar(
+      controller: _scroll,
+      child: ListView(
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 30 : 16,
+          desktop ? 18 : 12,
+          desktop ? 30 : 16,
+          28,
         ),
-        if (async.hasError && overview.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              s.loadFailed,
-              style: R9Type.meta.copyWith(color: ds.danger),
+        children: [
+          Align(
+            alignment: widget.embedded
+                ? Alignment.topLeft
+                : Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.embedded && desktop) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            s.title,
+                            style: R9Type.sectionTitle.copyWith(
+                              fontSize: 23,
+                              color: ds.ink,
+                            ),
+                          ),
+                        ),
+                        if (selectAction != null) selectAction,
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                  ],
+                  Text(
+                    s.intro,
+                    style: R9Type.meta.copyWith(color: ds.muted, height: 1.55),
+                  ),
+                  if (async.hasError && overview.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Text(
+                        s.loadFailed,
+                        style: R9Type.meta.copyWith(color: ds.danger),
+                      ),
+                    )
+                  else if (async.isLoading && overview.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Text(
+                        s.loading,
+                        style: R9Type.meta.copyWith(color: ds.muted),
+                      ),
+                    )
+                  else if (overview.isEmpty)
+                    R9EmptyState(title: s.emptyTitle, body: s.emptyBody)
+                  else ...[
+                    ..._section(
+                      s.sectionActive,
+                      overview.active.toList(),
+                      overview,
+                      selectedKeys,
+                      l,
+                      s,
+                      now,
+                      calendars,
+                      spaces,
+                    ),
+                    ..._section(
+                      s.sectionPaused,
+                      overview.paused.toList(),
+                      overview,
+                      selectedKeys,
+                      l,
+                      s,
+                      now,
+                      calendars,
+                      spaces,
+                    ),
+                    ..._section(
+                      s.sectionReview,
+                      overview.needsReview.toList(),
+                      overview,
+                      selectedKeys,
+                      l,
+                      s,
+                      now,
+                      calendars,
+                      spaces,
+                    ),
+                    ..._section(
+                      s.sectionEnded,
+                      overview.ended.toList(),
+                      overview,
+                      selectedKeys,
+                      l,
+                      s,
+                      now,
+                      calendars,
+                      spaces,
+                    ),
+                  ],
+                ],
+              ),
             ),
-          )
-        else if (async.isLoading && overview.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              s.loading,
-              style: R9Type.meta.copyWith(color: ds.muted),
-            ),
-          )
-        else if (overview.isEmpty)
-          R9EmptyState(title: s.emptyTitle, body: s.emptyBody)
-        else ...[
-          ..._section(
-            s.sectionActive,
-            overview.active.toList(),
-            overview,
-            selectedKeys,
-            l,
-            s,
-            now,
-            calendars,
-            spaces,
-          ),
-          ..._section(
-            s.sectionPaused,
-            overview.paused.toList(),
-            overview,
-            selectedKeys,
-            l,
-            s,
-            now,
-            calendars,
-            spaces,
-          ),
-          ..._section(
-            s.sectionReview,
-            overview.needsReview.toList(),
-            overview,
-            selectedKeys,
-            l,
-            s,
-            now,
-            calendars,
-            spaces,
-          ),
-          ..._section(
-            s.sectionEnded,
-            overview.ended.toList(),
-            overview,
-            selectedKeys,
-            l,
-            s,
-            now,
-            calendars,
-            spaces,
           ),
         ],
-      ],
+      ),
     );
+
+    final batchBar = _selecting
+        ? _BatchBar(
+            selectedCount: selectedKeys.length,
+            selected: overview.items
+                .where((item) => selectedKeys.contains(item.key))
+                .toList(),
+            busy: _busy,
+            embedded: widget.embedded && desktop,
+            s: s,
+            onPause: () => _runBatch(overview, RecurringAction.pause),
+            onResume: () => _runBatch(overview, RecurringAction.resume),
+            onEnd: () => _runBatch(overview, RecurringAction.end),
+          )
+        : null;
+
+    if (widget.embedded && desktop) {
+      return Column(
+        children: [
+          Expanded(child: body),
+          if (batchBar != null) batchBar,
+        ],
+      );
+    }
 
     return Column(
       children: [
@@ -371,27 +443,8 @@ class _R9RecurringPageState extends ConsumerState<R9RecurringPage> {
                   ],
                 ),
         ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: body,
-            ),
-          ),
-        ),
-        if (_selecting)
-          _BatchBar(
-            selectedCount: selectedKeys.length,
-            selected: overview.items
-                .where((item) => selectedKeys.contains(item.key))
-                .toList(),
-            busy: _busy,
-            s: s,
-            onPause: () => _runBatch(overview, RecurringAction.pause),
-            onResume: () => _runBatch(overview, RecurringAction.resume),
-            onEnd: () => _runBatch(overview, RecurringAction.end),
-          ),
+        Expanded(child: body),
+        if (batchBar != null) batchBar,
       ],
     );
   }
@@ -707,6 +760,7 @@ class _BatchBar extends StatelessWidget {
     required this.selectedCount,
     required this.selected,
     required this.busy,
+    this.embedded = false,
     required this.s,
     required this.onPause,
     required this.onResume,
@@ -716,6 +770,7 @@ class _BatchBar extends StatelessWidget {
   final int selectedCount;
   final List<RecurringSeriesItem> selected;
   final bool busy;
+  final bool embedded;
   final R9RecurringStrings s;
   final VoidCallback onPause;
   final VoidCallback onResume;
@@ -729,15 +784,15 @@ class _BatchBar extends StatelessWidget {
     final canResume = hasSelection && selected.every((item) => item.canResume);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      padding: EdgeInsets.fromLTRB(embedded ? 30 : 16, 10, embedded ? 30 : 16, 12),
       decoration: BoxDecoration(
         color: ds.surface,
         border: Border(top: BorderSide(color: ds.line)),
       ),
       child: Align(
-        alignment: Alignment.center,
+        alignment: embedded ? Alignment.centerLeft : Alignment.center,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: const BoxConstraints(maxWidth: 960),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,

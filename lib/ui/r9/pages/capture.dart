@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart' show DsColors;
+import '../../../domain/providers/events_provider.dart';
 import '../../../domain/providers/home_widget_provider.dart';
 import '../../../domain/providers/shortcuts_provider.dart';
+import '../../../domain/providers/todos_provider.dart';
 import '../../../infrastructure/platform/desktop_shell_service.dart';
+import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
 import '../composer_draft.dart';
 import '../composer_submit.dart';
@@ -14,8 +17,10 @@ import '../feedback.dart';
 import '../format.dart';
 import '../inline_tag_row.dart';
 import '../primitives.dart';
+import '../state.dart';
 import '../tokens.dart';
 import '../voice_input.dart';
+import 'settings/settings_common.dart';
 
 /// R12 §6.8 L0 极速捕获. It is a deliberately minimal projection of the one
 /// Draft: a read-only landing label, one focused title field, an optional NLP
@@ -45,6 +50,7 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
   final _titleFocus = FocusNode();
   bool _submitting = false;
   bool _voiceHint = false;
+  bool _noCalendarError = false;
   String? _error;
   String? _syncedTitle;
 
@@ -574,13 +580,17 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                foregroundColor: ds.danger,
+                foregroundColor: _noCalendarError ? ds.primary : ds.danger,
               ),
-              onPressed: _submitting ? null : _submit,
+              onPressed: _noCalendarError
+                  ? _openCalendarSettings
+                  : (_submitting ? null : _submit),
               child: Text(
-                r9s.retry,
+                _noCalendarError
+                    ? R9EditorStrings.of(context).manageCalendars
+                    : r9s.retry,
                 style: R9Type.meta.copyWith(
-                  color: ds.danger,
+                  color: _noCalendarError ? ds.primary : ds.danger,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -637,6 +647,15 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
 
   void _cancel() => cancelR9Capture(ref);
 
+  void _openCalendarSettings() {
+    final workspace = ref.read(r9WorkspaceProvider.notifier);
+    cancelR9Capture(ref);
+    workspace.openOverlay(
+      R9Overlay.settings,
+      settingsSection: R9SettingsSection.calendar.name,
+    );
+  }
+
   /// Upgrades L0 to L1 on the same Draft without touching the title or the
   /// NLP suggestions (R12 §6.8 clause 8).
   void _upgrade() {
@@ -671,8 +690,15 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
     setState(() {
       _submitting = true;
       _error = null;
+      _noCalendarError = false;
     });
     final updateWidget = ref.read(updateHomeWidgetProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final workspace = ref.read(r9WorkspaceProvider.notifier);
+    final deleteTodo = ref.read(deleteTodoProvider);
+    final deleteEvent = ref.read(deleteEventProvider);
+    final editorStrings = R9EditorStrings.of(context);
+    final undoLabel = editorStrings.undo;
     try {
       final result = await submitR9ComposerDraft(
         context: context,
@@ -683,29 +709,85 @@ class _R9CaptureSurfaceState extends ConsumerState<R9CaptureSurface> {
       final failure = result.failure;
       switch (failure) {
         case null:
+          final created = result.created!;
           // A successful L0 closes immediately and refreshes widgets; it never
           // jumps into the full Composer.
           ref.read(r9ComposerProvider.notifier).close();
           ref.read(r9ComposerOpenProvider.notifier).state = false;
           unawaited(updateWidget());
+          final message = created.planDropped
+              ? '${r9s.added(created.title)} · ${r9s.planOutsideRule}'
+              : r9s.added(created.title);
+          messenger?.hideCurrentSnackBar();
+          messenger?.showR9SnackBar(
+            SnackBar(
+              content: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Expanded(child: Text(message)),
+                  TextButton(
+                    onPressed: () => created.isTodo
+                        ? deleteTodo(created.id)
+                        : deleteEvent(created.id),
+                    child: Text(undoLabel),
+                  ),
+                  TextButton(
+                    onPressed: () => created.isTodo
+                        ? workspace.openTodo(created.id)
+                        : workspace.openEvent(created.id),
+                    child: Text(r9s.viewAction),
+                  ),
+                ],
+              ),
+              showCloseIcon: true,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 6),
+            ),
+          );
         case R9ComposerSubmitFailure.titleRequired:
           _toast(context, r9s.composerTitleRequired);
           _titleFocus.requestFocus();
         case R9ComposerSubmitFailure.noCalendar:
-          setState(() => _error = r9s.noCalendarYet);
+          setState(() {
+            _noCalendarError = true;
+            _error = r9s.noCalendarYet;
+          });
         case R9ComposerSubmitFailure.eventEndAfterStart:
           setState(() => _error = r9s.eventEndAfterStart);
         case R9ComposerSubmitFailure.reminderInPast:
           setState(() => _error = r9s.reminderInPast);
+        case R9ComposerSubmitFailure.invalidRecurrence:
+          setState(() => _error = editorStrings.invalidRecurrenceAdjust);
         case R9ComposerSubmitFailure.cancelled:
           break;
         case R9ComposerSubmitFailure.writeFailed:
           // Failure keeps the draft/input intact and offers an inline retry.
-          setState(() => _error = r9s.saveFailedRetry);
+          final err = result.error;
+          final msg =
+              _captureDomainError(editorStrings, err) ?? r9s.saveFailedRetry;
+          setState(() => _error = msg);
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  String? _captureDomainError(R9EditorStrings l, Object? error) {
+    if (error is ArgumentError) {
+      final msg = '${error.message ?? error}';
+      if (msg.contains('startDate cannot be after dueDate')) {
+        return l.startAfterDuePeriod;
+      }
+      if (msg.contains("subtask must stay in its parent's space")) {
+        return l.subtaskParentSpaceError;
+      }
+    } else if (error is StateError) {
+      final msg = error.message;
+      if (msg.contains('Recurring Todo creation requires')) {
+        return l.incompleteRecurrenceFullEditor;
+      }
+    }
+    return null;
   }
 
   void _toast(BuildContext context, String message) {

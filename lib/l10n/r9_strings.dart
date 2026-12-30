@@ -122,7 +122,7 @@ class R9Strings {
   String get newShortcut => zh ? '按 N 新建' : 'Press N to create';
   String get toggleTheme => zh ? '切换深浅主题' : 'Toggle light / dark';
   String get aiAssistant => zh ? 'AI 助手' : 'AI assistant';
-  String get accountAndSync => zh ? '账号与同步' : 'Account & sync';
+  String get accountAndSync => zh ? '同步' : 'Sync';
   String get accountMenu => zh ? '账号与更多' : 'Account and more';
   String minutes(int value) => zh ? '$value 分钟' : '$value min';
   String overdueDays(int days) => zh ? '逾期 $days 天' : 'Overdue $days d';
@@ -531,8 +531,8 @@ class R9Strings {
 
   // ── AI ───────────────────────────────────────────────────────────────────
   String get aiIntro => zh
-      ? '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥只保存在本机安全存储里。'
-      : 'Connect an OpenAI-compatible Chat Completions API. The key stays in this device’s secure storage.';
+      ? '连接一个 OpenAI 兼容的 Chat Completions 接口。密钥加密保存在本机系统安全存储中，发起请求时作为鉴权头发送到你配置的接口地址。'
+      : 'Connect an OpenAI-compatible Chat Completions API. The key is kept in this device’s secure storage and is sent as an Authorization header to the endpoint you configure when a request is made.';
   String currentConfig(String baseUrl, String model) =>
       zh ? '当前：$baseUrl · $model' : 'Current: $baseUrl · $model';
   String get model => zh ? '模型' : 'Model';
@@ -558,6 +558,38 @@ class R9Strings {
   String get emailExists =>
       zh ? '这个邮箱已经注册过了。' : 'That email is already registered.';
   String get invalidCredentials => zh ? '邮箱或密码不对。' : 'Wrong email or password.';
+  String get spaces => zh ? '空间' : 'Spaces';
+  String get spaceFilterPersonal => zh ? '个人' : 'Personal';
+  String get spaceFilterShared => zh ? '共享' : 'Shared';
+  String get keepOneCalendarVisible => zh
+      ? '至少需要保留一个可见日历'
+      : 'At least one calendar must stay visible.';
+  String get allocationNoLongerActive => zh
+      ? '该计划已不再处于有效状态。'
+      : 'This planned block is no longer active.';
+  String get allocationUnresolvedOccurrence => zh
+      ? '该计划关联的重复实例无效，无法移动。'
+      : 'This planned block refers to an unresolved occurrence.';
+  String get recurringScheduleNeedsOccurrence => zh
+      ? '重复待办必须先选择具体实例后再安排。'
+      : 'Select a specific occurrence before scheduling a recurring to-do.';
+  String get occurrenceNotInSeries => zh
+      ? '所选实例不属于当前重复系列。'
+      : 'That occurrence does not belong to the current series.';
+  String get someCalendarsHiddenTitle =>
+      zh ? '当前有已隐藏的日历' : 'Some calendars are hidden';
+  String get calendarHiddenAgendaBody => zh
+      ? '这天的部分安排可能位于已隐藏的日历中，可在顶部筛选中重新显示。'
+      : 'Some items for this day may be in hidden calendars. Re-enable them in the calendar filter.';
+  String get todayHiddenTimelineNote => zh
+      ? '部分日程或计划位于已隐藏的日历中'
+      : 'Some items are in hidden calendars';
+  String get todayHiddenDueEmpty => zh
+      ? '今天没有可见的截止待办（部分日历已隐藏）'
+      : 'No visible due to-dos today (some calendars are hidden)';
+  String get todayHiddenTimelineBody => zh
+      ? '今天的安排位于已隐藏的日历中，可在日历筛选中重新显示。'
+      : 'Today’s scheduled items belong to hidden calendars. Re-enable them in Calendar filters.';
 }
 
 /// Process-wide accessor: the table is stateless and reads [R9Locale] live.

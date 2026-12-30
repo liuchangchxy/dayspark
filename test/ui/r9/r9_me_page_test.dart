@@ -118,9 +118,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ACCOUNT & SERVICES'), findsOneWidget);
 
-    await tester.tap(find.text('Account & sync').first);
+    await tester.tap(find.text('Sync').first);
     await tester.pumpAndSettle();
-    expect(find.text('Account & sync'), findsWidgets);
+    expect(find.text('Sync'), findsWidgets);
     expect(find.text('Server'), findsOneWidget);
   });
 

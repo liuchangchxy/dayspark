@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, debugPrint, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dayspark/core/security/biometric_authenticator.dart';
 import 'package:dayspark/core/security/pin_hasher.dart';
@@ -11,6 +12,11 @@ import 'package:dayspark/core/security/privacy_lock_store.dart';
 import 'package:dayspark/core/security/privacy_screen_security.dart';
 import 'package:dayspark/domain/providers/home_widget_provider.dart';
 import 'package:dayspark/domain/providers/record_bus_provider.dart';
+
+/// Preference key enabling immediate lock when a desktop window becomes
+/// `AppLifecycleState.hidden` (default `false` so minimizing/hiding doesn't
+/// lock unexpectedly unless opted in).
+const String privacyLockOnHiddenPrefKey = 'privacy_lock_on_hidden';
 
 /// Reasons the lock flow can fail, mapped to localized copy in the UI.
 enum PrivacyLockError {
@@ -29,6 +35,7 @@ class PrivacyLockState {
     this.biometricAvailable = false,
     this.authenticating = false,
     this.showAppSwitcherCover = false,
+    this.lockOnHidden = false,
     this.error,
   });
 
@@ -39,6 +46,7 @@ class PrivacyLockState {
   final bool biometricAvailable;
   final bool authenticating;
   final bool showAppSwitcherCover;
+  final bool lockOnHidden;
   final PrivacyLockError? error;
 
   static const Object _unset = Object();
@@ -51,6 +59,7 @@ class PrivacyLockState {
     bool? biometricAvailable,
     bool? authenticating,
     bool? showAppSwitcherCover,
+    bool? lockOnHidden,
     Object? error = _unset,
   }) {
     return PrivacyLockState(
@@ -61,6 +70,7 @@ class PrivacyLockState {
       biometricAvailable: biometricAvailable ?? this.biometricAvailable,
       authenticating: authenticating ?? this.authenticating,
       showAppSwitcherCover: showAppSwitcherCover ?? this.showAppSwitcherCover,
+      lockOnHidden: lockOnHidden ?? this.lockOnHidden,
       error: identical(error, _unset) ? this.error : error as PrivacyLockError?,
     );
   }
@@ -147,7 +157,10 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
     var locked = false;
     var biometricEnabled = false;
     var biometricAvailable = false;
+    var lockOnHidden = false;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      lockOnHidden = prefs.getBool(privacyLockOnHiddenPrefKey) ?? false;
       enabled = await _store.isEnabled();
       final hasPin = enabled ? await _store.hasPin() : false;
       if (enabled && !hasPin) {
@@ -173,6 +186,7 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
       locked: locked,
       biometricEnabled: biometricEnabled,
       biometricAvailable: biometricAvailable,
+      lockOnHidden: lockOnHidden,
     );
     if (enabled) {
       await _screenSecurity.setEnabled(true);
@@ -194,6 +208,29 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
     await completer.future;
   }
 
+  /// Immediately locks the app if privacy lock is enabled. Safe no-op when
+  /// disabled. Shows the interactive lock screen directly rather than an
+  /// app-switcher cover so desktop/manual locks prompt for unlock immediately.
+  Future<void> lockNow() async {
+    await initialize();
+    if (!state.enabled) return;
+    _pausedDuringAuthentication = false;
+    await _lock(showCover: false);
+  }
+
+  /// Persists whether desktop `AppLifecycleState.hidden` locks immediately
+  /// when privacy lock is enabled.
+  Future<void> setLockOnHidden(bool enabled) async {
+    await initialize();
+    final prefs = await SharedPreferences.getInstance();
+    if (enabled) {
+      await prefs.setBool(privacyLockOnHiddenPrefKey, true);
+    } else {
+      await prefs.remove(privacyLockOnHiddenPrefKey);
+    }
+    state = state.copyWith(lockOnHidden: enabled);
+  }
+
   Future<void> onLifecycleChanged(AppLifecycleState lifecycle) async {
     if (!state.initialized) return;
     if (lifecycle == AppLifecycleState.resumed) {
@@ -208,11 +245,24 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
     final coverInAppSwitcher =
         defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS;
+    final isDesktop =
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux;
     switch (lifecycle) {
       case AppLifecycleState.inactive:
+        if (coverInAppSwitcher) {
+          state = state.copyWith(showAppSwitcherCover: true);
+        }
       case AppLifecycleState.hidden:
         if (coverInAppSwitcher) {
           state = state.copyWith(showAppSwitcherCover: true);
+        } else if (isDesktop && state.lockOnHidden) {
+          if (state.authenticating) {
+            _pausedDuringAuthentication = true;
+          } else if (!state.locked) {
+            await _lock(showCover: false);
+          }
         }
       case AppLifecycleState.paused:
         if (coverInAppSwitcher) {
@@ -221,7 +271,7 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
         if (state.authenticating) {
           _pausedDuringAuthentication = true;
         } else if (state.enabled && !state.locked) {
-          await _lock();
+          await _lock(showCover: coverInAppSwitcher);
         }
       case AppLifecycleState.resumed:
         break;
@@ -232,10 +282,15 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
         if (state.authenticating) {
           _pausedDuringAuthentication = true;
         } else if (state.enabled && !state.locked) {
-          await _lock();
+          await _lock(showCover: coverInAppSwitcher);
         }
     }
   }
+
+  /// Locks immediately when privacy lock is enabled (no-op otherwise).
+  /// Delegates to [lockNow] so manual locks show the interactive lock screen
+  /// directly without an intermediate app-switcher cover frame.
+  Future<void> lock() => lockNow();
 
   void clearError() {
     if (state.error == null) return;
@@ -430,13 +485,14 @@ class PrivacyLockNotifier extends Notifier<PrivacyLockState> {
     }
   }
 
-  Future<void> _lock() async {
+  Future<void> _lock({bool showCover = true}) async {
     if (!state.enabled) return;
     final changed = !state.locked;
     await _store.setLocked(true);
     state = state.copyWith(
       locked: true,
-      showAppSwitcherCover: true,
+      authenticating: false,
+      showAppSwitcherCover: showCover,
       error: null,
     );
     if (changed) {

@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../primitives.dart';
 import '../state.dart';
 import '../tokens.dart';
+import 'recurring_page.dart';
 import 'settings/about_settings.dart';
+import 'settings/account_settings.dart';
 import 'settings/ai_settings.dart';
 import 'settings/appearance_settings.dart';
 import 'settings/calendar_settings.dart';
@@ -67,22 +69,6 @@ class R9SettingsPage extends ConsumerWidget {
   }
 
   void _select(WidgetRef ref, R9SettingsSection section) {
-    // Stats and the system calendar are auxiliary pages of their own (the same
-    // overlays Me opens), not Settings bodies; selecting them leaves Settings.
-    switch (section) {
-      case R9SettingsSection.stats:
-        ref
-            .read(r9WorkspaceProvider.notifier)
-            .openOverlay(R9Overlay.stats, pushCurrent: true);
-        return;
-      case R9SettingsSection.systemCalendar:
-        ref
-            .read(r9WorkspaceProvider.notifier)
-            .openOverlay(R9Overlay.systemCalendar, pushCurrent: true);
-        return;
-      default:
-        break;
-    }
     // Selecting AI from the desktop Settings column is a primary-section move,
     // not the assistant page's "configure" sub-page; back/Esc must close
     // Settings instead of jumping to the assistant.
@@ -156,23 +142,17 @@ class R9SettingsPage extends ConsumerWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(width: 212, child: _nav(context, ref, section)),
+        SizedBox(width: 220, child: _nav(context, ref, section)),
         Container(width: 1, color: ds.line),
         Expanded(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!section.inPrimaryNav) _crumb(context, ref, section),
-              Expanded(
-                // base.css `.set-inner { max-width: 620px }`: the settings
-                // column reads as a compact document, not a full-width table.
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 620),
-                    child: _sectionBody(ref, section),
-                  ),
-                ),
-              ),
+              // Keep the right pane full width so each section's Scrollbar
+              // hugs the window edge and wheel events work across the entire
+              // pane. Individual sections cap their inner readable measure.
+              Expanded(child: _sectionBody(ref, section)),
             ],
           ),
         ),
@@ -199,14 +179,21 @@ class R9SettingsPage extends ConsumerWidget {
               ),
             ),
           ),
-          for (final item in R9SettingsSection.values)
-            if (item.inPrimaryNav)
-              _NavItem(
-                section: item,
-                selected: section == item,
-                onTap: () => _select(ref, item),
-              ),
-          const Spacer(),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                for (final item in R9SettingsSection.values)
+                  if (item.inPrimaryNav)
+                    _NavItem(
+                      section: item,
+                      selected: section == item,
+                      onTap: () => _select(ref, item),
+                    ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
           Container(height: 1, color: ds.lineSoft),
           const SizedBox(height: 10),
           _NavItem(
@@ -263,6 +250,10 @@ class R9SettingsPage extends ConsumerWidget {
         return const R9SpaceSettings();
       case R9SettingsSection.templates:
         return const R9TemplateSettingsPage();
+      case R9SettingsSection.recurring:
+        return const R9RecurringPage(embedded: true);
+      case R9SettingsSection.account:
+        return const R9AccountSettings();
       case R9SettingsSection.data:
         return const R9DataSettings();
       case R9SettingsSection.notifications:
@@ -274,9 +265,9 @@ class R9SettingsPage extends ConsumerWidget {
       case R9SettingsSection.about:
         return const R9AboutSettings();
       case R9SettingsSection.stats:
-        return const R9StatsPage();
+        return const R9StatsPage(embedded: true);
       case R9SettingsSection.systemCalendar:
-        return const R9SystemCalendarPage();
+        return const R9SystemCalendarPage(embedded: true);
       case R9SettingsSection.ai:
         return const R9AiSettings();
     }

@@ -360,6 +360,52 @@ void main() {
       await notifier().onLifecycleChanged(AppLifecycleState.paused);
       expect(state().locked, isTrue);
     });
+
+    test('desktop hidden locks immediately when lockOnHidden is enabled', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      setUpState();
+      await notifier().initialize();
+      expect(await notifier().enable(pin: _pin), isTrue);
+      await notifier().setLockOnHidden(true);
+      expect(state().lockOnHidden, isTrue);
+      final baseReconciles = surfaces.reconciles;
+
+      await notifier().onLifecycleChanged(AppLifecycleState.hidden);
+      expect(state().locked, isTrue);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(await store.isLocked(), isTrue);
+      expect(surfaces.reconciles, baseReconciles + 1);
+    });
+
+    test('lockNow locks only when enabled and notifies without switcher cover', () async {
+      setUpState();
+      await notifier().initialize();
+      final states = <PrivacyLockState>[];
+      container.listen<PrivacyLockState>(
+        privacyLockProvider,
+        (_, next) => states.add(next),
+      );
+
+      // Disabled: no-op.
+      await notifier().lockNow();
+      expect(state().locked, isFalse);
+      expect(surfaces.reconciles, 0);
+      expect(states, isEmpty);
+
+      // Enabled: locks immediately with interactive lock screen (no cover).
+      expect(await notifier().enable(pin: _pin), isTrue);
+      final baseReconciles = surfaces.reconciles;
+      await notifier().lockNow();
+      expect(state().locked, isTrue);
+      expect(state().showAppSwitcherCover, isFalse);
+      expect(await store.isLocked(), isTrue);
+      expect(surfaces.reconciles, baseReconciles + 1);
+      expect(states.last.locked, isTrue);
+
+      // Calling lockNow again while already locked does not re-run surfaces.
+      await notifier().lockNow();
+      expect(surfaces.reconciles, baseReconciles + 1);
+    });
   });
 
   group('enable / change / disable', () {

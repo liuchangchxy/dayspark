@@ -64,6 +64,7 @@ class WidgetUiStrings {
   const WidgetUiStrings({
     required this.locale,
     required this.today,
+    required this.todos,
     required this.inbox,
     required this.all,
     required this.noTodos,
@@ -95,6 +96,7 @@ class WidgetUiStrings {
 
   final String locale;
   final String today;
+  final String todos;
   final String inbox;
   final String all;
   final String noTodos;
@@ -126,6 +128,7 @@ class WidgetUiStrings {
   Map<String, Object?> toBlock() => {
     'locale': locale,
     'today': today,
+    'todos': todos,
     'inbox': inbox,
     'all': all,
     'noTodos': noTodos,
@@ -194,6 +197,28 @@ class HomeWidgetService {
 
     try {
       final effectiveNow = now ?? DateTime.now();
+      final isLocked = locked ?? await const PrivacyLockStore().isLocked();
+
+      if (isLocked) {
+        // Never mutate business data or consume queued widget commands while
+        // the app is locked; keep commands queued until unlocked and write a
+        // content-free locked placeholder snapshot.
+        final installed = await hasInstalledWidgets();
+        final ui = await loadWidgetUiStrings();
+        final theme = await resolveWidgetTheme();
+        final snapshot = buildSnapshot(
+          generatedAt: effectiveNow,
+          action: const <String, Object?>{},
+          todos: const <String, Object?>{},
+          month: const <String, Object?>{},
+          ui: ui,
+          theme: theme,
+          locked: true,
+        );
+        await HomeWidget.saveWidgetData(snapshotKey, jsonEncode(snapshot));
+        if (installed) await refreshNativeWidgets();
+        return;
+      }
 
       final transport =
           commandTransport ?? const PlatformWidgetCommandTransport();
@@ -247,24 +272,6 @@ class HomeWidgetService {
       // instance it has no recipient, and each one re-parses the blob and
       // rebuilds RemoteViews on the launcher's main thread.
       final installed = await hasInstalledWidgets();
-      final isLocked = locked ?? await const PrivacyLockStore().isLocked();
-
-      if (isLocked) {
-        final ui = await loadWidgetUiStrings();
-        final theme = await resolveWidgetTheme();
-        final snapshot = buildSnapshot(
-          generatedAt: effectiveNow,
-          action: const <String, Object?>{},
-          todos: const <String, Object?>{},
-          month: const <String, Object?>{},
-          ui: ui,
-          theme: theme,
-          locked: true,
-        );
-        await HomeWidget.saveWidgetData(snapshotKey, jsonEncode(snapshot));
-        if (installed) await refreshNativeWidgets();
-        return;
-      }
 
       final calendarColors = {
         for (final row in await db.select(db.calendars).get())
@@ -959,6 +966,7 @@ class HomeWidgetService {
     return WidgetUiStrings(
       locale: resolved.toLanguageTag(),
       today: l.today,
+      todos: l.todos,
       inbox: l.inbox,
       all: l.widgetAll,
       noTodos: l.widgetNoTodos,

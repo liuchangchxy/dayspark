@@ -919,6 +919,7 @@ void main() {
       );
       expect(en.locale, 'en');
       expect(en.today, 'Today');
+      expect(en.todos, 'Tasks');
       expect(en.inbox, 'Unplanned');
       expect(en.all, 'All');
       expect(en.completedCount, '{n} completed');
@@ -930,6 +931,7 @@ void main() {
       );
       expect(zh.locale, 'zh');
       expect(zh.today, '今天');
+      expect(zh.todos, '待办');
       expect(zh.inbox, '未安排');
       expect(zh.all, '全部');
       expect(zh.completedCount, '已完成 {n}');

@@ -106,12 +106,23 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
     final showsApplePermission =
         available &&
         (platform == TargetPlatform.iOS || platform == TargetPlatform.macOS);
-    final permission = ref.watch(r9NotificationPermissionProvider).valueOrNull;
-    final showsAndroidPermission =
-        showsAlarm &&
-        platform == TargetPlatform.android &&
+    final permissionAsync = ref.watch(r9NotificationPermissionProvider);
+    final permission = permissionAsync.valueOrNull;
+    // The request button only appears for a known, not-yet-granted state:
+    // while the permission is loading it stays hidden, and Apple platforms
+    // report `granted` once authorized so the button disappears there too.
+    final showsAppleRequest =
+        showsApplePermission &&
+        permission != null &&
         permission != R9NotificationPermission.granted &&
         permission != R9NotificationPermission.systemManaged;
+    final showsAndroidRequest =
+        showsAlarm &&
+        platform == TargetPlatform.android &&
+        permission != null &&
+        permission != R9NotificationPermission.granted &&
+        permission != R9NotificationPermission.systemManaged;
+    final showsRequestButton = showsAppleRequest || showsAndroidRequest;
     final showsExactAlarm = available && platform == TargetPlatform.android;
     final canExact = showsExactAlarm
         ? ref.watch(r9CanScheduleExactProvider).valueOrNull
@@ -150,7 +161,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
             ),
           ],
         ),
-        if (showsApplePermission || showsAndroidPermission)
+        if (showsRequestButton)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Align(
@@ -162,7 +173,7 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
               ),
             ),
           ),
-        if ((showsApplePermission || showsAndroidPermission) &&
+        if ((showsApplePermission || showsAlarm) &&
             permission == R9NotificationPermission.notGranted) ...[
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -268,6 +279,15 @@ class _R9NotificationSettingsState extends ConsumerState<R9NotificationSettings>
           s.nextRingError,
           style: R9Type.fieldValue.copyWith(color: ds.danger),
         ),
+      );
+    } else if (summary.isLoading && !summary.hasValue) {
+      // Loading is not "nothing scheduled": read the schedule before saying so.
+      content = R9Field(
+        key: const ValueKey('settings:next-ring-loading'),
+        label: s.nextRingLabel,
+        value: s.nextRingLoading,
+        mutedValue: true,
+        wrapValue: true,
       );
     } else if (summary.valueOrNull == null) {
       content = R9Field(
