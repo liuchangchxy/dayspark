@@ -23,6 +23,8 @@ constexpr double kMinLogicalWidth = 260;
 constexpr double kMinLogicalHeight = 200;
 constexpr double kMaxLogicalWidth = 720;
 constexpr double kMaxLogicalHeight = 960;
+constexpr int kMinOpacityPercent = 25;
+constexpr int kMaxOpacityPercent = 100;
 
 bool g_widget_class_registered = false;
 
@@ -119,6 +121,23 @@ WPARAM ResizeHitCode(const std::string& edge) {
   return HTBOTTOMRIGHT;
 }
 
+int ClampOpacityPercent(int value) {
+  return std::max(kMinOpacityPercent, std::min(kMaxOpacityPercent, value));
+}
+
+int MapInt(const flutter::EncodableMap& map, const char* key, int fallback) {
+  const auto* value = MapValue(map, key);
+  if (value == nullptr) return fallback;
+  if (const int32_t* int_value = std::get_if<int32_t>(value)) return *int_value;
+  if (const int64_t* long_value = std::get_if<int64_t>(value)) {
+    return static_cast<int>(*long_value);
+  }
+  if (const double* number = std::get_if<double>(value)) {
+    return static_cast<int>(*number);
+  }
+  return fallback;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -154,6 +173,7 @@ bool DesktopWidgetWindow::CreateWindowAndEngine() {
   if (hwnd_ == nullptr) return false;
 
   dpi_ = FlutterDesktopGetDpiForHWND(hwnd_);
+  ApplyOpacity();
 
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint(kEntrypoint);
@@ -260,6 +280,51 @@ void DesktopWidgetWindow::SetLocked(bool locked) {
   SendState();
 }
 
+void DesktopWidgetWindow::ApplyOpacity() {
+  if (hwnd_ == nullptr) return;
+  const LONG_PTR style = ::GetWindowLongPtr(hwnd_, GWL_EXSTYLE);
+  if (opacity_percent_ >= kMaxOpacityPercent) {
+    if ((style & WS_EX_LAYERED) != 0) {
+      ::SetWindowLongPtr(hwnd_, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
+      ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                         SWP_FRAMECHANGED);
+    }
+    return;
+  }
+  if ((style & WS_EX_LAYERED) == 0) {
+    ::SetWindowLongPtr(hwnd_, GWL_EXSTYLE, style | WS_EX_LAYERED);
+  }
+  // LWA_ALPHA modulates the whole window (including Flutter's child view)
+  // without needing UpdateLayeredWindow / per-frame bitmap redraws.
+  const BYTE alpha = static_cast<BYTE>(
+      (opacity_percent_ * 255 + kMaxOpacityPercent / 2) / kMaxOpacityPercent);
+  ::SetLayeredWindowAttributes(hwnd_, 0, alpha, LWA_ALPHA);
+}
+
+void DesktopWidgetWindow::SetOpacity(int percent, bool notify_host) {
+  const int next = ClampOpacityPercent(percent);
+  if (next == opacity_percent_) {
+    if (notify_host) {
+      NotifyHost("onOpacityChanged", {
+        {flutter::EncodableValue("id"), flutter::EncodableValue(id_)},
+        {flutter::EncodableValue("opacityPercent"),
+         flutter::EncodableValue(opacity_percent_)},
+      });
+    }
+    return;
+  }
+  opacity_percent_ = next;
+  ApplyOpacity();
+  if (notify_host) {
+    NotifyHost("onOpacityChanged", {
+      {flutter::EncodableValue("id"), flutter::EncodableValue(id_)},
+      {flutter::EncodableValue("opacityPercent"),
+       flutter::EncodableValue(opacity_percent_)},
+    });
+  }
+}
+
 void DesktopWidgetWindow::Refresh() {
   InvokeWidget("refresh", {});
 }
@@ -353,6 +418,14 @@ void DesktopWidgetWindow::OnWidgetCall(
   if (method == "setAlwaysOnTop") {
     const bool value = args != nullptr && MapBool(*args, "value", true);
     SetAlwaysOnTop(value, true);
+    result->Success();
+    return;
+  }
+  if (method == "setOpacity") {
+    const int percent = args == nullptr
+                            ? kMaxOpacityPercent
+                            : MapInt(*args, "opacityPercent", kMaxOpacityPercent);
+    SetOpacity(percent, true);
     result->Success();
     return;
   }
@@ -538,6 +611,8 @@ void DesktopWidgetManager::OnHostCall(
     const double height = MapDouble(*args, "height", 420);
     const bool always_on_top = MapBool(*args, "alwaysOnTop", true);
     locked_ = MapBool(*args, "locked", locked_);
+    opacity_percent_ = ClampOpacityPercent(
+        MapInt(*args, "opacityPercent", opacity_percent_));
 
     auto it = windows_.find(id);
     if (it == windows_.end()) {
@@ -549,6 +624,7 @@ void DesktopWidgetManager::OnHostCall(
       it = windows_.emplace(id, std::move(window)).first;
     }
     it->second->SetLocked(locked_);
+    it->second->SetOpacity(opacity_percent_, false);
     const bool ok = it->second->ShowAt(x, y, width, height, always_on_top,
                                        locked_);
     if (!ok) {
@@ -586,6 +662,17 @@ void DesktopWidgetManager::OnHostCall(
       entry.second->SetLocked(locked_);
     }
     result->Success();
+    return;
+  }
+  if (method == "setOpacity") {
+    const int percent = args == nullptr
+                            ? kMaxOpacityPercent
+                            : MapInt(*args, "opacityPercent", kMaxOpacityPercent);
+    opacity_percent_ = ClampOpacityPercent(percent);
+    for (auto& entry : windows_) {
+      entry.second->SetOpacity(opacity_percent_, true);
+    }
+    result->Success(flutter::EncodableValue(opacity_percent_));
     return;
   }
   if (method == "refresh") {

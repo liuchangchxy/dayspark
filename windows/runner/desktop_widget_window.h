@@ -46,6 +46,7 @@ class DesktopWidgetWindow {
   bool IsVisible() const;
   void SetAlwaysOnTop(bool value, bool notify_host);
   void SetLocked(bool locked);
+  void SetOpacity(int percent, bool notify_host);
   void Refresh();
 
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
@@ -56,6 +57,7 @@ class DesktopWidgetWindow {
                          LPARAM lparam);
   bool CreateWindowAndEngine();
   void LayoutChild();
+  void ApplyOpacity();
   void ReportBounds();
   void CloseFromUi();
   void StartDrag();
@@ -82,6 +84,7 @@ class DesktopWidgetWindow {
   bool always_on_top_ = true;
   bool locked_ = false;
   bool visible_ = false;
+  int opacity_percent_ = 100;
   UINT dpi_ = 96;
 };
 
@@ -115,6 +118,7 @@ class DesktopWidgetManager {
       host_channel_;
   std::map<std::string, std::unique_ptr<DesktopWidgetWindow>> windows_;
   bool locked_ = false;
+  int opacity_percent_ = 100;
 };
 
 #endif  // RUNNER_DESKTOP_WIDGET_WINDOW_H_

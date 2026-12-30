@@ -5,6 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/theme/app_colors.dart' show DsColors;
 import '../../../core/theme/app_theme.dart';
+import '../../../domain/providers/desktop_widget_provider.dart'
+    show
+        kDesktopWidgetDefaultOpacityPercent,
+        kDesktopWidgetMaxOpacityPercent,
+        kDesktopWidgetMinOpacityPercent,
+        kDesktopWidgetOpacityPrefKey,
+        normalizeDesktopWidgetOpacity;
 import '../../../domain/providers/theme_provider.dart'
     show
         AppAccent,
@@ -46,6 +53,9 @@ abstract interface class DesktopWidgetController implements Listenable {
   Future<bool> quickAdd(String text);
 
   Future<void> setAlwaysOnTop(bool value);
+
+  /// Continuously updates the native window opacity (25..100 percent).
+  Future<void> setOpacity(int percent);
 
   Future<void> close();
 
@@ -130,6 +140,7 @@ class DesktopWidgetApp extends StatelessWidget {
     );
   }
 
+
   Widget _buildMaterialApp(DesktopWidgetAppearance current) {
     return MaterialApp(
       title: 'DaySpark',
@@ -184,6 +195,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
   DesktopWidgetSnapshot? _snapshot;
   bool _locked = false;
   bool _alwaysOnTop = true;
+  int _opacityPercent = kDesktopWidgetDefaultOpacityPercent;
+  bool _opacityBarVisible = false;
   bool _busy = false;
   bool _adding = false;
   bool _addFailed = false;
@@ -196,6 +209,7 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
     super.initState();
     _alwaysOnTop = widget.controller.alwaysOnTop;
     widget.controller.addListener(_onHostRefresh);
+    _loadOpacity();
     _refresh();
   }
 
@@ -264,6 +278,33 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
     }
   }
 
+  Future<void> _loadOpacity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = normalizeDesktopWidgetOpacity(
+        prefs.getInt(kDesktopWidgetOpacityPrefKey),
+      );
+      if (!mounted) return;
+      setState(() => _opacityPercent = stored);
+      await widget.controller.setOpacity(stored);
+    } on Object catch (error) {
+      debugPrint('desktop_widget: load opacity failed: $error');
+    }
+  }
+
+  Future<void> _setOpacity(int percent) async {
+    final next = normalizeDesktopWidgetOpacity(percent);
+    if (next == _opacityPercent) return;
+    setState(() => _opacityPercent = next);
+    await widget.controller.setOpacity(next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
+    } on Object catch (error) {
+      debugPrint('desktop_widget: save opacity failed: $error');
+    }
+  }
+
   Future<void> _togglePin() async {
     final next = !_alwaysOnTop;
     setState(() => _alwaysOnTop = next);
@@ -297,6 +338,7 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
               Column(
                 children: [
                   _header(ds, t),
+                  _opacityBar(ds, t),
                   _quickAddField(ds, t),
                   Expanded(child: _body(ds, t)),
                   _footer(ds, t),
@@ -351,13 +393,28 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
             const SizedBox(width: 6),
             Text(t.title, style: R9Type.blockTitle.copyWith(color: ds.ink)),
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${r9Md(now)} · ${r9WeekdayShort(now)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: R9Type.meta.copyWith(color: ds.muted),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 0),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${r9Md(now)} · ${r9WeekdayShort(now)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: R9Type.meta.copyWith(color: ds.muted),
+                ),
               ),
+            ),
+            R9IconButton(
+              key: const ValueKey('desktop-widget:opacity'),
+              icon: Icons.opacity,
+              tooltip: t.opacityControlLabel,
+              active: _opacityBarVisible || _opacityPercent < kDesktopWidgetMaxOpacityPercent,
+              onPressed: () =>
+                  setState(() => _opacityBarVisible = !_opacityBarVisible),
+              size: 32,
+              iconSize: 15,
             ),
             R9IconButton(
               key: const ValueKey('desktop-widget:pin'),
@@ -374,6 +431,90 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
               onPressed: _close,
               size: 32,
               iconSize: 16,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _opacityBar(DsColors ds, R9DesktopWidgetStrings t) {
+    if (!_opacityBarVisible) return const SizedBox.shrink();
+    const min = kDesktopWidgetMinOpacityPercent;
+    const max = kDesktopWidgetMaxOpacityPercent;
+    return Semantics(
+      label: t.opacityControlLabel,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 4),
+        decoration: BoxDecoration(
+          color: ds.surface2,
+          border: Border(bottom: BorderSide(color: ds.lineSoft)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  t.opacityLabel,
+                  style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  t.opacityPercent(_opacityPercent),
+                  key: const ValueKey('desktop-widget:opacity-value'),
+                  style: R9Type.micro.copyWith(
+                    fontSize: 11,
+                    color: ds.ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  key: const ValueKey('desktop-widget:opacity-reset'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 24),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _opacityPercent == max
+                      ? null
+                      : () => _setOpacity(max),
+                  child: Text(
+                    t.resetOpacity,
+                    style: R9Type.micro.copyWith(
+                      fontSize: 11,
+                      color: _opacityPercent == max ? ds.faint : ds.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                activeTrackColor: ds.primary,
+                inactiveTrackColor: ds.line,
+                thumbColor: ds.primary,
+                overlayColor: ds.primarySoft,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 7,
+                  pressedElevation: 0,
+                  elevation: 0,
+                ),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                tickMarkShape:
+                    const RoundSliderTickMarkShape(tickMarkRadius: 0),
+              ),
+              child: Slider(
+                key: const ValueKey('desktop-widget:opacity-slider'),
+                min: min.toDouble(),
+                max: max.toDouble(),
+                divisions: max - min,
+                value: _opacityPercent.clamp(min, max).toDouble(),
+                label: t.opacityPercent(_opacityPercent),
+                onChanged: (value) => _setOpacity(value.round()),
+              ),
             ),
           ],
         ),

@@ -35,6 +35,29 @@ const Size kDesktopWidgetDefaultSize = Size(320, 420);
 const Size kDesktopWidgetMinSize = Size(260, 200);
 const Size kDesktopWidgetMaxSize = Size(720, 960);
 
+/// Window opacity bounds for the Windows floating panel. 25% keeps the note
+/// legible while letting the desktop show through; 100% is fully opaque.
+const int kDesktopWidgetMinOpacityPercent = 25;
+const int kDesktopWidgetMaxOpacityPercent = 100;
+const int kDesktopWidgetDefaultOpacityPercent = 100;
+const String kDesktopWidgetOpacityPrefKey = 'desktop_widget_opacity';
+
+/// Normalizes a persisted or user-selected opacity percentage to the safe
+/// 25..100 range. Missing, non-integer and out-of-range values fall back to
+/// [fallback] (also normalized), so a corrupt preference never makes a panel
+/// invisible or crashes the settings UI.
+int normalizeDesktopWidgetOpacity(
+  Object? raw, {
+  int fallback = kDesktopWidgetDefaultOpacityPercent,
+}) {
+  final safeFallback =
+      fallback.clamp(kDesktopWidgetMinOpacityPercent,
+          kDesktopWidgetMaxOpacityPercent);
+  if (raw is! int || raw.isNaN) return safeFallback;
+  return raw.clamp(kDesktopWidgetMinOpacityPercent,
+      kDesktopWidgetMaxOpacityPercent);
+}
+
 /// One floating widget window's remembered state. Geometry is in logical
 /// (96-DPI) pixels so it survives display scaling changes.
 @immutable
@@ -475,4 +498,60 @@ class DesktopWidgetLoadedNotifier extends Notifier<bool> {
 final desktopWidgetLoadedProvider =
     NotifierProvider<DesktopWidgetLoadedNotifier, bool>(
       DesktopWidgetLoadedNotifier.new,
+    );
+
+/// Device-local floating window opacity percentage (25..100), shared by every
+/// panel. Writes go through the single setter so the persisted preference and
+/// the native windows always agree; persisted independently of
+/// `desktop_widget_state` so older saved JSON stays valid.
+class DesktopWidgetOpacityNotifier extends Notifier<int> {
+  bool _loaded = false;
+  Future<void>? _loading;
+
+  @override
+  int build() {
+    Future.microtask(loaded);
+    return kDesktopWidgetDefaultOpacityPercent;
+  }
+
+  /// Completes once the persisted opacity has been read. Settings and the
+  /// runtime await this so a restart never briefly applies 100% over a
+  /// remembered lower value.
+  Future<void> loaded() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = normalizeDesktopWidgetOpacity(
+        prefs.getInt(kDesktopWidgetOpacityPrefKey),
+      );
+      if (!_loaded) {
+        _loaded = true;
+        if (stored != state) state = stored;
+      }
+    } on Object catch (error) {
+      debugPrint('desktop_widget: load opacity failed: $error');
+    }
+  }
+
+  Future<void> set(int percent) async {
+    await loaded();
+    final next = normalizeDesktopWidgetOpacity(percent);
+    if (state == next) return;
+    state = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
+    } on Object catch (error) {
+      debugPrint('desktop_widget: save opacity failed: $error');
+    }
+  }
+}
+
+final desktopWidgetOpacityProvider =
+    NotifierProvider<DesktopWidgetOpacityNotifier, int>(
+      DesktopWidgetOpacityNotifier.new,
     );

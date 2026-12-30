@@ -78,6 +78,7 @@ class DesktopWidgetRuntime {
         onAlwaysOnTopChanged: _onAlwaysOnTopChanged,
         onClose: _onClose,
         onOpenMain: _onOpenMain,
+        onOpacityChanged: _onOpacityChanged,
         onDataChanged: _onDataChanged,
       ),
     );
@@ -113,6 +114,11 @@ class DesktopWidgetRuntime {
     _subscriptions.add(
       _ref.listen<Locale?>(localeProvider, (_, _) => _scheduleRefresh()),
     );
+    _subscriptions.add(
+      _ref.listen<int>(desktopWidgetOpacityProvider, (_, next) {
+        unawaited(_setOpacity(next));
+      }),
+    );
     _busSubscription = _ref
         .watch(recordBusProvider)
         .changes
@@ -132,6 +138,7 @@ class DesktopWidgetRuntime {
 
   Future<void> _restore() async {
     await _stateNotifier.loaded();
+    await _ref.read(desktopWidgetOpacityProvider.notifier).loaded();
     // The switch notifier loads its persisted value in a microtask; wait for
     // it to settle before reading, so a stored `true` is not missed here.
     await Future<void>.delayed(Duration.zero);
@@ -285,6 +292,7 @@ class DesktopWidgetRuntime {
             bounds: bounds,
             alwaysOnTop: alwaysOnTop,
             locked: locked,
+            opacityPercent: _ref.read(desktopWidgetOpacityProvider),
           );
           _visibleIds.add(id);
         }
@@ -446,6 +454,34 @@ class DesktopWidgetRuntime {
     final uri = Uri.tryParse(location);
     final target = uri == null ? null : widgetDeepLinkLocation(uri);
     if (target != null) AppRouter.router.go(target);
+  }
+
+  /// Applies [percent] (clamped to 25..100) to every floating panel and
+  /// persists it for the next launch. Queued on the host sync tail.
+  Future<void> setOpacity(int percent) async {
+    await _ref.read(desktopWidgetOpacityProvider.notifier).loaded();
+    final safe = normalizeDesktopWidgetOpacity(percent);
+    await _ref.read(desktopWidgetOpacityProvider.notifier).set(safe);
+    if (_disposed || !_supported) return;
+    await _setOpacity(safe);
+  }
+
+  Future<void> _setOpacity(int percent) {
+    final safe = normalizeDesktopWidgetOpacity(percent);
+    return _enqueue<void>('setOpacity', () => _host.setOpacity(safe));
+  }
+
+  void _onOpacityChanged(String id, int opacityPercent) {
+    final safe = normalizeDesktopWidgetOpacity(opacityPercent);
+    unawaited(
+      _enqueue<void>('onOpacityChanged', () async {
+        if (_ref.read(desktopWidgetOpacityProvider) != safe) {
+          await _ref
+              .read(desktopWidgetOpacityProvider.notifier)
+              .set(safe);
+        }
+      }),
+    );
   }
 
   void _onDataChanged() {

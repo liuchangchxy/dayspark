@@ -10,6 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/security/privacy_lock_store.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/providers/database_provider.dart';
+import '../../../domain/providers/desktop_widget_provider.dart'
+    show
+        kDesktopWidgetDefaultOpacityPercent,
+        kDesktopWidgetOpacityPrefKey,
+        normalizeDesktopWidgetOpacity;
 import '../../../domain/providers/locale_provider.dart' show appLocalePrefKey;
 import '../../../domain/providers/reminders_provider.dart';
 import '../../../domain/providers/tags_provider.dart';
@@ -232,6 +237,7 @@ class WidgetEngineController extends ChangeNotifier
   }
 
   bool _alwaysOnTop = true;
+  int _opacityPercent = kDesktopWidgetDefaultOpacityPercent;
   // Fail closed until persisted lock state or an explicit host message confirms
   // unlocked, preventing plaintext flash on cold start while locked.
   bool _locked = true;
@@ -261,11 +267,23 @@ class WidgetEngineController extends ChangeNotifier
   @override
   bool get alwaysOnTop => _alwaysOnTop;
 
+  int get opacityPercent => _opacityPercent;
+
   void attachChannel() {
     desktopWidgetChannel.setMethodCallHandler((call) async {
       final args = call.arguments;
       final map = args is Map ? args : const <Object?, Object?>{};
       switch (call.method) {
+        case 'setOpacity':
+          final value = map['opacityPercent'];
+          final percent = normalizeDesktopWidgetOpacity(
+            value is int ? value : null,
+            fallback: _opacityPercent,
+          );
+          if (percent != _opacityPercent) {
+            _opacityPercent = percent;
+            _notify();
+          }
         case 'state':
           if (map['alwaysOnTop'] is bool) {
             _alwaysOnTop = map['alwaysOnTop'] as bool;
@@ -304,9 +322,17 @@ class WidgetEngineController extends ChangeNotifier
       final locale = (code != null && code.isNotEmpty)
           ? Locale(code)
           : WidgetsBinding.instance.platformDispatcher.locale;
+      final storedOpacity = normalizeDesktopWidgetOpacity(
+        prefs.getInt(kDesktopWidgetOpacityPrefKey),
+        fallback: _opacityPercent,
+      );
       final read = await readDesktopWidgetAppearance(prefs: prefs);
       if (_disposed) return;
       setDesktopWidgetLocale(locale);
+      if (storedOpacity != _opacityPercent) {
+        _opacityPercent = storedOpacity;
+        _notify();
+      }
       final notifier = appearanceNotifier;
       final next = DesktopWidgetAppearance(
         locale: locale,
@@ -392,6 +418,17 @@ class WidgetEngineController extends ChangeNotifier
     _alwaysOnTop = value;
     _notify();
     await _invoke('setAlwaysOnTop', {'value': value});
+  }
+
+  @override
+  Future<void> setOpacity(int percent) async {
+    final next = normalizeDesktopWidgetOpacity(
+      percent,
+      fallback: _opacityPercent,
+    );
+    _opacityPercent = next;
+    _notify();
+    await _invoke('setOpacity', {'opacityPercent': next});
   }
 
   @override
