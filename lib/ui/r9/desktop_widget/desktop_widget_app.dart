@@ -475,23 +475,31 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 2,
               children: [
-                Text(
-                  t.opacityLabel,
-                  style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      t.opacityLabel,
+                      style: R9Type.micro.copyWith(fontSize: 11, color: ds.muted),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      t.opacityPercent(_opacityPercent),
+                      key: const ValueKey('desktop-widget:opacity-value'),
+                      style: R9Type.micro.copyWith(
+                        fontSize: 11,
+                        color: ds.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  t.opacityPercent(_opacityPercent),
-                  key: const ValueKey('desktop-widget:opacity-value'),
-                  style: R9Type.micro.copyWith(
-                    fontSize: 11,
-                    color: ds.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const Spacer(),
                 TextButton(
                   key: const ValueKey('desktop-widget:opacity-reset'),
                   style: TextButton.styleFrom(
