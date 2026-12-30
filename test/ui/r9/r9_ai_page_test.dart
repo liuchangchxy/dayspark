@@ -467,7 +467,7 @@ void main() {
     expect(await db.select(db.todos).get(), isEmpty);
   });
 
-  r9TestWidgets('switch off: online shows off while local rules still propose', (
+  r9TestWidgets('unconfigured with switch off shows not configured while local rules still propose', (
     tester,
   ) async {
     await pumpR9App(tester, locale: const Locale('en'));
@@ -475,12 +475,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
     await tester.pumpAndSettle();
-    expect(find.text('Local rules available · Online off'), findsOneWidget);
+    expect(
+      find.text('Local rules available · Online not configured'),
+      findsOneWidget,
+    );
+    expect(find.text('Online not configured'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('r9-ai-saved-model-pill')),
+      findsNothing,
+    );
+    expect(find.text('Turn on'), findsNothing);
 
-    // Chat is the gated layer.
+    // Chat clearly explains it is not configured (never mislabelled "off").
     await tester.tap(find.text('Chat'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Online chat is off'), findsOneWidget);
+    expect(find.text('Online chat not configured'), findsOneWidget);
+    expect(find.textContaining('No model is configured'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
 
     // Proposals keep working without the switch, offline.
     await tester.tap(find.text('Proposals'));
@@ -495,18 +507,21 @@ void main() {
     await pumpR9App(tester, locale: const Locale('en'), desktop: true);
     await openAi(tester);
 
-    // Proposal mode: only the bottom "Configure" button; no tune icon.
+    // Proposal mode (unconfigured): single "Set up" entry with Configure tooltip;
+    // no tune icon and no second bottom Configure button.
     expect(find.byIcon(Icons.tune), findsNothing);
     expect(find.byTooltip('Configure'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    expect(find.text('Configure'), findsNothing);
 
-    // Chat mode while off: only the empty-state settings action; no tune icon.
+    // Chat mode while unconfigured: only the empty-state Set up action; no tune icon.
     await tester.tap(find.text('Chat'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.tune), findsNothing);
     expect(find.byTooltip('Configure'), findsNothing);
-    expect(find.text('Open AI settings'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
 
-    await tester.tap(find.text('Open AI settings'));
+    await tester.tap(find.text('Set up'));
     await tester.pumpAndSettle();
     expect(find.byType(R9SettingsPage), findsOneWidget);
   });
@@ -530,7 +545,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
     await tester.pumpAndSettle();
 
-    // Enabled + configured opens straight into ready online chat.
+    // Enabled + configured opens straight into chat without claiming live connection.
     expect(find.text('AI assistant'), findsOneWidget);
     expect(find.text('No conversation yet'), findsOneWidget);
     expect(find.byKey(const ValueKey('r9-ai-chat-input')), findsOneWidget);
@@ -538,22 +553,24 @@ void main() {
     expect(find.byTooltip('Configure'), findsOneWidget);
     expect(find.byIcon(Icons.tune), findsOneWidget);
     expect(
-      find.text('Local rules available · Online connected'),
+      find.text('Local rules available · Online enabled'),
       findsOneWidget,
     );
+    expect(find.textContaining('Online connected'), findsNothing);
 
     // Switching to Proposals drops the header tune icon and keeps the single
-    // bottom Configure button plus the switch-to-chat pill.
+    // bottom Configure button plus the configured online pill.
     await tester.tap(find.text('Proposals'));
     await tester.pumpAndSettle();
     expect(find.text('AI assistant'), findsOneWidget);
     expect(find.byIcon(Icons.tune), findsNothing);
     expect(find.byTooltip('Configure'), findsOneWidget);
-    expect(find.text('Online chat ready · demo-model'), findsOneWidget);
+    expect(find.text('Online configured · demo-model'), findsOneWidget);
     expect(
-      find.text('Local rules available · Online connected'),
+      find.text('Local rules available · Online enabled'),
       findsOneWidget,
     );
+    expect(find.textContaining('Online connected'), findsNothing);
   });
 
   r9TestWidgets(
@@ -640,7 +657,7 @@ void main() {
   );
 
   r9TestWidgets(
-    'disabled switch with saved model explains why chat is gated',
+    'disabled switch with saved model shows saved model and turn-on entry on default proposals and chat',
     (tester) async {
       await pumpR9App(
         tester,
@@ -655,19 +672,103 @@ void main() {
       );
 
       await openAi(tester);
+      // Default entry lands in Proposals with the distinct saved+off banner.
       expect(find.text('Local rules available · Online off'), findsOneWidget);
       expect(find.text('No proposals yet'), findsOneWidget);
+      expect(find.text('Online off'), findsOneWidget);
+      expect(
+        find.text('Saved · saved-model · api.example.com'),
+        findsOneWidget,
+      );
+      expect(find.text('Turn on'), findsOneWidget);
+      expect(find.text('Set up'), findsNothing);
+      expect(find.byTooltip('Configure'), findsOneWidget);
 
       await tester.tap(find.text('Chat'));
       await tester.pumpAndSettle();
+      expect(find.text('Online chat is off'), findsOneWidget);
       expect(
-        find.textContaining('Model “saved-model” is already saved'),
+        find.textContaining('Model “saved-model” (api.example.com) is already saved'),
         findsOneWidget,
       );
       expect(find.text('Local proposals'), findsOneWidget);
       expect(find.text('Online chat'), findsOneWidget);
-      expect(find.text('Open AI settings'), findsOneWidget);
+      expect(find.text('Turn on'), findsOneWidget);
       expect(find.byIcon(Icons.tune), findsNothing);
+    },
+  );
+
+  r9TestWidgets(
+    'zh default entry: unconfigured with switch off clearly guides setup',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        desktop: true,
+      );
+      await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+      await tester.pumpAndSettle();
+      expect(find.text('本地规则可用 · 在线未配置'), findsOneWidget);
+      expect(find.text('在线未配置'), findsOneWidget);
+      expect(find.text('去配置'), findsOneWidget);
+      expect(find.text('去开启'), findsNothing);
+      expect(find.byKey(const ValueKey('r9-ai-saved-model-pill')), findsNothing);
+      expect(find.textContaining('在线已连接'), findsNothing);
+    },
+  );
+
+  r9TestWidgets(
+    'zh default entry: configured and disabled shows saved model and turn-on action',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        desktop: true,
+        preferences: const {'feature_aiAssistant': false},
+        secureStorage: const {
+          'ai_api_key': 'sk-test',
+          'ai_base_url': 'https://api.example.com/v1',
+          'ai_model': 'mock-saved',
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+      await tester.pumpAndSettle();
+      expect(find.text('本地规则可用 · 在线已关闭'), findsOneWidget);
+      expect(find.text('在线已关闭'), findsOneWidget);
+      expect(find.text('已保存 · mock-saved · api.example.com'), findsOneWidget);
+      expect(find.text('去开启'), findsOneWidget);
+      expect(find.text('去配置'), findsNothing);
+      expect(find.textContaining('在线已连接'), findsNothing);
+    },
+  );
+
+  r9TestWidgets(
+    'zh default entry: configured and enabled never claims connected',
+    (tester) async {
+      await pumpR9App(
+        tester,
+        locale: const Locale('zh'),
+        desktop: true,
+        preferences: const {'feature_aiAssistant': true},
+        secureStorage: const {
+          'ai_api_key': 'sk-test',
+          'ai_base_url': 'https://api.example.com/v1',
+          'ai_model': 'mock-enabled',
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('r9-ai-entry')));
+      await tester.pumpAndSettle();
+      expect(find.text('本地规则可用 · 在线已启用'), findsOneWidget);
+      expect(find.text('已配置模型: mock-enabled'), findsOneWidget);
+      expect(find.textContaining('在线已连接'), findsNothing);
+      expect(find.textContaining('已就绪'), findsNothing);
+
+      // Switching to Proposals shows configured (not connected/ready).
+      await tester.tap(find.text('提案'));
+      await tester.pumpAndSettle();
+      expect(find.text('在线已配置 · mock-enabled'), findsOneWidget);
+      expect(find.textContaining('在线已连接'), findsNothing);
+      expect(find.textContaining('已就绪'), findsNothing);
     },
   );
 
@@ -736,7 +837,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('No proposals yet'), findsOneWidget);
-      expect(find.text('Online chat ready · late-model'), findsOneWidget);
+      expect(find.text('Online configured · late-model'), findsOneWidget);
       expect(find.text('No conversation yet'), findsNothing);
     },
   );

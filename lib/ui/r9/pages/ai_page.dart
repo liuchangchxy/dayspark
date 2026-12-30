@@ -15,7 +15,13 @@ import 'ai_widgets.dart';
 
 enum _AiMode { proposal, chat }
 
-enum _OnlineState { loading, error, disabled, unconfigured, ready }
+enum _OnlineState {
+  loading,
+  error,
+  unconfigured,
+  configuredDisabled,
+  ready,
+}
 
 /// Per-container session memory so drafts and an explicit mode choice survive
 /// the `R9Overlay.ai → R9Overlay.settings → R9Overlay.ai` remount without
@@ -124,15 +130,14 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     AsyncValue<FeatureFlags> flagsAsync,
     AsyncValue<AiConfig?> configAsync,
   ) {
-    if (flagsAsync.hasError) return _OnlineState.error;
-    if (!flagsAsync.hasValue) return _OnlineState.loading;
+    if (flagsAsync.hasError || configAsync.hasError) return _OnlineState.error;
+    if (!flagsAsync.hasValue || !configAsync.hasValue) {
+      return _OnlineState.loading;
+    }
     final aiEnabled = flagsAsync.requireValue.isEnabled(FeatureFlag.aiAssistant);
-    if (!aiEnabled) return _OnlineState.disabled;
-    if (configAsync.hasError) return _OnlineState.error;
-    if (!configAsync.hasValue) return _OnlineState.loading;
-    return configAsync.requireValue == null
-        ? _OnlineState.unconfigured
-        : _OnlineState.ready;
+    final config = configAsync.requireValue;
+    if (config == null) return _OnlineState.unconfigured;
+    return aiEnabled ? _OnlineState.ready : _OnlineState.configuredDisabled;
   }
 
   _AiMode? _effectiveMode(_OnlineState onlineState) {
@@ -141,8 +146,8 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
       _OnlineState.ready => _AiMode.chat,
       _OnlineState.loading => null,
       _OnlineState.error ||
-      _OnlineState.disabled ||
-      _OnlineState.unconfigured => _AiMode.proposal,
+      _OnlineState.unconfigured ||
+      _OnlineState.configuredDisabled => _AiMode.proposal,
     };
   }
 
@@ -345,6 +350,8 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     final flagsAsync = ref.watch(featureFlagsProvider);
     final configAsync = ref.watch(aiConfigProvider);
     final onlineState = _resolveOnlineState(flagsAsync, configAsync);
+    final aiEnabled =
+        flagsAsync.valueOrNull?.isEnabled(FeatureFlag.aiAssistant) ?? false;
     final config = configAsync.valueOrNull;
     final mode = _effectiveMode(onlineState);
     final segmentedValue = mode ?? _AiMode.proposal;
@@ -359,6 +366,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
         _modeBar(
           context,
           onlineState: onlineState,
+          aiEnabled: aiEnabled,
           mode: segmentedValue,
         ),
         Expanded(
@@ -367,11 +375,13 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             _AiMode.proposal => _proposalBody(
               context,
               onlineState: onlineState,
+              aiEnabled: aiEnabled,
               config: config,
             ),
             _AiMode.chat => _chatBody(
               context,
               onlineState: onlineState,
+              aiEnabled: aiEnabled,
               config: config,
             ),
           },
@@ -459,6 +469,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
   Widget _modeBar(
     BuildContext context, {
     required _OnlineState onlineState,
+    required bool aiEnabled,
     required _AiMode mode,
   }) {
     final ds = context.r9;
@@ -466,16 +477,16 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     final (statusColor, statusText) = switch (onlineState) {
       _OnlineState.loading => (ds.faint, r9s.aiStatusLoadingLine),
       _OnlineState.error => (ds.danger, r9s.aiStatusErrorLine),
-      _OnlineState.disabled => (
-        ds.faint,
-        r9s.aiStatusLine(enabled: false, configured: false),
-      ),
       _OnlineState.unconfigured => (
         ds.warn,
-        r9s.aiStatusLine(enabled: true, configured: false),
+        r9s.aiStatusLine(enabled: aiEnabled, configured: false),
+      ),
+      _OnlineState.configuredDisabled => (
+        ds.faint,
+        r9s.aiStatusLine(enabled: false, configured: true),
       ),
       _OnlineState.ready => (
-        ds.ok,
+        ds.primary,
         r9s.aiStatusLine(enabled: true, configured: true),
       ),
     };
@@ -577,12 +588,16 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
   Widget _proposalBody(
     BuildContext context, {
     required _OnlineState onlineState,
+    required bool aiEnabled,
     required AiConfig? config,
   }) {
     final ds = context.r9;
     final records = ref.watch(r9AiProposalsProvider);
     final desktop = context.r9Desktop;
     final shortViewport = MediaQuery.sizeOf(context).height < 700;
+    final hasOnlineSettingsAction =
+        onlineState == _OnlineState.unconfigured ||
+        (onlineState == _OnlineState.configuredDisabled && config != null);
     return Scrollbar(
       controller: _proposalScroll,
       child: ListView(
@@ -640,7 +655,68 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                           )
                         : null,
                   ),
-                  if (onlineState == _OnlineState.ready && config != null) ...[
+                  if (onlineState == _OnlineState.unconfigured) ...[
+                    const SizedBox(height: 8),
+                    R9AiContextStrip(
+                      key: const ValueKey('r9-ai-online-status-strip'),
+                      icon: Icons.cloud_outlined,
+                      badgeLabel: r9s.aiStatusOnlineNeedConfig,
+                      note: r9s.aiProposalOnlineUnconfiguredNote(
+                        switchEnabled: aiEnabled,
+                      ),
+                      accentColor: ds.warn,
+                      backgroundColor: ds.warnSoft,
+                      borderColor: ds.warn.withValues(alpha: 0.3),
+                      compact: shortViewport,
+                      trailing: Tooltip(
+                        message: r9s.aiConfig,
+                        child: R9Button(
+                          label: r9s.aiGoConfigure,
+                          icon: Icons.arrow_forward,
+                          small: true,
+                          onPressed: () => _openAiSettings(_AiMode.proposal),
+                        ),
+                      ),
+                    ),
+                  ] else if (onlineState == _OnlineState.configuredDisabled &&
+                      config != null) ...[
+                    const SizedBox(height: 8),
+                    R9AiContextStrip(
+                      key: const ValueKey('r9-ai-online-status-strip'),
+                      icon: Icons.cloud_off_outlined,
+                      badgeLabel: r9s.aiStatusOnlineOff,
+                      badgeTrailing: R9AiPill(
+                        key: const ValueKey('r9-ai-saved-model-pill'),
+                        icon: Icons.memory_outlined,
+                        label: r9s.aiSavedModelBadge(
+                          _modelWithHost(config),
+                        ),
+                        foreground: ds.ink2,
+                        background: ds.surface2,
+                        borderColor: ds.line,
+                        maxWidth: desktop
+                            ? 320
+                            : (MediaQuery.sizeOf(context).width >= 560
+                                  ? 280
+                                  : null),
+                      ),
+                      note: r9s.aiProposalOnlineDisabledNote(config.model),
+                      accentColor: ds.muted,
+                      backgroundColor: ds.surface,
+                      borderColor: ds.line,
+                      compact: shortViewport,
+                      trailing: Tooltip(
+                        message: r9s.aiConfig,
+                        child: R9Button(
+                          label: r9s.aiGoEnable,
+                          icon: Icons.power_settings_new,
+                          small: true,
+                          onPressed: () => _openAiSettings(_AiMode.proposal),
+                        ),
+                      ),
+                    ),
+                  ] else if (onlineState == _OnlineState.ready &&
+                      config != null) ...[
                     const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -654,7 +730,10 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                     ),
                   ],
                   SizedBox(height: shortViewport ? 12 : 16),
-                  _composeBox(context),
+                  _composeBox(
+                    context,
+                    showConfigureButton: !hasOnlineSettingsAction,
+                  ),
                   const SizedBox(height: 10),
                   // me.js `aiInner`: 提案记录 is a `.section-h` — an 11px
                   // letterspaced label with the count beside it, not a 13px row title.
@@ -695,7 +774,15 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     );
   }
 
-  Widget _composeBox(BuildContext context) {
+  String _modelWithHost(AiConfig config) {
+    final host = r9AiEndpointHost(config.baseUrl);
+    return host == null ? config.model : '${config.model} · $host';
+  }
+
+  Widget _composeBox(
+    BuildContext context, {
+    required bool showConfigureButton,
+  }) {
     final ds = context.r9;
     final examples = r9s.aiProposalExamples;
     return R9Surface(
@@ -759,6 +846,9 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                   onPressed: () => _openAiSettings(_AiMode.proposal),
                 ),
               );
+              if (!showConfigureButton) {
+                return generateBtn;
+              }
               if (constraints.maxWidth < 260) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -803,6 +893,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
   Widget _chatBody(
     BuildContext context, {
     required _OnlineState onlineState,
+    required bool aiEnabled,
     required AiConfig? config,
   }) {
     final ds = context.r9;
@@ -846,10 +937,13 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
     }
 
     if (onlineState != _OnlineState.ready || config == null) {
-      final enabled = onlineState == _OnlineState.unconfigured;
+      final unconfigured = onlineState == _OnlineState.unconfigured;
       final savedModelNote =
-          onlineState == _OnlineState.disabled && config != null
-          ? r9s.aiChatSavedModelHint(config.model)
+          onlineState == _OnlineState.configuredDisabled && config != null
+          ? r9s.aiChatSavedModelHint(
+              config.model,
+              host: r9AiEndpointHost(config.baseUrl),
+            )
           : null;
       return ListView(
         padding: EdgeInsets.fromLTRB(
@@ -864,13 +958,21 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 920),
               child: R9AiStatePanel(
-                title: r9s.aiModeChat,
-                body: enabled ? r9s.aiChatNeedConfig : r9s.aiChatNeedEnable,
-                icon: enabled ? Icons.tune : Icons.cloud_off_outlined,
-                iconColor: enabled ? ds.warn : ds.muted,
+                title: unconfigured
+                    ? r9s.aiChatNeedConfigTitle
+                    : r9s.aiChatNeedEnableTitle,
+                body: unconfigured
+                    ? (aiEnabled
+                          ? r9s.aiChatNeedConfig
+                          : r9s.aiChatNeedConfigSwitchOff)
+                    : r9s.aiChatNeedEnable,
+                icon: unconfigured
+                    ? Icons.cloud_outlined
+                    : Icons.cloud_off_outlined,
+                iconColor: unconfigured ? ds.warn : ds.muted,
                 note: savedModelNote,
                 action: R9Button(
-                  label: r9s.aiChatOpenSettings,
+                  label: unconfigured ? r9s.aiGoConfigure : r9s.aiGoEnable,
                   variant: R9ButtonVariant.primary,
                   onPressed: () => _openAiSettings(_AiMode.chat),
                 ),
@@ -882,8 +984,7 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
       );
     }
 
-    final host = r9AiEndpointHost(config.baseUrl);
-    final modelBadge = host == null ? config.model : '${config.model} · $host';
+    final modelBadge = _modelWithHost(config);
     final messages = ref.watch(aiChatProvider);
     final hasTrailingError = messages.isNotEmpty && messages.last.isError;
 
@@ -913,7 +1014,9 @@ class _R9AiPageState extends ConsumerState<R9AiPage> {
                   foreground: ds.primary,
                   background: ds.surface,
                   borderColor: ds.primary.withValues(alpha: 0.3),
-                  maxWidth: desktop ? 300 : 220,
+                  maxWidth: desktop
+                      ? 320
+                      : (MediaQuery.sizeOf(context).width >= 560 ? 280 : null),
                 ),
               ),
             ),

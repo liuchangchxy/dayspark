@@ -18,12 +18,20 @@ extension R9AiStrings on R9Strings {
   String get aiChatClearConfirm => zh
       ? '清空后本轮对话不可恢复。'
       : 'This conversation cannot be recovered after clearing.';
+  String get aiChatNeedEnableTitle => zh ? '在线对话已关闭' : 'Online chat is off';
   String get aiChatNeedEnable => zh
-      ? '在线对话已关闭。在 AI 设置中开启「启用 AI 助手」并填写模型配置即可使用；本地规则提案始终可用。'
-      : 'Online chat is off. Enable “AI assistant” in AI settings and add a model configuration to chat; local rule proposals always work.';
+      ? '在线对话开关已关闭；开启后即可使用已保存的模型。本地规则提案始终可用。'
+      : 'Online chat is switched off; turn it on to use your saved model. Local rule proposals always work.';
+  String get aiChatNeedConfigTitle =>
+      zh ? '在线对话尚未配置' : 'Online chat not configured';
   String get aiChatNeedConfig => zh
       ? '还没有模型配置。填写 Base URL、API Key 与模型后即可对话。'
       : 'No model configured yet. Add a base URL, API key and model to start chatting.';
+  String get aiChatNeedConfigSwitchOff => zh
+      ? '还没有模型配置，在线对话开关也未开启。填写 Base URL、API Key 与模型并开启开关后即可对话；本地规则提案始终可用。'
+      : 'No model is configured and online chat is off. Add a base URL, API key and model and turn on the switch to chat; local rule proposals always work.';
+  String get aiGoConfigure => zh ? '去配置' : 'Set up';
+  String get aiGoEnable => zh ? '去开启' : 'Turn on';
   String get aiChatOpenSettings => zh ? '打开 AI 设置' : 'Open AI settings';
   String get aiChatFailed =>
       zh ? '这条消息没有发送成功。' : 'This message did not go through.';
@@ -43,18 +51,20 @@ extension R9AiStrings on R9Strings {
   String get aiConfig => zh ? '配置' : 'Configure';
   String get aiConfigTitle => zh ? '模型配置' : 'Model settings';
   String get aiStatusLocal => zh ? '本地规则可用' : 'Local rules available';
-  String get aiStatusOnlineConnected => zh ? '在线已连接' : 'Online connected';
-  String get aiStatusOnlineNeedConfig => zh ? '在线待配置' : 'Online needs setup';
+  String get aiStatusOnlineEnabled => zh ? '在线已启用' : 'Online enabled';
+  String get aiStatusOnlineNeedConfig => zh ? '在线未配置' : 'Online not configured';
   String get aiStatusOnlineOff => zh ? '在线已关闭' : 'Online off';
   String get aiStatusOnlineLoading => zh ? '正在检查在线状态…' : 'Checking online status…';
   String get aiStatusOnlineError => zh ? '在线状态读取失败' : 'Online status unavailable';
 
   /// One status line naming both layers: local rules always work; the online
-  /// layer follows the feature switch and endpoint configuration.
+  /// layer distinguishes unconfigured (even when the switch is off), saved
+  /// while disabled, and enabled with a saved config (without claiming live
+  /// network connectivity).
   String aiStatusLine({required bool enabled, required bool configured}) {
-    final online = !enabled
-        ? aiStatusOnlineOff
-        : (configured ? aiStatusOnlineConnected : aiStatusOnlineNeedConfig);
+    final online = !configured
+        ? aiStatusOnlineNeedConfig
+        : (enabled ? aiStatusOnlineEnabled : aiStatusOnlineOff);
     return '$aiStatusLocal · $online';
   }
 
@@ -93,11 +103,28 @@ extension R9AiStrings on R9Strings {
       ? '需开关与模型配置 · 发送至外部接口 · 仅对话不改记录'
       : 'Needs switch & model · Sends to endpoint · Never edits records';
 
-  String aiChatSavedModelHint(String model) => zh
-      ? '已保存模型配置「$model」，开启开关后即可直接对话。'
-      : 'Model “$model” is already saved. Turn on the switch to start chatting.';
+  String aiSavedModelBadge(String modelLabel) =>
+      zh ? '已保存 · $modelLabel' : 'Saved · $modelLabel';
+  String aiProposalOnlineUnconfiguredNote({required bool switchEnabled}) =>
+      switchEnabled
+      ? (zh
+            ? '已开启开关，但尚未配置模型接口。填写 Base URL、API Key 与模型后即可在线对话。'
+            : 'The switch is on, but no model endpoint is configured yet. Add a base URL, API key and model to chat online.')
+      : (zh
+            ? '尚未配置模型接口，在线开关也未开启。配置并开启后可在线对话；本地提案始终可用。'
+            : 'No model endpoint is configured and the online switch is off. Configure and turn it on to chat online; local proposals always work.');
+  String aiProposalOnlineDisabledNote(String model) => zh
+      ? '已保存模型「$model」，当前开关已关闭。开启后可在线对话；本地提案始终可用。'
+      : 'Model “$model” is saved while online chat is off. Turn it on to chat online; local proposals always work.';
+  String aiChatSavedModelHint(String model, {String? host}) {
+    final targetZh = host == null ? '「$model」' : '「$model」（$host）';
+    final targetEn = host == null ? '“$model”' : '“$model” ($host)';
+    return zh
+        ? '已保存模型配置$targetZh，开启开关后即可在线对话。'
+        : 'Model $targetEn is already saved. Turn on the switch to chat online.';
+  }
   String aiProposalSwitchToChat(String model) =>
-      zh ? '在线对话已就绪 · $model' : 'Online chat ready · $model';
+      zh ? '在线已配置 · $model' : 'Online configured · $model';
   String get aiProposalSwitchToChatAction => zh ? '进入对话' : 'Open chat';
 
   String get aiChatRoleUser => zh ? '你' : 'You';
@@ -115,7 +142,7 @@ extension R9AiStrings on R9Strings {
   String get aiDraftReplaceAction => zh ? '替换' : 'Replace';
   String get aiChatSendHint =>
       zh ? '发送仅用于对话，不会修改待办或日程' : 'Replies stay in chat and never edit tasks or events';
-  String get aiChatActiveModel => zh ? '当前模型' : 'Model';
+  String get aiChatActiveModel => zh ? '已配置模型' : 'Configured model';
 
   List<({String label, String prompt})> get aiChatPromptItems => zh
       ? const [

@@ -88,8 +88,9 @@ class R9AiPill extends StatelessWidget {
   }
 }
 
-/// Hairline context strip naming the active layer's data boundary and, for
-/// ready online chat, the configured model and endpoint host.
+/// Hairline context strip naming the active layer's data boundary or online
+/// configuration state, with optional saved-model pill, tint, and trailing
+/// action.
 class R9AiContextStrip extends StatelessWidget {
   const R9AiContextStrip({
     super.key,
@@ -97,6 +98,9 @@ class R9AiContextStrip extends StatelessWidget {
     required this.badgeLabel,
     required this.note,
     this.accentColor,
+    this.backgroundColor,
+    this.borderColor,
+    this.badgeTrailing,
     this.trailing,
     this.compact = false,
   });
@@ -105,6 +109,9 @@ class R9AiContextStrip extends StatelessWidget {
   final String badgeLabel;
   final String note;
   final Color? accentColor;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final Widget? badgeTrailing;
   final Widget? trailing;
   final bool compact;
 
@@ -118,13 +125,16 @@ class R9AiContextStrip extends StatelessWidget {
         vertical: compact ? 7 : 9,
       ),
       decoration: BoxDecoration(
-        color: ds.surface2,
-        border: Border.all(color: ds.line),
+        color: backgroundColor ?? ds.surface2,
+        border: Border.all(color: borderColor ?? ds.line),
         borderRadius: BorderRadius.circular(ds.r(R9Size.r4)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 560 && trailing != null;
+          final wide =
+              constraints.maxWidth >= 560 &&
+              trailing != null &&
+              badgeTrailing == null;
           final badge = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -161,7 +171,37 @@ class R9AiContextStrip extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(child: noteText),
                 const SizedBox(width: 10),
-                trailing!,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.45,
+                  ),
+                  child: trailing!,
+                ),
+              ],
+            );
+          }
+          if (constraints.maxWidth >= 560 && badgeTrailing != null) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [badge, badgeTrailing!],
+                      ),
+                    ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 10),
+                      trailing!,
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 5),
+                noteText,
               ],
             );
           }
@@ -172,7 +212,11 @@ class R9AiContextStrip extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                children: [badge, if (trailing != null) trailing!],
+                children: [
+                  badge,
+                  if (badgeTrailing != null) badgeTrailing!,
+                  if (trailing != null) trailing!,
+                ],
               ),
               const SizedBox(height: 4),
               noteText,
