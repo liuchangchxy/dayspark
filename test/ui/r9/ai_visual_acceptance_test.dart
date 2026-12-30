@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:dayspark/domain/providers/ai_provider.dart';
 import 'package:dayspark/domain/providers/feature_flags_provider.dart';
+import 'package:dayspark/l10n/r9_ai_settings_strings.dart';
 import 'package:dayspark/ui/r9/pages/ai_page.dart';
 import 'package:dayspark/ui/r9/pages/settings/ai_settings.dart';
 import 'package:dayspark/ui/r9/pages/settings/settings_common.dart';
@@ -266,6 +267,57 @@ Future<void> _captureIfEnabled(
   });
 }
 
+Future<void> _openAiSettingsEditor(
+  WidgetTester tester,
+  String actionLabel,
+) async {
+  final settings = find.byType(R9AiSettings);
+  final action = find.descendant(
+    of: settings,
+    matching: find.text(actionLabel),
+  );
+  final scrollable = find
+      .descendant(of: settings, matching: find.byType(Scrollable))
+      .first;
+  await tester.scrollUntilVisible(action, 160, scrollable: scrollable);
+  await tester.pumpAndSettle();
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+}
+
+void _assertEditorForm(
+  WidgetTester tester,
+  _AiScenario scenario,
+  _ViewportSpec viewport,
+) {
+  final textFields = tester
+      .widgetList<TextField>(
+        find.descendant(
+          of: find.byType(R9AiSettings),
+          matching: find.byType(TextField),
+        ),
+      )
+      .toList();
+  expect(textFields.length, greaterThanOrEqualTo(3));
+
+  final obscureFields = textFields.where((f) => f.obscureText).toList();
+  expect(obscureFields, hasLength(1));
+  // Saved API keys must never be echoed back into the input field.
+  expect(obscureFields.single.controller?.text ?? '', isEmpty);
+  expect(find.textContaining(_mockApiKey), findsNothing);
+
+  if (scenario.configured) {
+    final values = textFields.map((f) => f.controller?.text ?? '').toList();
+    expect(values, contains(_mockBaseUrl));
+    expect(values, contains(_mockModel));
+  }
+
+  _assertNoExceptions(
+    tester,
+    '${viewport.name}/${scenario.name}/ai_settings_editor',
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -337,27 +389,63 @@ void main() {
           );
           expect(toggleRow.value, scenario.enabled);
 
-          final textFields = tester
-              .widgetList<TextField>(
-                find.descendant(
-                  of: find.byType(R9AiSettings),
-                  matching: find.byType(TextField),
-                ),
-              )
-              .toList();
-          expect(textFields.length, greaterThanOrEqualTo(3));
+          const strings = R9AiSettingsStrings(Locale('zh'));
+          final settings = find.byType(R9AiSettings);
+          final settingsFields = find.descendant(
+            of: settings,
+            matching: find.byType(TextField),
+          );
 
-          final obscureFields = textFields.where((f) => f.obscureText).toList();
-          expect(obscureFields, hasLength(1));
-          // Saved API keys must never be echoed back into the input field.
-          expect(obscureFields.single.controller?.text ?? '', isEmpty);
+          // Saved and unconfigured states both land on summary cards without
+          // expanding the credential form.
+          expect(settingsFields, findsNothing);
 
           if (scenario.configured) {
-            final values = textFields
-                .map((f) => f.controller?.text ?? '')
-                .toList();
-            expect(values, contains(_mockBaseUrl));
-            expect(values, contains(_mockModel));
+            final expectedHost = Uri.parse(_mockBaseUrl).host;
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.text(strings.overviewTitle),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.textContaining(expectedHost),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.textContaining(_mockModel),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.text(strings.keySaved),
+              ),
+              findsOneWidget,
+            );
+            expect(find.textContaining(_mockApiKey), findsNothing);
+          } else {
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.text(strings.emptyNoConfig),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: settings,
+                matching: find.text(strings.newConfig),
+              ),
+              findsOneWidget,
+            );
           }
 
           _assertNoExceptions(
@@ -370,6 +458,25 @@ void main() {
             '${viewport.name}_${scenario.name}_ai_settings.png',
             viewport.size,
           );
+
+          final editorAction = scenario.configured
+              ? strings.editConfig
+              : strings.newConfig;
+          await _openAiSettingsEditor(tester, editorAction);
+          _assertEditorForm(tester, scenario, viewport);
+
+          if (_captureEnabled) {
+            final scrollState = tester.state<ScrollableState>(
+              find.descendant(of: settings, matching: find.byType(Scrollable)).first,
+            );
+            scrollState.position.jumpTo(0);
+            await tester.pumpAndSettle();
+            await _captureIfEnabled(
+              tester,
+              '${viewport.name}_${scenario.name}_ai_settings_editor.png',
+              viewport.size,
+            );
+          }
         },
       );
     }
