@@ -39,6 +39,8 @@ class DesktopWidgetRuntime {
   bool _restored = false;
   bool _enabled = false;
   bool _supported = false;
+  bool _applyingRemoteOpacity = false;
+  int? _lastHostOpacity;
   Future<void>? _restoreFuture;
   DesktopWidgetHostService? _hostService;
 
@@ -116,6 +118,7 @@ class DesktopWidgetRuntime {
     );
     _subscriptions.add(
       _ref.listen<int>(desktopWidgetOpacityProvider, (_, next) {
+        if (!_restored || _applyingRemoteOpacity) return;
         unawaited(_setOpacity(next));
       }),
     );
@@ -287,12 +290,14 @@ class DesktopWidgetRuntime {
         // screen; repeated syncs (switch restore racing a list edit) then
         // cannot re-show the same panel twice.
         if (!_visibleIds.contains(id)) {
+          final opacityPercent = _ref.read(desktopWidgetOpacityProvider);
+          _lastHostOpacity = opacityPercent;
           await _host.show(
             id: id,
             bounds: bounds,
             alwaysOnTop: alwaysOnTop,
             locked: locked,
-            opacityPercent: _ref.read(desktopWidgetOpacityProvider),
+            opacityPercent: opacityPercent,
           );
           _visibleIds.add(id);
         }
@@ -457,28 +462,47 @@ class DesktopWidgetRuntime {
   }
 
   /// Applies [percent] (clamped to 25..100) to every floating panel and
-  /// persists it for the next launch. Queued on the host sync tail.
-  Future<void> setOpacity(int percent) async {
-    await _ref.read(desktopWidgetOpacityProvider.notifier).loaded();
+  /// persists it for the next launch when [persist] is true. Queued on the
+  /// host sync tail without duplicating listener-triggered calls.
+  Future<void> setOpacity(int percent, {bool persist = true}) async {
     final safe = normalizeDesktopWidgetOpacity(percent);
-    await _ref.read(desktopWidgetOpacityProvider.notifier).set(safe);
+    final notifier = _ref.read(desktopWidgetOpacityProvider.notifier);
+    if (persist) {
+      await notifier.set(safe);
+    } else {
+      notifier.preview(safe);
+    }
     if (_disposed || !_supported) return;
     await _setOpacity(safe);
+    await _syncTail;
   }
 
   Future<void> _setOpacity(int percent) {
     final safe = normalizeDesktopWidgetOpacity(percent);
+    if (_lastHostOpacity == safe) return Future<void>.value();
+    _lastHostOpacity = safe;
     return _enqueue<void>('setOpacity', () => _host.setOpacity(safe));
   }
 
-  void _onOpacityChanged(String id, int opacityPercent) {
+  void _onOpacityChanged(String id, int opacityPercent, bool persist) {
+    if (_disposed || !_supported) return;
     final safe = normalizeDesktopWidgetOpacity(opacityPercent);
+    _lastHostOpacity = safe;
+    final notifier = _ref.read(desktopWidgetOpacityProvider.notifier);
+    _applyingRemoteOpacity = true;
+    try {
+      notifier.preview(safe);
+    } finally {
+      _applyingRemoteOpacity = false;
+    }
+    if (!persist) return;
     unawaited(
       _enqueue<void>('onOpacityChanged', () async {
-        if (_ref.read(desktopWidgetOpacityProvider) != safe) {
-          await _ref
-              .read(desktopWidgetOpacityProvider.notifier)
-              .set(safe);
+        _applyingRemoteOpacity = true;
+        try {
+          await notifier.set(safe);
+        } finally {
+          _applyingRemoteOpacity = false;
         }
       }),
     );

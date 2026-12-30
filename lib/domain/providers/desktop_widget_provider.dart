@@ -506,6 +506,8 @@ final desktopWidgetLoadedProvider =
 /// `desktop_widget_state` so older saved JSON stays valid.
 class DesktopWidgetOpacityNotifier extends Notifier<int> {
   bool _loaded = false;
+  bool _dirtyBeforeLoad = false;
+  int? _persisted;
   Future<void>? _loading;
 
   @override
@@ -525,27 +527,46 @@ class DesktopWidgetOpacityNotifier extends Notifier<int> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final stored = normalizeDesktopWidgetOpacity(
-        prefs.getInt(kDesktopWidgetOpacityPrefKey),
-      );
+      final raw = prefs.getInt(kDesktopWidgetOpacityPrefKey);
+      final stored = normalizeDesktopWidgetOpacity(raw);
+      _persisted = raw;
       if (!_loaded) {
         _loaded = true;
-        if (stored != state) state = stored;
+        if (!_dirtyBeforeLoad && stored != state) state = stored;
       }
     } on Object catch (error) {
+      _loaded = true;
       debugPrint('desktop_widget: load opacity failed: $error');
     }
   }
 
-  Future<void> set(int percent) async {
-    await loaded();
+  /// Updates the live opacity value without writing SharedPreferences.
+  /// Used during continuous slider drags so every frame previews immediately
+  /// without amplifying full-file writes on Windows.
+  void preview(int percent) {
     final next = normalizeDesktopWidgetOpacity(percent);
-    if (state == next) return;
-    state = next;
+    _dirtyBeforeLoad = true;
+    if (state != next) state = next;
+  }
+
+  /// Applies [percent] and persists it when it differs from the last stored
+  /// value. Safe to call after [preview] with the same final value.
+  Future<void> set(int percent, {bool persist = true}) async {
+    if (!persist) {
+      preview(percent);
+      return;
+    }
+    _dirtyBeforeLoad = true;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    if (state != next) state = next;
+    await loaded();
+    if (_persisted == next) return;
+    _persisted = next;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
     } on Object catch (error) {
+      if (_persisted == next) _persisted = null;
       debugPrint('desktop_widget: save opacity failed: $error');
     }
   }

@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -10,7 +12,6 @@ import '../../../domain/providers/desktop_widget_provider.dart'
         kDesktopWidgetDefaultOpacityPercent,
         kDesktopWidgetMaxOpacityPercent,
         kDesktopWidgetMinOpacityPercent,
-        kDesktopWidgetOpacityPrefKey,
         normalizeDesktopWidgetOpacity;
 import '../../../domain/providers/theme_provider.dart'
     show
@@ -43,6 +44,13 @@ enum DesktopWidgetResizeEdge {
 abstract interface class DesktopWidgetController implements Listenable {
   bool get alwaysOnTop;
 
+  /// Current authoritative window opacity (25..100 percent) from the host.
+  int get opacityPercent;
+
+  /// Increments only when snapshot data or lock state needs reloading, so
+  /// pure UI state changes (opacity / pin) never re-query the database.
+  int get dataRevision;
+
   /// Loads the rows for the widget, or a content-free locked placeholder.
   Future<DesktopWidgetSnapshot> loadSnapshot();
 
@@ -55,7 +63,9 @@ abstract interface class DesktopWidgetController implements Listenable {
   Future<void> setAlwaysOnTop(bool value);
 
   /// Continuously updates the native window opacity (25..100 percent).
-  Future<void> setOpacity(int percent);
+  /// When [persist] is false, previews the change without asking the main
+  /// engine to write SharedPreferences.
+  Future<void> setOpacity(int percent, {bool persist = true});
 
   Future<void> close();
 
@@ -197,6 +207,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
   bool _alwaysOnTop = true;
   int _opacityPercent = kDesktopWidgetDefaultOpacityPercent;
   bool _opacityBarVisible = false;
+  bool _draggingOpacity = false;
+  int _lastDataRevision = 0;
   bool _busy = false;
   bool _adding = false;
   bool _addFailed = false;
@@ -208,13 +220,20 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
   void initState() {
     super.initState();
     _alwaysOnTop = widget.controller.alwaysOnTop;
+    _opacityPercent = normalizeDesktopWidgetOpacity(
+      widget.controller.opacityPercent,
+    );
+    _lastDataRevision = widget.controller.dataRevision;
     widget.controller.addListener(_onHostRefresh);
-    _loadOpacity();
     _refresh();
   }
 
   @override
   void dispose() {
+    if (_draggingOpacity) {
+      _draggingOpacity = false;
+      unawaited(widget.controller.setOpacity(_opacityPercent, persist: true));
+    }
     widget.controller.removeListener(_onHostRefresh);
     _quickAdd.dispose();
     _quickAddFocus.dispose();
@@ -223,8 +242,22 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   void _onHostRefresh() {
     if (!mounted) return;
-    setState(() => _alwaysOnTop = widget.controller.alwaysOnTop);
-    _refresh();
+    final nextTop = widget.controller.alwaysOnTop;
+    final nextOpacity = normalizeDesktopWidgetOpacity(
+      widget.controller.opacityPercent,
+      fallback: _opacityPercent,
+    );
+    final nextRevision = widget.controller.dataRevision;
+    if (nextTop != _alwaysOnTop || nextOpacity != _opacityPercent) {
+      setState(() {
+        _alwaysOnTop = nextTop;
+        _opacityPercent = nextOpacity;
+      });
+    }
+    if (nextRevision != _lastDataRevision) {
+      _lastDataRevision = nextRevision;
+      _refresh();
+    }
   }
 
   Future<void> _refresh() async {
@@ -278,31 +311,17 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
     }
   }
 
-  Future<void> _loadOpacity() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final stored = normalizeDesktopWidgetOpacity(
-        prefs.getInt(kDesktopWidgetOpacityPrefKey),
-      );
-      if (!mounted) return;
-      setState(() => _opacityPercent = stored);
-      await widget.controller.setOpacity(stored);
-    } on Object catch (error) {
-      debugPrint('desktop_widget: load opacity failed: $error');
+  Future<void> _setOpacity(int percent, {bool persist = true}) async {
+    final next = normalizeDesktopWidgetOpacity(
+      percent,
+      fallback: _opacityPercent,
+    );
+    final changed = next != _opacityPercent;
+    if (!changed && !persist) return;
+    if (changed) {
+      setState(() => _opacityPercent = next);
     }
-  }
-
-  Future<void> _setOpacity(int percent) async {
-    final next = normalizeDesktopWidgetOpacity(percent);
-    if (next == _opacityPercent) return;
-    setState(() => _opacityPercent = next);
-    await widget.controller.setOpacity(next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
-    } on Object catch (error) {
-      debugPrint('desktop_widget: save opacity failed: $error');
-    }
+    await widget.controller.setOpacity(next, persist: persist);
   }
 
   Future<void> _togglePin() async {
@@ -393,19 +412,22 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
             const SizedBox(width: 6),
             Text(t.title, style: R9Type.blockTitle.copyWith(color: ds.ink)),
             const SizedBox(width: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 0),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
+            Expanded(
+              child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  '${r9Md(now)} · ${r9WeekdayShort(now)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: R9Type.meta.copyWith(color: ds.muted),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${r9Md(now)} · ${r9WeekdayShort(now)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: R9Type.meta.copyWith(color: ds.muted),
+                  ),
                 ),
               ),
             ),
+            const SizedBox(width: 4),
             R9IconButton(
               key: const ValueKey('desktop-widget:opacity'),
               icon: Icons.opacity,
@@ -479,7 +501,7 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
                   ),
                   onPressed: _opacityPercent == max
                       ? null
-                      : () => _setOpacity(max),
+                      : () => _setOpacity(max, persist: true),
                   child: Text(
                     t.resetOpacity,
                     style: R9Type.micro.copyWith(
@@ -513,7 +535,15 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
                 divisions: max - min,
                 value: _opacityPercent.clamp(min, max).toDouble(),
                 label: t.opacityPercent(_opacityPercent),
-                onChanged: (value) => _setOpacity(value.round()),
+                onChangeStart: (_) => _draggingOpacity = true,
+                onChanged: (value) => _setOpacity(
+                  value.round(),
+                  persist: !_draggingOpacity,
+                ),
+                onChangeEnd: (value) {
+                  _draggingOpacity = false;
+                  _setOpacity(value.round(), persist: true);
+                },
               ),
             ),
           ],
@@ -720,8 +750,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   Widget _emptyBody(DsColors ds, R9DesktopWidgetStrings t) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -746,8 +776,8 @@ class _DesktopWidgetPanelState extends State<DesktopWidgetPanel> {
 
   Widget _lockedBody(DsColors ds, R9DesktopWidgetStrings t) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

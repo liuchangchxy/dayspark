@@ -934,11 +934,12 @@
 - **Why**: Windows 桌面悬浮窗是独立 Win32 窗口与第二引擎，绕过主引擎的 RecordBus 与 outbox；不遵守这些边界会造成重复提醒、丢失同步事实或用户文本在锁定时泄露
 - **Date**: 2026-12-25
 
-### Windows 悬浮窗不透明度（2026-12-31）
+### Windows 悬浮窗不透明度（2026-12-31，单写修复）
 - 原生 `DesktopWidgetWindow::ApplyOpacity()` 用 `WS_EX_LAYERED` + `SetLayeredWindowAttributes(..., LWA_ALPHA)` 调制整个顶层窗口（含第二引擎的 Flutter 子视图）；100% 时移除 `WS_EX_LAYERED` 并 `SWP_FRAMECHANGED` 回到普通合成，避免常驻分层开销。25–100% 上下限在原生 `ClampOpacityPercent`、Dart `normalizeDesktopWidgetOpacity`、设置页与悬浮窗四处一致。
-- 本机偏好键 `desktop_widget_opacity`（int，仅 SharedPreferences，不同步、不进 `desktop_widget_state` JSON，旧存档照常恢复）；读时归一化后通过 `show.opacityPercent` / `setOpacity` 下发给全部窗口，写时主引擎 `DesktopWidgetRuntime` 与悬浮窗引擎 `_DesktopWidgetPanelState` 各自持久化，防止双引擎覆盖。
-- 两条通道同步：悬浮窗 `com.dayspark.app/desktop_widget` 的 `setOpacity` 与宿主 `com.dayspark.app/desktop_widget_host` 的 `setOpacity` / `onOpacityChanged`；设置页与悬浮窗头部滑杆都提供实时百分比、连续调节与「恢复 100%」。
-- **Why**: 常驻桌面的便利贴需要连续调透明以免挡住桌面内容，但低于 25% 会看不见；双 Flutter 引擎各自持有 SharedPreferences 实例，只在单侧写或读前不等待加载会让重启后的透明度被 100% 覆盖。
+- 本机偏好键 `desktop_widget_opacity`（int，仅 SharedPreferences，不同步、不进 `desktop_widget_state` JSON，旧存档照常恢复）**仅由主引擎读写（单写者）**。`shared_preferences_windows 2.4.1` 按引擎缓存整份 JSON 并整文件写回，悬浮窗引擎禁止读写该键（避免双写覆盖其他偏好及用旧缓存覆写启动参数）。
+- 权威透明度经原生通道同步：宿主下发 `show.opacityPercent` / `setOpacity`（原生不回声 `onOpacityChanged`，同值不重复通知，主端 `DesktopWidgetRuntime` 经 `_lastHostOpacity` 与 `_applyingRemoteOpacity` 防双调与回环）；副端经 `ready`/`getState` 返回值、`state`、`setOpacity` 接收权威值，并在拖动期间传 `persist: false` 即时预览、结束或按钮操作传 `persist: true` 由主端合并落盘；副端多窗口由 `DesktopWidgetManager::ApplyOpacityFromWidget` 扇出给兄弟窗口且不回声发送方，纯透明度/置顶更新不递增 `dataRevision`，不触发 `loadSnapshot` 查库。
+- 头部日期在 `Expanded` + `FittedBox(scaleDown)` 内弹性缩放，保证 260px 最小宽度下标题、日期与三个按钮不溢出。
+- **Why**: 常驻桌面的便利贴需要连续调透明以免挡住桌面内容，但低于 25% 会看不见；双 Flutter 引擎各自缓存 `shared_preferences.json`，双写会让副端旧缓存回写覆盖主端更新的偏好，启动时读取旧缓存回推还会覆盖主端启动参数；拖动期间逐帧落盘与查库会造成写放大与卡顿。
 - **Date**: 2026-12-31
 
 ### 快捷键、重复管理与搜索次序（2026-12-25，R12 P3 / 一致性）

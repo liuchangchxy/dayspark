@@ -302,23 +302,13 @@ void DesktopWidgetWindow::ApplyOpacity() {
   ::SetLayeredWindowAttributes(hwnd_, 0, alpha, LWA_ALPHA);
 }
 
-void DesktopWidgetWindow::SetOpacity(int percent, bool notify_host) {
+void DesktopWidgetWindow::SetOpacity(int percent, bool notify_widget) {
   const int next = ClampOpacityPercent(percent);
-  if (next == opacity_percent_) {
-    if (notify_host) {
-      NotifyHost("onOpacityChanged", {
-        {flutter::EncodableValue("id"), flutter::EncodableValue(id_)},
-        {flutter::EncodableValue("opacityPercent"),
-         flutter::EncodableValue(opacity_percent_)},
-      });
-    }
-    return;
-  }
+  if (next == opacity_percent_) return;
   opacity_percent_ = next;
   ApplyOpacity();
-  if (notify_host) {
-    NotifyHost("onOpacityChanged", {
-      {flutter::EncodableValue("id"), flutter::EncodableValue(id_)},
+  if (notify_widget) {
+    InvokeWidget("setOpacity", {
       {flutter::EncodableValue("opacityPercent"),
        flutter::EncodableValue(opacity_percent_)},
     });
@@ -334,6 +324,8 @@ void DesktopWidgetWindow::SendState() {
     {flutter::EncodableValue("alwaysOnTop"),
      flutter::EncodableValue(always_on_top_)},
     {flutter::EncodableValue("locked"), flutter::EncodableValue(locked_)},
+    {flutter::EncodableValue("opacityPercent"),
+     flutter::EncodableValue(opacity_percent_)},
   });
 }
 
@@ -412,6 +404,8 @@ void DesktopWidgetWindow::OnWidgetCall(
       {flutter::EncodableValue("alwaysOnTop"),
        flutter::EncodableValue(always_on_top_)},
       {flutter::EncodableValue("locked"), flutter::EncodableValue(locked_)},
+      {flutter::EncodableValue("opacityPercent"),
+       flutter::EncodableValue(opacity_percent_)},
     }));
     return;
   }
@@ -425,7 +419,12 @@ void DesktopWidgetWindow::OnWidgetCall(
     const int percent = args == nullptr
                             ? kMaxOpacityPercent
                             : MapInt(*args, "opacityPercent", kMaxOpacityPercent);
-    SetOpacity(percent, true);
+    const bool persist = args == nullptr ? true : MapBool(*args, "persist", true);
+    if (on_opacity_changed_) {
+      on_opacity_changed_(id_, percent, persist);
+    } else {
+      SetOpacity(percent, false);
+    }
     result->Success();
     return;
   }
@@ -594,6 +593,25 @@ void DesktopWidgetManager::NotifyHost(const std::string& method,
       std::make_unique<flutter::EncodableValue>(std::move(args)));
 }
 
+void DesktopWidgetManager::ApplyOpacityFromWidget(const std::string& source_id,
+                                                  int percent, bool persist) {
+  const int next = ClampOpacityPercent(percent);
+  const bool changed = (next != opacity_percent_);
+  opacity_percent_ = next;
+  for (auto& entry : windows_) {
+    const bool is_source = (entry.first == source_id);
+    entry.second->SetOpacity(next, !is_source);
+  }
+  if (changed || persist) {
+    NotifyHost("onOpacityChanged", {
+      {flutter::EncodableValue("id"), flutter::EncodableValue(source_id)},
+      {flutter::EncodableValue("opacityPercent"),
+       flutter::EncodableValue(opacity_percent_)},
+      {flutter::EncodableValue("persist"), flutter::EncodableValue(persist)},
+    });
+  }
+}
+
 void DesktopWidgetManager::OnHostCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -620,6 +638,10 @@ void DesktopWidgetManager::OnHostCall(
       window->set_notify_host(
           [this](const std::string& event, flutter::EncodableMap payload) {
             NotifyHost(event, std::move(payload));
+          });
+      window->set_on_opacity_changed(
+          [this](const std::string& source_id, int percent, bool persist) {
+            ApplyOpacityFromWidget(source_id, percent, persist);
           });
       it = windows_.emplace(id, std::move(window)).first;
     }

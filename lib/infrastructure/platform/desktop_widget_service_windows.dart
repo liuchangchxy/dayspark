@@ -65,8 +65,9 @@ class WindowsDesktopWidgetHostService implements DesktopWidgetHostService {
         case 'onOpacityChanged':
           final id = map['id'];
           final opacity = map['opacityPercent'];
+          final persist = map['persist'] is bool ? map['persist'] as bool : true;
           if (id is String && opacity is int) {
-            callbacks.onOpacityChanged?.call(id, opacity);
+            callbacks.onOpacityChanged?.call(id, opacity, persist);
           }
         case 'onDataChanged':
           callbacks.onDataChanged?.call();

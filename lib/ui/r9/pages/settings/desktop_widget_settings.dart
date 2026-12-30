@@ -103,6 +103,9 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
             decreaseLabel: t.reduceOpacity,
             increaseLabel: t.increaseOpacity,
             resetLabel: t.resetOpacity,
+            onPreview: (value) => ref
+                .read(desktopWidgetOpacityProvider.notifier)
+                .preview(value),
             onChanged: (value) => ref
                 .read(desktopWidgetOpacityProvider.notifier)
                 .set(value),
@@ -200,7 +203,7 @@ class _DesktopWidgetInstanceRow extends StatelessWidget {
 /// Continuous opacity slider (25..100%) shared by every floating panel.
 /// The slider is always enabled so the user can pre-set transparency even
 /// while the master switch is off; native windows pick it up on next show.
-class _DesktopWidgetOpacityRow extends StatelessWidget {
+class _DesktopWidgetOpacityRow extends StatefulWidget {
   const _DesktopWidgetOpacityRow({
     required this.opacity,
     required this.label,
@@ -208,6 +211,7 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
     required this.decreaseLabel,
     required this.increaseLabel,
     required this.resetLabel,
+    required this.onPreview,
     required this.onChanged,
   });
 
@@ -217,16 +221,25 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
   final String decreaseLabel;
   final String increaseLabel;
   final String resetLabel;
+  final ValueChanged<int> onPreview;
   final ValueChanged<int> onChanged;
+
+  @override
+  State<_DesktopWidgetOpacityRow> createState() =>
+      _DesktopWidgetOpacityRowState();
+}
+
+class _DesktopWidgetOpacityRowState extends State<_DesktopWidgetOpacityRow> {
+  bool _dragging = false;
 
   @override
   Widget build(BuildContext context) {
     final ds = context.r9;
     const min = kDesktopWidgetMinOpacityPercent;
     const max = kDesktopWidgetMaxOpacityPercent;
-    final safe = opacity.clamp(min, max);
+    final safe = widget.opacity.clamp(min, max);
     return Semantics(
-      label: label,
+      label: widget.label,
       child: Container(
         padding: const EdgeInsets.fromLTRB(13, 10, 13, 6),
         decoration: BoxDecoration(
@@ -243,7 +256,7 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        label,
+                        widget.label,
                         style: R9Type.fieldLabel.copyWith(
                           fontSize: 13,
                           color: ds.ink,
@@ -251,7 +264,7 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        description,
+                        widget.description,
                         style: R9Type.meta.copyWith(color: ds.muted),
                       ),
                     ],
@@ -274,9 +287,9 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  onPressed: safe == max ? null : () => onChanged(max),
+                  onPressed: safe == max ? null : () => widget.onChanged(max),
                   child: Text(
-                    resetLabel,
+                    widget.resetLabel,
                     style: R9Type.micro.copyWith(
                       fontSize: 11,
                       color: safe == max ? ds.faint : ds.primary,
@@ -290,10 +303,12 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
                 R9IconButton(
                   key: const ValueKey('settings:desktop-widget:opacity-dec'),
                   icon: Icons.remove,
-                  tooltip: decreaseLabel,
+                  tooltip: widget.decreaseLabel,
                   size: 32,
                   iconSize: 14,
-                  onPressed: safe <= min ? null : () => onChanged(safe - 5),
+                  onPressed: safe <= min
+                      ? null
+                      : () => widget.onChanged(safe - 5),
                 ),
                 Expanded(
                   child: SliderTheme(
@@ -320,17 +335,26 @@ class _DesktopWidgetOpacityRow extends StatelessWidget {
                       divisions: max - min,
                       value: safe.toDouble(),
                       label: '$safe%',
-                      onChanged: (value) => onChanged(value.round()),
+                      onChangeStart: (_) => _dragging = true,
+                      onChanged: (value) => _dragging
+                          ? widget.onPreview(value.round())
+                          : widget.onChanged(value.round()),
+                      onChangeEnd: (value) {
+                        _dragging = false;
+                        widget.onChanged(value.round());
+                      },
                     ),
                   ),
                 ),
                 R9IconButton(
                   key: const ValueKey('settings:desktop-widget:opacity-inc'),
                   icon: Icons.add,
-                  tooltip: increaseLabel,
+                  tooltip: widget.increaseLabel,
                   size: 32,
                   iconSize: 14,
-                  onPressed: safe >= max ? null : () => onChanged(safe + 5),
+                  onPressed: safe >= max
+                      ? null
+                      : () => widget.onChanged(safe + 5),
                 ),
               ],
             ),

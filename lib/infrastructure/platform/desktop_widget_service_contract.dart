@@ -27,7 +27,8 @@ class DesktopWidgetHostCallbacks {
   final void Function(String id, bool alwaysOnTop)? onAlwaysOnTopChanged;
   final void Function(String id)? onClose;
   final void Function(String location)? onOpenMain;
-  final void Function(String id, int opacityPercent)? onOpacityChanged;
+  final void Function(String id, int opacityPercent, bool persist)?
+  onOpacityChanged;
   final VoidCallback? onDataChanged;
 }
 

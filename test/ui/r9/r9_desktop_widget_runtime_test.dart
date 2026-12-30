@@ -90,6 +90,12 @@ class _FakeWidgetController extends ValueNotifier<int>
   bool get alwaysOnTop => true;
 
   @override
+  int get opacityPercent => 100;
+
+  @override
+  int get dataRevision => value;
+
+  @override
   Future<DesktopWidgetSnapshot> loadSnapshot() async =>
       DesktopWidgetSnapshot(date: DateTime(2026, 12, 30));
 
@@ -112,7 +118,7 @@ class _FakeWidgetController extends ValueNotifier<int>
   Future<void> startDrag() async {}
 
   @override
-  Future<void> setOpacity(int percent) async {}
+  Future<void> setOpacity(int percent, {bool persist = true}) async {}
 
   @override
   Future<void> startResize(DesktopWidgetResizeEdge edge) async {}
