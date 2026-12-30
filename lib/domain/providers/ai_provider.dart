@@ -66,14 +66,22 @@ typedef FetchModels = Future<List<String>> Function(
   String apiKey,
 );
 
+/// Normalize an OpenAI-compatible API base URL by trimming surrounding
+/// whitespace and trailing slashes while preserving any custom path prefix.
+String normalizeAiBaseUrl(String baseUrl) =>
+    baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+
+String _aiEndpointUrl(String baseUrl, String path) {
+  final base = normalizeAiBaseUrl(baseUrl);
+  final segment = path.replaceFirst(RegExp(r'^/+'), '');
+  return '$base/$segment';
+}
+
 /// Fetch available models from an OpenAI-compatible /models endpoint.
 Future<List<String>> fetchModels(String baseUrl, String apiKey) async {
   final dio = Dio()..options.connectTimeout = const Duration(seconds: 5);
-  final base = baseUrl.endsWith('/')
-      ? baseUrl.substring(0, baseUrl.length - 1)
-      : baseUrl;
   final resp = await dio.get<dynamic>(
-    '$base/models',
+    _aiEndpointUrl(baseUrl, '/models'),
     options: Options(
       headers: {
         'Authorization': 'Bearer $apiKey',
@@ -100,6 +108,18 @@ class AiConfig {
 /// Log a storage failure without echoing the raw exception: on some platforms
 /// its message can embed key material (for example write payloads or URLs).
 void _logStorageError(String operation, Object error) {
+  debugPrint('ai: $operation failed: ${error.runtimeType}');
+}
+
+/// Log an AI request failure without echoing the raw exception, request
+/// headers, URL, or response body (gateways may embed API keys in errors).
+void _logAiRequestError(String operation, Object error) {
+  if (error is DioException) {
+    final status = error.response?.statusCode;
+    final statusPart = status == null ? '' : ' status=$status';
+    debugPrint('ai: $operation failed: ${error.type}$statusPart');
+    return;
+  }
   debugPrint('ai: $operation failed: ${error.runtimeType}');
 }
 
@@ -183,7 +203,7 @@ Future<String> callAiApi({
 }) async {
   final dio = Dio();
   final response = await dio.post<void>(
-    '${config.baseUrl}/chat/completions',
+    _aiEndpointUrl(config.baseUrl, '/chat/completions'),
     options: Options(
       headers: {
         'Authorization': 'Bearer ${config.apiKey}',
@@ -302,10 +322,10 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       _replacePlaceholder(AiChatMessage(role: 'assistant', content: response));
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) return;
-      debugPrint('ai: chat request failed: $e');
+      _logAiRequestError('chat', e);
       _failPlaceholder();
     } catch (e) {
-      debugPrint('ai: chat error: $e');
+      _logAiRequestError('chat', e);
       _failPlaceholder();
     }
   }
