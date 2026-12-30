@@ -101,7 +101,9 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
     final flags = ref.watch(featureFlagsProvider).valueOrNull;
     final enabled = flags?.isEnabled(FeatureFlag.aiAssistant) ?? false;
     final existingAsync = ref.watch(aiConfigProvider);
-    final existing = existingAsync.valueOrNull;
+    final hasConfigError = existingAsync.hasError;
+    // Never expose or reuse a cached config once the latest read failed.
+    final existing = hasConfigError ? null : existingAsync.valueOrNull;
 
     return R9SettingsScroll(
       children: [
@@ -122,13 +124,13 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         ),
         const SizedBox(height: 16),
         R9SectionHead(
-          label: _mode == _AiSettingsMode.editor
+          label: !hasConfigError && _mode == _AiSettingsMode.editor
               ? (existing == null ? t.newConfigTitle : t.editorTitle)
               : s.aiConfigTitle,
         ),
         if (existingAsync.isLoading && !existingAsync.hasValue)
           _loadingCard(t)
-        else if (existingAsync.hasError && !existingAsync.hasValue)
+        else if (hasConfigError)
           _errorCard(t)
         else if (_mode == _AiSettingsMode.editor)
           _editorCard(context, s, t, ds, existing)
@@ -175,7 +177,15 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
             label: t.loadRetry,
             variant: R9ButtonVariant.ghost,
             small: true,
-            onPressed: () => ref.invalidate(aiConfigProvider),
+            onPressed: () {
+              setState(() {
+                _mode = _AiSettingsMode.overview;
+                _error = null;
+                _verifyMessage = null;
+                _verifyOk = false;
+              });
+              ref.invalidate(aiConfigProvider);
+            },
           ),
         ),
       ],
@@ -500,7 +510,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
     try {
       models = await ref.read(fetchModelsProvider)(base, key);
     } catch (error) {
-      debugPrint('settings: detect models failed: $error');
+      debugPrint('settings: detect models failed: ${error.runtimeType}');
       if (!mounted) return;
       setState(() => _detecting = false);
       r9Toast(context, s.detectFailed);
@@ -545,7 +555,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
         existing.apiKey,
       );
     } catch (error) {
-      debugPrint('settings: verify AI connection failed: $error');
+      debugPrint('settings: verify AI connection failed: ${error.runtimeType}');
       if (!mounted) return;
       setState(() {
         _verifying = false;
@@ -610,7 +620,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
       });
       r9Toast(context, t.savedOn);
     } catch (error) {
-      debugPrint('settings: save AI config failed: $error');
+      debugPrint('settings: save AI config failed: ${error.runtimeType}');
       if (!mounted) return;
       setState(() {
         _saving = false;
@@ -642,7 +652,7 @@ class _R9AiSettingsState extends ConsumerState<R9AiSettings> {
       });
       r9Toast(context, s.configCleared);
     } catch (error) {
-      debugPrint('settings: clear AI config failed: $error');
+      debugPrint('settings: clear AI config failed: ${error.runtimeType}');
       if (context.mounted) r9Toast(context, t.clearFailed);
     }
   }
