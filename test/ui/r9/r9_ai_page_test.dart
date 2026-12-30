@@ -1005,8 +1005,14 @@ void main() {
 
       await tester.tap(find.text('Enable AI assistant'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add configuration'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add configuration'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(1), 'sk-configured');
       await tester.pump();
+      await tester.ensureVisible(find.text('Save configuration'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save configuration'));
       await tester.pumpAndSettle();
 
