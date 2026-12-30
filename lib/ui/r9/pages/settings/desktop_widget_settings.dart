@@ -30,6 +30,7 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
     final state = ref.watch(desktopWidgetStateProvider);
     final loaded = ref.watch(desktopWidgetLoadedProvider);
     final opacity = ref.watch(desktopWidgetOpacityProvider);
+    final opacityNotifier = ref.read(desktopWidgetOpacityProvider.notifier);
     final instances = state.instances;
     final canAdd = state.nextInstanceId() != null;
     return Column(
@@ -103,12 +104,10 @@ class R9DesktopWidgetSettingsEntry extends ConsumerWidget {
             decreaseLabel: t.reduceOpacity,
             increaseLabel: t.increaseOpacity,
             resetLabel: t.resetOpacity,
-            onPreview: (value) => ref
-                .read(desktopWidgetOpacityProvider.notifier)
-                .preview(value),
-            onChanged: (value) => ref
-                .read(desktopWidgetOpacityProvider.notifier)
-                .set(value),
+            onPreview: opacityNotifier.preview,
+            onChanged: opacityNotifier.set,
+            readPersistVersion: () => opacityNotifier.persistVersion,
+            onDisposePreview: opacityNotifier.commitPreviewIfUnchanged,
           ),
         if (loaded && !enabled) R9SettingsNote(t.disabledHint),
         R9SettingsNote(t.note),
@@ -213,6 +212,8 @@ class _DesktopWidgetOpacityRow extends StatefulWidget {
     required this.resetLabel,
     required this.onPreview,
     required this.onChanged,
+    required this.readPersistVersion,
+    required this.onDisposePreview,
   });
 
   final int opacity;
@@ -223,6 +224,8 @@ class _DesktopWidgetOpacityRow extends StatefulWidget {
   final String resetLabel;
   final ValueChanged<int> onPreview;
   final ValueChanged<int> onChanged;
+  final int Function() readPersistVersion;
+  final void Function(int percent, int expectedPersistVersion) onDisposePreview;
 
   @override
   State<_DesktopWidgetOpacityRow> createState() =>
@@ -231,6 +234,21 @@ class _DesktopWidgetOpacityRow extends StatefulWidget {
 
 class _DesktopWidgetOpacityRowState extends State<_DesktopWidgetOpacityRow> {
   bool _dragging = false;
+  int? _pendingOpacity;
+  int? _pendingPersistVersion;
+
+  @override
+  void dispose() {
+    final pending = _pendingOpacity;
+    final version = _pendingPersistVersion;
+    _dragging = false;
+    _pendingOpacity = null;
+    _pendingPersistVersion = null;
+    if (pending != null && version != null) {
+      widget.onDisposePreview(pending, version);
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -335,12 +353,27 @@ class _DesktopWidgetOpacityRowState extends State<_DesktopWidgetOpacityRow> {
                       divisions: max - min,
                       value: safe.toDouble(),
                       label: '$safe%',
-                      onChangeStart: (_) => _dragging = true,
-                      onChanged: (value) => _dragging
-                          ? widget.onPreview(value.round())
-                          : widget.onChanged(value.round()),
+                      onChangeStart: (_) {
+                        _dragging = true;
+                        _pendingOpacity = null;
+                        _pendingPersistVersion = null;
+                      },
+                      onChanged: (value) {
+                        final next = value.round();
+                        if (_dragging) {
+                          _pendingOpacity = next;
+                          _pendingPersistVersion = widget.readPersistVersion();
+                          widget.onPreview(next);
+                        } else {
+                          _pendingOpacity = null;
+                          _pendingPersistVersion = null;
+                          widget.onChanged(next);
+                        }
+                      },
                       onChangeEnd: (value) {
                         _dragging = false;
+                        _pendingOpacity = null;
+                        _pendingPersistVersion = null;
                         widget.onChanged(value.round());
                       },
                     ),

@@ -1,15 +1,31 @@
+import 'dart:async';
+
+import 'package:dayspark/core/theme/app_theme.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/providers/database_provider.dart';
 import 'package:dayspark/domain/providers/desktop_widget_provider.dart';
 import 'package:dayspark/domain/providers/reminders_provider.dart';
 import 'package:dayspark/infrastructure/platform/desktop_widget_service.dart';
+import 'package:dayspark/l10n/app_localizations.dart';
 import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_app.dart';
 import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_data.dart';
 import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_entry.dart';
 import 'package:dayspark/ui/r9/desktop_widget/desktop_widget_runtime.dart';
+import 'package:dayspark/ui/r9/pages/settings/desktop_widget_settings.dart';
 import 'package:flutter/foundation.dart' show ValueKey, ValueNotifier;
 import 'package:flutter/material.dart'
-    show Locale, Offset, Rect, Scrollable, Size, Slider, ThemeMode;
+    show
+        Locale,
+        MaterialApp,
+        Offset,
+        Rect,
+        Scaffold,
+        Scrollable,
+        SingleChildScrollView,
+        Size,
+        SizedBox,
+        Slider,
+        ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -393,6 +409,228 @@ void main() {
       expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
       runtime.dispose();
     });
+
+    test('blocked sync queue: 60 commit then 40 preview keeps live 40 and persists 60', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      spyStore = _SpyPrefsStore({
+        'desktop_widget_enabled': false,
+        kDesktopWidgetOpacityPrefKey: 80,
+      });
+      SharedPreferencesStorePlatform.instance = spyStore;
+      SharedPreferences.resetStatic();
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _OpacityHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(const Rect.fromLTWH(0, 0, 1920, 1040));
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+      spyStore.clearWrites();
+      host.opacityCalls.clear();
+
+      // Stall _syncTail inside _syncNow() -> _workArea().
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      host.callbacks!.onOpacityChanged!('primary', 60, true);
+      host.callbacks!.onOpacityChanged!('primary', 40, false);
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+      expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 0);
+
+      // Release _syncTail: queued persist(60) runs and must not revert live 40.
+      gateArmed = false;
+      workAreaGate.complete(const Rect.fromLTWH(0, 0, 1920, 1040));
+      await runtime.settled;
+
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+      expect(host.opacityCalls, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 60);
+      expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+      runtime.dispose();
+    });
+
+    test('blocked sync queue: 60 commit then 40 commit persists only 40', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      spyStore = _SpyPrefsStore({
+        'desktop_widget_enabled': false,
+        kDesktopWidgetOpacityPrefKey: 80,
+      });
+      SharedPreferencesStorePlatform.instance = spyStore;
+      SharedPreferences.resetStatic();
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _OpacityHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(const Rect.fromLTWH(0, 0, 1920, 1040));
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+      spyStore.clearWrites();
+      host.opacityCalls.clear();
+
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      host.callbacks!.onOpacityChanged!('primary', 60, true);
+      host.callbacks!.onOpacityChanged!('primary', 40, true);
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+
+      gateArmed = false;
+      workAreaGate.complete(const Rect.fromLTWH(0, 0, 1920, 1040));
+      await runtime.settled;
+
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+      expect(host.opacityCalls, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 40);
+      expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+      runtime.dispose();
+    });
+
+    test('blocked sync queue: 60 commit then local preview 40 keeps live 40 and sends 40', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      spyStore = _SpyPrefsStore({
+        'desktop_widget_enabled': false,
+        kDesktopWidgetOpacityPrefKey: 80,
+      });
+      SharedPreferencesStorePlatform.instance = spyStore;
+      SharedPreferences.resetStatic();
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _OpacityHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(const Rect.fromLTWH(0, 0, 1920, 1040));
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+      spyStore.clearWrites();
+      host.opacityCalls.clear();
+
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      host.callbacks!.onOpacityChanged!('primary', 60, true);
+      container.read(desktopWidgetOpacityProvider.notifier).preview(40);
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+
+      gateArmed = false;
+      workAreaGate.complete(const Rect.fromLTWH(0, 0, 1920, 1040));
+      await runtime.settled;
+
+      expect(container.read(desktopWidgetOpacityProvider), 40);
+      expect(host.opacityCalls, [40]);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 60);
+      expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+      runtime.dispose();
+    });
+
+    test('blocked sync queue: 60 commit then local set 100 keeps live and disk 100', () async {
+      final workAreaEntered = Completer<void>();
+      final workAreaGate = Completer<Rect>();
+      var gateArmed = false;
+
+      spyStore = _SpyPrefsStore({
+        'desktop_widget_enabled': false,
+        kDesktopWidgetOpacityPrefKey: 80,
+      });
+      SharedPreferencesStorePlatform.instance = spyStore;
+      SharedPreferences.resetStatic();
+      final db = createTestDatabase();
+      addTearDown(db.close);
+      host = _OpacityHost();
+      container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+          desktopWidgetSupportedProvider.overrideWithValue(true),
+          desktopWidgetHostServiceProvider.overrideWithValue(host),
+          desktopWidgetWorkAreaProvider.overrideWithValue(() {
+            if (gateArmed) {
+              if (!workAreaEntered.isCompleted) workAreaEntered.complete();
+              return workAreaGate.future;
+            }
+            return Future<Rect>.value(const Rect.fromLTWH(0, 0, 1920, 1040));
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      runtime = container.read(desktopWidgetRuntimeProvider);
+      await runtime.settled;
+      spyStore.clearWrites();
+      host.opacityCalls.clear();
+
+      gateArmed = true;
+      await container.read(desktopWidgetEnabledProvider.notifier).set(true);
+      await workAreaEntered.future;
+
+      host.callbacks!.onOpacityChanged!('primary', 60, true);
+      await container.read(desktopWidgetOpacityProvider.notifier).set(100);
+      expect(container.read(desktopWidgetOpacityProvider), 100);
+
+      gateArmed = false;
+      workAreaGate.complete(const Rect.fromLTWH(0, 0, 1920, 1040));
+      await runtime.settled;
+
+      expect(container.read(desktopWidgetOpacityProvider), 100);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 100);
+      expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+      runtime.dispose();
+    });
   });
 
   group('end-to-end single-writer sync across main and widget engines', () {
@@ -643,6 +881,167 @@ void main() {
 
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 100);
+  });
+
+  r9TestWidgets('settings opacity slider commits final preview if unmounted mid-drag', (tester) async {
+    final spyStore = _SpyPrefsStore({
+      'desktop_widget_enabled': true,
+      kDesktopWidgetOpacityPrefKey: 60,
+    });
+    SharedPreferencesStorePlatform.instance = spyStore;
+    SharedPreferences.resetStatic();
+
+    final db = createTestDatabase();
+    addTearDown(db.close);
+    final host = _OpacityHost();
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+        desktopWidgetSupportedProvider.overrideWithValue(true),
+        desktopWidgetHostServiceProvider.overrideWithValue(host),
+        desktopWidgetWorkAreaProvider.overrideWithValue(
+          () async => const Rect.fromLTWH(0, 0, 1920, 1040),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final runtime = container.read(desktopWidgetRuntimeProvider);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    await container.read(desktopWidgetStateProvider.notifier).loaded();
+    await container.read(desktopWidgetOpacityProvider.notifier).loaded();
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: R9DesktopWidgetSettingsEntry(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    spyStore.clearWrites();
+    host.opacityCalls.clear();
+
+    final sliderFinder = find.byKey(
+      const ValueKey('settings:desktop-widget:opacity-slider'),
+    );
+    final center = tester.getCenter(sliderFinder);
+    final gesture = await tester.startGesture(center);
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+
+    final previewed = container.read(desktopWidgetOpacityProvider);
+    expect(previewed, lessThan(60));
+    expect(previewed, greaterThanOrEqualTo(25));
+    // Preview alone has not written disk yet.
+    expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 0);
+
+    // Unmount settings mid-drag (before pointer up / onChangeEnd).
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 10));
+
+    expect(tester.takeException(), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), previewed);
+    expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+
+    // Releasing the orphaned pointer after unmount must not throw or rewrite.
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+    runtime.dispose();
+  });
+
+  r9TestWidgets('settings opacity slider unmount does not overwrite newer commit or preview', (tester) async {
+    final spyStore = _SpyPrefsStore({
+      'desktop_widget_enabled': true,
+      kDesktopWidgetOpacityPrefKey: 60,
+    });
+    SharedPreferencesStorePlatform.instance = spyStore;
+    SharedPreferences.resetStatic();
+
+    final db = createTestDatabase();
+    addTearDown(db.close);
+    final host = _OpacityHost();
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        notificationServiceProvider.overrideWithValue(FakeNotificationOs()),
+        desktopWidgetSupportedProvider.overrideWithValue(true),
+        desktopWidgetHostServiceProvider.overrideWithValue(host),
+        desktopWidgetWorkAreaProvider.overrideWithValue(
+          () async => const Rect.fromLTWH(0, 0, 1920, 1040),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final runtime = container.read(desktopWidgetRuntimeProvider);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    await container.read(desktopWidgetStateProvider.notifier).loaded();
+    await container.read(desktopWidgetOpacityProvider.notifier).loaded();
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: R9DesktopWidgetSettingsEntry(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    spyStore.clearWrites();
+    final sliderFinder = find.byKey(
+      const ValueKey('settings:desktop-widget:opacity-slider'),
+    );
+    final gesture = await tester.startGesture(tester.getCenter(sliderFinder));
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    final previewed = container.read(desktopWidgetOpacityProvider);
+    expect(previewed, lessThan(60));
+
+    // A newer authoritative commit arrives before unmount.
+    await container.read(desktopWidgetOpacityProvider.notifier).set(100);
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 10));
+
+    expect(tester.takeException(), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 100);
+    expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(prefs.getInt(kDesktopWidgetOpacityPrefKey), 100);
+    expect(spyStore.writesFor(kDesktopWidgetOpacityPrefKey), 1);
+    runtime.dispose();
   });
 
   r9TestWidgets('floating panel header does not overflow at minimum 260px width', (tester) async {

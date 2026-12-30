@@ -496,15 +496,12 @@ class DesktopWidgetRuntime {
       _applyingRemoteOpacity = false;
     }
     if (!persist) return;
+    final version = notifier.reservePersist();
     unawaited(
-      _enqueue<void>('onOpacityChanged', () async {
-        _applyingRemoteOpacity = true;
-        try {
-          await notifier.set(safe);
-        } finally {
-          _applyingRemoteOpacity = false;
-        }
-      }),
+      _enqueue<void>(
+        'onOpacityChanged',
+        () => notifier.persistIfLatest(safe, version),
+      ),
     );
   }
 

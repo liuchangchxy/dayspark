@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -507,14 +508,24 @@ final desktopWidgetLoadedProvider =
 class DesktopWidgetOpacityNotifier extends Notifier<int> {
   bool _loaded = false;
   bool _dirtyBeforeLoad = false;
+  bool _disposed = false;
   int? _persisted;
+  int _persistVersion = 0;
   Future<void>? _loading;
 
   @override
   int build() {
+    ref.onDispose(() => _disposed = true);
     Future.microtask(loaded);
     return kDesktopWidgetDefaultOpacityPercent;
   }
+
+  /// Monotonic generation incremented on every committed persist request.
+  int get persistVersion => _persistVersion;
+
+  /// Reserves a persist slot synchronously so a queued write can detect
+  /// whether a newer commit superseded it before executing.
+  int reservePersist() => ++_persistVersion;
 
   /// Completes once the persisted opacity has been read. Settings and the
   /// runtime await this so a restart never briefly applies 100% over a
@@ -532,7 +543,7 @@ class DesktopWidgetOpacityNotifier extends Notifier<int> {
       _persisted = raw;
       if (!_loaded) {
         _loaded = true;
-        if (!_dirtyBeforeLoad && stored != state) state = stored;
+        if (!_dirtyBeforeLoad && !_disposed && stored != state) state = stored;
       }
     } on Object catch (error) {
       _loaded = true;
@@ -549,6 +560,36 @@ class DesktopWidgetOpacityNotifier extends Notifier<int> {
     if (state != next) state = next;
   }
 
+  /// Persists [percent] only if [version] is still the latest committed write.
+  /// Never modifies live [state], so a queued write cannot revert a newer
+  /// preview or trigger rebuilds during widget disposal.
+  Future<void> persistIfLatest(int percent, int version) async {
+    if (_disposed) return;
+    _dirtyBeforeLoad = true;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    await loaded();
+    if (_disposed || version != _persistVersion || _persisted == next) return;
+    _persisted = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed || version != _persistVersion) return;
+      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
+    } on Object catch (error) {
+      if (_persisted == next && version == _persistVersion) _persisted = null;
+      debugPrint('desktop_widget: save opacity failed: $error');
+    }
+  }
+
+  /// Commits a preview value on widget disposal if neither a newer persist
+  /// nor a different live value replaced it while dragging.
+  void commitPreviewIfUnchanged(int percent, int expectedPersistVersion) {
+    if (_disposed) return;
+    final next = normalizeDesktopWidgetOpacity(percent);
+    if (expectedPersistVersion != _persistVersion || state != next) return;
+    final version = reservePersist();
+    unawaited(persistIfLatest(next, version));
+  }
+
   /// Applies [percent] and persists it when it differs from the last stored
   /// value. Safe to call after [preview] with the same final value.
   Future<void> set(int percent, {bool persist = true}) async {
@@ -558,17 +599,9 @@ class DesktopWidgetOpacityNotifier extends Notifier<int> {
     }
     _dirtyBeforeLoad = true;
     final next = normalizeDesktopWidgetOpacity(percent);
+    final version = reservePersist();
     if (state != next) state = next;
-    await loaded();
-    if (_persisted == next) return;
-    _persisted = next;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(kDesktopWidgetOpacityPrefKey, next);
-    } on Object catch (error) {
-      if (_persisted == next) _persisted = null;
-      debugPrint('desktop_widget: save opacity failed: $error');
-    }
+    await persistIfLatest(next, version);
   }
 }
 
