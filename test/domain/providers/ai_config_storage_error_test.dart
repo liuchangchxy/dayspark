@@ -183,7 +183,7 @@ void main() {
       await _openAi(tester);
 
       expect(
-        find.text('Local rules available · Online needs setup'),
+        find.text('Local rules available · Online not configured'),
         findsOneWidget,
       );
       expect(find.text('No proposals yet'), findsOneWidget);
