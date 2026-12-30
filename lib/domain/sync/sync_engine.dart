@@ -91,12 +91,35 @@ class SyncEngine {
     required this.deviceId,
     SyncApplier? applier,
     Future<void> Function()? beforeRound,
-  }) : _applier = applier ?? SyncApplier(db),
+    this.maxPushOps = defaultMaxPushOps,
+    this.maxPushBytes = defaultMaxPushBytes,
+  }) : assert(maxPushOps > 0),
+       assert(maxPushBytes > 0),
+       _applier = applier ?? SyncApplier(db),
        _beforeRound = beforeRound {
     _statusController = StreamController<SyncStatus>.broadcast(
       onListen: () => _statusController.add(_status),
     );
   }
+
+  /// Default per-request operation count cap for `/sync/push`.
+  static const int defaultMaxPushOps = 100;
+
+  /// Default per-request serialized UTF-8 byte cap for `/sync/push` (192 KiB),
+  /// staying comfortably below legacy 256 KiB server limits. A single op that
+  /// exceeds this cap is still sent alone so it never stalls the queue.
+  static const int defaultMaxPushBytes = 192 * 1024;
+
+  static const List<String> _clientCapabilities = [
+    SyncCapability.taskAllocationV1,
+    SyncCapability.todoRecurrenceV1,
+    SyncCapability.taskInstanceStateV1,
+    SyncCapability.reminderTagAttachmentV1,
+    SyncCapability.calendarV1,
+    SyncCapability.todoEffortV1,
+    SyncCapability.todoAiAutonomyV1,
+    SyncCapability.spaceV1,
+  ];
 
   final AppDatabase db;
   final SyncApiClient api;
@@ -107,6 +130,8 @@ class SyncEngine {
   /// fields this device actually changed (see [dirtyFields]).
   final SyncSnapshotStore snapshots;
   final String deviceId;
+  final int maxPushOps;
+  final int maxPushBytes;
   final SyncApplier _applier;
 
   /// Runs before the outbox is read, so work it enqueues (attachment blob
@@ -331,94 +356,128 @@ class SyncEngine {
         await _dropOps(converged);
         if (_stopped) return false;
       }
-      final push = await api.push(
-        PushRequest(
-          deviceId: deviceId,
-          ops: ops,
-          cursor: roundCursor,
-          capabilities: const [
-            SyncCapability.taskAllocationV1,
-            SyncCapability.todoRecurrenceV1,
-            SyncCapability.taskInstanceStateV1,
-            SyncCapability.reminderTagAttachmentV1,
-            SyncCapability.calendarV1,
-            SyncCapability.todoEffortV1,
-            SyncCapability.todoAiAutonomyV1,
-            SyncCapability.spaceV1,
-          ],
-        ),
-      );
-      if (_stopped) return false;
-
+      final recordIdByOp = {for (final e in entries) e.opId: e.recordId};
+      final batches = _partitionOps(ops, cursor: roundCursor);
+      final droppedOpIds = <String>{};
       final rejected = <String>[];
-      await RecordScope.run(db, (tx) async {
-        if (_stopped) throw const _SyncStopped();
-        final recordIdByOp = {for (final e in entries) e.opId: e.recordId};
-        // Results are applied in two passes: the duplicate parent first, so a
-        // child op answered `applied` in the same round (e.g. the guest's tag
-        // link) lands on the already-folded row instead of re-creating the
-        // obsolete identity.
-        final ordered = [
-          ...push.results.where((r) => r.status == OpStatus.duplicate),
-          ...push.results.where((r) => r.status != OpStatus.duplicate),
-        ];
-        final acknowledged = <String, int>{
-          for (final r in push.results)
-            if (r.serverRecord != null &&
-                r.status != OpStatus.rejected &&
-                r.status != OpStatus.duplicate)
-              r.serverRecord!.id: r.serverRecord!.rev,
-        };
-        for (final result in ordered) {
-          if (_stopped) throw const _SyncStopped();
-          switch (result.status) {
-            case OpStatus.applied:
-            case OpStatus.duplicate:
-              if (result.serverRecord != null) {
-                await _applyRemote(
-                  result.serverRecord!,
-                  tx,
-                  acknowledged: acknowledged,
-                );
-              }
-              await _dropOps([result.opId]);
-            case OpStatus.conflict:
-              // Server wins: overwrite local with serverRecord and drop
-              // this record's pending ops from the push snapshot. Ops
-              // enqueued after the snapshot (in-flight race) survive and
-              // push their newer payload next round.
-              if (result.serverRecord != null) {
-                await _applyRemote(
-                  result.serverRecord!,
-                  tx,
-                  acknowledged: acknowledged,
-                );
-              }
-              final recordId =
-                  recordIdByOp[result.opId] ?? result.serverRecord?.id;
-              final snapshotIds = [
-                if (recordId != null)
-                  for (final e in entries)
-                    if (e.recordId == recordId) e.opId,
-              ];
-              await _dropOps(
-                snapshotIds.isNotEmpty ? snapshotIds : [result.opId],
-              );
-            case OpStatus.rejected:
-              await _dropOps([result.opId]);
-              rejected.add(result.code ?? 'rejected');
+      var nextCursor = roundCursor;
+
+      // Commit each batch immediately so mid-round failures or stop() keep
+      // already-pushed progress. On 413 from an older server, split a
+      // multi-op batch in half and retry in place without advancing.
+      var index = 0;
+      while (index < batches.length) {
+        if (_stopped) return false;
+        final rawBatch = batches[index];
+        final batch = droppedOpIds.isEmpty
+            ? rawBatch
+            : rawBatch.where((op) => !droppedOpIds.contains(op.opId)).toList();
+        if (rawBatch.isNotEmpty && batch.isEmpty) {
+          index++;
+          continue;
+        }
+
+        final PushResponse push;
+        try {
+          push = await api.push(
+            PushRequest(
+              deviceId: deviceId,
+              ops: batch,
+              cursor: nextCursor,
+              capabilities: _clientCapabilities,
+            ),
+          );
+        } on SyncApiException catch (e) {
+          if (e.statusCode == 413 && batch.length > 1) {
+            final mid = batch.length ~/ 2;
+            batches.replaceRange(index, index + 1, [
+              batch.sublist(0, mid),
+              batch.sublist(mid),
+            ]);
+            continue;
           }
+          rethrow;
         }
-        // Watermark rule: piggyback covers everything (oldCursor, push.cursor];
-        // applying it and adopting push.cursor together keeps no gap.
-        for (final record in push.piggyback) {
+        if (_stopped) return false;
+
+        final batchDropped = <String>{};
+        final batchRejected = <String>[];
+        await RecordScope.run(db, (tx) async {
           if (_stopped) throw const _SyncStopped();
-          await _applyRemote(record, tx);
-        }
-        if (_stopped) throw const _SyncStopped();
-        await cursorStore.write(push.cursor);
-      });
-      if (_stopped) return false;
+          // Results are applied in two passes: the duplicate parent first, so a
+          // child op answered `applied` in the same round (e.g. the guest's tag
+          // link) lands on the already-folded row instead of re-creating the
+          // obsolete identity.
+          final ordered = [
+            ...push.results.where((r) => r.status == OpStatus.duplicate),
+            ...push.results.where((r) => r.status != OpStatus.duplicate),
+          ];
+          final acknowledged = <String, int>{
+            for (final r in push.results)
+              if (r.serverRecord != null &&
+                  r.status != OpStatus.rejected &&
+                  r.status != OpStatus.duplicate)
+                r.serverRecord!.id: r.serverRecord!.rev,
+          };
+          for (final result in ordered) {
+            if (_stopped) throw const _SyncStopped();
+            switch (result.status) {
+              case OpStatus.applied:
+              case OpStatus.duplicate:
+                if (result.serverRecord != null) {
+                  await _applyRemote(
+                    result.serverRecord!,
+                    tx,
+                    acknowledged: acknowledged,
+                  );
+                }
+                await _dropOps([result.opId]);
+                batchDropped.add(result.opId);
+              case OpStatus.conflict:
+                // Server wins: overwrite local with serverRecord and drop
+                // this record's pending ops from the push snapshot. Ops
+                // enqueued after the snapshot (in-flight race) survive and
+                // push their newer payload next round.
+                if (result.serverRecord != null) {
+                  await _applyRemote(
+                    result.serverRecord!,
+                    tx,
+                    acknowledged: acknowledged,
+                  );
+                }
+                final recordId =
+                    recordIdByOp[result.opId] ?? result.serverRecord?.id;
+                final snapshotIds = [
+                  if (recordId != null)
+                    for (final e in entries)
+                      if (e.recordId == recordId) e.opId,
+                ];
+                final toDrop = snapshotIds.isNotEmpty
+                    ? snapshotIds
+                    : [result.opId];
+                await _dropOps(toDrop);
+                batchDropped.addAll(toDrop);
+              case OpStatus.rejected:
+                await _dropOps([result.opId]);
+                batchDropped.add(result.opId);
+                batchRejected.add(result.code ?? 'rejected');
+            }
+          }
+          // Watermark rule: piggyback covers everything (oldCursor, push.cursor];
+          // applying it and adopting push.cursor together keeps no gap.
+          for (final record in push.piggyback) {
+            if (_stopped) throw const _SyncStopped();
+            await _applyRemote(record, tx);
+          }
+          if (_stopped) throw const _SyncStopped();
+          await cursorStore.write(push.cursor);
+        });
+        droppedOpIds.addAll(batchDropped);
+        rejected.addAll(batchRejected);
+        nextCursor = push.cursor;
+        if (_stopped) return false;
+        index++;
+      }
 
       // --- pull ---
       _emit(
@@ -514,6 +573,42 @@ class SyncEngine {
     }
     return SyncFailure.other;
   }
+
+  List<List<PushOp>> _partitionOps(List<PushOp> ops, {required int cursor}) {
+    if (ops.isEmpty) return [const <PushOp>[]];
+    final envelopeBytes = _jsonUtf8Length(
+      PushRequest(
+        deviceId: deviceId,
+        ops: const [],
+        cursor: cursor,
+        capabilities: _clientCapabilities,
+      ).toJson(),
+    );
+    final batches = <List<PushOp>>[];
+    var current = <PushOp>[];
+    var currentBytes = envelopeBytes;
+
+    for (final op in ops) {
+      final opBytes = _jsonUtf8Length(op.toJson());
+      final projectedBytes = currentBytes + (current.isEmpty ? 0 : 1) + opBytes;
+      final exceedsCount = current.length >= maxPushOps;
+      final exceedsBytes = current.isNotEmpty && projectedBytes > maxPushBytes;
+      if (exceedsCount || exceedsBytes) {
+        batches.add(current);
+        current = <PushOp>[];
+        currentBytes = envelopeBytes;
+      }
+      currentBytes += (current.isEmpty ? 0 : 1) + opBytes;
+      current.add(op);
+    }
+    if (current.isNotEmpty) {
+      batches.add(current);
+    }
+    return batches;
+  }
+
+  static int _jsonUtf8Length(Object value) =>
+      utf8.encode(jsonEncode(value)).length;
 
   Future<(List<PushOp>, List<String>)> _buildOps(
     List<SyncOutboxEntry> entries, {

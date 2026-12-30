@@ -1473,9 +1473,46 @@ void main() {
     expect(_errorCode(await _json(bad)), errValidation);
   });
 
-  test('/sync/push over the 256KB cap returns the 413 envelope', () async {
+  test('/sync/push accepts a valid batch over 256KB', () async {
+    final token = (await _register(app, 'bigpushok@example.com'))['token']!;
+    final padding = List.filled(300 * 1024, 'a').join();
+    final pushBody = {
+      'deviceId': 'device-big',
+      'ops': [
+        _upsertOp(
+          opId: 'big-op-1',
+          recordId: 'big-todo-1',
+          fields: {
+            'summary': 'Large todo',
+            'description': padding,
+            'status': 'NEEDS-ACTION',
+          },
+        ),
+      ],
+      'capabilities': const <String>[],
+    };
+    final raw = jsonEncode(pushBody);
+    expect(utf8.encode(raw).length, greaterThan(maxRequestBodyBytes));
+    expect(utf8.encode(raw).length, lessThan(maxSyncPushBytes));
+
+    final response = await _request(
+      app.handler,
+      'POST',
+      '/sync/push',
+      token: token,
+      rawBody: raw,
+    );
+    final text = await response.readAsString();
+    expect(response.statusCode, 200, reason: text);
+    final body = jsonDecode(text) as Map<String, dynamic>;
+    final results = _results(body);
+    expect(results, hasLength(1));
+    expect((results.single as Map<String, dynamic>)['status'], 'applied');
+  });
+
+  test('/sync/push over the 4MB cap returns the 413 envelope', () async {
     final token = (await _register(app, 'bigbody@example.com'))['token']!;
-    final oversized = List.filled(256 * 1024 + 1, 'x').join();
+    final oversized = List.filled(maxSyncPushBytes + 1, 'x').join();
     final response = await _request(
       app.handler,
       'POST',
@@ -1487,7 +1524,7 @@ void main() {
     final body = await _json(response);
     expect(_errorCode(body), errValidation);
     final error = body['error'] as Map<String, dynamic>;
-    expect(error['message'], contains('256KB'));
+    expect(error['message'], contains('4096KB'));
   });
 
   test(

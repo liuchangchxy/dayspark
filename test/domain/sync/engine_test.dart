@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
@@ -1742,6 +1743,164 @@ void main() {
       expect(await db.select(db.events).get(), isEmpty);
     },
   );
+
+  group('push batching and 413 fallback', () {
+    Future<void> insertTodosWithOutbox(
+      int count, {
+      String description = '',
+      int startIndex = 0,
+    }) async {
+      for (var i = 0; i < count; i++) {
+        final idx = startIndex + i;
+        final id = await db
+            .into(db.todos)
+            .insert(
+              TodosCompanion.insert(
+                calendarId: calendarId,
+                summary: 'todo-$idx',
+                description: Value(description),
+                status: const Value('NEEDS-ACTION'),
+                syncId: Value('todo-sync-$idx'),
+              ),
+            );
+        await SyncOutbox.enqueueUpsert(db, RecordType.todo, id);
+      }
+    }
+
+    test('splits >100 ops into sequential batches and clears outbox', () async {
+      cursors.value = 0;
+      await insertTodosWithOutbox(125);
+      var serverCursor = 0;
+      api.onPush = (request) {
+        serverCursor += request.ops.length;
+        return PushResponse(
+          results: answerOps(request),
+          piggyback: const [],
+          cursor: serverCursor,
+        );
+      };
+
+      await buildEngine().start();
+
+      expect(api.pushCalls.map((c) => c.ops.length).toList(), [100, 25]);
+      expect(api.pushCalls.first.cursor, 0);
+      expect(api.pushCalls.last.cursor, 100);
+      expect(cursors.value, 125);
+      expect(await db.select(db.syncOutbox).get(), isEmpty);
+      expect(snapshots.values.length, 125);
+      expect(engine.status.phase, SyncPhase.idle);
+    });
+
+    test('splits <100 ops when serialized JSON exceeds 192 KiB', () async {
+      cursors.value = 0;
+      // 6 ops * ~45 KiB each ≈ 270 KiB > 192 KiB, each op < 192 KiB.
+      final description = List.filled(45 * 1024, 'd').join();
+      await insertTodosWithOutbox(6, description: description);
+      api.onPush = (request) => PushResponse(
+        results: answerOps(request),
+        piggyback: const [],
+        cursor: request.cursor ?? 0,
+      );
+
+      await buildEngine().start();
+
+      expect(api.pushCalls.length, greaterThan(1));
+      for (final call in api.pushCalls) {
+        final bytes = utf8.encode(jsonEncode(call.toJson())).length;
+        expect(bytes, lessThanOrEqualTo(SyncEngine.defaultMaxPushBytes));
+      }
+      expect(api.pushCalls.expand((c) => c.ops).length, 6);
+      expect(await db.select(db.syncOutbox).get(), isEmpty);
+      expect(engine.status.phase, SyncPhase.idle);
+    });
+
+    test('sends a single op larger than 192 KiB alone without stalling', () async {
+      cursors.value = 0;
+      await insertTodosWithOutbox(1, startIndex: 0);
+      await insertTodosWithOutbox(
+        1,
+        description: List.filled(210 * 1024, 'z').join(),
+        startIndex: 1,
+      );
+      await insertTodosWithOutbox(1, startIndex: 2);
+      api.onPush = (request) => PushResponse(
+        results: answerOps(request),
+        piggyback: const [],
+        cursor: request.cursor ?? 0,
+      );
+
+      await buildEngine().start();
+
+      expect(api.pushCalls.map((c) => c.ops.length).toList(), [1, 1, 1]);
+      expect(await db.select(db.syncOutbox).get(), isEmpty);
+      expect(engine.status.phase, SyncPhase.idle);
+    });
+
+    test('binary-splits batches on HTTP 413 until accepted', () async {
+      cursors.value = 0;
+      await insertTodosWithOutbox(5);
+      var serverCursor = 0;
+      api.onPush = (request) {
+        if (request.ops.length > 2) {
+          throw SyncApiException(413, errValidation, 'body too large');
+        }
+        serverCursor += request.ops.length;
+        return PushResponse(
+          results: answerOps(request),
+          piggyback: const [],
+          cursor: serverCursor,
+        );
+      };
+
+      await buildEngine().start();
+
+      // [5] -> 413 -> [2, 3]; [2] ok; [3] -> 413 -> [1, 2]; both ok.
+      expect(api.pushCalls.map((c) => c.ops.length).toList(), [5, 2, 3, 1, 2]);
+      expect(cursors.value, 5);
+      expect(await db.select(db.syncOutbox).get(), isEmpty);
+      expect(snapshots.values.length, 5);
+      expect(engine.status.phase, SyncPhase.idle);
+    });
+
+    test('reports error when a single-op batch still gets HTTP 413', () async {
+      cursors.value = 0;
+      await insertTodosWithOutbox(1);
+      api.onPush = (_) {
+        throw SyncApiException(413, errValidation, 'still too large');
+      };
+
+      await buildEngine().start();
+
+      expect(api.pushCalls.map((c) => c.ops.length).toList(), [1]);
+      expect(engine.status.phase, SyncPhase.error);
+      expect(await db.select(db.syncOutbox).get(), hasLength(1));
+    });
+
+    test('persists completed batch progress when a later batch fails', () async {
+      cursors.value = 0;
+      await insertTodosWithOutbox(125);
+      var attempt = 0;
+      api.onPush = (request) {
+        attempt++;
+        if (attempt == 1) {
+          return PushResponse(
+            results: answerOps(request),
+            piggyback: const [],
+            cursor: 100,
+          );
+        }
+        throw const SyncTransportException(0);
+      };
+
+      await buildEngine().start();
+
+      expect(attempt, 2);
+      expect(cursors.value, 100);
+      expect(snapshots.values.length, 100);
+      expect(await db.select(db.syncOutbox).get(), hasLength(25));
+      expect(engine.status.phase, SyncPhase.error);
+    });
+  });
 }
 
 class _GatedPushSyncApi extends FakeSyncApiClient {
