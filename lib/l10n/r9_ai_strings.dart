@@ -46,6 +46,8 @@ extension R9AiStrings on R9Strings {
   String get aiStatusOnlineConnected => zh ? '在线已连接' : 'Online connected';
   String get aiStatusOnlineNeedConfig => zh ? '在线待配置' : 'Online needs setup';
   String get aiStatusOnlineOff => zh ? '在线已关闭' : 'Online off';
+  String get aiStatusOnlineLoading => zh ? '正在检查在线状态…' : 'Checking online status…';
+  String get aiStatusOnlineError => zh ? '在线状态读取失败' : 'Online status unavailable';
 
   /// One status line naming both layers: local rules always work; the online
   /// layer follows the feature switch and endpoint configuration.
@@ -55,6 +57,115 @@ extension R9AiStrings on R9Strings {
         : (configured ? aiStatusOnlineConnected : aiStatusOnlineNeedConfig);
     return '$aiStatusLocal · $online';
   }
+
+  String get aiStatusLoadingLine => '$aiStatusLocal · $aiStatusOnlineLoading';
+  String get aiStatusErrorLine => '$aiStatusLocal · $aiStatusOnlineError';
+
+  String get aiLoadingTitle => zh ? '正在读取 AI 状态…' : 'Loading AI status…';
+  String get aiLoadingBody => zh
+      ? '正在检查在线开关与模型配置；本地规则提案始终可用。'
+      : 'Checking the online switch and model configuration; local rule proposals stay available.';
+  String get aiLoadErrorTitle =>
+      zh ? '无法读取在线 AI 状态' : 'Could not load online AI status';
+  String get aiLoadErrorBody => zh
+      ? '请重试读取配置；本地规则提案仍可离线使用。'
+      : 'Retry loading your settings. Local rule proposals remain available offline.';
+
+  String get aiBoundaryLocalBadge =>
+      zh ? '本机离线 · 确认后写入' : 'On-device · Review before write';
+  String get aiBoundaryLocalNote => zh
+      ? '不联网也能解析；结果先进入确认卡片，确认后才写入本机记录。'
+      : 'Runs offline on this device. Every result opens a review card before anything is written.';
+  String get aiBoundaryChatBadge =>
+      zh ? '在线对话 · 不改记录' : 'Online chat · Read-only';
+  String get aiBoundaryChatNote => zh
+      ? '发送内容会传到该模型接口；回复仅用于对话，不会修改待办或日程。'
+      : 'Messages are sent to this endpoint. Replies stay in chat and never modify tasks or events.';
+  String get aiBoundaryChatDataShort =>
+      zh ? '仅对话，不自动改记录' : 'Chat only · never edits records';
+
+  String get aiCompareLocalTitle => zh ? '本地规则提案' : 'Local proposals';
+  String get aiCompareLocalBody => zh
+      ? '始终可用 · 不联网 · 确认后才写入待办与日程'
+      : 'Always available · Offline · Writes only after review';
+  String get aiCompareOnlineTitle => zh ? '在线对话' : 'Online chat';
+  String get aiCompareOnlineBody => zh
+      ? '需开关与模型配置 · 发送至外部接口 · 仅对话不改记录'
+      : 'Needs switch & model · Sends to endpoint · Never edits records';
+
+  String aiChatSavedModelHint(String model) => zh
+      ? '已保存模型配置「$model」，开启开关后即可直接对话。'
+      : 'Model “$model” is already saved. Turn on the switch to start chatting.';
+  String aiProposalSwitchToChat(String model) =>
+      zh ? '在线对话已就绪 · $model' : 'Online chat ready · $model';
+  String get aiProposalSwitchToChatAction => zh ? '进入对话' : 'Open chat';
+
+  String get aiChatRoleUser => zh ? '你' : 'You';
+  String get aiChatRoleAssistant => zh ? 'AI' : 'AI';
+  String get aiChatFailedHint => zh
+      ? '请检查网络或 AI 设置中的模型配置，也可以重试上一条消息。'
+      : 'Check your connection or model settings, or retry the last message.';
+  String get aiChatExampleHint => zh
+      ? '点按示例仅填入输入框，确认后再发送'
+      : 'Tap an example to fill the box — nothing is sent automatically';
+  String get aiProposalExampleHint => zh
+      ? '点按示例仅填入，不会自动写入'
+      : 'Tap an example to fill the box — nothing is written automatically';
+  String get aiDraftKeptNotice => zh ? '已保留当前草稿' : 'Current draft kept';
+  String get aiDraftReplaceAction => zh ? '替换' : 'Replace';
+  String get aiChatSendHint =>
+      zh ? '发送仅用于对话，不会修改待办或日程' : 'Replies stay in chat and never edit tasks or events';
+  String get aiChatActiveModel => zh ? '当前模型' : 'Model';
+
+  List<({String label, String prompt})> get aiChatPromptItems => zh
+      ? const [
+          (
+            label: '理清今日重点',
+            prompt: '帮我理清今天最重要的 3 件事，并说明顺序理由。',
+          ),
+          (
+            label: '拆解复杂待办',
+            prompt: '帮我把「准备项目汇报」拆成 4 个可执行步骤，并估算每步耗时。',
+          ),
+          (
+            label: '规划专注时段',
+            prompt: '我有 90 分钟专注时间，适合怎么分成执行和休息段落？',
+          ),
+          (
+            label: '起草跟进消息',
+            prompt: '帮我起草一条简洁礼貌的会议跟进消息，确认下一步和截止时间。',
+          ),
+        ]
+      : const [
+          (
+            label: 'Prioritize today',
+            prompt: 'Help me pick the top 3 priorities for today and explain the order.',
+          ),
+          (
+            label: 'Break down a task',
+            prompt: 'Break “Prepare project presentation” into 4 concrete steps with time estimates.',
+          ),
+          (
+            label: 'Plan a focus block',
+            prompt: 'I have a 90-minute focus block. How should I split work and breaks?',
+          ),
+          (
+            label: 'Draft a follow-up',
+            prompt: 'Draft a concise, polite meeting follow-up confirming next steps and deadlines.',
+          ),
+        ];
+
+  List<String> get aiProposalExamples => zh
+      ? const [
+          '明天下午三点写论文，提醒我提前 15 分钟',
+          '下周一上午 10 点产品评审',
+          '每周一早上 9 点整理周报',
+        ]
+      : const [
+          'Write the paper tomorrow at 3pm, remind me 15 minutes before',
+          'Product review next Monday at 10am',
+          'Weekly report every Monday at 9am',
+        ];
   String get aiHistory => zh ? '提案记录' : 'Proposal history';
   String get aiNoProposals => zh ? '还没有提案' : 'No proposals yet';
   String get aiNoProposalsBody => zh
