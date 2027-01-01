@@ -19,6 +19,7 @@ enum RecordType {
   attachment,
   calendar,
   space,
+  agentRun,
 }
 
 extension RecordTypeWireName on RecordType {
@@ -33,6 +34,7 @@ extension RecordTypeWireName on RecordType {
     RecordType.attachment => 'attachment',
     RecordType.calendar => 'calendar',
     RecordType.space => 'space',
+    RecordType.agentRun => 'agent_run',
   };
 }
 
@@ -47,6 +49,7 @@ RecordType recordTypeFromJson(Object value, String field) => switch (value) {
   'attachment' => RecordType.attachment,
   'calendar' => RecordType.calendar,
   'space' => RecordType.space,
+  'agent_run' => RecordType.agentRun,
   _ => throw FormatException('invalid $field value: $value'),
 };
 

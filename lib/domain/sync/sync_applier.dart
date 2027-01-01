@@ -88,6 +88,8 @@ class SyncApplier {
         RecordType.attachment => await _applyAttachment(record, tx),
         RecordType.calendar => await _applyCalendar(record, tx),
         RecordType.space => await _applySpace(record, tx),
+        // W2a wires local Drift v27 `agent_runs` applier.
+        RecordType.agentRun => null,
       };
       // A dependency-bearing record may be exactly what a parked tag
       // association was waiting for; retry those now that it has landed.

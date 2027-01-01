@@ -94,6 +94,47 @@
 - 安排、调整、取消、列出 Allocation 是明确的独立操作。重复 Todo 必须显式提供有效 occurrence ID，普通 Todo 不得传入该 ID。新增安排不覆盖已有安排；修改必须指定目标。自动化排程默认检查 Event occurrence 和有效 Allocation 冲突，仅调用方显式允许冲突才可覆盖；调整时排除自身，并在写入时重新校验。
 - 支持幂等键的写入：相同键与相同请求重放返回稳定结果；同键不同请求拒绝，重放判定先于会被首次写入改变的状态校验。客户端 AI 使用确定性忙闲计算，模型不作为忙闲真值；用户明确选择事项、实例和时段并确认后才写入，不能后台自主批量排程。AI 的“安排”提议必须按目标 Todo 的 `effortMinutes`（缺失按 60 分钟）从本地 Event、有效 Allocation 与已启用系统日历事件计算空档；Apply 前重新校验目标时段仍空闲，冲突则该项失败且不写 Allocation。
 
+## Agent 轮询调度与模型×Agent 效率评估（2027-01-02）
+
+共享常量、校验函数、状态枚举、错误码与加权效率纯算法统一定义于 `packages/dayspark_contracts/lib/src/agent_dispatch.dart`，两端共用单一来源。服务端继续复用文档型 `records` 表，零 SQLite schema 升级；客户端在后续 Drift v27 落地表结构与同步接入。
+
+### Todo 租约热字段
+
+- `todos` 新增 5 个可空热字段：`claimedByAgent`（`claimed_by_agent`，trim 后 1–100 字符）、`claimedByModel`（`claimed_by_model`，trim 后 1–120 字符）、`claimToken`（`claim_token`，1–128 字符不透明令牌）、`claimedAt`（`claimed_at`，UTC 秒级时间戳）、`claimExpiresAt`（`claim_expires_at`，UTC 秒级时间戳）。
+- 默认租约 `kDefaultAgentLeaseSeconds = 900`（15 分钟），合法范围 `kMinAgentLeaseSeconds = 60` 至 `kMaxAgentLeaseSeconds = 7200`（1 分钟至 2 小时）。
+- 不变量：5 列要么全为 `NULL`（未认领），要么 `claimedByAgent`、`claimToken`、`claimedAt`、`claimExpiresAt` 同时非空（`claimedByModel` 可为 `NULL`）。完成、取消、主动释放、强制释放或超时回收时一次性清空为 `NULL`。历史行迁移后保持全 `NULL`，不回填。`claimExpiresAt <= now` 视为可回收的过期租约。
+
+### `agent_runs` 执行历史记录
+
+- 独立同步记录类型 `RecordType.agentRun = 'agent_run'`。每次有效认领（非 `dry_run`）创建一条记录；续租更新 `leaseExpiresAt` 与 `updatedAt`；结束时冻结终态与效率快照。
+- 字段：`syncId`（稳定 UUID）、`todoSyncId`、`todoId`（本地行 ID 缓存，可空）、`claimToken`、`agentName`、`modelId`（缺省聚合时归为 `'unknown'`）、`spaceId`（认领时空间快照，默认 `'personal'`）、`tagsJson`（认领时标签名数组快照）、`effortMinutesSnapshot`（优先取完成时刻最新 `effortMinutes`，缺省取认领快照）、`actualMinutes`（优先取调用方显式传入的有限正数，未传则在完成结算时按耗时兜底）、`status`、`outcomeNotes`（trim 后 1–1000 字符）、`startedAt`、`leaseExpiresAt`、`endedAt`、`updatedAt`、`serverRev`。
+- 状态枚举 `AgentRunStatus`（wire 值）：`running`、`completed`、`failed`、`released`、`blocked`、`expired`、`force_released`。除 `running` 外均为终态；`released`、`blocked`、`expired`、`force_released` 计为中止类（`aborted`）。
+- LWW 冲突裁决：终态不可变回 `running` 或被更早心跳覆盖（终态优先于同/更早时间的 `running`；相同终态按 `updatedAt` 与 `opId` 裁决）。
+- 删除语义：软删 Todo 进入回收站时**保留**关联 `agent_runs` 历史样本；永久删除（硬删）Todo 时**连带删除/墓碑化**关联 `agent_runs`，不遗留孤儿同步记录。
+
+### 同步能力门控
+
+- 新增能力 `SyncCapability.agentDispatchV1 = 'agent_dispatch_v1'`。
+- `/sync/capabilities` 返回 `agent_dispatch_v1`；`/sync/push` 对 `op.type == RecordType.agentRun` 或携带任一租约键（`claimedByAgent` / `claimedByModel` / `claimToken` / `claimedAt` / `claimExpiresAt`）但未声明 `agent_dispatch_v1` 的操作返回 `OpStatus.rejected`（`VALIDATION`）；`/sync/pull` 与 piggyback 对未声明该能力的旧客户端过滤掉 `agent_run` 记录并仍推进原始扫描游标。
+- 租约字段按字段级 LWW 合并；仅本地变动时随 dirty diff 发送，避免无关字段编辑误清租约。
+
+### MCP 协议、安全边界与并发语义
+
+- 错误码常量：`CLAIM_CONFLICT`（任务被其他有效租约持有或 CAS 复核失败）、`CLAIM_INVALID_TOKEN`（令牌不匹配）、`CLAIM_EXPIRED`（租约已过期或已被回收/释放）。
+- 令牌安全边界：`claim_token` **仅**在 `claim_next_task` 加锁成功响应的 `claim.claim_token` 中返回一次，**禁止**出现在 `taskJson`、`list_tasks`、`get_task` 或 `leased` 列表输出中。`taskJson` 仅在持锁时暴露不含令牌的 `active_claim`（`agent_name`、`model_id`、`claimed_at`、`claim_expires_at`、`is_expired`）。
+- `claim_next_task` 权限与兼容：未传 `agent_name` 或 `dry_run: true` 时**必须保持只读**且仅需 `mcp:read`（不加锁、不回收、不写库）；传入 `agent_name` 且非 `dry_run` 时动态要求 `mcp:write`，在事务内回收过期租约、跳过有效租约任务并原子认领首条候选。
+- 配套工具：`heartbeat_task_claim`（仅续租未过期且令牌匹配的租约）、`release_task_claim`（`released`/`failed`/`blocked`；`force: true` 需 `confirm: true`）、`complete_task`（扩展可选 `claim_token`/`actual_minutes`/`outcome_notes`/`confirm`；存在未过期租约且无匹配令牌时除非 `confirm: true` 否则返回 `CLAIM_CONFLICT`）、`get_agent_efficiency`（只读查询聚合与推荐）。
+- 三端并发边界：自托管 Server MCP 通过 SQLite 事务提供强原子防撞单；桌面 Local MCP 单进程内串行化 HTTP 请求，多进程（App + CLI）经 `LocalMcpShuttle` 写回前乐观 CAS 复核，失配返回 `CLAIM_CONFLICT`；WebDAV/S3 离线多端同步仅保证最终一致，不提供强分布式锁。
+
+### 加权效率公式、置信度与推荐回退
+
+- 统计仅包含终态记录（忽略 `running`），按 `(agentName, modelId)` 分组；`modelId` 缺省归一为 `'unknown'`。
+- 有效效率样本：`status == 'completed'` 且 `effortMinutes > 0` 且 `actualMinutes` 为有限正数。缺失 `effortMinutes` 的已完成任务仍计入 `completed`、`success_rate`、`completion_rate` 与 `avg_actual_minutes`，但**不进入**效率分子分母，避免用臆造默认值污染模型。
+- 聚合效率（加权均值，防极短任务畸变）：`efficiency = ΣeffortMinutes ÷ ΣactualMinutes`（无有效样本时为 `null`）。
+- 成功率：`success_rate = completed / (completed + failed)`（分母为 0 时为 `null`）；完成率：`completion_rate = completed / (completed + failed + aborted)`（分母为 0 时为 `null`）。
+- 置信度（默认 `minSamples = 3`）：`efficiencySamples == 0` → `none`；`< minSamples` → `low`；`< 10` → `medium`；`>= 10` → `high`。
+- 任务推荐回退：按 `(spaceId + overlapping tags)` → `spaceId` → `global` 依次匹配，仅考虑 `efficiencySamples >= minSamples` 的组合，按 `efficiency * (0.5 + 0.5 * success_rate)` 降序选择；各层均无达标样本时返回 `null`（`insufficient_samples`），**绝不编造分数**。
+
 ## 附件、备份与数据安全
 
 - 附件元数据通过记录同步，本体通过独立二进制附件接口，服务端按账号命名空间隔离。先建立记录再保存文件并尽力上传；未上传是可恢复状态。删除记录后清理本地文件及远端文件，远端清理失败不得使记录复活。其他账号不能通过猜测引用读取或删除附件。

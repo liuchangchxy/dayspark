@@ -792,6 +792,9 @@ class LocalMcpShuttle {
               ..where((t) => t.id.equals(local.id)))
             .write(AttachmentsCompanion(serverRev: Value(prevRev)));
         await SyncOutbox.enqueueUpsert(appDb, RecordType.attachment, local.id);
+      case RecordType.agentRun:
+        // W2a wires local Drift v27 `agent_runs` projection and outbox replay.
+        return;
     }
   }
 
