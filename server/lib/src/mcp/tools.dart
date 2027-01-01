@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
@@ -69,6 +70,7 @@ class McpTool {
     required this.inputSchema,
     required this.readOnly,
     required this.destructive,
+    this.isReadOnlyFor,
     required this.handler,
   });
 
@@ -77,6 +79,7 @@ class McpTool {
   final Map<String, Object?> inputSchema;
   final bool readOnly;
   final bool destructive;
+  final bool Function(Map<String, Object?> args)? isReadOnlyFor;
   final Future<Map<String, Object?>> Function(
     McpToolContext ctx,
     Map<String, Object?> args,
@@ -641,10 +644,13 @@ Map<String, Object?> eventJson(
 Map<String, Object?> taskJson(
   RecordRow row, {
   RelationIndex relations = RelationIndex.empty,
+  DateTime? now,
 }) {
   final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
   final reminders = relations.remindersOf(row.id);
   final legacyReminder = _payloadIso(payload['reminderTriggerTime']);
+  final claimedByAgent = normalizeAgentNameRead(payload['claimedByAgent']);
+  final effectiveNow = (now ?? DateTime.now()).toUtc();
   return <String, Object?>{
     'task_id': row.id,
     'title': payload['summary'],
@@ -675,6 +681,14 @@ Map<String, Object?> taskJson(
     'space': taskSpaceOfPayload(payload),
     'created_by': payload['createdBy'] ?? 'human',
     'last_modified_by': payload['lastModifiedBy'] ?? 'human',
+    if (claimedByAgent != null)
+      'active_claim': <String, Object?>{
+        'agent_name': claimedByAgent,
+        'model_id': normalizeModelIdRead(payload['claimedByModel']),
+        'claimed_at': _payloadIso(payload['claimedAt']),
+        'claim_expires_at': _payloadIso(payload['claimExpiresAt']),
+        'is_expired': _isClaimExpired(payload, effectiveNow),
+      },
     'rev': row.rev,
   };
 }
@@ -728,7 +742,7 @@ Future<Map<String, Object?>> _taskJsonFor(
     parentType: 'todo',
     parentIds: [row.id],
   );
-  return taskJson(row, relations: relations);
+  return taskJson(row, relations: relations, now: ctx.now);
 }
 
 Future<Map<String, Object?>> _eventJsonFor(
@@ -1369,7 +1383,8 @@ final List<McpTool> mcpTools = <McpTool>[
       );
       return <String, Object?>{
         'tasks': [
-          for (final row in collected.rows) taskJson(row, relations: relations),
+          for (final row in collected.rows)
+            taskJson(row, relations: relations, now: ctx.now),
         ],
         'next_cursor': collected.nextCursor,
         'has_more': collected.nextCursor != null,
@@ -2195,7 +2210,7 @@ final List<McpTool> mcpTools = <McpTool>[
         } else {
           results.add({
             'kind': 'task',
-            ...taskJson(row, relations: extras.todos),
+            ...taskJson(row, relations: extras.todos, now: ctx.now),
           });
         }
       }
@@ -2428,7 +2443,7 @@ final List<McpTool> mcpTools = <McpTool>[
           items.add({
             'id': row.id,
             'kind': 'task',
-            ...taskJson(row, relations: extras.todos),
+            ...taskJson(row, relations: extras.todos, now: ctx.now),
             'trashed_at': trashedAt,
           });
         }
@@ -3200,76 +3215,263 @@ final List<McpTool> mcpTools = <McpTool>[
   McpTool(
     name: 'complete_task',
     description:
-        'Complete an ordinary task, or one recurring task instance identified by occurrence_id.',
+        'Complete an ordinary task, or one recurring task instance identified by '
+        'occurrence_id. If the task holds an active lease, pass the matching '
+        'claim_token (or confirm: true / force: true to override). Supplying '
+        'actual_minutes records accurate execution duration for efficiency stats.',
     readOnly: false,
     destructive: false,
-    inputSchema: _objectSchema(
-      {
-        'task_id': _idSchema,
-        'occurrence_id': {'type': 'string'},
-        'space': {'type': 'string', 'description': 'Explicitly target a space slug if task is outside the default scope'},
-        'expected_rev': {'type': 'integer', 'minimum': 0},
-      },
-      required: ['task_id'],
-    ),
+    inputSchema: completeTaskInputSchema(),
     handler: (ctx, args) async {
-      final row = await _requireVisible(
-        ctx,
-        id: args['task_id']! as String,
-        type: 'todo',
-        spaceArg: args['space'],
-      );
-      _guardExpectedRev(args, row.rev);
       final now = ctx.now.toUtc();
-      final taskPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-      if (taskPayload['rrule'] != null) {
-        final occurrenceId = _requireValidOccurrenceId(
-          taskPayload,
-          args['occurrence_id'],
-          action: 'complete',
-          rejectLegacyCompletedSeries: true,
-        );
-        final state = TaskInstanceStatePayload(
-          todoSyncId: row.id,
-          occurrenceId: occurrenceId,
-          status: 'completed',
-          completedAt: now,
-          updatedAt: now,
-        );
-        final result = await _writeChecked(
-          ctx,
-          recordId: taskInstanceStateRecordId(row.id, occurrenceId),
-          type: RecordType.taskInstanceState,
-          fields: state.toJson(),
-          requestArgs: args,
-        );
-        return <String, Object?>{
-          'task_id': row.id,
-          'occurrence_id': occurrenceId,
-          'status': 'completed',
-          'space': taskSpaceOfRecord(row),
-          'completed_at': isoZ(now),
-          'op': await _opJson(result),
-        };
+      final suppliedToken = _parseClaimTokenOptional(args['claim_token']);
+      final actualMinutes = _parseActualMinutesOptional(args['actual_minutes']);
+      final outcomeNotes = _parseOutcomeNotesOptional(args['outcome_notes']);
+      final agentName = _parseAgentNameOptional(args['agent_name']);
+      final modelId = _parseModelIdOptional(args['model_id']);
+      final override = args['confirm'] == true || args['force'] == true;
+
+      int? pendingSeq;
+      void captureNotify(String u, int s) {
+        if (pendingSeq == null || s > pendingSeq!) pendingSeq = s;
       }
-      final result = await _writeChecked(
-        ctx,
-        recordId: row.id,
-        type: RecordType.todo,
-        fields: {
+
+      final response = await ctx.db.transaction(() async {
+        final row = await _requireVisible(
+          ctx,
+          id: args['task_id']! as String,
+          type: 'todo',
+          spaceArg: args['space'],
+        );
+        _guardExpectedRev(args, row.rev);
+        final taskPayload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (taskPayload['rrule'] != null) {
+          final occurrenceId = _requireValidOccurrenceId(
+            taskPayload,
+            args['occurrence_id'],
+            action: 'complete',
+            rejectLegacyCompletedSeries: true,
+          );
+          final state = TaskInstanceStatePayload(
+            todoSyncId: row.id,
+            occurrenceId: occurrenceId,
+            status: 'completed',
+            completedAt: now,
+            updatedAt: now,
+          );
+          final result = await _writeCheckedWithNotify(
+            ctx,
+            notify: captureNotify,
+            recordId: taskInstanceStateRecordId(row.id, occurrenceId),
+            type: RecordType.taskInstanceState,
+            fields: state.toJson(),
+            requestArgs: args,
+          );
+          return <String, Object?>{
+            'task_id': row.id,
+            'occurrence_id': occurrenceId,
+            'status': 'completed',
+            'space': taskSpaceOfRecord(row),
+            'completed_at': isoZ(now),
+            'op': await _opJson(result),
+          };
+        }
+
+        final currentAgent = normalizeAgentNameRead(
+          taskPayload['claimedByAgent'],
+        );
+        final currentToken = normalizeClaimTokenRead(taskPayload['claimToken']);
+        final hasLease = currentAgent != null && currentToken != null;
+        final leaseExpired = hasLease && _isClaimExpired(taskPayload, now);
+        final hasAnyLeaseField = todoAgentLeaseFields.any(
+          (key) => taskPayload[key] != null,
+        );
+
+        String? runToSettleId;
+        Map<String, dynamic>? runToSettlePayload;
+        if (hasLease && !leaseExpired) {
+          if (suppliedToken != currentToken && !override) {
+            throw McpToolException(
+              mcpCodeClaimConflict,
+              'task "${row.id}" is actively leased by $currentAgent',
+              hintClaimConflict,
+              details: <String, Object?>{
+                'claimed_by_agent': currentAgent,
+                'claimed_by_model': normalizeModelIdRead(
+                  taskPayload['claimedByModel'],
+                ),
+                'claim_expires_at': _payloadIso(taskPayload['claimExpiresAt']),
+              },
+            );
+          }
+          final matchedRun = await _findAgentRunByToken(
+            ctx,
+            todoSyncId: row.id,
+            claimToken: currentToken,
+          );
+          if (matchedRun != null) {
+            final rp =
+                jsonDecode(matchedRun.payloadJson) as Map<String, dynamic>;
+            if (agentRunStatusFromRead(rp['status']) ==
+                AgentRunStatus.running) {
+              runToSettleId = matchedRun.id;
+              runToSettlePayload = rp;
+            }
+          }
+        } else if (suppliedToken != null && !override) {
+          if (hasLease && leaseExpired && suppliedToken == currentToken) {
+            throw McpToolException(
+              mcpCodeClaimExpired,
+              'lease on task "${row.id}" has expired',
+              hintClaimExpired,
+            );
+          }
+          final historicalRun = await _findAgentRunByToken(
+            ctx,
+            todoSyncId: row.id,
+            claimToken: suppliedToken,
+          );
+          if (historicalRun != null) {
+            final hp =
+                jsonDecode(historicalRun.payloadJson) as Map<String, dynamic>;
+            final hStatus = agentRunStatusFromRead(hp['status']);
+            if (hStatus != null && hStatus.isTerminal) {
+              throw McpToolException(
+                mcpCodeClaimExpired,
+                'lease token for task "${row.id}" is no longer active (${hStatus.wireName})',
+                hintClaimExpired,
+              );
+            }
+          }
+          if (hasLease && suppliedToken != currentToken) {
+            throw McpToolException(
+              mcpCodeClaimInvalidToken,
+              'claim_token does not match task "${row.id}"',
+              hintClaimInvalidToken,
+            );
+          }
+          throw McpToolException(
+            mcpCodeClaimInvalidToken,
+            'task "${row.id}" has no active lease matching the supplied claim_token',
+            hintClaimInvalidToken,
+          );
+        }
+
+        final todoFields = <String, Object?>{
           'status': 'COMPLETED',
           'percentComplete': 100,
           'completedAt': isoZ(now),
           'updatedAt': isoZ(now),
           'lastModifiedBy': 'agent',
-        },
-        requestArgs: args,
-      );
-      final updated = await _findRow(ctx, row.id, type: 'todo');
-      return <String, Object?>{
-        'task': await _taskJsonFor(ctx, updated!),
-        'op': await _opJson(result),
-      };
+          if (hasAnyLeaseField) ..._emptyLeaseFields(),
+        };
+        final result = await _writeCheckedWithNotify(
+          ctx,
+          notify: captureNotify,
+          recordId: row.id,
+          type: RecordType.todo,
+          fields: todoFields,
+          requestArgs: args,
+        );
+
+        Map<String, Object?>? runSummary;
+        if (runToSettleId != null && runToSettlePayload != null) {
+          final startedAt = _payloadInstant(runToSettlePayload['startedAt']) ?? now;
+          final effectiveActual =
+              actualMinutes ?? _elapsedMinutes(startedAt, now);
+          final effortSnapshot =
+              _positiveIntOrNull(taskPayload['effortMinutes']) ??
+              _positiveIntOrNull(runToSettlePayload['effortMinutesSnapshot']);
+          final effectiveNotes =
+              outcomeNotes ??
+              normalizeOutcomeNotesRead(runToSettlePayload['outcomeNotes']);
+          await _writeInternalChecked(
+            ctx,
+            notify: captureNotify,
+            recordId: runToSettleId,
+            type: RecordType.agentRun,
+            fields: <String, Object?>{
+              'status': AgentRunStatus.completed.wireName,
+              'endedAt': isoZ(now),
+              'updatedAt': isoZ(now),
+              'actualMinutes': effectiveActual,
+              'effortMinutesSnapshot': effortSnapshot,
+              'outcomeNotes': effectiveNotes,
+            },
+          );
+          runSummary = <String, Object?>{
+            'run_id': runToSettleId,
+            'status': AgentRunStatus.completed.wireName,
+            'actual_minutes': effectiveActual,
+            'effort_minutes': effortSnapshot,
+            'efficiency': (effortSnapshot != null &&
+                    effortSnapshot > 0 &&
+                    effectiveActual > 0)
+                ? effortSnapshot / effectiveActual
+                : null,
+          };
+        } else if (actualMinutes != null ||
+            agentName != null ||
+            modelId != null) {
+          final runId = newOpId();
+          final relations = await loadRelations(
+            ctx.db,
+            ctx.userId,
+            parentType: 'todo',
+            parentIds: [row.id],
+          );
+          final effortSnapshot = _positiveIntOrNull(taskPayload['effortMinutes']);
+          final effectiveAgent = agentName ?? 'mcp-agent';
+          final syntheticToken = newClaimToken();
+          await _writeInternalChecked(
+            ctx,
+            notify: captureNotify,
+            recordId: runId,
+            type: RecordType.agentRun,
+            fields: <String, Object?>{
+              'todoSyncId': row.id,
+              'todoId': null,
+              'claimToken': syntheticToken,
+              'agentName': effectiveAgent,
+              'modelId': modelId,
+              'spaceId': taskSpaceOfPayload(taskPayload),
+              'tagsJson': jsonEncode(relations.tagsOf(row.id)),
+              'effortMinutesSnapshot': effortSnapshot,
+              'actualMinutes': actualMinutes,
+              'status': AgentRunStatus.completed.wireName,
+              'outcomeNotes': outcomeNotes,
+              'startedAt': isoZ(now),
+              'leaseExpiresAt': isoZ(now),
+              'endedAt': isoZ(now),
+              'updatedAt': isoZ(now),
+            },
+          );
+          runSummary = <String, Object?>{
+            'run_id': runId,
+            'status': AgentRunStatus.completed.wireName,
+            'actual_minutes': actualMinutes,
+            'effort_minutes': effortSnapshot,
+            'efficiency': (effortSnapshot != null &&
+                    effortSnapshot > 0 &&
+                    actualMinutes != null &&
+                    actualMinutes > 0)
+                ? effortSnapshot / actualMinutes
+                : null,
+          };
+        }
+
+        final updated = await _findRow(ctx, row.id, type: 'todo');
+        return <String, Object?>{
+          'task': await _taskJsonFor(ctx, updated!),
+          'op': await _opJson(result),
+          if (runSummary != null) 'run': runSummary,
+        };
+      });
+
+      if (pendingSeq != null) {
+        ctx.notifySeq(ctx.userId, pendingSeq!);
+      }
+      return response;
     },
   ),
   McpTool(
@@ -3643,62 +3845,896 @@ final List<McpTool> mcpTools = <McpTool>[
   McpTool(
     name: 'claim_next_task',
     description:
-        'Read-only. Return the next task an AI agent can clear on its own from '
-        'the session space: an open (NEEDS-ACTION), non-recurring task whose '
-        'ai_autonomy is "$aiAutonomyAutonomous". Ordered by priority (high to '
-        'low), due (soonest first, no due last), created_at (oldest first) then '
-        'record id. "skipped" lists the open "$aiAutonomyHumanRequired" tasks '
-        'in the session space with their reasons. Never writes. Call it '
-        'repeatedly until task is null; complete only the returned autonomous '
-        'task, and report skipped items to the user instead of completing them.',
+        'Return the next open (NEEDS-ACTION), non-recurring task whose '
+        'ai_autonomy is "$aiAutonomyAutonomous" in the session space, ordered '
+        'by priority (high to low), due (soonest first, no due last), '
+        'created_at (oldest first) then record id. When agent_name is omitted '
+        'or dry_run is true, stays strictly read-only (requires mcp:read) and '
+        'never mutates state. When agent_name is supplied and dry_run is not '
+        'true, dynamically requires mcp:write, atomically reclaims expired '
+        'leases in the session space, skips actively leased tasks, locks the '
+        'selected task with a random claim_token, creates a running agent_run, '
+        'and returns claim.claim_token once.',
     readOnly: true,
     destructive: false,
-    inputSchema: _objectSchema({}),
+    isReadOnlyFor: (args) => !_isLockingClaim(args),
+    inputSchema: claimNextTaskInputSchema(),
     handler: (ctx, args) async {
       await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
-      final rows = await (ctx.db.select(ctx.db.records)..where(
-            (t) =>
-                t.userId.equals(ctx.userId) &
-                t.type.equals(RecordType.todo.wireName),
-          ))
-          .get();
-      final autonomous =
-          <({RecordRow row, Map<String, dynamic> payload})>[];
-      final humanRequired =
-          <({RecordRow row, Map<String, dynamic> payload})>[];
-      for (final row in rows) {
-        if (_trashed(row)) continue;
-        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-        if (taskSpaceOfPayload(payload) != ctx.space) continue;
-        final status = payload['status'] ?? 'NEEDS-ACTION';
-        if (status != 'NEEDS-ACTION') continue;
-        final autonomy = normalizeAiAutonomyRead(payload['aiAutonomy']);
-        if (autonomy == aiAutonomyHumanRequired) {
-          humanRequired.add((row: row, payload: payload));
-        } else if (autonomy == aiAutonomyAutonomous &&
-            payload['rrule'] == null) {
-          autonomous.add((row: row, payload: payload));
+      final now = ctx.now.toUtc();
+      final agentName = _parseAgentNameOptional(args['agent_name']);
+      final modelId = _parseModelIdOptional(args['model_id']);
+      final leaseSeconds = _parseLeaseSeconds(args['lease_seconds']);
+      final dryRun = args['dry_run'] == true;
+      final locking = agentName != null && !dryRun;
+
+      Future<Map<String, Object?>> runSelection({
+        required bool mutate,
+        required void Function(String userId, int seq) notify,
+      }) async {
+        final rows =
+            await (ctx.db.select(ctx.db.records)..where(
+                  (t) =>
+                      t.userId.equals(ctx.userId) &
+                      t.type.equals(RecordType.todo.wireName),
+                ))
+                .get();
+        final reclaimedTaskIds = <String>[];
+        final payloadsById = <String, Map<String, dynamic>>{};
+        for (final row in rows) {
+          payloadsById[row.id] =
+              jsonDecode(row.payloadJson) as Map<String, dynamic>;
         }
+
+        if (mutate) {
+          for (final row in rows) {
+            if (_trashed(row)) continue;
+            final payload = payloadsById[row.id]!;
+            if (taskSpaceOfPayload(payload) != ctx.space) continue;
+            final claimedBy = normalizeAgentNameRead(payload['claimedByAgent']);
+            if (claimedBy == null) continue;
+            if (!_isClaimExpired(payload, now)) continue;
+
+            final expiredToken = normalizeClaimTokenRead(payload['claimToken']);
+            final expiredAt = _payloadInstant(payload['claimExpiresAt']) ?? now;
+            await _writeInternalChecked(
+              ctx,
+              notify: notify,
+              recordId: row.id,
+              type: RecordType.todo,
+              fields: <String, Object?>{
+                ..._emptyLeaseFields(),
+                'updatedAt': isoZ(now),
+              },
+            );
+            if (expiredToken != null) {
+              final run = await _findAgentRunByToken(
+                ctx,
+                todoSyncId: row.id,
+                claimToken: expiredToken,
+              );
+              if (run != null) {
+                final rp = jsonDecode(run.payloadJson) as Map<String, dynamic>;
+                if (agentRunStatusFromRead(rp['status']) ==
+                    AgentRunStatus.running) {
+                  final startedAt = _payloadInstant(rp['startedAt']) ?? expiredAt;
+                  final effectiveEnd =
+                      expiredAt.isBefore(startedAt) ? now : expiredAt;
+                  await _writeInternalChecked(
+                    ctx,
+                    notify: notify,
+                    recordId: run.id,
+                    type: RecordType.agentRun,
+                    fields: <String, Object?>{
+                      'status': AgentRunStatus.expired.wireName,
+                      'endedAt': isoZ(effectiveEnd),
+                      'updatedAt': isoZ(now),
+                      'outcomeNotes': 'lease expired and auto-reclaimed',
+                    },
+                  );
+                }
+              }
+            }
+            for (final key in todoAgentLeaseFields) {
+              payload[key] = null;
+            }
+            reclaimedTaskIds.add(row.id);
+          }
+        }
+
+        final autonomous =
+            <({RecordRow row, Map<String, dynamic> payload})>[];
+        final humanRequired =
+            <({RecordRow row, Map<String, dynamic> payload})>[];
+        final leased = <Map<String, Object?>>[];
+        for (final row in rows) {
+          if (_trashed(row)) continue;
+          final payload = payloadsById[row.id]!;
+          if (taskSpaceOfPayload(payload) != ctx.space) continue;
+          final status = payload['status'] ?? 'NEEDS-ACTION';
+          if (status != 'NEEDS-ACTION') continue;
+          final autonomy = normalizeAiAutonomyRead(payload['aiAutonomy']);
+          if (autonomy == aiAutonomyHumanRequired) {
+            humanRequired.add((row: row, payload: payload));
+          } else if (autonomy == aiAutonomyAutonomous &&
+              payload['rrule'] == null) {
+            final claimedBy = normalizeAgentNameRead(payload['claimedByAgent']);
+            if (claimedBy != null && !_isClaimExpired(payload, now)) {
+              leased.add(<String, Object?>{
+                'task_id': row.id,
+                'title': payload['summary'],
+                'agent_name': claimedBy,
+                'model_id': normalizeModelIdRead(payload['claimedByModel']),
+                'claim_expires_at': _payloadIso(payload['claimExpiresAt']),
+              });
+            } else {
+              autonomous.add((row: row, payload: payload));
+            }
+          }
+        }
+        autonomous.sort(_compareClaimCandidates);
+        humanRequired.sort(_compareClaimCandidates);
+        final skipped = <Map<String, Object?>>[
+          for (final candidate in humanRequired)
+            <String, Object?>{
+              'task_id': candidate.row.id,
+              'title': candidate.payload['summary'],
+              'reason': candidate.payload['aiAutonomyReason'],
+            },
+        ];
+
+        if (autonomous.isEmpty) {
+          return <String, Object?>{
+            'task': null,
+            'claim': null,
+            'reclaimed_task_ids': reclaimedTaskIds,
+            'leased': leased,
+            'skipped': skipped,
+            'recommended_model': null,
+            'session_space': ctx.space,
+          };
+        }
+
+        final target = autonomous.first;
+        final targetRelations = await loadRelations(
+          ctx.db,
+          ctx.userId,
+          parentType: 'todo',
+          parentIds: [target.row.id],
+        );
+        final targetTags = targetRelations.tagsOf(target.row.id);
+        final samples = await _loadAgentRunSamples(ctx);
+        final recommendation = recommendAgentForTask(
+          samples,
+          spaceId: taskSpaceOfPayload(target.payload),
+          tags: _nonAgentTags(targetTags),
+          since: now.subtract(const Duration(days: 30)),
+          minSamples: kDefaultEfficiencyMinSamples,
+        );
+
+        Map<String, Object?>? claimOutput;
+        var resultRow = target.row;
+        if (mutate) {
+          final claimToken = newClaimToken();
+          final runId = newOpId();
+          final leaseExpiresAt = now.add(Duration(seconds: leaseSeconds));
+          final targetSpace = taskSpaceOfPayload(target.payload);
+          await _writeInternalChecked(
+            ctx,
+            notify: notify,
+            recordId: target.row.id,
+            type: RecordType.todo,
+            fields: <String, Object?>{
+              'claimedByAgent': agentName,
+              'claimedByModel': modelId,
+              'claimToken': claimToken,
+              'claimedAt': isoZ(now),
+              'claimExpiresAt': isoZ(leaseExpiresAt),
+              'updatedAt': isoZ(now),
+            },
+          );
+          await _writeInternalChecked(
+            ctx,
+            notify: notify,
+            recordId: runId,
+            type: RecordType.agentRun,
+            fields: <String, Object?>{
+              'todoSyncId': target.row.id,
+              'todoId': null,
+              'claimToken': claimToken,
+              'agentName': agentName,
+              'modelId': modelId,
+              'spaceId': targetSpace,
+              'tagsJson': jsonEncode(targetTags),
+              'effortMinutesSnapshot': _positiveIntOrNull(
+                target.payload['effortMinutes'],
+              ),
+              'actualMinutes': null,
+              'status': AgentRunStatus.running.wireName,
+              'outcomeNotes': null,
+              'startedAt': isoZ(now),
+              'leaseExpiresAt': isoZ(leaseExpiresAt),
+              'endedAt': null,
+              'updatedAt': isoZ(now),
+            },
+          );
+          resultRow = (await _findRow(ctx, target.row.id, type: 'todo'))!;
+          claimOutput = <String, Object?>{
+            'run_id': runId,
+            'claim_token': claimToken,
+            'agent_name': agentName,
+            'model_id': modelId,
+            'claimed_at': isoZ(now),
+            'claim_expires_at': isoZ(leaseExpiresAt),
+            'lease_seconds': leaseSeconds,
+          };
+        }
+
+        return <String, Object?>{
+          'task': taskJson(resultRow, relations: targetRelations, now: now),
+          'claim': claimOutput,
+          'reclaimed_task_ids': reclaimedTaskIds,
+          'leased': leased,
+          'skipped': skipped,
+          'recommended_model': recommendation?.modelId,
+          if (recommendation != null)
+            'recommendation': recommendation.toJson(taskId: target.row.id),
+          'session_space': ctx.space,
+        };
       }
-      autonomous.sort(_compareClaimCandidates);
-      humanRequired.sort(_compareClaimCandidates);
-      final skipped = <Map<String, Object?>>[
-        for (final candidate in humanRequired)
-          <String, Object?>{
-            'task_id': candidate.row.id,
-            'title': candidate.payload['summary'],
-            'reason': candidate.payload['aiAutonomyReason'],
+
+      if (!locking) {
+        return runSelection(mutate: false, notify: (u, s) {});
+      }
+
+      int? pendingSeq;
+      void captureNotify(String u, int s) {
+        if (pendingSeq == null || s > pendingSeq!) pendingSeq = s;
+      }
+
+      final response = await ctx.db.transaction(
+        () => runSelection(mutate: true, notify: captureNotify),
+      );
+      if (pendingSeq != null) {
+        ctx.notifySeq(ctx.userId, pendingSeq!);
+      }
+      return response;
+    },
+  ),
+  McpTool(
+    name: 'heartbeat_task_claim',
+    description:
+        'Extend an active lease held by the caller. Requires the exact '
+        'claim_token returned once by claim_next_task; expired or mismatched '
+        'leases are rejected without resurrecting them.',
+    readOnly: false,
+    destructive: false,
+    inputSchema: heartbeatTaskClaimInputSchema(),
+    handler: (ctx, args) async {
+      final now = ctx.now.toUtc();
+      final suppliedToken = _parseClaimTokenOptional(args['claim_token']);
+      if (suppliedToken == null) {
+        throw mcpValidation('claim_token must be a non-empty string');
+      }
+      final leaseSeconds = _parseLeaseSeconds(args['lease_seconds']);
+
+      int? pendingSeq;
+      void captureNotify(String u, int s) {
+        if (pendingSeq == null || s > pendingSeq!) pendingSeq = s;
+      }
+
+      final response = await ctx.db.transaction(() async {
+        final row = await _requireVisible(
+          ctx,
+          id: args['task_id']! as String,
+          type: 'todo',
+          spaceArg: args['space'],
+        );
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final currentToken = normalizeClaimTokenRead(payload['claimToken']);
+        if (currentToken == null || currentToken != suppliedToken) {
+          final historical = await _findAgentRunByToken(
+            ctx,
+            todoSyncId: row.id,
+            claimToken: suppliedToken,
+          );
+          if (historical != null) {
+            final hp = jsonDecode(historical.payloadJson) as Map<String, dynamic>;
+            final hStatus = agentRunStatusFromRead(hp['status']);
+            if (hStatus != null && hStatus.isTerminal) {
+              throw McpToolException(
+                mcpCodeClaimExpired,
+                'lease for task "${row.id}" has already ended (${hStatus.wireName})',
+                hintClaimExpired,
+              );
+            }
+          }
+          throw McpToolException(
+            mcpCodeClaimInvalidToken,
+            'claim_token does not match active lease on task "${row.id}"',
+            hintClaimInvalidToken,
+          );
+        }
+        if (_isClaimExpired(payload, now)) {
+          throw McpToolException(
+            mcpCodeClaimExpired,
+            'lease on task "${row.id}" has expired',
+            hintClaimExpired,
+          );
+        }
+        final newExpiry = now.add(Duration(seconds: leaseSeconds));
+        final todoOp = await _writeInternalChecked(
+          ctx,
+          notify: captureNotify,
+          recordId: row.id,
+          type: RecordType.todo,
+          fields: <String, Object?>{
+            'claimExpiresAt': isoZ(newExpiry),
+            'updatedAt': isoZ(now),
           },
-      ];
-      final next = autonomous.isEmpty ? null : autonomous.first.row;
+        );
+        final run = await _findAgentRunByToken(
+          ctx,
+          todoSyncId: row.id,
+          claimToken: suppliedToken,
+        );
+        if (run != null) {
+          final rp = jsonDecode(run.payloadJson) as Map<String, dynamic>;
+          if (agentRunStatusFromRead(rp['status']) == AgentRunStatus.running) {
+            await _writeInternalChecked(
+              ctx,
+              notify: captureNotify,
+              recordId: run.id,
+              type: RecordType.agentRun,
+              fields: <String, Object?>{
+                'leaseExpiresAt': isoZ(newExpiry),
+                'updatedAt': isoZ(now),
+              },
+            );
+          }
+        }
+        return <String, Object?>{
+          'task_id': row.id,
+          'run_id': run?.id,
+          'claim_expires_at': isoZ(newExpiry),
+          'lease_seconds': leaseSeconds,
+          'rev': todoOp.serverRecord?.rev ?? row.rev,
+        };
+      });
+
+      if (pendingSeq != null) {
+        ctx.notifySeq(ctx.userId, pendingSeq!);
+      }
+      return response;
+    },
+  ),
+  McpTool(
+    name: 'release_task_claim',
+    description:
+        'Release an active lease on a task and settle its agent_run as '
+        'released, failed, or blocked (or force_released when force: true and '
+        'confirm: true). Keeps the task open (NEEDS-ACTION) for re-claiming.',
+    readOnly: false,
+    destructive: false,
+    inputSchema: releaseTaskClaimInputSchema(),
+    handler: (ctx, args) async {
+      final now = ctx.now.toUtc();
+      final force = args['force'] == true;
+      final confirm = args['confirm'] == true;
+      if (force && !confirm) {
+        _requireConfirm(
+          args,
+          'forcing release of an active agent lease',
+          details: <String, Object?>{
+            'task_id': args['task_id'],
+            'force': true,
+          },
+        );
+      }
+
+      final suppliedToken = _parseClaimTokenOptional(args['claim_token']);
+      if (!force && suppliedToken == null) {
+        throw mcpValidation(
+          'claim_token is required unless force: true and confirm: true',
+        );
+      }
+
+      final statusRaw = args['status'] as String?;
+      final outcomeRaw = args['outcome'] as String?;
+      if (statusRaw != null && outcomeRaw != null && statusRaw != outcomeRaw) {
+        throw mcpValidation(
+          'status ("$statusRaw") and outcome ("$outcomeRaw") must match when both are provided',
+        );
+      }
+      final requestedStatus = force
+          ? AgentRunStatus.forceReleased
+          : agentRunStatusFromWire(outcomeRaw ?? statusRaw ?? 'released');
+
+      final notesArg = _parseOutcomeNotesOptional(args['outcome_notes']);
+      final reasonArg = _parseOutcomeNotesOptional(args['reason']);
+      if (notesArg != null && reasonArg != null && notesArg != reasonArg) {
+        throw mcpValidation(
+          'outcome_notes and reason must match when both are provided',
+        );
+      }
+      final notes = notesArg ?? reasonArg;
+      final actualMinutes = _parseActualMinutesOptional(args['actual_minutes']);
+
+      int? pendingSeq;
+      void captureNotify(String u, int s) {
+        if (pendingSeq == null || s > pendingSeq!) pendingSeq = s;
+      }
+
+      final response = await ctx.db.transaction(() async {
+        final row = await _requireVisible(
+          ctx,
+          id: args['task_id']! as String,
+          type: 'todo',
+          spaceArg: args['space'],
+        );
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final currentToken = normalizeClaimTokenRead(payload['claimToken']);
+        final hasAnyLeaseField = todoAgentLeaseFields.any(
+          (key) => payload[key] != null,
+        );
+
+        if (!force) {
+          if (currentToken == null || currentToken != suppliedToken) {
+            final historical = await _findAgentRunByToken(
+              ctx,
+              todoSyncId: row.id,
+              claimToken: suppliedToken!,
+            );
+            if (historical != null) {
+              final hp =
+                  jsonDecode(historical.payloadJson) as Map<String, dynamic>;
+              final hStatus = agentRunStatusFromRead(hp['status']);
+              if (hStatus != null && hStatus.isTerminal) {
+                throw McpToolException(
+                  mcpCodeClaimExpired,
+                  'lease for task "${row.id}" has already ended (${hStatus.wireName})',
+                  hintClaimExpired,
+                );
+              }
+            }
+            throw McpToolException(
+              mcpCodeClaimInvalidToken,
+              'claim_token does not match active lease on task "${row.id}"',
+              hintClaimInvalidToken,
+            );
+          }
+          if (_isClaimExpired(payload, now)) {
+            throw McpToolException(
+              mcpCodeClaimExpired,
+              'lease on task "${row.id}" has expired',
+              hintClaimExpired,
+            );
+          }
+        }
+
+        var newRev = row.rev;
+        if (hasAnyLeaseField) {
+          final todoOp = await _writeInternalChecked(
+            ctx,
+            notify: captureNotify,
+            recordId: row.id,
+            type: RecordType.todo,
+            fields: <String, Object?>{
+              ..._emptyLeaseFields(),
+              'updatedAt': isoZ(now),
+            },
+          );
+          newRev = todoOp.serverRecord?.rev ?? row.rev;
+        }
+
+        final targetToken = currentToken ?? suppliedToken;
+        RecordRow? run;
+        if (targetToken != null) {
+          run = await _findAgentRunByToken(
+            ctx,
+            todoSyncId: row.id,
+            claimToken: targetToken,
+          );
+        }
+        double? settledActual;
+        String? settledRunId;
+        if (run != null) {
+          final rp = jsonDecode(run.payloadJson) as Map<String, dynamic>;
+          if (agentRunStatusFromRead(rp['status']) == AgentRunStatus.running) {
+            final startedAt = _payloadInstant(rp['startedAt']) ?? now;
+            settledActual = actualMinutes ?? _elapsedMinutes(startedAt, now);
+            final effortSnapshot =
+                _positiveIntOrNull(payload['effortMinutes']) ??
+                _positiveIntOrNull(rp['effortMinutesSnapshot']);
+            await _writeInternalChecked(
+              ctx,
+              notify: captureNotify,
+              recordId: run.id,
+              type: RecordType.agentRun,
+              fields: <String, Object?>{
+                'status': requestedStatus.wireName,
+                'endedAt': isoZ(now),
+                'updatedAt': isoZ(now),
+                'actualMinutes': settledActual,
+                'effortMinutesSnapshot': effortSnapshot,
+                'outcomeNotes':
+                    notes ?? normalizeOutcomeNotesRead(rp['outcomeNotes']),
+              },
+            );
+            settledRunId = run.id;
+          }
+        }
+
+        return <String, Object?>{
+          'task_id': row.id,
+          'run_id': settledRunId,
+          'status': requestedStatus.wireName,
+          'actual_minutes': settledActual,
+          'ended_at': isoZ(now),
+          'rev': newRev,
+        };
+      });
+
+      if (pendingSeq != null) {
+        ctx.notifySeq(ctx.userId, pendingSeq!);
+      }
+      return response;
+    },
+  ),
+  McpTool(
+    name: 'get_agent_efficiency',
+    description:
+        'Read-only. Aggregate finished agent_run history by (agent_name, '
+        'model_id) using weighted efficiency (Σeffort / Σactual), success rate, '
+        'completion rate, and confidence tier. When task_id is provided, also '
+        'returns a tiered recommendation (space+tag → space → global) or '
+        'recommended: null when samples are below min_samples.',
+    readOnly: true,
+    destructive: false,
+    inputSchema: getAgentEfficiencyInputSchema(),
+    handler: (ctx, args) async {
+      final now = ctx.now.toUtc();
+      final rawSpace = args['space'] as String?;
+      final String spaceFilter;
+      if (rawSpace == 'all') {
+        await validateSessionSpace(ctx.db, ctx.userId, ctx.space);
+        spaceFilter = 'all';
+      } else {
+        final spaceCtx = await _spaceContextFor(ctx, args, allowAll: false);
+        spaceFilter = spaceCtx.scope.explicitSpace ?? ctx.space;
+      }
+
+      final rawTag = args['tag'] as String?;
+      final tagFilter =
+          (rawTag == null || rawTag.trim().isEmpty) ? null : rawTag.trim();
+      final agentFilter = _parseAgentNameOptional(args['agent_name']);
+      final modelFilter = _parseModelIdOptional(args['model_id']);
+      final since = args['since'] == null
+          ? now.subtract(const Duration(days: 30))
+          : parseStrictUtc(args['since'], 'since');
+      final until = args['until'] == null
+          ? null
+          : parseStrictUtc(args['until'], 'until');
+      if (until != null && until.isBefore(since)) {
+        throw mcpValidation('until must not be before since');
+      }
+      final minSamples =
+          args['min_samples'] as int? ?? kDefaultEfficiencyMinSamples;
+
+      final samples = await _loadAgentRunSamples(ctx);
+      final groups = computeAgentEfficiency(
+        samples,
+        spaceId: spaceFilter,
+        tag: tagFilter,
+        agentName: agentFilter,
+        modelId: modelFilter,
+        since: since,
+        until: until,
+        minSamples: minSamples,
+      );
+
+      Map<String, Object?>? recommendationOutput;
+      final taskId = args['task_id'] as String?;
+      if (taskId != null) {
+        final taskRow = await _requireVisible(
+          ctx,
+          id: taskId,
+          type: 'todo',
+          spaceArg: rawSpace == 'all' ? 'all' : args['space'],
+        );
+        final relations = await loadRelations(
+          ctx.db,
+          ctx.userId,
+          parentType: 'todo',
+          parentIds: [taskRow.id],
+        );
+        final rec = recommendAgentForTask(
+          samples,
+          spaceId: taskSpaceOfRecord(taskRow),
+          tags: _nonAgentTags(relations.tagsOf(taskRow.id)),
+          since: since,
+          until: until,
+          minSamples: minSamples,
+        );
+        recommendationOutput = rec != null
+            ? rec.toJson(taskId: taskRow.id)
+            : <String, Object?>{
+                'task_id': taskRow.id,
+                'recommended': null,
+                'reason': 'insufficient_samples',
+              };
+      }
+
       return <String, Object?>{
-        'task': next == null ? null : await _taskJsonFor(ctx, next),
-        'skipped': skipped,
-        'session_space': ctx.space,
+        'window': <String, Object?>{
+          'since': isoZ(since),
+          'until': until == null ? null : isoZ(until),
+        },
+        'scope': <String, Object?>{
+          'space': spaceFilter,
+          'tag': tagFilter,
+          if (agentFilter != null) 'agent_name': agentFilter,
+          if (modelFilter != null) 'model_id': modelFilter,
+        },
+        'min_samples': minSamples,
+        'groups': [for (final g in groups) g.toJson()],
+        if (recommendationOutput != null)
+          'recommendation': recommendationOutput,
       };
     },
   ),
 ];
+
+final Random _claimTokenRandom = Random.secure();
+
+String newClaimToken() {
+  final bytes = List<int>.generate(16, (_) => _claimTokenRandom.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // UUID v4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+  final hex = [
+    for (final b in bytes) b.toRadixString(16).padLeft(2, '0'),
+  ].join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+      '${hex.substring(20, 32)}';
+}
+
+bool _isLockingClaim(Map<String, Object?> args) {
+  if (args['dry_run'] == true) return false;
+  final agentName = args['agent_name'];
+  return agentName is String && agentName.trim().isNotEmpty;
+}
+
+bool _isClaimExpired(Map<String, dynamic> payload, DateTime now) {
+  final expires = _payloadInstant(payload['claimExpiresAt']);
+  if (expires == null) return true;
+  return !expires.toUtc().isAfter(now.toUtc());
+}
+
+Map<String, Object?> _emptyLeaseFields() => const <String, Object?>{
+  'claimedByAgent': null,
+  'claimedByModel': null,
+  'claimToken': null,
+  'claimedAt': null,
+  'claimExpiresAt': null,
+};
+
+int? _positiveIntOrNull(Object? raw) =>
+    raw is int && raw > 0 ? raw : null;
+
+double _elapsedMinutes(DateTime startedAt, DateTime endedAt) {
+  final ms = endedAt.toUtc().difference(startedAt.toUtc()).inMilliseconds;
+  final minutes = ms / 60000.0;
+  return minutes < 0.1 ? 0.1 : minutes;
+}
+
+String? _parseAgentNameOptional(Object? raw) {
+  try {
+    return normalizeAgentNameWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+String? _parseModelIdOptional(Object? raw) {
+  try {
+    return normalizeModelIdWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+String? _parseClaimTokenOptional(Object? raw) {
+  try {
+    return normalizeClaimTokenWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+String? _parseOutcomeNotesOptional(Object? raw) {
+  try {
+    return normalizeOutcomeNotesWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+double? _parseActualMinutesOptional(Object? raw) {
+  try {
+    return normalizeActualMinutesWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+int _parseLeaseSeconds(Object? raw) {
+  try {
+    return normalizeLeaseSecondsWire(raw);
+  } on FormatException catch (e) {
+    throw mcpValidation(e.message);
+  }
+}
+
+List<String> _nonAgentTags(Iterable<String> tags) => [
+  for (final tag in tags)
+    if (!isAgentTagName(tag)) tag,
+];
+
+Future<OpResult> _writeInternalChecked(
+  McpToolContext ctx, {
+  required void Function(String userId, int seq) notify,
+  required String recordId,
+  required RecordType type,
+  required Map<String, Object?> fields,
+}) async {
+  final result = await applyInternalOp(
+    db: ctx.db,
+    userId: ctx.userId,
+    op: PushOp(
+      opId: newOpId(),
+      op: OpType.upsert,
+      recordId: recordId,
+      type: type,
+      fields: fields,
+    ),
+    notify: notify,
+  );
+  if (result.status == OpStatus.conflict) {
+    throw McpToolException(
+      mcpCodeWriteConflict,
+      'write conflicted with a newer tombstone (code: ${result.code})',
+      defaultHint(mcpCodeWriteConflict),
+    );
+  }
+  if (result.status != OpStatus.applied) {
+    throw McpToolException(
+      mcpCodeWriteRejected,
+      'write rejected by the sync layer (code: ${result.code})',
+      'Retry with a complete, valid record body.',
+    );
+  }
+  return result;
+}
+
+Future<OpResult> _writeCheckedWithNotify(
+  McpToolContext ctx, {
+  required void Function(String userId, int seq) notify,
+  required String recordId,
+  required RecordType type,
+  required Map<String, Object?> fields,
+  required Map<String, Object?> requestArgs,
+  String? idempotencyKey,
+}) async {
+  final opId = idempotencyKey ?? newOpId();
+  final result = await applyInternalOp(
+    db: ctx.db,
+    userId: ctx.userId,
+    op: PushOp(
+      opId: opId,
+      op: OpType.upsert,
+      recordId: recordId,
+      type: type,
+      fields: fields,
+    ),
+    notify: notify,
+  );
+  if (idempotencyKey != null) {
+    ctx.idempotency.record(ctx.userId, opId, stableJson(requestArgs));
+  }
+  if (result.status == OpStatus.conflict) {
+    throw McpToolException(
+      mcpCodeWriteConflict,
+      'write conflicted with a newer tombstone (code: ${result.code})',
+      defaultHint(mcpCodeWriteConflict),
+    );
+  }
+  if (result.status != OpStatus.applied) {
+    throw McpToolException(
+      mcpCodeWriteRejected,
+      'write rejected by the sync layer (code: ${result.code})',
+      'Retry with a complete, valid record body; check for a type mismatch '
+          'on an existing record id.',
+    );
+  }
+  return result;
+}
+
+Future<RecordRow?> _findAgentRunByToken(
+  McpToolContext ctx, {
+  required String todoSyncId,
+  required String claimToken,
+}) async {
+  final rows =
+      await (ctx.db.select(ctx.db.records)..where(
+            (t) =>
+                t.userId.equals(ctx.userId) &
+                t.type.equals(RecordType.agentRun.wireName) &
+                t.deleted.equals(false),
+          ))
+          .get();
+  RecordRow? match;
+  for (final row in rows) {
+    final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    if (payload['todoSyncId'] != todoSyncId) continue;
+    if (payload['claimToken'] != claimToken) continue;
+    if (match == null || row.rev > match.rev) {
+      match = row;
+    }
+  }
+  return match;
+}
+
+Future<List<AgentRunSample>> _loadAgentRunSamples(McpToolContext ctx) async {
+  final rows =
+      await (ctx.db.select(ctx.db.records)..where(
+            (t) =>
+                t.userId.equals(ctx.userId) &
+                t.type.equals(RecordType.agentRun.wireName) &
+                t.deleted.equals(false),
+          ))
+          .get();
+  final samples = <AgentRunSample>[];
+  for (final row in rows) {
+    final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    final status = agentRunStatusFromRead(payload['status']);
+    final agentName = normalizeAgentNameRead(payload['agentName']);
+    if (status == null || agentName == null) continue;
+    final tagsRaw = payload['tagsJson'];
+    var tags = const <String>[];
+    if (tagsRaw is String && tagsRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(tagsRaw);
+        if (decoded is List) {
+          tags = [
+            for (final item in decoded)
+              if (item is String && item.trim().isNotEmpty) item.trim(),
+          ];
+        }
+      } on FormatException {
+        tags = const <String>[];
+      }
+    }
+    final rawSpace = payload['spaceId'];
+    final spaceId = rawSpace is String && rawSpace.trim().isNotEmpty
+        ? rawSpace.trim()
+        : personalSpaceSlug;
+    samples.add(
+      AgentRunSample(
+        agentName: agentName,
+        modelId: normalizeModelIdRead(payload['modelId']),
+        spaceId: spaceId,
+        tags: tags,
+        status: status,
+        effortMinutes: _positiveIntOrNull(payload['effortMinutesSnapshot']),
+        actualMinutes: normalizeActualMinutesRead(payload['actualMinutes']),
+        startedAt: _payloadInstant(payload['startedAt']),
+        endedAt: _payloadInstant(payload['endedAt']),
+      ),
+    );
+  }
+  return samples;
+}
 
 // R9.1 §53 claim_next_task order: priority high→low (missing = 0), due
 // soonest→none, created oldest→newest, then record id. Null due/created sort

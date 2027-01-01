@@ -35,6 +35,7 @@ void registerSyncRoutes(
             SyncCapability.todoEffortV1,
             SyncCapability.spaceV1,
             SyncCapability.todoAiAutonomyV1,
+            SyncCapability.agentDispatchV1,
           ],
         ).toJson(),
       );
@@ -110,6 +111,31 @@ void registerSyncRoutes(
                   op.fields?.containsKey('aiAutonomyReason') == true);
           if (hasAutonomyUpdate &&
               !push.capabilities.contains(SyncCapability.todoAiAutonomyV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          final hasAgentLeaseUpdate =
+              op.type == RecordType.todo &&
+              op.fields?.keys.any(todoAgentLeaseFields.contains) == true;
+          if (hasAgentLeaseUpdate &&
+              !push.capabilities.contains(SyncCapability.agentDispatchV1)) {
+            results.add(
+              OpResult(
+                opId: op.opId,
+                status: OpStatus.rejected,
+                code: errValidation,
+              ),
+            );
+            continue;
+          }
+          if (op.type == RecordType.agentRun &&
+              !push.capabilities.contains(SyncCapability.agentDispatchV1)) {
             results.add(
               OpResult(
                 opId: op.opId,
@@ -214,7 +240,9 @@ void registerSyncRoutes(
         200,
         PushResponse(
           results: results,
-          piggyback: piggybackRows.map(toSyncRecord).toList(),
+          piggyback: piggybackRows
+              .map((row) => _toClientSyncRecord(row, push.capabilities))
+              .toList(),
           cursor: outCursor,
         ).toJson(),
       );
@@ -254,7 +282,9 @@ void registerSyncRoutes(
       return jsonResponse(
         200,
         PullResponse(
-          changes: visible.map(toSyncRecord).toList(),
+          changes: visible
+              .map((row) => _toClientSyncRecord(row, capabilities))
+              .toList(),
           nextCursor: page.isEmpty ? cursor : page.last.seq,
           hasMore: hasMore,
         ).toJson(),
@@ -295,8 +325,31 @@ List<RecordRow> _filterCapabilities(
         !capabilities.contains(SyncCapability.spaceV1)) {
       return false;
     }
+    if (row.type == RecordType.agentRun.wireName &&
+        !capabilities.contains(SyncCapability.agentDispatchV1)) {
+      return false;
+    }
     return true;
   }).toList();
+}
+
+SyncRecord _toClientSyncRecord(RecordRow row, Iterable<String> capabilities) {
+  final record = toSyncRecord(row);
+  if (record.type == RecordType.todo &&
+      !capabilities.contains(SyncCapability.agentDispatchV1) &&
+      record.payload.keys.any(todoAgentLeaseFields.contains)) {
+    final stripped = Map<String, dynamic>.from(record.payload)
+      ..removeWhere((key, _) => todoAgentLeaseFields.contains(key));
+    return SyncRecord(
+      id: record.id,
+      type: record.type,
+      payload: stripped,
+      rev: record.rev,
+      deleted: record.deleted,
+      serverTs: record.serverTs,
+    );
+  }
+  return record;
 }
 
 const _reminderTagAttachmentTypes = {

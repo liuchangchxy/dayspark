@@ -330,8 +330,15 @@ class McpEndpoint {
           'shared inbox; call list_spaces to see them). Business failures arrive '
           'as isError tool results carrying code/message/hint. '
           'Agent work rules: claim work only through claim_next_task and loop '
-          'it until task is null; complete only the autonomous task it returns, '
-          'and report skipped (human_required) items to the user instead of '
+          'it until task is null; pass agent_name (and model_id) to acquire a '
+          'lease, never read claim_token from task output (it is returned once '
+          'in claim.claim_token), renew long-running work with '
+          'heartbeat_task_claim, release blocked/failed/abandoned work with '
+          'release_task_claim, and complete only the autonomous task returned '
+          'by passing claim_token and explicit actual_minutes (plus '
+          'outcome_notes) to complete_task. Call get_agent_efficiency to review '
+          'historical Model × Agent performance and task recommendations. '
+          'Report skipped (human_required) items to the user instead of '
           'completing or starting them. Never pick '
           'autonomous tasks yourself from list_tasks. When you create or edit a '
           'task, judge ai_autonomy honestly: product decisions, real accounts or '
@@ -370,10 +377,14 @@ class McpEndpoint {
       });
     }
 
+    final rawArgs = params['arguments'];
+    final scopeArgs = rawArgs is Map
+        ? Map<String, Object?>.from(rawArgs)
+        : const <String, Object?>{};
     final decision = scopeChecker(McpScopeRequest(
       userId: userId,
       tool: name,
-      readOnly: tool.readOnly,
+      readOnly: tool.isReadOnlyFor?.call(scopeArgs) ?? tool.readOnly,
       destructive: tool.destructive,
       scope: scope,
     ));
@@ -381,7 +392,6 @@ class McpEndpoint {
       return _toolErrorResult(decision.toJson());
     }
 
-    final rawArgs = params['arguments'];
     if (rawArgs != null && rawArgs is! Map) {
       return _toolErrorResult(<String, Object?>{
         'code': mcpCodeValidation,

@@ -173,6 +173,7 @@ void main() {
       'todo_effort_v1',
       'space_v1',
       'todo_ai_autonomy_v1',
+      'agent_dispatch_v1',
     ]);
 
     final unsupportedPush = await _push(
@@ -2041,5 +2042,370 @@ void main() {
     expect((row['payload'] as Map<String, dynamic>)['summary'], 'Fix overflow on narrow screens');
     expect((row['payload'] as Map<String, dynamic>)['aiAutonomy'], isNull);
     expect((row['payload'] as Map<String, dynamic>)['aiAutonomyReason'], isNull);
+  });
+
+  group('agent_dispatch_v1 capability gate and agent_run sync', () {
+    late String token;
+
+    setUp(() async {
+      token = (await _register(app, 'agent-dispatch@example.com'))['token']!;
+    });
+
+    Map<String, Object?> sampleRunPayload({
+      required String todoSyncId,
+      required String status,
+      required String updatedAt,
+      String claimToken = 'tok-1',
+      String agentName = 'codex',
+      String? modelId = 'deepseek-slow',
+      String startedAt = '2027-01-02T00:00:00.000Z',
+      String leaseExpiresAt = '2027-01-02T00:15:00.000Z',
+      String? endedAt,
+      double? actualMinutes,
+      int? effortMinutesSnapshot = 30,
+    }) => {
+      'todoSyncId': todoSyncId,
+      'todoId': null,
+      'claimToken': claimToken,
+      'agentName': agentName,
+      'modelId': modelId,
+      'spaceId': 'personal',
+      'tagsJson': '["backend"]',
+      'effortMinutesSnapshot': effortMinutesSnapshot,
+      'actualMinutes': actualMinutes,
+      'status': status,
+      'outcomeNotes': null,
+      'startedAt': startedAt,
+      'leaseExpiresAt': leaseExpiresAt,
+      'endedAt': endedAt,
+      'updatedAt': updatedAt,
+    };
+
+    test('capabilities endpoint advertises agent_dispatch_v1', () async {
+      final res = await _request(
+        app.handler,
+        'GET',
+        '/sync/capabilities',
+        token: token,
+      );
+      expect(res.statusCode, 200);
+      final body = await _json(res);
+      expect(
+        body['capabilities'] as List<dynamic>,
+        contains(SyncCapability.agentDispatchV1),
+      );
+    });
+
+    test('rejects agent_run and lease fields when capability is absent', () async {
+      final denied = await _push(
+        app,
+        token,
+        capabilities: const [],
+        ops: [
+          _upsertOp(
+            opId: 'lease-no-cap',
+            recordId: 'td-lease-cap',
+            fields: {
+              'summary': 'Claimed task',
+              'status': 'NEEDS-ACTION',
+              'claimedByAgent': 'codex',
+              'claimedByModel': 'deepseek-slow',
+              'claimToken': 'secret-tok',
+              'claimedAt': '2027-01-02T00:00:00.000Z',
+              'claimExpiresAt': '2027-01-02T00:15:00.000Z',
+            },
+          ),
+          _upsertOp(
+            opId: 'run-no-cap',
+            recordId: 'run-no-cap-1',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-lease-cap',
+              status: 'running',
+              updatedAt: '2027-01-02T00:00:00.000Z',
+            ),
+          ),
+        ],
+      );
+      expect(_results(denied)[0]['status'], 'rejected');
+      expect(_results(denied)[0]['code'], errValidation);
+      expect(_results(denied)[1]['status'], 'rejected');
+      expect(_results(denied)[1]['code'], errValidation);
+    });
+
+    test('validates todo lease invariants and agent_run fields', () async {
+      final invalid = await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          // Incomplete lease tuple (missing claimToken / timestamps).
+          _upsertOp(
+            opId: 'lease-partial',
+            recordId: 'td-bad-lease-1',
+            fields: {
+              'summary': 'Bad lease',
+              'claimedByAgent': 'codex',
+            },
+          ),
+          // claimExpiresAt before claimedAt.
+          _upsertOp(
+            opId: 'lease-backwards',
+            recordId: 'td-bad-lease-2',
+            fields: {
+              'summary': 'Bad timestamps',
+              'claimedByAgent': 'codex',
+              'claimToken': 'tok-1',
+              'claimedAt': '2027-01-02T00:20:00.000Z',
+              'claimExpiresAt': '2027-01-02T00:10:00.000Z',
+            },
+          ),
+          // Terminal agent_run missing endedAt.
+          _upsertOp(
+            opId: 'run-terminal-no-end',
+            recordId: 'run-bad-1',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-1',
+              status: 'completed',
+              updatedAt: '2027-01-02T00:10:00.000Z',
+              endedAt: null,
+            ),
+          ),
+          // Unknown field on agent_run.
+          _upsertOp(
+            opId: 'run-unknown-field',
+            recordId: 'run-bad-2',
+            type: 'agent_run',
+            fields: {
+              ...sampleRunPayload(
+                todoSyncId: 'td-1',
+                status: 'running',
+                updatedAt: '2027-01-02T00:01:00.000Z',
+              ),
+              'extraField': true,
+            },
+          ),
+          // Negative actualMinutes.
+          _upsertOp(
+            opId: 'run-neg-actual',
+            recordId: 'run-bad-3',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-1',
+              status: 'completed',
+              updatedAt: '2027-01-02T00:10:00.000Z',
+              endedAt: '2027-01-02T00:10:00.000Z',
+              actualMinutes: -5,
+            ),
+          ),
+        ],
+      );
+      for (final r in _results(invalid)) {
+        expect(r['status'], 'rejected', reason: '$r');
+        expect(r['code'], errValidation, reason: '$r');
+      }
+    });
+
+    test('filters agent_run and strips lease fields for legacy clients while advancing cursor', () async {
+      final push = await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          _upsertOp(
+            opId: 'lease-ok',
+            recordId: 'td-leased-sync',
+            fields: {
+              'summary': 'Leased sync task',
+              'status': 'NEEDS-ACTION',
+              'claimedByAgent': 'codex',
+              'claimedByModel': 'deepseek-slow',
+              'claimToken': 'secret-tok',
+              'claimedAt': '2027-01-02T00:00:00.000Z',
+              'claimExpiresAt': '2027-01-02T00:15:00.000Z',
+            },
+          ),
+          _upsertOp(
+            opId: 'run-ok',
+            recordId: 'run-sync-1',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-leased-sync',
+              status: 'running',
+              updatedAt: '2027-01-02T00:00:00.000Z',
+            ),
+          ),
+        ],
+      );
+      expect(_results(push)[0]['status'], 'applied');
+      expect(_results(push)[1]['status'], 'applied');
+
+      // Legacy pull without agent_dispatch_v1.
+      final legacyPull = await _pull(app, token, cursor: 0);
+      final legacyChanges = (legacyPull['changes'] as List).cast<Map<String, dynamic>>();
+      expect(legacyChanges, hasLength(1));
+      expect(legacyChanges.single['type'], 'todo');
+      final legacyPayload = legacyChanges.single['payload'] as Map<String, dynamic>;
+      for (final key in todoAgentLeaseFields) {
+        expect(legacyPayload.containsKey(key), isFalse, reason: 'must strip $key');
+      }
+      expect(legacyPull['nextCursor'], greaterThanOrEqualTo(2));
+
+      // Modern pull with agent_dispatch_v1 receives full payload and agent_run.
+      final modernPull = await _pull(
+        app,
+        token,
+        cursor: 0,
+        capabilities: const [SyncCapability.agentDispatchV1],
+      );
+      final modernChanges = (modernPull['changes'] as List).cast<Map<String, dynamic>>();
+      expect(modernChanges, hasLength(2));
+      final todoRec = modernChanges.singleWhere((c) => c['type'] == 'todo');
+      expect((todoRec['payload'] as Map)['claimToken'], 'secret-tok');
+      expect(modernChanges.any((c) => c['type'] == 'agent_run'), isTrue);
+
+      // Piggyback without capability also strips lease fields & hides agent_run.
+      final legacyPush = await _push(
+        app,
+        token,
+        cursor: 0,
+        capabilities: const [],
+        ops: const [],
+      );
+      final pb = (legacyPush['piggyback'] as List).cast<Map<String, dynamic>>();
+      expect(pb.any((c) => c['type'] == 'agent_run'), isFalse);
+      final pbTodo = pb.singleWhere((c) => c['type'] == 'todo');
+      for (final key in todoAgentLeaseFields) {
+        expect((pbTodo['payload'] as Map).containsKey(key), isFalse);
+      }
+      expect(legacyPush['cursor'], modernPull['nextCursor']);
+    });
+
+    test('terminal agent_run beats stale running heartbeat and hard-delete cascades', () async {
+      await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          _upsertOp(
+            opId: 'td-lww',
+            recordId: 'td-lww',
+            fields: {'summary': 'LWW task', 'status': 'NEEDS-ACTION'},
+          ),
+          _upsertOp(
+            opId: 'run-lww-start',
+            recordId: 'run-lww',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-lww',
+              status: 'running',
+              updatedAt: '2027-01-02T00:00:00.000Z',
+            ),
+          ),
+          _upsertOp(
+            opId: 'run-lww-complete',
+            recordId: 'run-lww',
+            type: 'agent_run',
+            fields: {
+              'status': 'completed',
+              'endedAt': '2027-01-02T00:10:00.000Z',
+              'updatedAt': '2027-01-02T00:10:00.000Z',
+              'actualMinutes': 10,
+            },
+          ),
+          // Later heartbeat trying to flip terminal back to running must lose.
+          _upsertOp(
+            opId: 'run-lww-revert',
+            recordId: 'run-lww',
+            type: 'agent_run',
+            fields: {
+              'status': 'running',
+              'endedAt': null,
+              'leaseExpiresAt': '2027-01-02T00:30:00.000Z',
+              'updatedAt': '2027-01-02T00:25:00.000Z',
+            },
+          ),
+        ],
+      );
+      final pullAfterComplete = await _pull(
+        app,
+        token,
+        cursor: 0,
+        capabilities: const [SyncCapability.agentDispatchV1],
+      );
+      final runRow = (pullAfterComplete['changes'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((c) => c['id'] == 'run-lww');
+      expect((runRow['payload'] as Map)['status'], 'completed');
+      expect(runRow['deleted'], isFalse);
+
+      // Soft-delete todo preserves agent_run.
+      await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          _upsertOp(
+            opId: 'td-soft-del',
+            recordId: 'td-lww',
+            fields: {'deletedAt': '2027-01-02T00:30:00.000Z'},
+          ),
+        ],
+      );
+      final afterSoft = await _pull(
+        app,
+        token,
+        cursor: 0,
+        capabilities: const [SyncCapability.agentDispatchV1],
+      );
+      final runAfterSoft = (afterSoft['changes'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((c) => c['id'] == 'run-lww');
+      expect(runAfterSoft['deleted'], isFalse);
+
+      // Hard-delete todo tombstones associated agent_run and blocks late upsert.
+      await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          _deleteOp(
+            opId: 'td-hard-del',
+            recordId: 'td-lww',
+            fields: {'hardDelete': true},
+          ),
+        ],
+      );
+      final afterHard = await _pull(
+        app,
+        token,
+        cursor: 0,
+        capabilities: const [SyncCapability.agentDispatchV1],
+      );
+      final runAfterHard = (afterHard['changes'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((c) => c['id'] == 'run-lww');
+      expect(runAfterHard['deleted'], isTrue);
+
+      final lateRun = await _push(
+        app,
+        token,
+        capabilities: const [SyncCapability.agentDispatchV1],
+        ops: [
+          _upsertOp(
+            opId: 'run-late',
+            recordId: 'run-late-1',
+            type: 'agent_run',
+            fields: sampleRunPayload(
+              todoSyncId: 'td-lww',
+              status: 'running',
+              updatedAt: '2027-01-02T01:00:00.000Z',
+            ),
+          ),
+        ],
+      );
+      expect(_results(lateRun)[0]['status'], 'conflict');
+    });
   });
 }

@@ -268,6 +268,26 @@ Future<OpResult> _processUpsert(
       await _validateTaskInstanceState(db, userId, op.recordId, state);
       payload = state.toJson();
     }
+    if (op.type == RecordType.agentRun) {
+      payload = _normalizeAgentRunPayload(payload);
+      final todoSyncId = payload['todoSyncId'] as String;
+      if (await _todoIsHardDeleted(db, userId, todoSyncId)) {
+        final tombstone = await _insertRecord(
+          db,
+          userId,
+          op,
+          payload,
+          now,
+          deleted: true,
+        );
+        return OpResult(
+          opId: op.opId,
+          status: OpStatus.conflict,
+          serverRecord: toSyncRecord(tombstone),
+          code: errConflict,
+        );
+      }
+    }
     final record = await _insertRecord(
       db,
       userId,
@@ -339,6 +359,51 @@ Future<OpResult> _processUpsert(
             op.opId.compareTo(row.lastOpId) > 0);
     if (!incomingWins) winnerOpId = row.lastOpId;
     merged = (incomingWins ? incoming : existing).toJson();
+  } else if (op.type == RecordType.agentRun) {
+    final existing = _normalizeAgentRunPayload(existingPayload);
+    final candidateMerged = _normalizeAgentRunPayload(
+      mergeFields(existing, fields),
+    );
+    final existingStatus = agentRunStatusFromWire(existing['status']);
+    final incomingStatus = agentRunStatusFromWire(candidateMerged['status']);
+    final existingUpdated = DateTime.parse(existing['updatedAt'] as String).toUtc();
+    final incomingUpdated = DateTime.parse(
+      candidateMerged['updatedAt'] as String,
+    ).toUtc();
+    final bool incomingWins;
+    if (existingStatus.isTerminal && !incomingStatus.isTerminal) {
+      incomingWins = false;
+    } else if (!existingStatus.isTerminal && incomingStatus.isTerminal) {
+      incomingWins = true;
+    } else {
+      incomingWins =
+          incomingUpdated.isAfter(existingUpdated) ||
+          (incomingUpdated.isAtSameMomentAs(existingUpdated) &&
+              op.opId.compareTo(row.lastOpId) > 0);
+    }
+    if (!incomingWins) winnerOpId = row.lastOpId;
+    merged = incomingWins ? candidateMerged : existing;
+    if (await _todoIsHardDeleted(db, userId, merged['todoSyncId'] as String)) {
+      final tombstone = await _writeRecord(
+        db,
+        userId,
+        op.recordId,
+        row.copyWith(
+          payloadJson: jsonEncode(merged),
+          rev: row.rev + 1,
+          deleted: true,
+          serverTs: now,
+          lastOpId: winnerOpId,
+        ),
+        now: now,
+      );
+      return OpResult(
+        opId: op.opId,
+        status: OpStatus.conflict,
+        serverRecord: toSyncRecord(tombstone),
+        code: errConflict,
+      );
+    }
   } else if (op.type == RecordType.event) {
     merged = mergeFields(existingPayload, _normalizeEventPayload(fields));
   } else {
@@ -642,6 +707,7 @@ Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
       normalized['aiAutonomyReason'] != null) {
     normalized['aiAutonomyReason'] = null;
   }
+  _validateTodoLeaseFields(normalized);
   if (!_recurrenceKeys.any(normalized.containsKey) &&
       normalized['rrule'] is! String) {
     return normalized;
@@ -654,6 +720,196 @@ Map<String, dynamic> _normalizeTodoPayload(Map<String, dynamic> payload) {
 
 Map<String, dynamic> _normalizeEventPayload(Map<String, dynamic> payload) =>
     _normalizeIcsUid(payload);
+
+DateTime? _parseOptionalUtcIso(Object? value, String field) {
+  if (value == null) return null;
+  if (value is! String || value.trim().isEmpty) {
+    throw FormatException('invalid $field');
+  }
+  final parsed = DateTime.tryParse(value.trim());
+  if (parsed == null) {
+    throw FormatException('invalid $field');
+  }
+  return parsed.toUtc();
+}
+
+void _validateTodoLeaseFields(Map<String, dynamic> normalized) {
+  if (!normalized.keys.any(todoAgentLeaseFields.contains)) return;
+
+  final agent = normalizeAgentNameWire(normalized['claimedByAgent']);
+  final model = normalizeModelIdWire(normalized['claimedByModel']);
+  final token = normalizeClaimTokenWire(normalized['claimToken']);
+  final claimedAt = _parseOptionalUtcIso(normalized['claimedAt'], 'claimedAt');
+  final claimExpiresAt = _parseOptionalUtcIso(
+    normalized['claimExpiresAt'],
+    'claimExpiresAt',
+  );
+
+  if (normalized.containsKey('claimedByAgent')) {
+    normalized['claimedByAgent'] = agent;
+  }
+  if (normalized.containsKey('claimedByModel')) {
+    normalized['claimedByModel'] = model;
+  }
+  if (normalized.containsKey('claimToken')) {
+    normalized['claimToken'] = token;
+  }
+  if (normalized.containsKey('claimedAt') && claimedAt != null) {
+    normalized['claimedAt'] = normalized['claimedAt'] is String
+        ? (normalized['claimedAt'] as String).trim()
+        : claimedAt.toIso8601String();
+  }
+  if (normalized.containsKey('claimExpiresAt') && claimExpiresAt != null) {
+    normalized['claimExpiresAt'] = normalized['claimExpiresAt'] is String
+        ? (normalized['claimExpiresAt'] as String).trim()
+        : claimExpiresAt.toIso8601String();
+  }
+
+  final allNull =
+      agent == null &&
+      model == null &&
+      token == null &&
+      claimedAt == null &&
+      claimExpiresAt == null;
+  final allClaimed =
+      agent != null &&
+      token != null &&
+      claimedAt != null &&
+      claimExpiresAt != null;
+  if (!allNull && !allClaimed) {
+    throw const FormatException(
+      'todo lease fields must be all null or have claimedByAgent, claimToken, claimedAt and claimExpiresAt set',
+    );
+  }
+  if (claimedAt != null &&
+      claimExpiresAt != null &&
+      claimExpiresAt.isBefore(claimedAt)) {
+    throw const FormatException(
+      'claimExpiresAt must not be before claimedAt',
+    );
+  }
+}
+
+const Set<String> _agentRunAllowedFields = {
+  'todoSyncId',
+  'todoId',
+  'claimToken',
+  'agentName',
+  'modelId',
+  'spaceId',
+  'tagsJson',
+  'effortMinutesSnapshot',
+  'actualMinutes',
+  'status',
+  'outcomeNotes',
+  'startedAt',
+  'leaseExpiresAt',
+  'endedAt',
+  'updatedAt',
+};
+
+Map<String, dynamic> _normalizeAgentRunPayload(Map<String, dynamic> raw) {
+  if (raw.keys.any((key) => !_agentRunAllowedFields.contains(key))) {
+    throw const FormatException('unknown agent_run payload field');
+  }
+  final normalized = Map<String, dynamic>.from(raw);
+
+  final todoSyncId = normalized['todoSyncId'];
+  if (todoSyncId is! String || todoSyncId.trim().isEmpty) {
+    throw const FormatException('invalid todoSyncId');
+  }
+  normalized['todoSyncId'] = todoSyncId.trim();
+
+  final todoId = normalized['todoId'];
+  if (todoId != null && todoId is! int) {
+    throw const FormatException('invalid todoId');
+  }
+
+  final claimToken = normalizeClaimTokenWire(normalized['claimToken']);
+  if (claimToken == null) {
+    throw const FormatException('invalid claimToken');
+  }
+  normalized['claimToken'] = claimToken;
+
+  final agentName = normalizeAgentNameWire(normalized['agentName']);
+  if (agentName == null) {
+    throw const FormatException('invalid agentName');
+  }
+  normalized['agentName'] = agentName;
+
+  normalized['modelId'] = normalizeModelIdWire(normalized['modelId']);
+
+  final spaceRaw = normalized['spaceId'];
+  if (spaceRaw == null) {
+    normalized['spaceId'] = 'personal';
+  } else if (spaceRaw is String && spaceRaw.trim().isNotEmpty) {
+    normalized['spaceId'] = spaceRaw.trim();
+  } else {
+    throw const FormatException('invalid spaceId');
+  }
+
+  final tagsRaw = normalized['tagsJson'];
+  if (tagsRaw == null) {
+    normalized['tagsJson'] = '[]';
+  } else if (tagsRaw is String) {
+    final decoded = jsonDecode(tagsRaw);
+    if (decoded is! List || decoded.any((e) => e is! String)) {
+      throw const FormatException('invalid tagsJson');
+    }
+    normalized['tagsJson'] = jsonEncode(decoded);
+  } else {
+    throw const FormatException('invalid tagsJson');
+  }
+
+  final effortRaw = normalized['effortMinutesSnapshot'];
+  if (effortRaw != null) {
+    if (effortRaw is! int || effortRaw < 0) {
+      throw const FormatException('invalid effortMinutesSnapshot');
+    }
+    normalized['effortMinutesSnapshot'] = effortRaw == 0 ? null : effortRaw;
+  }
+
+  normalized['actualMinutes'] = normalizeActualMinutesWire(
+    normalized['actualMinutes'],
+  );
+
+  final status = agentRunStatusFromWire(normalized['status']);
+  normalized['status'] = status.wireName;
+
+  normalized['outcomeNotes'] = normalizeOutcomeNotesWire(
+    normalized['outcomeNotes'],
+  );
+
+  final startedAt = _parseOptionalUtcIso(normalized['startedAt'], 'startedAt');
+  final leaseExpiresAt = _parseOptionalUtcIso(
+    normalized['leaseExpiresAt'],
+    'leaseExpiresAt',
+  );
+  final endedAt = _parseOptionalUtcIso(normalized['endedAt'], 'endedAt');
+  final updatedAt = _parseOptionalUtcIso(normalized['updatedAt'], 'updatedAt');
+  if (startedAt == null || leaseExpiresAt == null || updatedAt == null) {
+    throw const FormatException(
+      'agent_run requires startedAt, leaseExpiresAt and updatedAt',
+    );
+  }
+  if (leaseExpiresAt.isBefore(startedAt)) {
+    throw const FormatException('leaseExpiresAt must not be before startedAt');
+  }
+  if (status.isTerminal && endedAt == null) {
+    throw const FormatException('terminal agent_run requires endedAt');
+  }
+  if (!status.isTerminal && endedAt != null) {
+    throw const FormatException('running agent_run must not set endedAt');
+  }
+  normalized['startedAt'] = (normalized['startedAt'] as String).trim();
+  normalized['leaseExpiresAt'] = (normalized['leaseExpiresAt'] as String).trim();
+  normalized['endedAt'] = endedAt == null
+      ? null
+      : (normalized['endedAt'] as String).trim();
+  normalized['updatedAt'] = (normalized['updatedAt'] as String).trim();
+
+  return normalized;
+}
 
 /// `icsUid` is the cross-device ICS / import identity (S-10): a non-empty
 /// string, or null when the row has no ICS origin.
@@ -838,6 +1094,7 @@ Future<OpResult> _processDelete(
     if (hardDeleteTodo) {
       await _deleteAllocationsForTodo(db, userId, op.recordId, now);
       await _deleteTaskInstanceStatesForTodo(db, userId, op.recordId, now);
+      await _deleteAgentRunsForTodo(db, userId, op.recordId, now);
     }
     return OpResult(
       opId: op.opId,
@@ -870,6 +1127,7 @@ Future<OpResult> _processDelete(
       );
       await _deleteAllocationsForTodo(db, userId, op.recordId, now);
       await _deleteTaskInstanceStatesForTodo(db, userId, op.recordId, now);
+      await _deleteAgentRunsForTodo(db, userId, op.recordId, now);
       return OpResult(
         opId: op.opId,
         status: OpStatus.applied,
@@ -901,6 +1159,7 @@ Future<OpResult> _processDelete(
   if (hardDeleteTodo) {
     await _deleteAllocationsForTodo(db, userId, op.recordId, now);
     await _deleteTaskInstanceStatesForTodo(db, userId, op.recordId, now);
+    await _deleteAgentRunsForTodo(db, userId, op.recordId, now);
   }
   if (op.type == RecordType.attachment) {
     final oldRef = extractAttachmentFileRef(oldPayload);
@@ -1185,6 +1444,38 @@ Future<void> _deleteTaskInstanceStatesForTodo(
   }
 }
 
+Future<void> _deleteAgentRunsForTodo(
+  AppDatabase db,
+  String userId,
+  String todoSyncId,
+  DateTime now,
+) async {
+  final rows =
+      await (db.select(db.records)..where(
+            (row) =>
+                row.userId.equals(userId) &
+                row.type.equals(RecordType.agentRun.wireName) &
+                row.deleted.equals(false),
+          ))
+          .get();
+  for (final row in rows) {
+    final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    if (payload['todoSyncId'] != todoSyncId) continue;
+    await _writeRecord(
+      db,
+      userId,
+      row.id,
+      row.copyWith(
+        rev: row.rev + 1,
+        deleted: true,
+        serverTs: now,
+        lastOpId: newOpId(),
+      ),
+      now: now,
+    );
+  }
+}
+
 Future<int> currentSeq(AppDatabase db, String userId) async {
   final row = await (db.select(
     db.revisions,
@@ -1205,6 +1496,7 @@ SyncRecord toSyncRecord(RecordRow row) => SyncRecord(
     'attachment' => RecordType.attachment,
     'calendar' => RecordType.calendar,
     'space' => RecordType.space,
+    'agent_run' => RecordType.agentRun,
     _ => throw FormatException('invalid record type: ${row.type}'),
   },
   payload: jsonDecode(row.payloadJson) as Map<String, dynamic>,

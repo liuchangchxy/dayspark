@@ -983,7 +983,7 @@ void main() {
         'tools/list',
       );
       final tools = (rpc['result'] as Map)['tools'] as List;
-      expect(tools, hasLength(26));
+      expect(tools, hasLength(29));
     });
 
     test('state is echoed on the success redirect', () async {
