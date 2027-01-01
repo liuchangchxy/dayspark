@@ -1,5 +1,8 @@
 import 'dart:ui' show Locale;
 
+import 'package:dayspark_contracts/dayspark_contracts.dart'
+    show AgentEfficiencyConfidence;
+
 /// Local statistics and review copy (Simplified Chinese and English).
 class R9StatsStrings {
   const R9StatsStrings(this.locale);
@@ -61,4 +64,43 @@ class R9StatsStrings {
     '仅在本机汇总，不上传服务器。完成率按截止日落在本期的非重复待办计算。',
     'Aggregated on this device only. Completion rate uses non-recurring to-dos due in the period.',
   );
+
+  String get agentEfficiencyTitle =>
+      _t('Agent 与模型效率', 'Agent & model efficiency');
+  String get agentEfficiencySubtitle => _t(
+    '效率 = 预估工作量 ÷ 实际耗时',
+    'Efficiency = estimated effort ÷ actual time',
+  );
+  String get agentEfficiencyEmpty =>
+      _t('暂无 Agent 执行记录', 'No agent runs in this period');
+  String get agentAllSpaces => _t('全部空间', 'All spaces');
+  String get agentSpacePersonal => _t('个人', 'Personal');
+  String get agentSpaceShared => _t('共享', 'Shared');
+  String get agentEfficiencyLabel => _t('效率', 'Efficiency');
+  String get agentCompletedLabel => _t('完成', 'Done');
+  String get agentSuccessRateLabel => _t('成功率', 'Success');
+  String get agentAvgDurationLabel => _t('均耗', 'Avg');
+
+  String agentEfficiencyValue(double? efficiency) =>
+      efficiency == null ? '—' : '${efficiency.toStringAsFixed(2)}×';
+
+  String agentSuccessRateValue(double? rate) =>
+      rate == null ? '—' : '${(rate * 100).round()}%';
+
+  String agentAvgDurationValue(double? minutes) {
+    if (minutes == null || !minutes.isFinite || minutes <= 0) return '—';
+    final rounded = minutes.roundToDouble();
+    if ((minutes - rounded).abs() < 0.05) {
+      return '${minutes.round()}m';
+    }
+    return '${minutes.toStringAsFixed(1)}m';
+  }
+
+  String agentConfidenceLabel(AgentEfficiencyConfidence confidence) =>
+      switch (confidence) {
+        AgentEfficiencyConfidence.none => _t('无估算', 'No est.'),
+        AgentEfficiencyConfidence.low => _t('样本不足', 'Low sample'),
+        AgentEfficiencyConfidence.medium => _t('中', 'Med'),
+        AgentEfficiencyConfidence.high => _t('高', 'High'),
+      };
 }
