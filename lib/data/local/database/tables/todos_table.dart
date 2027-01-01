@@ -67,4 +67,12 @@ class Todos extends Table {
   /// R9.1 §53: optional one-line reason beside the judgement (1–500 chars
   /// after trim). Forced to null whenever [aiAutonomy] is null.
   TextColumn get aiAutonomyReason => text().nullable()();
+
+  /// Active agent lease fields (all NULL when unclaimed; cleared on complete,
+  /// cancel, release, force-release, or timeout reclaim).
+  TextColumn get claimedByAgent => text().nullable()();
+  TextColumn get claimedByModel => text().nullable()();
+  TextColumn get claimToken => text().nullable()();
+  DateTimeColumn get claimedAt => dateTime().nullable()();
+  DateTimeColumn get claimExpiresAt => dateTime().nullable()();
 }

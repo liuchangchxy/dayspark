@@ -119,6 +119,7 @@ class SyncEngine {
     SyncCapability.todoEffortV1,
     SyncCapability.todoAiAutonomyV1,
     SyncCapability.spaceV1,
+    SyncCapability.agentDispatchV1,
   ];
 
   final AppDatabase db;
@@ -289,6 +290,9 @@ class SyncEngine {
       final reminderTagAttachmentEnabled = serverCapabilities.contains(
         SyncCapability.reminderTagAttachmentV1,
       );
+      final agentDispatchEnabled = serverCapabilities.contains(
+        SyncCapability.agentDispatchV1,
+      );
       final priorTaskAllocationEnabled = await cursorStore
           .readTaskAllocationCapabilityState();
       final capabilityBackfill =
@@ -306,6 +310,10 @@ class SyncEngine {
       final reminderTagAttachmentBackfill =
           reminderTagAttachmentEnabled &&
           priorReminderTagAttachmentEnabled != true;
+      final priorAgentDispatchEnabled = await cursorStore
+          .readAgentDispatchCapabilityState();
+      final agentDispatchBackfill =
+          agentDispatchEnabled && priorAgentDispatchEnabled != true;
       final calendarEntityEnabled = serverCapabilities.contains(
         SyncCapability.calendarV1,
       );
@@ -335,6 +343,7 @@ class SyncEngine {
               todoRecurrenceBackfill ||
               taskInstanceStateBackfill ||
               reminderTagAttachmentBackfill ||
+              agentDispatchBackfill ||
               calendarEntityBackfill
           ? 0
           : cursor;
@@ -526,6 +535,7 @@ class SyncEngine {
       await cursorStore.writeReminderTagAttachmentCapabilityState(
         reminderTagAttachmentEnabled,
       );
+      await cursorStore.writeAgentDispatchCapabilityState(agentDispatchEnabled);
       await cursorStore.writeCalendarEntityState(calendarEntityEnabled);
       await cursorStore.writeEventTimezoneBackfillState(true);
       if (_stopped) return false;
@@ -640,6 +650,12 @@ class SyncEngine {
           !serverCapabilities.contains(SyncCapability.spaceV1)) {
         continue;
       }
+      final agentDispatchSupported = serverCapabilities.contains(
+        SyncCapability.agentDispatchV1,
+      );
+      if (type == RecordType.agentRun && !agentDispatchSupported) {
+        continue;
+      }
       var baseRev = entry.baseRev;
       var fields = entry.payloadJson == null
           ? null
@@ -658,6 +674,21 @@ class SyncEngine {
             continue;
           }
           fields = dirty;
+        }
+        // Older servers reject todo ops carrying lease keys without
+        // agent_dispatch_v1. Strip them here; if the op was lease-only, keep
+        // it queued until the server advertises the capability.
+        if (type == RecordType.todo &&
+            !agentDispatchSupported &&
+            fields != null) {
+          final hadLeaseKey = fields.keys.any(todoAgentLeaseFields.contains);
+          if (hadLeaseKey) {
+            fields = Map<String, dynamic>.from(fields)
+              ..removeWhere((key, _) => todoAgentLeaseFields.contains(key));
+            if (fields.isEmpty) {
+              continue;
+            }
+          }
         }
       }
       ops.add(
@@ -766,6 +797,12 @@ class SyncEngine {
     if (type == RecordType.taskInstanceState) {
       final row = await (db.select(
         db.taskInstanceStates,
+      )..where((t) => t.syncId.equals(recordId))).getSingleOrNull();
+      return row?.serverRev;
+    }
+    if (type == RecordType.agentRun) {
+      final row = await (db.select(
+        db.agentRuns,
       )..where((t) => t.syncId.equals(recordId))).getSingleOrNull();
       return row?.serverRev;
     }

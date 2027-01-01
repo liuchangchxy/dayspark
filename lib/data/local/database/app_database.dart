@@ -19,6 +19,7 @@ import 'tables/system_calendar_links_table.dart';
 import 'tables/todo_templates_table.dart';
 import 'tables/spaces_table.dart';
 import 'tables/import_checkpoints_table.dart';
+import 'tables/agent_runs_table.dart';
 
 import 'daos/calendars_dao.dart';
 import 'daos/events_dao.dart';
@@ -100,6 +101,7 @@ String _quoteIdentifier(String name) => '"${name.replaceAll('"', '""')}"';
     TodoTemplates,
     Spaces,
     ImportCheckpoints,
+    AgentRuns,
   ],
   daos: [CalendarsDao, EventsDao, TodosDao, TodoTemplatesDao],
 )
@@ -121,7 +123,7 @@ class AppDatabase extends _$AppDatabase {
   final bool isTesting;
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -386,6 +388,28 @@ class AppDatabase extends _$AppDatabase {
       // (not judged) — nothing guesses a judgement for old todos.
       await _addColumnIfMissing(m, todos, todos.aiAutonomy);
       await _addColumnIfMissing(m, todos, todos.aiAutonomyReason);
+    }
+    if (from < 27) {
+      // Agent polling dispatch & efficiency evaluation: 5 nullable lease hot
+      // columns on todos (existing rows remain NULL) plus agent_runs history.
+      await _addColumnIfMissing(m, todos, todos.claimedByAgent);
+      await _addColumnIfMissing(m, todos, todos.claimedByModel);
+      await _addColumnIfMissing(m, todos, todos.claimToken);
+      await _addColumnIfMissing(m, todos, todos.claimedAt);
+      await _addColumnIfMissing(m, todos, todos.claimExpiresAt);
+      await m.createTable(agentRuns);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS agent_runs_todo_sync_id '
+        'ON agent_runs (todo_sync_id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS agent_runs_status_started_at '
+        'ON agent_runs (status, started_at)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS agent_runs_agent_model '
+        'ON agent_runs (agent_name, model_id)',
+      );
     }
     // Ensure default calendar exists for existing installs.
     if (from >= 1) {

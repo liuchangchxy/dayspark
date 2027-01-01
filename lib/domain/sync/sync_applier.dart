@@ -1,5 +1,6 @@
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
+import 'package:dayspark/domain/records/writers/agent_run_writer.dart';
 import 'package:dayspark/domain/records/writers/event_writer.dart';
 import 'package:dayspark/domain/records/writers/todo_writer.dart';
 import 'package:dayspark/domain/records/writers/task_allocation_writer.dart';
@@ -88,8 +89,7 @@ class SyncApplier {
         RecordType.attachment => await _applyAttachment(record, tx),
         RecordType.calendar => await _applyCalendar(record, tx),
         RecordType.space => await _applySpace(record, tx),
-        // W2a wires local Drift v27 `agent_runs` applier.
-        RecordType.agentRun => null,
+        RecordType.agentRun => await _applyAgentRun(record, tx),
       };
       // A dependency-bearing record may be exactly what a parked tag
       // association was waiting for; retry those now that it has landed.
@@ -487,6 +487,23 @@ class SyncApplier {
         : payload.containsKey('aiAutonomyReason')
         ? normalizeAiAutonomyReasonRead(payload['aiAutonomyReason'])
         : normalizeAiAutonomyReasonRead(existing?.aiAutonomyReason);
+    // Agent polling lease hot fields: absent keys keep local values (older
+    // server or partial field-level LWW update); present keys win.
+    final claimedByAgent = payload.containsKey('claimedByAgent')
+        ? normalizeAgentNameRead(payload['claimedByAgent'])
+        : normalizeAgentNameRead(existing?.claimedByAgent);
+    final claimedByModel = payload.containsKey('claimedByModel')
+        ? normalizeModelIdRead(payload['claimedByModel'])
+        : normalizeModelIdRead(existing?.claimedByModel);
+    final claimToken = payload.containsKey('claimToken')
+        ? normalizeClaimTokenRead(payload['claimToken'])
+        : normalizeClaimTokenRead(existing?.claimToken);
+    final claimedAt = payload.containsKey('claimedAt')
+        ? parseIso(payload['claimedAt'])
+        : existing?.claimedAt;
+    final claimExpiresAt = payload.containsKey('claimExpiresAt')
+        ? parseIso(payload['claimExpiresAt'])
+        : existing?.claimExpiresAt;
     final rawDue = parseIso(payload['dueDate']);
     final dueHasTime = optionalBool(payload['dueHasTime']);
     final dueDate = resolveDueFromWire(rawDue, explicit: dueHasTime);
@@ -538,6 +555,11 @@ class SyncApplier {
           : Value(existing?.icsUid),
       aiAutonomy: Value(aiAutonomy),
       aiAutonomyReason: Value(aiAutonomyReason),
+      claimedByAgent: Value(claimedByAgent),
+      claimedByModel: Value(claimedByModel),
+      claimToken: Value(claimToken),
+      claimedAt: Value(claimedAt),
+      claimExpiresAt: Value(claimExpiresAt),
       syncId: Value(record.id),
       serverRev: Value(record.rev),
     );
@@ -559,6 +581,9 @@ class SyncApplier {
     await (db.update(db.taskInstanceStates)
           ..where((row) => row.todoSyncId.equals(record.id)))
         .write(TaskInstanceStatesCompanion(todoId: Value(appliedTodo?.id)));
+    await (db.update(db.agentRuns)
+          ..where((row) => row.todoSyncId.equals(record.id)))
+        .write(AgentRunsCompanion(todoId: Value(appliedTodo?.id)));
     if (appliedTodo != null) {
       await _relinkChildTodos(
         record.id,
@@ -569,6 +594,71 @@ class SyncApplier {
     await _relinkReminders('todo', record.id);
     await _relinkAttachments('todo', record.id);
     return AppliedRemote(duplicate: fold);
+  }
+
+  Future<AppliedRemote?> _applyAgentRun(
+    SyncRecord record,
+    RecordScope tx,
+  ) async {
+    final existing = await (db.select(
+      db.agentRuns,
+    )..where((row) => row.syncId.equals(record.id))).getSingleOrNull();
+    if (record.deleted) {
+      if (existing == null) return null;
+      await AgentRunWriter.applyRemoteDelete(db, tx, existing.id);
+      return const AppliedRemote();
+    }
+    final payload = record.payload;
+    final todoSyncId = requireString(payload, 'todoSyncId').trim();
+    final claimToken = normalizeClaimTokenWire(payload['claimToken']);
+    final agentName = normalizeAgentNameWire(payload['agentName']);
+    if (todoSyncId.isEmpty || claimToken == null || agentName == null) {
+      throw const FormatException('invalid agent_run identity fields');
+    }
+    final status = agentRunStatusFromWire(payload['status']);
+    final startedAt = requireDateTime(payload, 'startedAt');
+    final leaseExpiresAt = requireDateTime(payload, 'leaseExpiresAt');
+    final updatedAt = parseIso(payload['updatedAt']) ?? record.serverTs;
+    final endedAt = parseIso(payload['endedAt']);
+    final rawSpace = optionalString(payload['spaceId'])?.trim();
+    final spaceId = (rawSpace == null || rawSpace.isEmpty)
+        ? personalSpaceSlug
+        : rawSpace;
+    final tagsJson = optionalString(payload['tagsJson']) ?? '[]';
+    final todo = await (db.select(
+      db.todos,
+    )..where((row) => row.syncId.equals(todoSyncId))).getSingleOrNull();
+
+    final companion = AgentRunsCompanion(
+      syncId: Value(record.id),
+      todoSyncId: Value(todoSyncId),
+      todoId: Value(todo?.id),
+      claimToken: Value(claimToken),
+      agentName: Value(agentName),
+      modelId: Value(normalizeModelIdRead(payload['modelId'])),
+      spaceId: Value(spaceId),
+      tagsJson: Value(tagsJson),
+      effortMinutesSnapshot: Value(
+        normalizeEffortMinutes(optionalInt(payload['effortMinutesSnapshot'])),
+      ),
+      actualMinutes: Value(normalizeActualMinutesRead(payload['actualMinutes'])),
+      status: Value(status.wireName),
+      outcomeNotes: Value(normalizeOutcomeNotesRead(payload['outcomeNotes'])),
+      startedAt: Value(startedAt),
+      leaseExpiresAt: Value(leaseExpiresAt),
+      endedAt: Value(endedAt),
+      updatedAt: Value(updatedAt),
+      serverRev: Value(record.rev),
+    );
+    await AgentRunWriter.applyRemote(
+      db,
+      tx,
+      existing: existing,
+      data: companion,
+      incomingStatus: status,
+      incomingUpdatedAt: updatedAt,
+    );
+    return const AppliedRemote();
   }
 
   Future<AppliedRemote?> _applyTaskInstanceState(

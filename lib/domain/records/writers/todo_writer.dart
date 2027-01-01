@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/records/record_scope.dart';
 import 'package:dayspark/domain/records/todo_recurrence.dart';
+import 'package:dayspark/domain/records/writers/agent_run_writer.dart';
 import 'package:dayspark/domain/records/writers/reminder_writer.dart';
 import 'package:dayspark/domain/records/writers/task_instance_writer.dart';
 import 'package:dayspark_recurrence/dayspark_recurrence.dart';
@@ -616,6 +617,12 @@ final class TodoWriter {
       RecordType.taskInstanceState,
       instanceStates.map((row) => row.id).toList(),
     );
+    final agentRuns = await AgentRunWriter.forTodos(db, ids, todoSyncIds);
+    final agentRunTargets = await SyncOutbox.captureDeletes(
+      db,
+      RecordType.agentRun,
+      agentRuns.map((row) => row.id).toList(),
+    );
     final targets = await SyncOutbox.captureDeletes(
       db,
       RecordType.todo,
@@ -625,6 +632,7 @@ final class TodoWriter {
     await _enqueueChildDeletes(db, ids);
     await SyncOutbox.enqueueDeletes(db, allocationTargets);
     await SyncOutbox.enqueueDeletes(db, instanceStateTargets);
+    await SyncOutbox.enqueueDeletes(db, agentRunTargets);
     await SyncOutbox.enqueueDeletes(db, targets);
     // FK-safe delete order (mirrors emptyTrash): child-rows first, todo rows
     // last, all in one transaction.
@@ -639,6 +647,7 @@ final class TodoWriter {
     )..where((t) => t.parentType.equals('todo') & t.parentId.isIn(ids))).go();
     await _deleteTaskAllocations(db, tx, ids, todoSyncIds);
     await _deleteTaskInstanceStates(db, tx, instanceStates);
+    await AgentRunWriter.deleteRows(db, agentRuns);
     await (db.delete(db.todos)..where((t) => t.id.isIn(ids))).go();
     for (final tid in ids) {
       tx.removed(
@@ -733,6 +742,12 @@ final class TodoWriter {
       RecordType.taskInstanceState,
       instanceStates.map((row) => row.id).toList(),
     );
+    final agentRuns = await AgentRunWriter.forTodos(db, ids, todoSyncIds);
+    final agentRunTargets = await SyncOutbox.captureDeletes(
+      db,
+      RecordType.agentRun,
+      agentRuns.map((row) => row.id).toList(),
+    );
     final targets = await SyncOutbox.captureDeletes(
       db,
       RecordType.todo,
@@ -742,9 +757,11 @@ final class TodoWriter {
     await _enqueueChildDeletes(db, ids);
     await SyncOutbox.enqueueDeletes(db, allocationTargets);
     await SyncOutbox.enqueueDeletes(db, instanceStateTargets);
+    await SyncOutbox.enqueueDeletes(db, agentRunTargets);
     await SyncOutbox.enqueueDeletes(db, targets);
     await _deleteTaskAllocations(db, tx, ids, todoSyncIds);
     await _deleteTaskInstanceStates(db, tx, instanceStates);
+    await AgentRunWriter.deleteRows(db, agentRuns);
     await db.todosDao.emptyTrash(before: before);
     for (final id in ids) {
       tx.removed(
@@ -755,6 +772,50 @@ final class TodoWriter {
     }
     return ids.length;
   }
+
+  /// Clears all 5 agent-lease columns on [todoId] and marks any matching
+  /// `running` `agent_runs` row as `force_released` inside a single
+  /// [RecordScope.run] transaction, enqueueing both records into the outbox.
+  static Future<bool> forceReleaseClaim(
+    AppDatabase db,
+    int todoId, {
+    DateTime? now,
+    String outcomeNotes = 'force released by user',
+  }) => RecordScope.run(db, (tx) async {
+    final existing = await _row(db, todoId);
+    if (existing == null) throw StateError('Todo $todoId does not exist.');
+    final hasLease =
+        existing.claimedByAgent != null ||
+        existing.claimedByModel != null ||
+        existing.claimToken != null ||
+        existing.claimedAt != null ||
+        existing.claimExpiresAt != null;
+    if (!hasLease) return false;
+    final effectiveNow = (now ?? DateTime.now()).toUtc();
+    await (db.update(db.todos)..where((t) => t.id.equals(todoId))).write(
+      TodosCompanion(
+        claimedByAgent: const Value(null),
+        claimedByModel: const Value(null),
+        claimToken: const Value(null),
+        claimedAt: const Value(null),
+        claimExpiresAt: const Value(null),
+        updatedAt: Value(effectiveNow),
+        lastModifiedBy: const Value('human'),
+      ),
+    );
+    await SyncOutbox.enqueueUpsert(db, RecordType.todo, todoId);
+    await AgentRunWriter.forceReleaseRunningForTodo(
+      db,
+      tx,
+      todoId: todoId,
+      todoSyncId: existing.syncId,
+      claimToken: existing.claimToken,
+      now: effectiveNow,
+      outcomeNotes: outcomeNotes,
+    );
+    tx.applied(RecordType.todo, todoId, previousReference: existing.dueDate);
+    return true;
+  });
 
   static Future<void> clearSyncState(AppDatabase db, RecordScope tx) async {
     await db
@@ -881,7 +942,15 @@ final class TodoWriter {
       }
     }
     await _deleteTaskInstanceStates(db, tx, states);
-    if (localId == null) return allocations.isNotEmpty || states.isNotEmpty;
+    final agentRuns = await AgentRunWriter.forTodos(
+      db,
+      localId == null ? const <int>[] : [localId],
+      [syncId],
+    );
+    await AgentRunWriter.deleteRows(db, agentRuns);
+    if (localId == null) {
+      return allocations.isNotEmpty || states.isNotEmpty || agentRuns.isNotEmpty;
+    }
     final reminderIds = await ReminderWriter.idsOfParent(db, 'todo', localId);
     await (db.delete(
       db.todoTags,

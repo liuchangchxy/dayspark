@@ -76,6 +76,13 @@ abstract class SyncCursorStore {
   Future<bool?> readEventTimezoneBackfillState();
   Future<void> writeEventTimezoneBackfillState(bool enabled);
 
+  /// Whether the server dataset has been scanned with `agent_dispatch_v1`
+  /// enabled (`agent_runs` and todo lease fields). Null means this client
+  /// predates the capability and must rescan from cursor 0 once the server
+  /// advertises it.
+  Future<bool?> readAgentDispatchCapabilityState();
+  Future<void> writeAgentDispatchCapabilityState(bool enabled);
+
   /// Identity/server switch: a watermark only means anything relative to
   /// the dataset it was raised against (account_provider resets it there).
   Future<void> clear();
@@ -96,6 +103,8 @@ class PrefsSyncCursorStore implements SyncCursorStore {
   static const _calendarEntityKey = 'sync_calendar_entity_enabled';
   static const _eventTimezoneBackfillKey =
       'sync_event_timezone_backfill_enabled';
+  static const _agentDispatchCapabilityKey =
+      'sync_agent_dispatch_capability_enabled';
 
   final SharedPreferences _prefs;
 
@@ -154,6 +163,14 @@ class PrefsSyncCursorStore implements SyncCursorStore {
       _prefs.setBool(_eventTimezoneBackfillKey, enabled);
 
   @override
+  Future<bool?> readAgentDispatchCapabilityState() async =>
+      _prefs.getBool(_agentDispatchCapabilityKey);
+
+  @override
+  Future<void> writeAgentDispatchCapabilityState(bool enabled) =>
+      _prefs.setBool(_agentDispatchCapabilityKey, enabled);
+
+  @override
   Future<void> clear() async {
     await _prefs.remove(_key);
     await _prefs.remove(_taskAllocationCapabilityKey);
@@ -162,6 +179,7 @@ class PrefsSyncCursorStore implements SyncCursorStore {
     await _prefs.remove(_reminderTagAttachmentCapabilityKey);
     await _prefs.remove(_calendarEntityKey);
     await _prefs.remove(_eventTimezoneBackfillKey);
+    await _prefs.remove(_agentDispatchCapabilityKey);
   }
 }
 

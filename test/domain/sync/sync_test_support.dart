@@ -13,6 +13,7 @@ class MemoryCursorStore implements SyncCursorStore {
   bool? todoRecurrenceCapabilityEnabled = true;
   bool? taskInstanceStateCapabilityEnabled = true;
   bool? reminderTagAttachmentCapabilityEnabled = true;
+  bool? agentDispatchCapabilityEnabled = true;
   bool? calendarEntityEnabled = true;
   bool? eventTimezoneBackfillEnabled = true;
 
@@ -80,12 +81,22 @@ class MemoryCursorStore implements SyncCursorStore {
   }
 
   @override
+  Future<bool?> readAgentDispatchCapabilityState() async =>
+      agentDispatchCapabilityEnabled;
+
+  @override
+  Future<void> writeAgentDispatchCapabilityState(bool enabled) async {
+    agentDispatchCapabilityEnabled = enabled;
+  }
+
+  @override
   Future<void> clear() async {
     value = null;
     taskAllocationCapabilityEnabled = null;
     todoRecurrenceCapabilityEnabled = null;
     taskInstanceStateCapabilityEnabled = null;
     reminderTagAttachmentCapabilityEnabled = null;
+    agentDispatchCapabilityEnabled = null;
     calendarEntityEnabled = null;
     eventTimezoneBackfillEnabled = null;
   }
