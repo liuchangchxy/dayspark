@@ -51,19 +51,27 @@ Future<ProviderContainer> _containerFor(
   int statusCode,
   String body, {
   Map<String, Object> prefs = const {},
+  AppDatabase? db,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
-  final db = AppDatabase.forTesting(NativeDatabase.memory());
-  addTearDown(db.close);
+  final database = db ?? AppDatabase.forTesting(NativeDatabase.memory());
+  if (db == null) addTearDown(database.close);
   final tokens = MemoryTokenStore();
   final container = ProviderContainer(
     overrides: [
-      databaseProvider.overrideWithValue(db),
+      databaseProvider.overrideWithValue(database),
       syncTokenStoreProvider.overrideWithValue(tokens),
       accountAuthApiFactoryProvider.overrideWithValue(
         (baseUrl) => AuthSyncApiClient(
           transport: _StatusTransport(statusCode, body),
           tokens: tokens,
+        ),
+      ),
+      syncSettingsProvider.overrideWith(
+        (ref) async => SyncSettings(
+          prefs: await SharedPreferences.getInstance(),
+          baseUrl: null,
+          deviceId: 'test-device',
         ),
       ),
       syncEngineProvider.overrideWithValue(null),
@@ -152,6 +160,83 @@ void main() {
       container.read(accountAuthProvider).valueOrNull?.error,
       AccountAuthError.serverError,
     );
+  });
+
+  group('account identifier validation', () {
+    late AppDatabase db;
+    setUp(() {
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+    });
+    tearDown(() async {
+      await db.close();
+    });
+
+    /// Validation runs before any transport call, so an invalid identifier
+    /// yields invalidEmail without touching the fake server.
+    Future<AccountAuthError?> submit(
+      String identifier, {
+      required bool registering,
+    }) async {
+      final container = await _containerFor(
+        200,
+        jsonEncode({
+          'userId': 'user-1',
+          'accessToken': 'acc-1',
+          'refreshToken': 'ref-1',
+        }),
+        db: db,
+      );
+      final notifier = container.read(accountAuthProvider.notifier);
+      if (registering) {
+        await notifier.register(
+          serverUrl: 'https://sync.example.com',
+          email: identifier,
+          password: 'password123',
+        );
+      } else {
+        await notifier.login(
+          serverUrl: 'https://sync.example.com',
+          email: identifier,
+          password: 'password123',
+        );
+      }
+      return container.read(accountAuthProvider).valueOrNull?.error;
+    }
+
+    test('plain usernames and legacy emails both pass validation', () async {
+      for (final value in [
+        'chang',
+        'dev_01',
+        'alice-mac',
+        'a.b',
+        '1344967911@qq.com',
+        'alice@example.com',
+      ]) {
+        expect(await submit(value, registering: true), isNull, reason: value);
+        expect(await submit(value, registering: false), isNull, reason: value);
+      }
+    });
+
+    test('invalid identifiers return invalidEmail', () async {
+      for (final value in [
+        '',
+        'a',
+        'a b',
+        'bad name',
+        'a' * 65,
+        '-abc',
+        '.abc',
+        '@example.com',
+        'alice@',
+        'alice@@example.com',
+      ]) {
+        expect(
+          await submit(value, registering: true),
+          AccountAuthError.invalidEmail,
+          reason: value,
+        );
+      }
+    });
   });
 
   group('parseServerHealth', () {

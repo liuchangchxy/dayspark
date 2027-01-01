@@ -480,7 +480,7 @@ class AuthSyncApiClient
       method: 'POST',
       path: path,
       headers: {'content-type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
+      body: jsonEncode({'username': email, 'password': password}),
     );
     if (!okStatuses.contains(response.statusCode)) {
       throw _toException(response);

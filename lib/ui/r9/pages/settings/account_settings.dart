@@ -1044,7 +1044,6 @@ class _R9AccountSettingsState extends ConsumerState<R9AccountSettings> {
               label: s.email,
               controller: _email,
               hint: s.emailHint,
-              keyboardType: TextInputType.emailAddress,
             ),
             R9SettingsFormField(
               label: s.password,
