@@ -70,7 +70,12 @@ void main() {
     expect(find.text('S3-compatible'), findsOneWidget);
 
     expect(find.text('Server'), findsOneWidget);
-    expect(find.text('Email'), findsOneWidget);
+    expect(find.text('Username'), findsOneWidget);
+    expect(find.text('e.g. chang or email'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(1)).keyboardType,
+      TextInputType.text,
+    );
   });
 
   r9TestWidgets('WebDAV password and passphrase stay in secure storage only', (

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dayspark/data/local/database/app_database.dart';
 import 'package:dayspark/domain/mcp/local_mcp_shuttle.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -93,7 +94,7 @@ void main() {
     final tools = (list['result']['tools'] as List)
         .map((tool) => (tool as Map<String, dynamic>)['name'])
         .toSet();
-    expect(tools, hasLength(26));
+    expect(tools, hasLength(29));
     expect(
       tools,
       containsAll(<String>[
@@ -680,5 +681,46 @@ void main() {
     expect(payload['message'], contains('reminder'));
     expect(await db.select(db.todos).get(), isEmpty);
     expect(await db.select(db.reminders).get(), isEmpty);
+  });
+
+  test('projects leased todos and agent_runs without leaking errors', () async {
+    final calendar = await db.select(db.calendars).getSingle();
+    final now = DateTime.utc(2027, 1, 2, 12, 0);
+    final expires = now.add(const Duration(minutes: 15));
+    final todoId = await db
+        .into(db.todos)
+        .insert(
+          TodosCompanion.insert(
+            calendarId: calendar.id,
+            summary: 'Leased via shuttle',
+            syncId: const Value('todo-leased-shuttle'),
+            claimedByAgent: const Value('codex'),
+            claimedByModel: const Value('deepseek-slow'),
+            claimToken: const Value('secret-token-never-exposed'),
+            claimedAt: Value(now),
+            claimExpiresAt: Value(expires),
+          ),
+        );
+    await db
+        .into(db.agentRuns)
+        .insert(
+          AgentRunsCompanion.insert(
+            syncId: 'run-leased-shuttle',
+            todoSyncId: 'todo-leased-shuttle',
+            todoId: Value(todoId),
+            claimToken: 'secret-token-never-exposed',
+            agentName: 'codex',
+            modelId: const Value('deepseek-slow'),
+            status: 'running',
+            startedAt: now,
+            leaseExpiresAt: expires,
+            updatedAt: now,
+          ),
+        );
+
+    final listed = await callTool('list_tasks', <String, Object?>{});
+    final tasks = (listed['tasks'] as List).cast<Map<String, dynamic>>();
+    expect(tasks.map((t) => t['task_id']), contains('todo-leased-shuttle'));
+    expect(jsonEncode(listed), isNot(contains('secret-token-never-exposed')));
   });
 }

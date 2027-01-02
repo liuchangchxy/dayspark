@@ -938,10 +938,10 @@ class R9SettingsStrings {
   String get serverUrl => _t('服务器', 'Server');
   String get serverUrlHint =>
       _t('https://sync.example.com', 'https://sync.example.com');
-  String get email => _t('邮箱', 'Email');
+  String get email => _t('用户名', 'Username');
   String get emailHint => _t(
-    '仅作该服务器登录标识，不会发送验证邮件',
-    'Only a sign-in name for this server; no verification email is sent',
+    '如 chang 或邮箱',
+    'e.g. chang or email',
   );
   String get password => _t('密码', 'Password');
   String get passwordHint => _t('至少 8 位', 'At least 8 characters');
@@ -993,14 +993,17 @@ class R9SettingsStrings {
     '服务器地址需要是完整的 http(s) 地址。',
     'The server address must be a complete http(s) URL.',
   );
-  String get invalidEmail => _t('邮箱格式不对。', 'That email address is not valid.');
+  String get invalidEmail => _t(
+    '用户名需 2–64 位（支持字母、数字、._- 或邮箱）',
+    'Enter a valid username (2–64 chars) or email.',
+  );
   String get passwordRequired => _t('请输入密码。', 'Enter a password.');
   String get passwordTooShort =>
       _t('注册密码至少 8 位。', 'Registration needs at least 8 characters.');
   String get emailExists =>
-      _t('这个邮箱已经注册过了。', 'That email is already registered.');
+      _t('该用户名已存在。', 'That username is already taken.');
   String get invalidCredentials =>
-      _t('邮箱或密码不对。', 'The email or password is incorrect.');
+      _t('用户名或密码不对。', 'Incorrect username or password.');
   String get rateLimitedError => _t(
     '请求过于频繁，请稍后再试。',
     'Too many requests. Try again later.',

@@ -1,6 +1,10 @@
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../data/local/database/app_database.dart';
+import '../../../domain/providers/agent_efficiency_provider.dart';
+import '../../../domain/providers/spaces_provider.dart';
 import '../../../domain/providers/todo_stats_provider.dart';
 import '../../../domain/services/todo_stats.dart';
 import '../../../l10n/r9_stats_strings.dart';
@@ -145,6 +149,12 @@ class _R9StatsPageState extends ConsumerState<R9StatsPage> {
                     ),
                     const SizedBox(height: 18),
                     _OverdueSection(report: report, s: s),
+                    const SizedBox(height: 18),
+                    _AgentEfficiencySection(
+                      period: _period,
+                      day: today,
+                      s: s,
+                    ),
                     const SizedBox(height: 16),
                     Text(
                       s.localNote,
@@ -476,4 +486,259 @@ class _OverdueSection extends StatelessWidget {
       Text(label, style: R9Type.micro.copyWith(color: context.r9.muted)),
     ],
   );
+}
+
+class _AgentEfficiencySection extends ConsumerStatefulWidget {
+  const _AgentEfficiencySection({
+    required this.period,
+    required this.day,
+    required this.s,
+  });
+
+  final TodoStatsPeriod period;
+  final DateTime day;
+  final R9StatsStrings s;
+
+  @override
+  ConsumerState<_AgentEfficiencySection> createState() =>
+      _AgentEfficiencySectionState();
+}
+
+class _AgentEfficiencySectionState
+    extends ConsumerState<_AgentEfficiencySection> {
+  String? _spaceFilter;
+
+  String _spaceLabel(SpaceRecord space) {
+    if (space.slug == personalSpaceSlug) return widget.s.agentSpacePersonal;
+    if (space.slug == sharedSpaceSlug) return widget.s.agentSpaceShared;
+    return space.name;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final s = widget.s;
+    final spaces =
+        ref.watch(spacesProvider).valueOrNull ?? const <SpaceRecord>[];
+    final hasCustomSpace = spaces.any(
+      (space) => !isBuiltInSpaceSlug(space.slug),
+    );
+    final effectiveSpace =
+        _spaceFilter != null &&
+            spaces.any((space) => space.slug == _spaceFilter)
+        ? _spaceFilter
+        : null;
+    final async = ref.watch(
+      agentEfficiencyProvider((
+        period: widget.period,
+        day: widget.day,
+        spaceId: effectiveSpace,
+      )),
+    );
+    final groups = async.valueOrNull;
+
+    return Column(
+      key: const ValueKey('stats:agent:section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          s.agentEfficiencyTitle,
+          style: R9Type.rowTitle.copyWith(color: ds.ink),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          s.agentEfficiencySubtitle,
+          style: R9Type.micro.copyWith(color: ds.faint),
+        ),
+        if (hasCustomSpace) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 0,
+            children: [
+              R9Chip(
+                key: const ValueKey('stats:agent:space:all'),
+                label: s.agentAllSpaces,
+                selected: effectiveSpace == null,
+                onTap: () => setState(() => _spaceFilter = null),
+              ),
+              for (final space in spaces)
+                R9Chip(
+                  key: ValueKey('stats:agent:space:${space.slug}'),
+                  label: _spaceLabel(space),
+                  selected: effectiveSpace == space.slug,
+                  onTap: () => setState(() => _spaceFilter = space.slug),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
+        if (async.hasError && groups == null)
+          Text(s.loadFailed, style: R9Type.meta.copyWith(color: ds.danger))
+        else if (groups == null)
+          Text(s.loading, style: R9Type.meta.copyWith(color: ds.muted))
+        else if (groups.isEmpty)
+          Container(
+            key: const ValueKey('stats:agent:empty'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            decoration: BoxDecoration(
+              color: ds.surface,
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
+              border: Border.all(color: ds.line),
+            ),
+            child: Text(
+              s.agentEfficiencyEmpty,
+              style: R9Type.meta.copyWith(color: ds.muted),
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: ds.surface,
+              borderRadius: BorderRadius.circular(ds.r(R9Size.r5)),
+              border: Border.all(color: ds.line),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < groups.length; i++) ...[
+                  if (i > 0) Divider(height: 1, thickness: 1, color: ds.line),
+                  _AgentEfficiencyRow(group: groups[i], s: s),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AgentEfficiencyRow extends StatelessWidget {
+  const _AgentEfficiencyRow({required this.group, required this.s});
+
+  final AgentEfficiencyGroup group;
+  final R9StatsStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final (badgeBg, badgeFg) = switch (group.confidence) {
+      AgentEfficiencyConfidence.high => (
+        ds.primary.withValues(alpha: 0.14),
+        ds.primary,
+      ),
+      AgentEfficiencyConfidence.medium => (
+        ds.primary.withValues(alpha: 0.08),
+        ds.primary,
+      ),
+      AgentEfficiencyConfidence.low => (
+        ds.muted.withValues(alpha: 0.12),
+        ds.muted,
+      ),
+      AgentEfficiencyConfidence.none => (ds.surface2, ds.faint),
+    };
+    final titleBlock = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            '${group.modelId} · ${group.agentName}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: R9Type.meta.copyWith(
+              color: ds.ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Container(
+          key: ValueKey(
+            'stats:agent:confidence:${group.agentName}:${group.modelId}',
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: badgeBg,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            s.agentConfidenceLabel(group.confidence),
+            style: R9Type.micro.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: badgeFg,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final metrics = [
+      _metric(
+        context,
+        s.agentEfficiencyLabel,
+        s.agentEfficiencyValue(group.efficiency),
+        emphasize: group.efficiency != null,
+      ),
+      _metric(context, s.agentCompletedLabel, '${group.completed}'),
+      _metric(
+        context,
+        s.agentSuccessRateLabel,
+        s.agentSuccessRateValue(group.successRate),
+      ),
+      _metric(
+        context,
+        s.agentAvgDurationLabel,
+        s.agentAvgDurationValue(group.avgActualMinutes),
+      ),
+    ];
+
+    return Padding(
+      key: ValueKey('stats:agent:row:${group.agentName}:${group.modelId}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 520) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                titleBlock,
+                const SizedBox(height: 6),
+                Wrap(spacing: 14, runSpacing: 6, children: metrics),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: titleBlock),
+              const SizedBox(width: 12),
+              Wrap(spacing: 16, runSpacing: 4, children: metrics),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _metric(
+    BuildContext context,
+    String label,
+    String value, {
+    bool emphasize = false,
+  }) {
+    final ds = context.r9;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('$label ', style: R9Type.micro.copyWith(color: ds.faint)),
+        Text(
+          value,
+          style: R9Type.micro.copyWith(
+            color: emphasize ? ds.ink : ds.ink2,
+            fontWeight: emphasize ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
 }

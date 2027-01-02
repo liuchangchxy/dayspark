@@ -25,6 +25,7 @@ import '../../../domain/providers/todo_pin_provider.dart';
 import '../../../domain/providers/todos_provider.dart';
 import '../../../domain/records/record_scope.dart';
 import '../../../domain/records/todo_occurrence.dart';
+import '../../../domain/records/writers/todo_writer.dart';
 import '../../../domain/utils/effort.dart';
 import '../../../l10n/r9_editor_strings.dart';
 import '../../../l10n/r9_strings.dart';
@@ -474,6 +475,21 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
   String? get occurrenceId => widget.occurrenceId;
   bool get mobile => widget.mobile;
 
+  Future<void> _forceReleaseClaim(BuildContext context, WidgetRef ref) =>
+      _runGuarded(() async {
+        final db = ref.read(databaseProvider);
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        try {
+          await TodoWriter.forceReleaseClaim(db, todo.id);
+          if (context.mounted) _showSnack(context, r9s.claimForceReleased);
+        } catch (error) {
+          debugPrint('r9 detail: force release claim failed: $error');
+          if (context.mounted) {
+            _showSnackOn(messenger, r9s.claimForceReleaseFailed);
+          }
+        }
+      });
+
   Future<void> _runGuarded(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -488,7 +504,8 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
   Widget build(BuildContext context) {
     final l = R9EditorStrings.of(context);
     final ds = context.r9;
-    final today = r9Day(ref.watch(r9ClockProvider));
+    final now = ref.watch(r9ClockProvider);
+    final today = r9Day(now);
     final calendars = ref.watch(r9CalendarsProvider);
     final states =
         ref.watch(actionTaskInstanceStatesProvider).valueOrNull ??
@@ -718,6 +735,18 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
                   ),
                 ),
               ],
+              if (todo.claimedByAgent != null) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: EdgeInsets.only(left: mobile ? 0 : 32),
+                  child: _ClaimLeaseBlock(
+                    todo: todo,
+                    now: now,
+                    busy: _busy,
+                    onForceRelease: () => _forceReleaseClaim(context, ref),
+                  ),
+                ),
+              ],
               if (done || cancelled || skipped) ...[
                 const SizedBox(height: 8),
                 Wrap(
@@ -768,18 +797,13 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
                         !scopeThis &&
                         subtasks.any(
                           (subtask) =>
-                              !r9TodoDone(subtask) &&
-                              !r9TodoCancelled(subtask),
+                              !r9TodoDone(subtask) && !r9TodoCancelled(subtask),
                         )) ...[
                       const SizedBox(width: 10),
                       R9TextAction(
                         label: l.carryOverSubtasks,
-                        onPressed: () => _carryOverSubtasks(
-                          context,
-                          ref,
-                          todo,
-                          today,
-                        ),
+                        onPressed: () =>
+                            _carryOverSubtasks(context, ref, todo, today),
                       ),
                     ],
                   ],
@@ -925,7 +949,8 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
                           value: todo.priority,
                           inline: true,
                           disabled: scopeThis,
-                          onChanged: (value) => _setPriority(context, ref, value),
+                          onChanged: (value) =>
+                              _setPriority(context, ref, value),
                           options: [
                             R9SegmentedOption(0, l.priorityNone),
                             R9SegmentedOption(
@@ -1877,14 +1902,11 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await ref.read(setTodoPinProvider)(todo.id, position);
-      _showSnackOn(
-        messenger,
-        switch (position) {
-          TodoPinPosition.top => l.pinnedToTop,
-          TodoPinPosition.bottom => l.pinnedToBottom,
-          null => l.unpinned,
-        },
-      );
+      _showSnackOn(messenger, switch (position) {
+        TodoPinPosition.top => l.pinnedToTop,
+        TodoPinPosition.bottom => l.pinnedToBottom,
+        null => l.unpinned,
+      });
     } catch (error) {
       debugPrint('r9 detail: set pin failed: $error');
       _showSnackOn(messenger, l.actionFailed);
@@ -1968,10 +1990,7 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
     final workspace = container.read(r9WorkspaceProvider.notifier);
     final todoId = todo.id;
     try {
-      await deleteFollowing(
-        todoId: todoId,
-        occurrenceId: occurrenceId,
-      );
+      await deleteFollowing(todoId: todoId, occurrenceId: occurrenceId);
       workspace.closeDetail();
       _showSnackOn(messenger, l.deletedThisAndFollowing);
     } catch (error) {
@@ -2023,7 +2042,10 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
             todoId: todo.id,
             additional: 3,
           );
-          _showSnackOn(messenger, ok ? l.extendedSeries(3) : l.extendSeriesFailed);
+          _showSnackOn(
+            messenger,
+            ok ? l.extendedSeries(3) : l.extendSeriesFailed,
+          );
         } catch (error) {
           debugPrint('r9 detail: extend series failed: $error');
           _showSnackOn(messenger, l.extendSeriesFailed);
@@ -2050,10 +2072,7 @@ class _TodoDetailBodyState extends ConsumerState<_TodoDetailBody> {
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              action,
-              style: TextStyle(color: ctx.r9.danger),
-            ),
+            child: Text(action, style: TextStyle(color: ctx.r9.danger)),
           ),
         ],
       ),
@@ -2722,8 +2741,7 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
                 icon: R9Icons.event,
                 locked: isOccurrence,
                 onTap: isOccurrence
-                    ? () =>
-                          _showSnack(context, l.seriesFieldLockedFor(l.start))
+                    ? () => _showSnack(context, l.seriesFieldLockedFor(l.start))
                     : () => _changeTime(context, ref),
               ),
               _DetailField(
@@ -2996,35 +3014,32 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
         );
       });
 
-  Future<void> _setAllDay(
-    BuildContext context,
-    WidgetRef ref,
-    bool allDay,
-  ) => _runGuarded(() async {
-    if (allDay == event.isAllDay) return;
-    final start = event.start;
-    final end = event.end;
-    final nextStart = allDay
-        ? DateTime(start.year, start.month, start.day)
-        : DateTime(start.year, start.month, start.day, 9);
-    var nextEnd = allDay
-        ? DateTime(end.year, end.month, end.day)
-        : nextStart.add(const Duration(hours: 1));
-    if (!nextEnd.isAfter(nextStart)) {
-      nextEnd = allDay
-          ? nextStart.add(const Duration(days: 1))
-          : nextStart.add(const Duration(hours: 1));
-    }
-    await _writeEvent(
-      context,
-      ref,
-      EventsCompanion(
-        startDt: Value(nextStart),
-        endDt: Value(nextEnd),
-        isAllDay: Value(allDay),
-      ),
-    );
-  });
+  Future<void> _setAllDay(BuildContext context, WidgetRef ref, bool allDay) =>
+      _runGuarded(() async {
+        if (allDay == event.isAllDay) return;
+        final start = event.start;
+        final end = event.end;
+        final nextStart = allDay
+            ? DateTime(start.year, start.month, start.day)
+            : DateTime(start.year, start.month, start.day, 9);
+        var nextEnd = allDay
+            ? DateTime(end.year, end.month, end.day)
+            : nextStart.add(const Duration(hours: 1));
+        if (!nextEnd.isAfter(nextStart)) {
+          nextEnd = allDay
+              ? nextStart.add(const Duration(days: 1))
+              : nextStart.add(const Duration(hours: 1));
+        }
+        await _writeEvent(
+          context,
+          ref,
+          EventsCompanion(
+            startDt: Value(nextStart),
+            endDt: Value(nextEnd),
+            isAllDay: Value(allDay),
+          ),
+        );
+      });
 
   Future<void> _rename(
     BuildContext context,
@@ -3224,11 +3239,7 @@ class _EventDetailBodyState extends ConsumerState<_EventDetailBody> {
 
 // ── Shared detail pieces ─────────────────────────────────────────────────
 
-String _detailBusinessError(
-  R9EditorStrings l,
-  Object error,
-  String fallback,
-) {
+String _detailBusinessError(R9EditorStrings l, Object error, String fallback) {
   if (error is ArgumentError) {
     final msg = '${error.message ?? error}';
     if (msg.contains("subtask must stay in its parent's space")) {
@@ -3354,6 +3365,94 @@ class _ScopeLine extends StatelessWidget {
               text!,
               style: R9Type.meta.copyWith(fontSize: 11.5, color: ds.muted),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact execution-lease block shown below the autonomy area when an
+/// external Agent holds a claim. The user can force-release the lease even if
+/// the Agent's token is lost.
+class _ClaimLeaseBlock extends StatelessWidget {
+  const _ClaimLeaseBlock({
+    required this.todo,
+    required this.now,
+    required this.busy,
+    required this.onForceRelease,
+  });
+
+  final Todo todo;
+  final DateTime now;
+  final bool busy;
+  final VoidCallback onForceRelease;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = context.r9;
+    final expiresAt = todo.claimExpiresAt;
+    final expired = expiresAt == null || !expiresAt.isAfter(now);
+    final tone = expired ? ds.warn : ds.primary;
+    final actor = <String>[
+      todo.claimedByAgent ?? '',
+      if (todo.claimedByModel != null && todo.claimedByModel!.isNotEmpty)
+        todo.claimedByModel!,
+    ].join(' · ');
+    final started = todo.claimedAt == null
+        ? r9s.none
+        : '${r9MdShort(todo.claimedAt!)} ${r9Clock(todo.claimedAt!)}';
+    final remaining = expired
+        ? r9s.claimExpired
+        : r9s.claimRemaining(r9ClaimRemainingClock(expiresAt, now));
+    final detail = '$actor · ${r9s.start} $started · $remaining';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.08),
+        border: Border.all(color: tone.withValues(alpha: 0.28)),
+        borderRadius: BorderRadius.circular(ds.r(R9Size.r3)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            expired ? Icons.timer_off_outlined : Icons.sync_rounded,
+            size: 12,
+            color: tone,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${r9s.activeClaim} · ${expired ? r9s.claimExpired : r9s.claimInProgress}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: R9Type.micro.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: tone,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: R9Type.micro.copyWith(fontSize: 10, color: ds.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          R9Button(
+            label: r9s.forceReleaseClaim,
+            small: true,
+            variant: R9ButtonVariant.danger,
+            onPressed: busy ? null : onForceRelease,
+          ),
         ],
       ),
     );
@@ -3859,10 +3958,7 @@ Future<void> _carryOverSubtasks(
   final carryOver = container.read(carryOverSubtasksProvider);
   final workspace = container.read(r9WorkspaceProvider.notifier);
   try {
-    final result = await carryOver(
-      parentId: parent.id,
-      targetDate: day,
-    );
+    final result = await carryOver(parentId: parent.id, targetDate: day);
     if (!result.didCarry) {
       _showSnackOn(messenger, l.carryOverNoUnfinished);
       return;
@@ -3873,7 +3969,9 @@ Future<void> _carryOverSubtasks(
       ..hideCurrentSnackBar()
       ..showR9SnackBar(
         SnackBar(
-          content: Text(l.carryOverDone(result.movedIds.length, l.monthDay(day))),
+          content: Text(
+            l.carryOverDone(result.movedIds.length, l.monthDay(day)),
+          ),
           action: SnackBarAction(
             label: r9s.viewAction,
             onPressed: () => workspace.openTodo(newParentId),
@@ -3929,8 +4027,7 @@ class _CarryOverDialogState extends State<_CarryOverDialog> {
               R9Chip(
                 label: l.tomorrow,
                 selected: _day == r9AddDays(widget.today, 1),
-                onTap: () =>
-                    setState(() => _day = r9AddDays(widget.today, 1)),
+                onTap: () => setState(() => _day = r9AddDays(widget.today, 1)),
               ),
               R9Chip(
                 label: l.monthDay(_day),
@@ -3956,10 +4053,7 @@ class _CarryOverDialogState extends State<_CarryOverDialog> {
   }
 }
 
-Future<void> _removeSubtask(
-  BuildContext context,
-  Todo subtask,
-) async {
+Future<void> _removeSubtask(BuildContext context, Todo subtask) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final l = R9EditorStrings.of(context);
@@ -4133,21 +4227,12 @@ class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
     final oldDone = r9TodoDone(subtask);
     setState(() => _busyIds.add(subtaskId));
     try {
-      await toggle(
-        id: subtaskId,
-        isCompleted: !oldDone,
-      );
+      await toggle(id: subtaskId, isCompleted: !oldDone);
       _showUndoSnack(
         messenger,
-        oldDone
-            ? r9s.markedIncomplete(summary)
-            : l.subtaskCompleted(summary),
+        oldDone ? r9s.markedIncomplete(summary) : l.subtaskCompleted(summary),
         l.undo,
-        () => toggle(
-          id: subtaskId,
-          isCompleted: oldDone,
-          undo: true,
-        ),
+        () => toggle(id: subtaskId, isCompleted: oldDone, undo: true),
         errorMessage: l.completionFailed,
       );
     } catch (error) {
@@ -4423,10 +4508,7 @@ class _TextInputDialogState extends State<_TextInputDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(widget.cancelLabel),
         ),
-        TextButton(
-          onPressed: _submit,
-          child: Text(widget.saveLabel),
-        ),
+        TextButton(onPressed: _submit, child: Text(widget.saveLabel)),
       ],
     );
   }

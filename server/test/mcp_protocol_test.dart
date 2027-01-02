@@ -32,6 +32,9 @@ const Set<String> frozenTools = {
   'trash_task',
   'batch_create_tasks',
   'claim_next_task',
+  'heartbeat_task_claim',
+  'release_task_claim',
+  'get_agent_efficiency',
 };
 
 const Set<String> readOnlyTools = {
@@ -48,6 +51,7 @@ const Set<String> readOnlyTools = {
   'find_free_time',
   'list_trash',
   'claim_next_task',
+  'get_agent_efficiency',
 };
 
 const Set<String> destructiveTools = {

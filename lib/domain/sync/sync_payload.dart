@@ -191,6 +191,12 @@ Future<Map<String, Object?>> todoToPayload(AppDatabase db, Todo t) async {
     'aiAutonomyReason': aiAutonomy == null
         ? null
         : normalizeAiAutonomyReasonRead(t.aiAutonomyReason),
+    // Agent polling lease hot fields (gated by SyncCapability.agentDispatchV1).
+    'claimedByAgent': normalizeAgentNameRead(t.claimedByAgent),
+    'claimedByModel': normalizeModelIdRead(t.claimedByModel),
+    'claimToken': normalizeClaimTokenRead(t.claimToken),
+    'claimedAt': isoOf(t.claimedAt),
+    'claimExpiresAt': isoOf(t.claimExpiresAt),
     ...TodoRecurrence.fromTodo(t).toJson(),
   };
 }
@@ -216,6 +222,25 @@ Map<String, Object?> taskInstanceStateToPayload(TaskInstanceState state) =>
       'completedAt': isoOf(state.completedAt),
       'updatedAt': isoOf(state.updatedAt),
     };
+
+Map<String, Object?> agentRunToPayload(AgentRun run) => <String, Object?>{
+  'todoSyncId': run.todoSyncId,
+  'claimToken': run.claimToken,
+  'agentName': run.agentName,
+  'modelId': normalizeModelIdRead(run.modelId),
+  'spaceId': run.spaceId.trim().isEmpty
+      ? personalSpaceSlug
+      : run.spaceId.trim(),
+  'tagsJson': run.tagsJson,
+  'effortMinutesSnapshot': normalizeEffortMinutes(run.effortMinutesSnapshot),
+  'actualMinutes': normalizeActualMinutesRead(run.actualMinutes),
+  'status': run.status,
+  'outcomeNotes': normalizeOutcomeNotesRead(run.outcomeNotes),
+  'startedAt': isoOf(run.startedAt),
+  'leaseExpiresAt': isoOf(run.leaseExpiresAt),
+  'endedAt': isoOf(run.endedAt),
+  'updatedAt': isoOf(run.updatedAt),
+};
 
 Map<String, Object?> reminderToPayload(Reminder reminder) => <String, Object?>{
   'parentType': reminder.parentType,

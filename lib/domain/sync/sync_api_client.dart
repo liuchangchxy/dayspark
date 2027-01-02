@@ -480,7 +480,13 @@ class AuthSyncApiClient
       method: 'POST',
       path: path,
       headers: {'content-type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
+      body: jsonEncode({
+        'username': email,
+        // Keep sending email so older self-hosted servers that have not
+        // adopted username login continue to accept requests from this client.
+        'email': email,
+        'password': password,
+      }),
     );
     if (!okStatuses.contains(response.statusCode)) {
       throw _toException(response);
@@ -527,7 +533,7 @@ class AuthSyncApiClient
     final response = await _send(
       method: 'GET',
       path:
-          '/sync/pull?cursor=$cursor&limit=$limit&capabilities=${Uri.encodeQueryComponent('${SyncCapability.taskAllocationV1},${SyncCapability.todoRecurrenceV1},${SyncCapability.taskInstanceStateV1},${SyncCapability.reminderTagAttachmentV1},${SyncCapability.calendarV1},${SyncCapability.todoEffortV1},${SyncCapability.todoAiAutonomyV1},${SyncCapability.spaceV1}')}',
+          '/sync/pull?cursor=$cursor&limit=$limit&capabilities=${Uri.encodeQueryComponent('${SyncCapability.taskAllocationV1},${SyncCapability.todoRecurrenceV1},${SyncCapability.taskInstanceStateV1},${SyncCapability.reminderTagAttachmentV1},${SyncCapability.calendarV1},${SyncCapability.todoEffortV1},${SyncCapability.todoAiAutonomyV1},${SyncCapability.spaceV1},${SyncCapability.agentDispatchV1}')}',
     );
     return _decode(response, PullResponse.fromJson);
   }

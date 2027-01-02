@@ -1898,6 +1898,62 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _claimedByAgentMeta = const VerificationMeta(
+    'claimedByAgent',
+  );
+  @override
+  late final GeneratedColumn<String> claimedByAgent = GeneratedColumn<String>(
+    'claimed_by_agent',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimedByModelMeta = const VerificationMeta(
+    'claimedByModel',
+  );
+  @override
+  late final GeneratedColumn<String> claimedByModel = GeneratedColumn<String>(
+    'claimed_by_model',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimTokenMeta = const VerificationMeta(
+    'claimToken',
+  );
+  @override
+  late final GeneratedColumn<String> claimToken = GeneratedColumn<String>(
+    'claim_token',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimedAtMeta = const VerificationMeta(
+    'claimedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> claimedAt = GeneratedColumn<DateTime>(
+    'claimed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimExpiresAtMeta = const VerificationMeta(
+    'claimExpiresAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> claimExpiresAt =
+      GeneratedColumn<DateTime>(
+        'claim_expires_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1935,6 +1991,11 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
     lastModifiedBy,
     aiAutonomy,
     aiAutonomyReason,
+    claimedByAgent,
+    claimedByModel,
+    claimToken,
+    claimedAt,
+    claimExpiresAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2207,6 +2268,45 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         ),
       );
     }
+    if (data.containsKey('claimed_by_agent')) {
+      context.handle(
+        _claimedByAgentMeta,
+        claimedByAgent.isAcceptableOrUnknown(
+          data['claimed_by_agent']!,
+          _claimedByAgentMeta,
+        ),
+      );
+    }
+    if (data.containsKey('claimed_by_model')) {
+      context.handle(
+        _claimedByModelMeta,
+        claimedByModel.isAcceptableOrUnknown(
+          data['claimed_by_model']!,
+          _claimedByModelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('claim_token')) {
+      context.handle(
+        _claimTokenMeta,
+        claimToken.isAcceptableOrUnknown(data['claim_token']!, _claimTokenMeta),
+      );
+    }
+    if (data.containsKey('claimed_at')) {
+      context.handle(
+        _claimedAtMeta,
+        claimedAt.isAcceptableOrUnknown(data['claimed_at']!, _claimedAtMeta),
+      );
+    }
+    if (data.containsKey('claim_expires_at')) {
+      context.handle(
+        _claimExpiresAtMeta,
+        claimExpiresAt.isAcceptableOrUnknown(
+          data['claim_expires_at']!,
+          _claimExpiresAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2356,6 +2456,26 @@ class $TodosTable extends Todos with TableInfo<$TodosTable, Todo> {
         DriftSqlType.string,
         data['${effectivePrefix}ai_autonomy_reason'],
       ),
+      claimedByAgent: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}claimed_by_agent'],
+      ),
+      claimedByModel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}claimed_by_model'],
+      ),
+      claimToken: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}claim_token'],
+      ),
+      claimedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}claimed_at'],
+      ),
+      claimExpiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}claim_expires_at'],
+      ),
     );
   }
 
@@ -2425,6 +2545,14 @@ class Todo extends DataClass implements Insertable<Todo> {
   /// R9.1 §53: optional one-line reason beside the judgement (1–500 chars
   /// after trim). Forced to null whenever [aiAutonomy] is null.
   final String? aiAutonomyReason;
+
+  /// Active agent lease fields (all NULL when unclaimed; cleared on complete,
+  /// cancel, release, force-release, or timeout reclaim).
+  final String? claimedByAgent;
+  final String? claimedByModel;
+  final String? claimToken;
+  final DateTime? claimedAt;
+  final DateTime? claimExpiresAt;
   const Todo({
     required this.id,
     required this.calendarId,
@@ -2461,6 +2589,11 @@ class Todo extends DataClass implements Insertable<Todo> {
     this.lastModifiedBy,
     this.aiAutonomy,
     this.aiAutonomyReason,
+    this.claimedByAgent,
+    this.claimedByModel,
+    this.claimToken,
+    this.claimedAt,
+    this.claimExpiresAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2552,6 +2685,21 @@ class Todo extends DataClass implements Insertable<Todo> {
     if (!nullToAbsent || aiAutonomyReason != null) {
       map['ai_autonomy_reason'] = Variable<String>(aiAutonomyReason);
     }
+    if (!nullToAbsent || claimedByAgent != null) {
+      map['claimed_by_agent'] = Variable<String>(claimedByAgent);
+    }
+    if (!nullToAbsent || claimedByModel != null) {
+      map['claimed_by_model'] = Variable<String>(claimedByModel);
+    }
+    if (!nullToAbsent || claimToken != null) {
+      map['claim_token'] = Variable<String>(claimToken);
+    }
+    if (!nullToAbsent || claimedAt != null) {
+      map['claimed_at'] = Variable<DateTime>(claimedAt);
+    }
+    if (!nullToAbsent || claimExpiresAt != null) {
+      map['claim_expires_at'] = Variable<DateTime>(claimExpiresAt);
+    }
     return map;
   }
 
@@ -2641,6 +2789,21 @@ class Todo extends DataClass implements Insertable<Todo> {
       aiAutonomyReason: aiAutonomyReason == null && nullToAbsent
           ? const Value.absent()
           : Value(aiAutonomyReason),
+      claimedByAgent: claimedByAgent == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimedByAgent),
+      claimedByModel: claimedByModel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimedByModel),
+      claimToken: claimToken == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimToken),
+      claimedAt: claimedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimedAt),
+      claimExpiresAt: claimExpiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimExpiresAt),
     );
   }
 
@@ -2699,6 +2862,11 @@ class Todo extends DataClass implements Insertable<Todo> {
       lastModifiedBy: serializer.fromJson<String?>(json['lastModifiedBy']),
       aiAutonomy: serializer.fromJson<String?>(json['aiAutonomy']),
       aiAutonomyReason: serializer.fromJson<String?>(json['aiAutonomyReason']),
+      claimedByAgent: serializer.fromJson<String?>(json['claimedByAgent']),
+      claimedByModel: serializer.fromJson<String?>(json['claimedByModel']),
+      claimToken: serializer.fromJson<String?>(json['claimToken']),
+      claimedAt: serializer.fromJson<DateTime?>(json['claimedAt']),
+      claimExpiresAt: serializer.fromJson<DateTime?>(json['claimExpiresAt']),
     );
   }
   @override
@@ -2748,6 +2916,11 @@ class Todo extends DataClass implements Insertable<Todo> {
       'lastModifiedBy': serializer.toJson<String?>(lastModifiedBy),
       'aiAutonomy': serializer.toJson<String?>(aiAutonomy),
       'aiAutonomyReason': serializer.toJson<String?>(aiAutonomyReason),
+      'claimedByAgent': serializer.toJson<String?>(claimedByAgent),
+      'claimedByModel': serializer.toJson<String?>(claimedByModel),
+      'claimToken': serializer.toJson<String?>(claimToken),
+      'claimedAt': serializer.toJson<DateTime?>(claimedAt),
+      'claimExpiresAt': serializer.toJson<DateTime?>(claimExpiresAt),
     };
   }
 
@@ -2787,6 +2960,11 @@ class Todo extends DataClass implements Insertable<Todo> {
     Value<String?> lastModifiedBy = const Value.absent(),
     Value<String?> aiAutonomy = const Value.absent(),
     Value<String?> aiAutonomyReason = const Value.absent(),
+    Value<String?> claimedByAgent = const Value.absent(),
+    Value<String?> claimedByModel = const Value.absent(),
+    Value<String?> claimToken = const Value.absent(),
+    Value<DateTime?> claimedAt = const Value.absent(),
+    Value<DateTime?> claimExpiresAt = const Value.absent(),
   }) => Todo(
     id: id ?? this.id,
     calendarId: calendarId ?? this.calendarId,
@@ -2845,6 +3023,17 @@ class Todo extends DataClass implements Insertable<Todo> {
     aiAutonomyReason: aiAutonomyReason.present
         ? aiAutonomyReason.value
         : this.aiAutonomyReason,
+    claimedByAgent: claimedByAgent.present
+        ? claimedByAgent.value
+        : this.claimedByAgent,
+    claimedByModel: claimedByModel.present
+        ? claimedByModel.value
+        : this.claimedByModel,
+    claimToken: claimToken.present ? claimToken.value : this.claimToken,
+    claimedAt: claimedAt.present ? claimedAt.value : this.claimedAt,
+    claimExpiresAt: claimExpiresAt.present
+        ? claimExpiresAt.value
+        : this.claimExpiresAt,
   );
   Todo copyWithCompanion(TodosCompanion data) {
     return Todo(
@@ -2919,6 +3108,19 @@ class Todo extends DataClass implements Insertable<Todo> {
       aiAutonomyReason: data.aiAutonomyReason.present
           ? data.aiAutonomyReason.value
           : this.aiAutonomyReason,
+      claimedByAgent: data.claimedByAgent.present
+          ? data.claimedByAgent.value
+          : this.claimedByAgent,
+      claimedByModel: data.claimedByModel.present
+          ? data.claimedByModel.value
+          : this.claimedByModel,
+      claimToken: data.claimToken.present
+          ? data.claimToken.value
+          : this.claimToken,
+      claimedAt: data.claimedAt.present ? data.claimedAt.value : this.claimedAt,
+      claimExpiresAt: data.claimExpiresAt.present
+          ? data.claimExpiresAt.value
+          : this.claimExpiresAt,
     );
   }
 
@@ -2959,7 +3161,12 @@ class Todo extends DataClass implements Insertable<Todo> {
           ..write('createdBy: $createdBy, ')
           ..write('lastModifiedBy: $lastModifiedBy, ')
           ..write('aiAutonomy: $aiAutonomy, ')
-          ..write('aiAutonomyReason: $aiAutonomyReason')
+          ..write('aiAutonomyReason: $aiAutonomyReason, ')
+          ..write('claimedByAgent: $claimedByAgent, ')
+          ..write('claimedByModel: $claimedByModel, ')
+          ..write('claimToken: $claimToken, ')
+          ..write('claimedAt: $claimedAt, ')
+          ..write('claimExpiresAt: $claimExpiresAt')
           ..write(')'))
         .toString();
   }
@@ -3001,6 +3208,11 @@ class Todo extends DataClass implements Insertable<Todo> {
     lastModifiedBy,
     aiAutonomy,
     aiAutonomyReason,
+    claimedByAgent,
+    claimedByModel,
+    claimToken,
+    claimedAt,
+    claimExpiresAt,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -3040,7 +3252,12 @@ class Todo extends DataClass implements Insertable<Todo> {
           other.createdBy == this.createdBy &&
           other.lastModifiedBy == this.lastModifiedBy &&
           other.aiAutonomy == this.aiAutonomy &&
-          other.aiAutonomyReason == this.aiAutonomyReason);
+          other.aiAutonomyReason == this.aiAutonomyReason &&
+          other.claimedByAgent == this.claimedByAgent &&
+          other.claimedByModel == this.claimedByModel &&
+          other.claimToken == this.claimToken &&
+          other.claimedAt == this.claimedAt &&
+          other.claimExpiresAt == this.claimExpiresAt);
 }
 
 class TodosCompanion extends UpdateCompanion<Todo> {
@@ -3079,6 +3296,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
   final Value<String?> lastModifiedBy;
   final Value<String?> aiAutonomy;
   final Value<String?> aiAutonomyReason;
+  final Value<String?> claimedByAgent;
+  final Value<String?> claimedByModel;
+  final Value<String?> claimToken;
+  final Value<DateTime?> claimedAt;
+  final Value<DateTime?> claimExpiresAt;
   const TodosCompanion({
     this.id = const Value.absent(),
     this.calendarId = const Value.absent(),
@@ -3115,6 +3337,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.lastModifiedBy = const Value.absent(),
     this.aiAutonomy = const Value.absent(),
     this.aiAutonomyReason = const Value.absent(),
+    this.claimedByAgent = const Value.absent(),
+    this.claimedByModel = const Value.absent(),
+    this.claimToken = const Value.absent(),
+    this.claimedAt = const Value.absent(),
+    this.claimExpiresAt = const Value.absent(),
   });
   TodosCompanion.insert({
     this.id = const Value.absent(),
@@ -3152,6 +3379,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     this.lastModifiedBy = const Value.absent(),
     this.aiAutonomy = const Value.absent(),
     this.aiAutonomyReason = const Value.absent(),
+    this.claimedByAgent = const Value.absent(),
+    this.claimedByModel = const Value.absent(),
+    this.claimToken = const Value.absent(),
+    this.claimedAt = const Value.absent(),
+    this.claimExpiresAt = const Value.absent(),
   }) : calendarId = Value(calendarId),
        summary = Value(summary);
   static Insertable<Todo> custom({
@@ -3190,6 +3422,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Expression<String>? lastModifiedBy,
     Expression<String>? aiAutonomy,
     Expression<String>? aiAutonomyReason,
+    Expression<String>? claimedByAgent,
+    Expression<String>? claimedByModel,
+    Expression<String>? claimToken,
+    Expression<DateTime>? claimedAt,
+    Expression<DateTime>? claimExpiresAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -3233,6 +3470,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       if (lastModifiedBy != null) 'last_modified_by': lastModifiedBy,
       if (aiAutonomy != null) 'ai_autonomy': aiAutonomy,
       if (aiAutonomyReason != null) 'ai_autonomy_reason': aiAutonomyReason,
+      if (claimedByAgent != null) 'claimed_by_agent': claimedByAgent,
+      if (claimedByModel != null) 'claimed_by_model': claimedByModel,
+      if (claimToken != null) 'claim_token': claimToken,
+      if (claimedAt != null) 'claimed_at': claimedAt,
+      if (claimExpiresAt != null) 'claim_expires_at': claimExpiresAt,
     });
   }
 
@@ -3272,6 +3514,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     Value<String?>? lastModifiedBy,
     Value<String?>? aiAutonomy,
     Value<String?>? aiAutonomyReason,
+    Value<String?>? claimedByAgent,
+    Value<String?>? claimedByModel,
+    Value<String?>? claimToken,
+    Value<DateTime?>? claimedAt,
+    Value<DateTime?>? claimExpiresAt,
   }) {
     return TodosCompanion(
       id: id ?? this.id,
@@ -3313,6 +3560,11 @@ class TodosCompanion extends UpdateCompanion<Todo> {
       lastModifiedBy: lastModifiedBy ?? this.lastModifiedBy,
       aiAutonomy: aiAutonomy ?? this.aiAutonomy,
       aiAutonomyReason: aiAutonomyReason ?? this.aiAutonomyReason,
+      claimedByAgent: claimedByAgent ?? this.claimedByAgent,
+      claimedByModel: claimedByModel ?? this.claimedByModel,
+      claimToken: claimToken ?? this.claimToken,
+      claimedAt: claimedAt ?? this.claimedAt,
+      claimExpiresAt: claimExpiresAt ?? this.claimExpiresAt,
     );
   }
 
@@ -3434,6 +3686,21 @@ class TodosCompanion extends UpdateCompanion<Todo> {
     if (aiAutonomyReason.present) {
       map['ai_autonomy_reason'] = Variable<String>(aiAutonomyReason.value);
     }
+    if (claimedByAgent.present) {
+      map['claimed_by_agent'] = Variable<String>(claimedByAgent.value);
+    }
+    if (claimedByModel.present) {
+      map['claimed_by_model'] = Variable<String>(claimedByModel.value);
+    }
+    if (claimToken.present) {
+      map['claim_token'] = Variable<String>(claimToken.value);
+    }
+    if (claimedAt.present) {
+      map['claimed_at'] = Variable<DateTime>(claimedAt.value);
+    }
+    if (claimExpiresAt.present) {
+      map['claim_expires_at'] = Variable<DateTime>(claimExpiresAt.value);
+    }
     return map;
   }
 
@@ -3474,7 +3741,12 @@ class TodosCompanion extends UpdateCompanion<Todo> {
           ..write('createdBy: $createdBy, ')
           ..write('lastModifiedBy: $lastModifiedBy, ')
           ..write('aiAutonomy: $aiAutonomy, ')
-          ..write('aiAutonomyReason: $aiAutonomyReason')
+          ..write('aiAutonomyReason: $aiAutonomyReason, ')
+          ..write('claimedByAgent: $claimedByAgent, ')
+          ..write('claimedByModel: $claimedByModel, ')
+          ..write('claimToken: $claimToken, ')
+          ..write('claimedAt: $claimedAt, ')
+          ..write('claimExpiresAt: $claimExpiresAt')
           ..write(')'))
         .toString();
   }
@@ -10401,6 +10673,1020 @@ class ImportCheckpointsCompanion extends UpdateCompanion<ImportCheckpoint> {
   }
 }
 
+class $AgentRunsTable extends AgentRuns
+    with TableInfo<$AgentRunsTable, AgentRun> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AgentRunsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'sync_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _todoSyncIdMeta = const VerificationMeta(
+    'todoSyncId',
+  );
+  @override
+  late final GeneratedColumn<String> todoSyncId = GeneratedColumn<String>(
+    'todo_sync_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _todoIdMeta = const VerificationMeta('todoId');
+  @override
+  late final GeneratedColumn<int> todoId = GeneratedColumn<int>(
+    'todo_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimTokenMeta = const VerificationMeta(
+    'claimToken',
+  );
+  @override
+  late final GeneratedColumn<String> claimToken = GeneratedColumn<String>(
+    'claim_token',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _agentNameMeta = const VerificationMeta(
+    'agentName',
+  );
+  @override
+  late final GeneratedColumn<String> agentName = GeneratedColumn<String>(
+    'agent_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _spaceIdMeta = const VerificationMeta(
+    'spaceId',
+  );
+  @override
+  late final GeneratedColumn<String> spaceId = GeneratedColumn<String>(
+    'space_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('personal'),
+  );
+  static const VerificationMeta _tagsJsonMeta = const VerificationMeta(
+    'tagsJson',
+  );
+  @override
+  late final GeneratedColumn<String> tagsJson = GeneratedColumn<String>(
+    'tags_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _effortMinutesSnapshotMeta =
+      const VerificationMeta('effortMinutesSnapshot');
+  @override
+  late final GeneratedColumn<int> effortMinutesSnapshot = GeneratedColumn<int>(
+    'effort_minutes_snapshot',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _actualMinutesMeta = const VerificationMeta(
+    'actualMinutes',
+  );
+  @override
+  late final GeneratedColumn<double> actualMinutes = GeneratedColumn<double>(
+    'actual_minutes',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _outcomeNotesMeta = const VerificationMeta(
+    'outcomeNotes',
+  );
+  @override
+  late final GeneratedColumn<String> outcomeNotes = GeneratedColumn<String>(
+    'outcome_notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _startedAtMeta = const VerificationMeta(
+    'startedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> startedAt = GeneratedColumn<DateTime>(
+    'started_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _leaseExpiresAtMeta = const VerificationMeta(
+    'leaseExpiresAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> leaseExpiresAt =
+      GeneratedColumn<DateTime>(
+        'lease_expires_at',
+        aliasedName,
+        false,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _endedAtMeta = const VerificationMeta(
+    'endedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> endedAt = GeneratedColumn<DateTime>(
+    'ended_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _serverRevMeta = const VerificationMeta(
+    'serverRev',
+  );
+  @override
+  late final GeneratedColumn<int> serverRev = GeneratedColumn<int>(
+    'server_rev',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    syncId,
+    todoSyncId,
+    todoId,
+    claimToken,
+    agentName,
+    modelId,
+    spaceId,
+    tagsJson,
+    effortMinutesSnapshot,
+    actualMinutes,
+    status,
+    outcomeNotes,
+    startedAt,
+    leaseExpiresAt,
+    endedAt,
+    updatedAt,
+    serverRev,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'agent_runs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AgentRun> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('sync_id')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['sync_id']!, _syncIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_syncIdMeta);
+    }
+    if (data.containsKey('todo_sync_id')) {
+      context.handle(
+        _todoSyncIdMeta,
+        todoSyncId.isAcceptableOrUnknown(
+          data['todo_sync_id']!,
+          _todoSyncIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_todoSyncIdMeta);
+    }
+    if (data.containsKey('todo_id')) {
+      context.handle(
+        _todoIdMeta,
+        todoId.isAcceptableOrUnknown(data['todo_id']!, _todoIdMeta),
+      );
+    }
+    if (data.containsKey('claim_token')) {
+      context.handle(
+        _claimTokenMeta,
+        claimToken.isAcceptableOrUnknown(data['claim_token']!, _claimTokenMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_claimTokenMeta);
+    }
+    if (data.containsKey('agent_name')) {
+      context.handle(
+        _agentNameMeta,
+        agentName.isAcceptableOrUnknown(data['agent_name']!, _agentNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_agentNameMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    }
+    if (data.containsKey('space_id')) {
+      context.handle(
+        _spaceIdMeta,
+        spaceId.isAcceptableOrUnknown(data['space_id']!, _spaceIdMeta),
+      );
+    }
+    if (data.containsKey('tags_json')) {
+      context.handle(
+        _tagsJsonMeta,
+        tagsJson.isAcceptableOrUnknown(data['tags_json']!, _tagsJsonMeta),
+      );
+    }
+    if (data.containsKey('effort_minutes_snapshot')) {
+      context.handle(
+        _effortMinutesSnapshotMeta,
+        effortMinutesSnapshot.isAcceptableOrUnknown(
+          data['effort_minutes_snapshot']!,
+          _effortMinutesSnapshotMeta,
+        ),
+      );
+    }
+    if (data.containsKey('actual_minutes')) {
+      context.handle(
+        _actualMinutesMeta,
+        actualMinutes.isAcceptableOrUnknown(
+          data['actual_minutes']!,
+          _actualMinutesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('outcome_notes')) {
+      context.handle(
+        _outcomeNotesMeta,
+        outcomeNotes.isAcceptableOrUnknown(
+          data['outcome_notes']!,
+          _outcomeNotesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('started_at')) {
+      context.handle(
+        _startedAtMeta,
+        startedAt.isAcceptableOrUnknown(data['started_at']!, _startedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_startedAtMeta);
+    }
+    if (data.containsKey('lease_expires_at')) {
+      context.handle(
+        _leaseExpiresAtMeta,
+        leaseExpiresAt.isAcceptableOrUnknown(
+          data['lease_expires_at']!,
+          _leaseExpiresAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_leaseExpiresAtMeta);
+    }
+    if (data.containsKey('ended_at')) {
+      context.handle(
+        _endedAtMeta,
+        endedAt.isAcceptableOrUnknown(data['ended_at']!, _endedAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('server_rev')) {
+      context.handle(
+        _serverRevMeta,
+        serverRev.isAcceptableOrUnknown(data['server_rev']!, _serverRevMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AgentRun map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AgentRun(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_id'],
+      )!,
+      todoSyncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}todo_sync_id'],
+      )!,
+      todoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}todo_id'],
+      ),
+      claimToken: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}claim_token'],
+      )!,
+      agentName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}agent_name'],
+      )!,
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      ),
+      spaceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}space_id'],
+      )!,
+      tagsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tags_json'],
+      )!,
+      effortMinutesSnapshot: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}effort_minutes_snapshot'],
+      ),
+      actualMinutes: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}actual_minutes'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      outcomeNotes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}outcome_notes'],
+      ),
+      startedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}started_at'],
+      )!,
+      leaseExpiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}lease_expires_at'],
+      )!,
+      endedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}ended_at'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      serverRev: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}server_rev'],
+      )!,
+    );
+  }
+
+  @override
+  $AgentRunsTable createAlias(String alias) {
+    return $AgentRunsTable(attachedDatabase, alias);
+  }
+}
+
+class AgentRun extends DataClass implements Insertable<AgentRun> {
+  final int id;
+  final String syncId;
+  final String todoSyncId;
+  final int? todoId;
+  final String claimToken;
+  final String agentName;
+  final String? modelId;
+  final String spaceId;
+  final String tagsJson;
+  final int? effortMinutesSnapshot;
+  final double? actualMinutes;
+  final String status;
+  final String? outcomeNotes;
+  final DateTime startedAt;
+  final DateTime leaseExpiresAt;
+  final DateTime? endedAt;
+  final DateTime updatedAt;
+  final int serverRev;
+  const AgentRun({
+    required this.id,
+    required this.syncId,
+    required this.todoSyncId,
+    this.todoId,
+    required this.claimToken,
+    required this.agentName,
+    this.modelId,
+    required this.spaceId,
+    required this.tagsJson,
+    this.effortMinutesSnapshot,
+    this.actualMinutes,
+    required this.status,
+    this.outcomeNotes,
+    required this.startedAt,
+    required this.leaseExpiresAt,
+    this.endedAt,
+    required this.updatedAt,
+    required this.serverRev,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['sync_id'] = Variable<String>(syncId);
+    map['todo_sync_id'] = Variable<String>(todoSyncId);
+    if (!nullToAbsent || todoId != null) {
+      map['todo_id'] = Variable<int>(todoId);
+    }
+    map['claim_token'] = Variable<String>(claimToken);
+    map['agent_name'] = Variable<String>(agentName);
+    if (!nullToAbsent || modelId != null) {
+      map['model_id'] = Variable<String>(modelId);
+    }
+    map['space_id'] = Variable<String>(spaceId);
+    map['tags_json'] = Variable<String>(tagsJson);
+    if (!nullToAbsent || effortMinutesSnapshot != null) {
+      map['effort_minutes_snapshot'] = Variable<int>(effortMinutesSnapshot);
+    }
+    if (!nullToAbsent || actualMinutes != null) {
+      map['actual_minutes'] = Variable<double>(actualMinutes);
+    }
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || outcomeNotes != null) {
+      map['outcome_notes'] = Variable<String>(outcomeNotes);
+    }
+    map['started_at'] = Variable<DateTime>(startedAt);
+    map['lease_expires_at'] = Variable<DateTime>(leaseExpiresAt);
+    if (!nullToAbsent || endedAt != null) {
+      map['ended_at'] = Variable<DateTime>(endedAt);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['server_rev'] = Variable<int>(serverRev);
+    return map;
+  }
+
+  AgentRunsCompanion toCompanion(bool nullToAbsent) {
+    return AgentRunsCompanion(
+      id: Value(id),
+      syncId: Value(syncId),
+      todoSyncId: Value(todoSyncId),
+      todoId: todoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(todoId),
+      claimToken: Value(claimToken),
+      agentName: Value(agentName),
+      modelId: modelId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(modelId),
+      spaceId: Value(spaceId),
+      tagsJson: Value(tagsJson),
+      effortMinutesSnapshot: effortMinutesSnapshot == null && nullToAbsent
+          ? const Value.absent()
+          : Value(effortMinutesSnapshot),
+      actualMinutes: actualMinutes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(actualMinutes),
+      status: Value(status),
+      outcomeNotes: outcomeNotes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(outcomeNotes),
+      startedAt: Value(startedAt),
+      leaseExpiresAt: Value(leaseExpiresAt),
+      endedAt: endedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endedAt),
+      updatedAt: Value(updatedAt),
+      serverRev: Value(serverRev),
+    );
+  }
+
+  factory AgentRun.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AgentRun(
+      id: serializer.fromJson<int>(json['id']),
+      syncId: serializer.fromJson<String>(json['syncId']),
+      todoSyncId: serializer.fromJson<String>(json['todoSyncId']),
+      todoId: serializer.fromJson<int?>(json['todoId']),
+      claimToken: serializer.fromJson<String>(json['claimToken']),
+      agentName: serializer.fromJson<String>(json['agentName']),
+      modelId: serializer.fromJson<String?>(json['modelId']),
+      spaceId: serializer.fromJson<String>(json['spaceId']),
+      tagsJson: serializer.fromJson<String>(json['tagsJson']),
+      effortMinutesSnapshot: serializer.fromJson<int?>(
+        json['effortMinutesSnapshot'],
+      ),
+      actualMinutes: serializer.fromJson<double?>(json['actualMinutes']),
+      status: serializer.fromJson<String>(json['status']),
+      outcomeNotes: serializer.fromJson<String?>(json['outcomeNotes']),
+      startedAt: serializer.fromJson<DateTime>(json['startedAt']),
+      leaseExpiresAt: serializer.fromJson<DateTime>(json['leaseExpiresAt']),
+      endedAt: serializer.fromJson<DateTime?>(json['endedAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      serverRev: serializer.fromJson<int>(json['serverRev']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'syncId': serializer.toJson<String>(syncId),
+      'todoSyncId': serializer.toJson<String>(todoSyncId),
+      'todoId': serializer.toJson<int?>(todoId),
+      'claimToken': serializer.toJson<String>(claimToken),
+      'agentName': serializer.toJson<String>(agentName),
+      'modelId': serializer.toJson<String?>(modelId),
+      'spaceId': serializer.toJson<String>(spaceId),
+      'tagsJson': serializer.toJson<String>(tagsJson),
+      'effortMinutesSnapshot': serializer.toJson<int?>(effortMinutesSnapshot),
+      'actualMinutes': serializer.toJson<double?>(actualMinutes),
+      'status': serializer.toJson<String>(status),
+      'outcomeNotes': serializer.toJson<String?>(outcomeNotes),
+      'startedAt': serializer.toJson<DateTime>(startedAt),
+      'leaseExpiresAt': serializer.toJson<DateTime>(leaseExpiresAt),
+      'endedAt': serializer.toJson<DateTime?>(endedAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'serverRev': serializer.toJson<int>(serverRev),
+    };
+  }
+
+  AgentRun copyWith({
+    int? id,
+    String? syncId,
+    String? todoSyncId,
+    Value<int?> todoId = const Value.absent(),
+    String? claimToken,
+    String? agentName,
+    Value<String?> modelId = const Value.absent(),
+    String? spaceId,
+    String? tagsJson,
+    Value<int?> effortMinutesSnapshot = const Value.absent(),
+    Value<double?> actualMinutes = const Value.absent(),
+    String? status,
+    Value<String?> outcomeNotes = const Value.absent(),
+    DateTime? startedAt,
+    DateTime? leaseExpiresAt,
+    Value<DateTime?> endedAt = const Value.absent(),
+    DateTime? updatedAt,
+    int? serverRev,
+  }) => AgentRun(
+    id: id ?? this.id,
+    syncId: syncId ?? this.syncId,
+    todoSyncId: todoSyncId ?? this.todoSyncId,
+    todoId: todoId.present ? todoId.value : this.todoId,
+    claimToken: claimToken ?? this.claimToken,
+    agentName: agentName ?? this.agentName,
+    modelId: modelId.present ? modelId.value : this.modelId,
+    spaceId: spaceId ?? this.spaceId,
+    tagsJson: tagsJson ?? this.tagsJson,
+    effortMinutesSnapshot: effortMinutesSnapshot.present
+        ? effortMinutesSnapshot.value
+        : this.effortMinutesSnapshot,
+    actualMinutes: actualMinutes.present
+        ? actualMinutes.value
+        : this.actualMinutes,
+    status: status ?? this.status,
+    outcomeNotes: outcomeNotes.present ? outcomeNotes.value : this.outcomeNotes,
+    startedAt: startedAt ?? this.startedAt,
+    leaseExpiresAt: leaseExpiresAt ?? this.leaseExpiresAt,
+    endedAt: endedAt.present ? endedAt.value : this.endedAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    serverRev: serverRev ?? this.serverRev,
+  );
+  AgentRun copyWithCompanion(AgentRunsCompanion data) {
+    return AgentRun(
+      id: data.id.present ? data.id.value : this.id,
+      syncId: data.syncId.present ? data.syncId.value : this.syncId,
+      todoSyncId: data.todoSyncId.present
+          ? data.todoSyncId.value
+          : this.todoSyncId,
+      todoId: data.todoId.present ? data.todoId.value : this.todoId,
+      claimToken: data.claimToken.present
+          ? data.claimToken.value
+          : this.claimToken,
+      agentName: data.agentName.present ? data.agentName.value : this.agentName,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      spaceId: data.spaceId.present ? data.spaceId.value : this.spaceId,
+      tagsJson: data.tagsJson.present ? data.tagsJson.value : this.tagsJson,
+      effortMinutesSnapshot: data.effortMinutesSnapshot.present
+          ? data.effortMinutesSnapshot.value
+          : this.effortMinutesSnapshot,
+      actualMinutes: data.actualMinutes.present
+          ? data.actualMinutes.value
+          : this.actualMinutes,
+      status: data.status.present ? data.status.value : this.status,
+      outcomeNotes: data.outcomeNotes.present
+          ? data.outcomeNotes.value
+          : this.outcomeNotes,
+      startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
+      leaseExpiresAt: data.leaseExpiresAt.present
+          ? data.leaseExpiresAt.value
+          : this.leaseExpiresAt,
+      endedAt: data.endedAt.present ? data.endedAt.value : this.endedAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      serverRev: data.serverRev.present ? data.serverRev.value : this.serverRev,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AgentRun(')
+          ..write('id: $id, ')
+          ..write('syncId: $syncId, ')
+          ..write('todoSyncId: $todoSyncId, ')
+          ..write('todoId: $todoId, ')
+          ..write('claimToken: $claimToken, ')
+          ..write('agentName: $agentName, ')
+          ..write('modelId: $modelId, ')
+          ..write('spaceId: $spaceId, ')
+          ..write('tagsJson: $tagsJson, ')
+          ..write('effortMinutesSnapshot: $effortMinutesSnapshot, ')
+          ..write('actualMinutes: $actualMinutes, ')
+          ..write('status: $status, ')
+          ..write('outcomeNotes: $outcomeNotes, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('leaseExpiresAt: $leaseExpiresAt, ')
+          ..write('endedAt: $endedAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('serverRev: $serverRev')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    syncId,
+    todoSyncId,
+    todoId,
+    claimToken,
+    agentName,
+    modelId,
+    spaceId,
+    tagsJson,
+    effortMinutesSnapshot,
+    actualMinutes,
+    status,
+    outcomeNotes,
+    startedAt,
+    leaseExpiresAt,
+    endedAt,
+    updatedAt,
+    serverRev,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AgentRun &&
+          other.id == this.id &&
+          other.syncId == this.syncId &&
+          other.todoSyncId == this.todoSyncId &&
+          other.todoId == this.todoId &&
+          other.claimToken == this.claimToken &&
+          other.agentName == this.agentName &&
+          other.modelId == this.modelId &&
+          other.spaceId == this.spaceId &&
+          other.tagsJson == this.tagsJson &&
+          other.effortMinutesSnapshot == this.effortMinutesSnapshot &&
+          other.actualMinutes == this.actualMinutes &&
+          other.status == this.status &&
+          other.outcomeNotes == this.outcomeNotes &&
+          other.startedAt == this.startedAt &&
+          other.leaseExpiresAt == this.leaseExpiresAt &&
+          other.endedAt == this.endedAt &&
+          other.updatedAt == this.updatedAt &&
+          other.serverRev == this.serverRev);
+}
+
+class AgentRunsCompanion extends UpdateCompanion<AgentRun> {
+  final Value<int> id;
+  final Value<String> syncId;
+  final Value<String> todoSyncId;
+  final Value<int?> todoId;
+  final Value<String> claimToken;
+  final Value<String> agentName;
+  final Value<String?> modelId;
+  final Value<String> spaceId;
+  final Value<String> tagsJson;
+  final Value<int?> effortMinutesSnapshot;
+  final Value<double?> actualMinutes;
+  final Value<String> status;
+  final Value<String?> outcomeNotes;
+  final Value<DateTime> startedAt;
+  final Value<DateTime> leaseExpiresAt;
+  final Value<DateTime?> endedAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> serverRev;
+  const AgentRunsCompanion({
+    this.id = const Value.absent(),
+    this.syncId = const Value.absent(),
+    this.todoSyncId = const Value.absent(),
+    this.todoId = const Value.absent(),
+    this.claimToken = const Value.absent(),
+    this.agentName = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.spaceId = const Value.absent(),
+    this.tagsJson = const Value.absent(),
+    this.effortMinutesSnapshot = const Value.absent(),
+    this.actualMinutes = const Value.absent(),
+    this.status = const Value.absent(),
+    this.outcomeNotes = const Value.absent(),
+    this.startedAt = const Value.absent(),
+    this.leaseExpiresAt = const Value.absent(),
+    this.endedAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.serverRev = const Value.absent(),
+  });
+  AgentRunsCompanion.insert({
+    this.id = const Value.absent(),
+    required String syncId,
+    required String todoSyncId,
+    this.todoId = const Value.absent(),
+    required String claimToken,
+    required String agentName,
+    this.modelId = const Value.absent(),
+    this.spaceId = const Value.absent(),
+    this.tagsJson = const Value.absent(),
+    this.effortMinutesSnapshot = const Value.absent(),
+    this.actualMinutes = const Value.absent(),
+    required String status,
+    this.outcomeNotes = const Value.absent(),
+    required DateTime startedAt,
+    required DateTime leaseExpiresAt,
+    this.endedAt = const Value.absent(),
+    required DateTime updatedAt,
+    this.serverRev = const Value.absent(),
+  }) : syncId = Value(syncId),
+       todoSyncId = Value(todoSyncId),
+       claimToken = Value(claimToken),
+       agentName = Value(agentName),
+       status = Value(status),
+       startedAt = Value(startedAt),
+       leaseExpiresAt = Value(leaseExpiresAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<AgentRun> custom({
+    Expression<int>? id,
+    Expression<String>? syncId,
+    Expression<String>? todoSyncId,
+    Expression<int>? todoId,
+    Expression<String>? claimToken,
+    Expression<String>? agentName,
+    Expression<String>? modelId,
+    Expression<String>? spaceId,
+    Expression<String>? tagsJson,
+    Expression<int>? effortMinutesSnapshot,
+    Expression<double>? actualMinutes,
+    Expression<String>? status,
+    Expression<String>? outcomeNotes,
+    Expression<DateTime>? startedAt,
+    Expression<DateTime>? leaseExpiresAt,
+    Expression<DateTime>? endedAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? serverRev,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (syncId != null) 'sync_id': syncId,
+      if (todoSyncId != null) 'todo_sync_id': todoSyncId,
+      if (todoId != null) 'todo_id': todoId,
+      if (claimToken != null) 'claim_token': claimToken,
+      if (agentName != null) 'agent_name': agentName,
+      if (modelId != null) 'model_id': modelId,
+      if (spaceId != null) 'space_id': spaceId,
+      if (tagsJson != null) 'tags_json': tagsJson,
+      if (effortMinutesSnapshot != null)
+        'effort_minutes_snapshot': effortMinutesSnapshot,
+      if (actualMinutes != null) 'actual_minutes': actualMinutes,
+      if (status != null) 'status': status,
+      if (outcomeNotes != null) 'outcome_notes': outcomeNotes,
+      if (startedAt != null) 'started_at': startedAt,
+      if (leaseExpiresAt != null) 'lease_expires_at': leaseExpiresAt,
+      if (endedAt != null) 'ended_at': endedAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (serverRev != null) 'server_rev': serverRev,
+    });
+  }
+
+  AgentRunsCompanion copyWith({
+    Value<int>? id,
+    Value<String>? syncId,
+    Value<String>? todoSyncId,
+    Value<int?>? todoId,
+    Value<String>? claimToken,
+    Value<String>? agentName,
+    Value<String?>? modelId,
+    Value<String>? spaceId,
+    Value<String>? tagsJson,
+    Value<int?>? effortMinutesSnapshot,
+    Value<double?>? actualMinutes,
+    Value<String>? status,
+    Value<String?>? outcomeNotes,
+    Value<DateTime>? startedAt,
+    Value<DateTime>? leaseExpiresAt,
+    Value<DateTime?>? endedAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? serverRev,
+  }) {
+    return AgentRunsCompanion(
+      id: id ?? this.id,
+      syncId: syncId ?? this.syncId,
+      todoSyncId: todoSyncId ?? this.todoSyncId,
+      todoId: todoId ?? this.todoId,
+      claimToken: claimToken ?? this.claimToken,
+      agentName: agentName ?? this.agentName,
+      modelId: modelId ?? this.modelId,
+      spaceId: spaceId ?? this.spaceId,
+      tagsJson: tagsJson ?? this.tagsJson,
+      effortMinutesSnapshot:
+          effortMinutesSnapshot ?? this.effortMinutesSnapshot,
+      actualMinutes: actualMinutes ?? this.actualMinutes,
+      status: status ?? this.status,
+      outcomeNotes: outcomeNotes ?? this.outcomeNotes,
+      startedAt: startedAt ?? this.startedAt,
+      leaseExpiresAt: leaseExpiresAt ?? this.leaseExpiresAt,
+      endedAt: endedAt ?? this.endedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      serverRev: serverRev ?? this.serverRev,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (syncId.present) {
+      map['sync_id'] = Variable<String>(syncId.value);
+    }
+    if (todoSyncId.present) {
+      map['todo_sync_id'] = Variable<String>(todoSyncId.value);
+    }
+    if (todoId.present) {
+      map['todo_id'] = Variable<int>(todoId.value);
+    }
+    if (claimToken.present) {
+      map['claim_token'] = Variable<String>(claimToken.value);
+    }
+    if (agentName.present) {
+      map['agent_name'] = Variable<String>(agentName.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (spaceId.present) {
+      map['space_id'] = Variable<String>(spaceId.value);
+    }
+    if (tagsJson.present) {
+      map['tags_json'] = Variable<String>(tagsJson.value);
+    }
+    if (effortMinutesSnapshot.present) {
+      map['effort_minutes_snapshot'] = Variable<int>(
+        effortMinutesSnapshot.value,
+      );
+    }
+    if (actualMinutes.present) {
+      map['actual_minutes'] = Variable<double>(actualMinutes.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (outcomeNotes.present) {
+      map['outcome_notes'] = Variable<String>(outcomeNotes.value);
+    }
+    if (startedAt.present) {
+      map['started_at'] = Variable<DateTime>(startedAt.value);
+    }
+    if (leaseExpiresAt.present) {
+      map['lease_expires_at'] = Variable<DateTime>(leaseExpiresAt.value);
+    }
+    if (endedAt.present) {
+      map['ended_at'] = Variable<DateTime>(endedAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (serverRev.present) {
+      map['server_rev'] = Variable<int>(serverRev.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AgentRunsCompanion(')
+          ..write('id: $id, ')
+          ..write('syncId: $syncId, ')
+          ..write('todoSyncId: $todoSyncId, ')
+          ..write('todoId: $todoId, ')
+          ..write('claimToken: $claimToken, ')
+          ..write('agentName: $agentName, ')
+          ..write('modelId: $modelId, ')
+          ..write('spaceId: $spaceId, ')
+          ..write('tagsJson: $tagsJson, ')
+          ..write('effortMinutesSnapshot: $effortMinutesSnapshot, ')
+          ..write('actualMinutes: $actualMinutes, ')
+          ..write('status: $status, ')
+          ..write('outcomeNotes: $outcomeNotes, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('leaseExpiresAt: $leaseExpiresAt, ')
+          ..write('endedAt: $endedAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('serverRev: $serverRev')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -10424,6 +11710,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SpacesTable spaces = $SpacesTable(this);
   late final $ImportCheckpointsTable importCheckpoints =
       $ImportCheckpointsTable(this);
+  late final $AgentRunsTable agentRuns = $AgentRunsTable(this);
   late final Index taskAllocationsTodoId = Index(
     'task_allocations_todo_id',
     'CREATE INDEX task_allocations_todo_id ON task_allocations (todo_id)',
@@ -10447,6 +11734,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index importCheckpointsSourceCalendar = Index(
     'import_checkpoints_source_calendar',
     'CREATE UNIQUE INDEX import_checkpoints_source_calendar ON import_checkpoints (source_hash, calendar_id)',
+  );
+  late final Index agentRunsTodoSyncId = Index(
+    'agent_runs_todo_sync_id',
+    'CREATE INDEX agent_runs_todo_sync_id ON agent_runs (todo_sync_id)',
+  );
+  late final Index agentRunsStatusStartedAt = Index(
+    'agent_runs_status_started_at',
+    'CREATE INDEX agent_runs_status_started_at ON agent_runs (status, started_at)',
+  );
+  late final Index agentRunsAgentModel = Index(
+    'agent_runs_agent_model',
+    'CREATE INDEX agent_runs_agent_model ON agent_runs (agent_name, model_id)',
   );
   late final CalendarsDao calendarsDao = CalendarsDao(this as AppDatabase);
   late final EventsDao eventsDao = EventsDao(this as AppDatabase);
@@ -10474,12 +11773,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     todoTemplates,
     spaces,
     importCheckpoints,
+    agentRuns,
     taskAllocationsTodoId,
     taskAllocationsTodoSyncId,
     taskAllocationsSyncId,
     taskAllocationsTimeRange,
     systemCalendarLinksSystemEventId,
     importCheckpointsSourceCalendar,
+    agentRunsTodoSyncId,
+    agentRunsStatusStartedAt,
+    agentRunsAgentModel,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -11598,6 +12901,11 @@ typedef $$TodosTableCreateCompanionBuilder =
       Value<String?> lastModifiedBy,
       Value<String?> aiAutonomy,
       Value<String?> aiAutonomyReason,
+      Value<String?> claimedByAgent,
+      Value<String?> claimedByModel,
+      Value<String?> claimToken,
+      Value<DateTime?> claimedAt,
+      Value<DateTime?> claimExpiresAt,
     });
 typedef $$TodosTableUpdateCompanionBuilder =
     TodosCompanion Function({
@@ -11636,6 +12944,11 @@ typedef $$TodosTableUpdateCompanionBuilder =
       Value<String?> lastModifiedBy,
       Value<String?> aiAutonomy,
       Value<String?> aiAutonomyReason,
+      Value<String?> claimedByAgent,
+      Value<String?> claimedByModel,
+      Value<String?> claimToken,
+      Value<DateTime?> claimedAt,
+      Value<DateTime?> claimExpiresAt,
     });
 
 final class $$TodosTableReferences
@@ -11874,6 +13187,31 @@ class $$TodosTableFilterComposer extends Composer<_$AppDatabase, $TodosTable> {
 
   ColumnFilters<String> get aiAutonomyReason => $composableBuilder(
     column: $table.aiAutonomyReason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get claimedByAgent => $composableBuilder(
+    column: $table.claimedByAgent,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get claimedByModel => $composableBuilder(
+    column: $table.claimedByModel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get claimedAt => $composableBuilder(
+    column: $table.claimedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get claimExpiresAt => $composableBuilder(
+    column: $table.claimExpiresAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12130,6 +13468,31 @@ class $$TodosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get claimedByAgent => $composableBuilder(
+    column: $table.claimedByAgent,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get claimedByModel => $composableBuilder(
+    column: $table.claimedByModel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get claimedAt => $composableBuilder(
+    column: $table.claimedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get claimExpiresAt => $composableBuilder(
+    column: $table.claimExpiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$CalendarsTableOrderingComposer get calendarId {
     final $$CalendarsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -12299,6 +13662,29 @@ class $$TodosTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get claimedByAgent => $composableBuilder(
+    column: $table.claimedByAgent,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get claimedByModel => $composableBuilder(
+    column: $table.claimedByModel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get claimedAt =>
+      $composableBuilder(column: $table.claimedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get claimExpiresAt => $composableBuilder(
+    column: $table.claimExpiresAt,
+    builder: (column) => column,
+  );
+
   $$CalendarsTableAnnotationComposer get calendarId {
     final $$CalendarsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -12441,6 +13827,11 @@ class $$TodosTableTableManager
                 Value<String?> lastModifiedBy = const Value.absent(),
                 Value<String?> aiAutonomy = const Value.absent(),
                 Value<String?> aiAutonomyReason = const Value.absent(),
+                Value<String?> claimedByAgent = const Value.absent(),
+                Value<String?> claimedByModel = const Value.absent(),
+                Value<String?> claimToken = const Value.absent(),
+                Value<DateTime?> claimedAt = const Value.absent(),
+                Value<DateTime?> claimExpiresAt = const Value.absent(),
               }) => TodosCompanion(
                 id: id,
                 calendarId: calendarId,
@@ -12477,6 +13868,11 @@ class $$TodosTableTableManager
                 lastModifiedBy: lastModifiedBy,
                 aiAutonomy: aiAutonomy,
                 aiAutonomyReason: aiAutonomyReason,
+                claimedByAgent: claimedByAgent,
+                claimedByModel: claimedByModel,
+                claimToken: claimToken,
+                claimedAt: claimedAt,
+                claimExpiresAt: claimExpiresAt,
               ),
           createCompanionCallback:
               ({
@@ -12516,6 +13912,11 @@ class $$TodosTableTableManager
                 Value<String?> lastModifiedBy = const Value.absent(),
                 Value<String?> aiAutonomy = const Value.absent(),
                 Value<String?> aiAutonomyReason = const Value.absent(),
+                Value<String?> claimedByAgent = const Value.absent(),
+                Value<String?> claimedByModel = const Value.absent(),
+                Value<String?> claimToken = const Value.absent(),
+                Value<DateTime?> claimedAt = const Value.absent(),
+                Value<DateTime?> claimExpiresAt = const Value.absent(),
               }) => TodosCompanion.insert(
                 id: id,
                 calendarId: calendarId,
@@ -12552,6 +13953,11 @@ class $$TodosTableTableManager
                 lastModifiedBy: lastModifiedBy,
                 aiAutonomy: aiAutonomy,
                 aiAutonomyReason: aiAutonomyReason,
+                claimedByAgent: claimedByAgent,
+                claimedByModel: claimedByModel,
+                claimToken: claimToken,
+                claimedAt: claimedAt,
+                claimExpiresAt: claimExpiresAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -16821,6 +18227,453 @@ typedef $$ImportCheckpointsTableProcessedTableManager =
       ImportCheckpoint,
       PrefetchHooks Function()
     >;
+typedef $$AgentRunsTableCreateCompanionBuilder =
+    AgentRunsCompanion Function({
+      Value<int> id,
+      required String syncId,
+      required String todoSyncId,
+      Value<int?> todoId,
+      required String claimToken,
+      required String agentName,
+      Value<String?> modelId,
+      Value<String> spaceId,
+      Value<String> tagsJson,
+      Value<int?> effortMinutesSnapshot,
+      Value<double?> actualMinutes,
+      required String status,
+      Value<String?> outcomeNotes,
+      required DateTime startedAt,
+      required DateTime leaseExpiresAt,
+      Value<DateTime?> endedAt,
+      required DateTime updatedAt,
+      Value<int> serverRev,
+    });
+typedef $$AgentRunsTableUpdateCompanionBuilder =
+    AgentRunsCompanion Function({
+      Value<int> id,
+      Value<String> syncId,
+      Value<String> todoSyncId,
+      Value<int?> todoId,
+      Value<String> claimToken,
+      Value<String> agentName,
+      Value<String?> modelId,
+      Value<String> spaceId,
+      Value<String> tagsJson,
+      Value<int?> effortMinutesSnapshot,
+      Value<double?> actualMinutes,
+      Value<String> status,
+      Value<String?> outcomeNotes,
+      Value<DateTime> startedAt,
+      Value<DateTime> leaseExpiresAt,
+      Value<DateTime?> endedAt,
+      Value<DateTime> updatedAt,
+      Value<int> serverRev,
+    });
+
+class $$AgentRunsTableFilterComposer
+    extends Composer<_$AppDatabase, $AgentRunsTable> {
+  $$AgentRunsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get todoSyncId => $composableBuilder(
+    column: $table.todoSyncId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get todoId => $composableBuilder(
+    column: $table.todoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get agentName => $composableBuilder(
+    column: $table.agentName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get spaceId => $composableBuilder(
+    column: $table.spaceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get effortMinutesSnapshot => $composableBuilder(
+    column: $table.effortMinutesSnapshot,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get actualMinutes => $composableBuilder(
+    column: $table.actualMinutes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get outcomeNotes => $composableBuilder(
+    column: $table.outcomeNotes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get leaseExpiresAt => $composableBuilder(
+    column: $table.leaseExpiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get endedAt => $composableBuilder(
+    column: $table.endedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get serverRev => $composableBuilder(
+    column: $table.serverRev,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AgentRunsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AgentRunsTable> {
+  $$AgentRunsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get todoSyncId => $composableBuilder(
+    column: $table.todoSyncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get todoId => $composableBuilder(
+    column: $table.todoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get agentName => $composableBuilder(
+    column: $table.agentName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get spaceId => $composableBuilder(
+    column: $table.spaceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get effortMinutesSnapshot => $composableBuilder(
+    column: $table.effortMinutesSnapshot,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get actualMinutes => $composableBuilder(
+    column: $table.actualMinutes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get outcomeNotes => $composableBuilder(
+    column: $table.outcomeNotes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get leaseExpiresAt => $composableBuilder(
+    column: $table.leaseExpiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get endedAt => $composableBuilder(
+    column: $table.endedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get serverRev => $composableBuilder(
+    column: $table.serverRev,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AgentRunsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AgentRunsTable> {
+  $$AgentRunsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
+
+  GeneratedColumn<String> get todoSyncId => $composableBuilder(
+    column: $table.todoSyncId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get todoId =>
+      $composableBuilder(column: $table.todoId, builder: (column) => column);
+
+  GeneratedColumn<String> get claimToken => $composableBuilder(
+    column: $table.claimToken,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get agentName =>
+      $composableBuilder(column: $table.agentName, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get spaceId =>
+      $composableBuilder(column: $table.spaceId, builder: (column) => column);
+
+  GeneratedColumn<String> get tagsJson =>
+      $composableBuilder(column: $table.tagsJson, builder: (column) => column);
+
+  GeneratedColumn<int> get effortMinutesSnapshot => $composableBuilder(
+    column: $table.effortMinutesSnapshot,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get actualMinutes => $composableBuilder(
+    column: $table.actualMinutes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get outcomeNotes => $composableBuilder(
+    column: $table.outcomeNotes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get startedAt =>
+      $composableBuilder(column: $table.startedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get leaseExpiresAt => $composableBuilder(
+    column: $table.leaseExpiresAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get endedAt =>
+      $composableBuilder(column: $table.endedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get serverRev =>
+      $composableBuilder(column: $table.serverRev, builder: (column) => column);
+}
+
+class $$AgentRunsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AgentRunsTable,
+          AgentRun,
+          $$AgentRunsTableFilterComposer,
+          $$AgentRunsTableOrderingComposer,
+          $$AgentRunsTableAnnotationComposer,
+          $$AgentRunsTableCreateCompanionBuilder,
+          $$AgentRunsTableUpdateCompanionBuilder,
+          (AgentRun, BaseReferences<_$AppDatabase, $AgentRunsTable, AgentRun>),
+          AgentRun,
+          PrefetchHooks Function()
+        > {
+  $$AgentRunsTableTableManager(_$AppDatabase db, $AgentRunsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AgentRunsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AgentRunsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AgentRunsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> syncId = const Value.absent(),
+                Value<String> todoSyncId = const Value.absent(),
+                Value<int?> todoId = const Value.absent(),
+                Value<String> claimToken = const Value.absent(),
+                Value<String> agentName = const Value.absent(),
+                Value<String?> modelId = const Value.absent(),
+                Value<String> spaceId = const Value.absent(),
+                Value<String> tagsJson = const Value.absent(),
+                Value<int?> effortMinutesSnapshot = const Value.absent(),
+                Value<double?> actualMinutes = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> outcomeNotes = const Value.absent(),
+                Value<DateTime> startedAt = const Value.absent(),
+                Value<DateTime> leaseExpiresAt = const Value.absent(),
+                Value<DateTime?> endedAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> serverRev = const Value.absent(),
+              }) => AgentRunsCompanion(
+                id: id,
+                syncId: syncId,
+                todoSyncId: todoSyncId,
+                todoId: todoId,
+                claimToken: claimToken,
+                agentName: agentName,
+                modelId: modelId,
+                spaceId: spaceId,
+                tagsJson: tagsJson,
+                effortMinutesSnapshot: effortMinutesSnapshot,
+                actualMinutes: actualMinutes,
+                status: status,
+                outcomeNotes: outcomeNotes,
+                startedAt: startedAt,
+                leaseExpiresAt: leaseExpiresAt,
+                endedAt: endedAt,
+                updatedAt: updatedAt,
+                serverRev: serverRev,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String syncId,
+                required String todoSyncId,
+                Value<int?> todoId = const Value.absent(),
+                required String claimToken,
+                required String agentName,
+                Value<String?> modelId = const Value.absent(),
+                Value<String> spaceId = const Value.absent(),
+                Value<String> tagsJson = const Value.absent(),
+                Value<int?> effortMinutesSnapshot = const Value.absent(),
+                Value<double?> actualMinutes = const Value.absent(),
+                required String status,
+                Value<String?> outcomeNotes = const Value.absent(),
+                required DateTime startedAt,
+                required DateTime leaseExpiresAt,
+                Value<DateTime?> endedAt = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> serverRev = const Value.absent(),
+              }) => AgentRunsCompanion.insert(
+                id: id,
+                syncId: syncId,
+                todoSyncId: todoSyncId,
+                todoId: todoId,
+                claimToken: claimToken,
+                agentName: agentName,
+                modelId: modelId,
+                spaceId: spaceId,
+                tagsJson: tagsJson,
+                effortMinutesSnapshot: effortMinutesSnapshot,
+                actualMinutes: actualMinutes,
+                status: status,
+                outcomeNotes: outcomeNotes,
+                startedAt: startedAt,
+                leaseExpiresAt: leaseExpiresAt,
+                endedAt: endedAt,
+                updatedAt: updatedAt,
+                serverRev: serverRev,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AgentRunsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AgentRunsTable,
+      AgentRun,
+      $$AgentRunsTableFilterComposer,
+      $$AgentRunsTableOrderingComposer,
+      $$AgentRunsTableAnnotationComposer,
+      $$AgentRunsTableCreateCompanionBuilder,
+      $$AgentRunsTableUpdateCompanionBuilder,
+      (AgentRun, BaseReferences<_$AppDatabase, $AgentRunsTable, AgentRun>),
+      AgentRun,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -16854,4 +18707,6 @@ class $AppDatabaseManager {
       $$SpacesTableTableManager(_db, _db.spaces);
   $$ImportCheckpointsTableTableManager get importCheckpoints =>
       $$ImportCheckpointsTableTableManager(_db, _db.importCheckpoints);
+  $$AgentRunsTableTableManager get agentRuns =>
+      $$AgentRunsTableTableManager(_db, _db.agentRuns);
 }

@@ -406,6 +406,25 @@ Future<void> _runAndVerify(File file) async {
     expect(legacyTodo.aiAutonomy, isNull);
     expect(legacyTodo.aiAutonomyReason, isNull);
 
+    // v27: agent lease columns and agent_runs history table; legacy rows stay unclaimed.
+    expect(
+      todoCols,
+      containsAll([
+        'claimed_by_agent',
+        'claimed_by_model',
+        'claim_token',
+        'claimed_at',
+        'claim_expires_at',
+      ]),
+    );
+    expect(legacyTodo.claimedByAgent, isNull);
+    expect(legacyTodo.claimedByModel, isNull);
+    expect(legacyTodo.claimToken, isNull);
+    expect(legacyTodo.claimedAt, isNull);
+    expect(legacyTodo.claimExpiresAt, isNull);
+    expect(await tableExists('agent_runs'), true);
+    expect(await db.select(db.agentRuns).get(), isEmpty);
+
     // v8: accounts table gone; v5: sync_queue gone
     expect(await tableExists('accounts'), false);
     expect(await tableExists('sync_queue'), false);
@@ -1079,7 +1098,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             final todos = await (db.select(
               db.todos,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1146,7 +1165,7 @@ void main() {
     test('fresh database at v26 initializes correctly', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       try {
-        expect(db.schemaVersion, 26);
+        expect(db.schemaVersion, 27);
         expect(db.migration.onCreate, isNotNull);
         expect(db.migration.onUpgrade, isNotNull);
 
@@ -1251,7 +1270,7 @@ void main() {
             await db.close();
           }
 
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
           expect(_allocationFingerprints(file), allocationsBefore);
         } finally {
           if (await file.exists()) await file.delete();
@@ -1267,14 +1286,14 @@ void main() {
         final firstDump = _dump(file);
         await _openAndClose(file);
         expect(_dump(file), firstDump);
-        expect(_userVersion(file), 26);
+        expect(_userVersion(file), 27);
       } finally {
         if (await file.exists()) await file.delete();
       }
     });
 
     test(
-      'a complete physical v26 schema with a stale marker repairs only the marker',
+      'a complete physical v27 schema with a stale marker repairs only the marker',
       () async {
         final file = _createV16Database();
         try {
@@ -1285,7 +1304,7 @@ void main() {
           for (final marker in [9, 12]) {
             _setUserVersion(file, marker);
             await _openAndClose(file);
-            expect(_userVersion(file), 26);
+            expect(_userVersion(file), 27);
             expect(_dump(file), before);
           }
         } finally {
@@ -1311,7 +1330,7 @@ void main() {
           await db.close();
         }
 
-        expect(_userVersion(file), 26);
+        expect(_userVersion(file), 27);
         expect(_dump(file), before);
       } finally {
         if (await file.exists()) await file.delete();
@@ -1323,7 +1342,7 @@ void main() {
       try {
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 26);
+          expect(db.schemaVersion, 27);
           final todos = await (db.select(
             db.todos,
           )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1341,7 +1360,7 @@ void main() {
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 26);
+        expect(_userVersion(file), 27);
       } finally {
         if (await file.exists()) await file.delete();
       }
@@ -1354,7 +1373,7 @@ void main() {
         try {
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             final allocations = await (db.select(
               db.taskAllocations,
             )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
@@ -1368,7 +1387,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1384,7 +1403,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             final allocations = await db.select(db.taskAllocations).get();
             expect(allocations, hasLength(1));
             final allocation = allocations.single;
@@ -1411,7 +1430,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1451,7 +1470,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1573,7 +1592,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1599,14 +1618,14 @@ void main() {
         final summariesBefore = _todoSummaries(file);
         final db = AppDatabase.forExecutor(NativeDatabase(file));
         try {
-          expect(db.schemaVersion, 26);
+          expect(db.schemaVersion, 27);
           final todos = await db.select(db.todos).get();
           expect(todos, hasLength(6));
           expect(todos.every((row) => row.effortMinutes == null), isTrue);
         } finally {
           await db.close();
         }
-        expect(_userVersion(file), 26);
+        expect(_userVersion(file), 27);
         expect(_todoSummaries(file), summariesBefore);
       } finally {
         if (await file.exists()) await file.delete();
@@ -1793,7 +1812,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             final spaces = await db.select(db.spaces).get();
             expect(
               spaces.map((space) => space.slug).toSet(),
@@ -1908,7 +1927,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             expect(await _tableExists(db, 'import_checkpoints'), isTrue);
             expect(await db.select(db.importCheckpoints).get(), isEmpty);
             final todos = await db.select(db.todos).get();
@@ -1927,7 +1946,7 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
         } finally {
           if (await file.exists()) await file.delete();
         }
@@ -1971,7 +1990,7 @@ void main() {
 
           final db = AppDatabase.forExecutor(NativeDatabase(file));
           try {
-            expect(db.schemaVersion, 26);
+            expect(db.schemaVersion, 27);
             final todos = await db.select(db.todos).get();
             expect(todos, hasLength(1));
             final todo = todos.single;
@@ -1989,7 +2008,70 @@ void main() {
           } finally {
             await db.close();
           }
-          expect(_userVersion(file), 26);
+          expect(_userVersion(file), 27);
+          expect(_todoSummaries(file), summariesBefore);
+        } finally {
+          if (await file.exists()) await file.delete();
+        }
+      },
+    );
+
+    test(
+      'physical v26 upgrades to v27 by adding lease columns and agent_runs without touching data',
+      () async {
+        final file = File(
+          '${Directory.systemTemp.path}/test_migrate_v26_'
+          '${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        try {
+          final seed = AppDatabase.forExecutor(NativeDatabase(file));
+          final calendar = await seed.select(seed.calendars).getSingle();
+          await seed
+              .into(seed.todos)
+              .insert(
+                TodosCompanion.insert(
+                  calendarId: calendar.id,
+                  summary: 'Keep me across v27',
+                  description: const Value('notes stay'),
+                  effortMinutes: const Value(30),
+                  aiAutonomy: const Value('autonomous'),
+                  syncId: const Value('todo-v26-phys'),
+                ),
+              );
+          await seed.close();
+
+          final raw = sqlite3.open(file.path);
+          try {
+            raw.execute('DROP TABLE agent_runs');
+            raw.execute('ALTER TABLE todos DROP COLUMN claimed_by_agent');
+            raw.execute('ALTER TABLE todos DROP COLUMN claimed_by_model');
+            raw.execute('ALTER TABLE todos DROP COLUMN claim_token');
+            raw.execute('ALTER TABLE todos DROP COLUMN claimed_at');
+            raw.execute('ALTER TABLE todos DROP COLUMN claim_expires_at');
+            raw.execute('PRAGMA user_version = 26');
+          } finally {
+            raw.dispose();
+          }
+          final summariesBefore = _todoSummaries(file);
+
+          final db = AppDatabase.forExecutor(NativeDatabase(file));
+          try {
+            expect(db.schemaVersion, 27);
+            final todo = (await db.select(db.todos).get()).single;
+            expect(todo.summary, 'Keep me across v27');
+            expect(todo.effortMinutes, 30);
+            expect(todo.aiAutonomy, 'autonomous');
+            expect(todo.claimedByAgent, isNull);
+            expect(todo.claimedByModel, isNull);
+            expect(todo.claimToken, isNull);
+            expect(todo.claimedAt, isNull);
+            expect(todo.claimExpiresAt, isNull);
+            expect(await _tableExists(db, 'agent_runs'), isTrue);
+            expect(await db.select(db.agentRuns).get(), isEmpty);
+          } finally {
+            await db.close();
+          }
+          expect(_userVersion(file), 27);
           expect(_todoSummaries(file), summariesBefore);
         } finally {
           if (await file.exists()) await file.delete();

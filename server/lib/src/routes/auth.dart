@@ -22,20 +22,20 @@ void registerAuthRoutes(
       );
     }
     final body = await _readJsonObject(request);
-    final email = normalizeEmail(body['email']);
+    final email = normalizeAccountIdentifier(body['username'] ?? body['email']);
     final password = body['password'];
     if (email == null || password is! String || password.length < 8) {
       throw ApiException(
         400,
         errValidation,
-        'email invalid or password shorter than 8 characters',
+        'username invalid or password shorter than 8 characters',
       );
     }
     final existing = await (db.select(
       db.users,
     )..where((t) => t.email.equals(email))).getSingleOrNull();
     if (existing != null) {
-      throw ApiException(409, errConflict, 'email already registered');
+      throw ApiException(409, errConflict, 'username already registered');
     }
     final userId = newId();
     await db
@@ -60,20 +60,20 @@ void registerAuthRoutes(
 
   router.post('/auth/login', (Request request) async {
     final body = await _readJsonObject(request);
-    final email = normalizeEmail(body['email']);
+    final email = normalizeAccountIdentifier(body['username'] ?? body['email']);
     final password = body['password'];
     if (email == null || password is! String) {
-      throw ApiException(400, errValidation, 'email or password missing');
+      throw ApiException(400, errValidation, 'username or password missing');
     }
     final user = await (db.select(
       db.users,
     )..where((t) => t.email.equals(email))).getSingleOrNull();
     if (user == null) {
       auth.dummyVerify(password);
-      throw ApiException(401, errUnauthorized, 'invalid email or password');
+      throw ApiException(401, errUnauthorized, 'invalid username or password');
     }
     if (!auth.verifyPassword(password, user.passwordHash)) {
-      throw ApiException(401, errUnauthorized, 'invalid email or password');
+      throw ApiException(401, errUnauthorized, 'invalid username or password');
     }
     final tokens = await auth.issueTokens(user.id, scope: mcpScopeFull);
     return jsonResponse(200, {
@@ -173,6 +173,18 @@ Future<Never> _revokeFamilyAndReject(
   // the stolen copy.
   await revokeRefreshFamily(db, familyId, now);
   throw ApiException(401, errUnauthorized, 'invalid refresh token');
+}
+
+/// Normalizes a self-hosted login name stored in `users.email` without any
+/// schema change. Accepts a plain username (`^[a-z0-9][a-z0-9._-]{1,63}$`) or
+/// a legacy email address, both trimmed and lowercased so the unique index
+/// stays case-insensitive.
+String? normalizeAccountIdentifier(Object? raw) {
+  if (raw is! String) return null;
+  final value = raw.trim().toLowerCase();
+  if (value.length < 2 || value.length > 254) return null;
+  if (RegExp(r'^[a-z0-9][a-z0-9._-]{1,63}$').hasMatch(value)) return value;
+  return normalizeEmail(value);
 }
 
 Future<Map<String, dynamic>> _readJsonObject(Request request) =>

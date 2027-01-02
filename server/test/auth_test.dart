@@ -174,6 +174,102 @@ void main() {
     expect(_errorCode(await login.readAsString()), errUnauthorized);
   });
 
+  group('plain username (stored in users.email)', () {
+    test('register and login with username, and 409 on duplicate', () async {
+      final register = await _postJson(app.handler, '/auth/register', {
+        'username': 'chang',
+        'password': 'password123',
+      });
+      expect(register.statusCode, 201);
+      final registered =
+          jsonDecode(await register.readAsString()) as Map<String, dynamic>;
+      expect(registered['userId'], isNotEmpty);
+      final users = await app.db.select(app.db.users).get();
+      expect(users.single.email, 'chang');
+
+      final login = await _postJson(app.handler, '/auth/login', {
+        'username': 'chang',
+        'password': 'password123',
+      });
+      expect(login.statusCode, 200);
+      final loggedIn =
+          jsonDecode(await login.readAsString()) as Map<String, dynamic>;
+      expect(loggedIn['userId'], registered['userId']);
+
+      final duplicate = await _postJson(app.handler, '/auth/register', {
+        'username': 'chang',
+        'password': 'password456',
+      });
+      expect(duplicate.statusCode, 409);
+      expect(_errorCode(await duplicate.readAsString()), errConflict);
+    });
+
+    test('legacy email field stays supported on both routes', () async {
+      final register = await _postJson(app.handler, '/auth/register', {
+        'email': '1344967911@qq.com',
+        'password': 'password123',
+      });
+      expect(register.statusCode, 201);
+      final login = await _postJson(app.handler, '/auth/login', {
+        'email': '1344967911@qq.com',
+        'password': 'password123',
+      });
+      expect(login.statusCode, 200);
+      final loginByUsername = await _postJson(app.handler, '/auth/login', {
+        'username': '1344967911@qq.com',
+        'password': 'password123',
+      });
+      expect(loginByUsername.statusCode, 200);
+    });
+
+    test('invalid usernames are rejected with 400', () async {
+      // Keep under the 5/h/IP register and 10/m/IP login anonymous limits.
+      final bad = ['a', 'a b', 'a' * 65, '-abc'];
+      for (final value in bad) {
+        final register = await _postJson(app.handler, '/auth/register', {
+          'username': value,
+          'password': 'password123',
+        });
+        expect(register.statusCode, 400, reason: 'register rejected $value');
+        expect(_errorCode(await register.readAsString()), errValidation);
+
+        final login = await _postJson(app.handler, '/auth/login', {
+          'username': value,
+          'password': 'password123',
+        });
+        expect(login.statusCode, 400, reason: 'login rejected $value');
+        expect(_errorCode(await login.readAsString()), errValidation);
+      }
+    });
+
+    test('username is trimmed and lowercased before storage', () async {
+      final register = await _postJson(app.handler, '/auth/register', {
+        'username': '  Dev_01  ',
+        'password': 'password123',
+      });
+      expect(register.statusCode, 201);
+      final users = await app.db.select(app.db.users).get();
+      expect(users.single.email, 'dev_01');
+
+      final login = await _postJson(app.handler, '/auth/login', {
+        'username': 'DEV_01',
+        'password': 'password123',
+      });
+      expect(login.statusCode, 200);
+    });
+
+    test('username takes precedence when both username and email are present', () async {
+      final register = await _postJson(app.handler, '/auth/register', {
+        'username': 'alice-mac',
+        'email': 'alice@example.com',
+        'password': 'password123',
+      });
+      expect(register.statusCode, 201);
+      final users = await app.db.select(app.db.users).get();
+      expect(users.single.email, 'alice-mac');
+    });
+  });
+
   test('duplicate register returns 409 conflict', () async {
     final first = await _postJson(app.handler, '/auth/register', {
       'email': 'carol@example.com',

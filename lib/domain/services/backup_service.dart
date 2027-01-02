@@ -4,9 +4,16 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:dayspark_contracts/dayspark_contracts.dart'
     show
+        AgentRunStatusWireName,
+        agentRunStatusFromRead,
         isBuiltInSpaceSlug,
+        normalizeActualMinutesRead,
+        normalizeAgentNameRead,
         normalizeAiAutonomyRead,
         normalizeAiAutonomyReasonRead,
+        normalizeClaimTokenRead,
+        normalizeModelIdRead,
+        normalizeOutcomeNotesRead,
         normalizeSpaceSlug,
         personalSpaceSlug;
 
@@ -68,6 +75,7 @@ class BackupService {
     final attachments = await _db.select(_db.attachments).get();
     final allocations = await _db.select(_db.taskAllocations).get();
     final instances = await _db.select(_db.taskInstanceStates).get();
+    final agentRuns = await _db.select(_db.agentRuns).get();
     final templates = await _db.select(_db.todoTemplates).get();
 
     return {
@@ -172,6 +180,12 @@ class BackupService {
               // R9.1 §53: AI autonomy judgement and its one-line reason.
               'aiAutonomy': t.aiAutonomy,
               'aiAutonomyReason': t.aiAutonomyReason,
+              // Agent polling lease hot fields.
+              'claimedByAgent': t.claimedByAgent,
+              'claimedByModel': t.claimedByModel,
+              'claimToken': t.claimToken,
+              'claimedAt': t.claimedAt?.toUtc().toIso8601String(),
+              'claimExpiresAt': t.claimExpiresAt?.toUtc().toIso8601String(),
               'deletedAt': t.deletedAt?.toUtc().toIso8601String(),
               'syncId': t.syncId,
               'icsUid': t.icsUid,
@@ -266,6 +280,29 @@ class BackupService {
               'status': i.status,
               'completedAt': i.completedAt?.toUtc().toIso8601String(),
               'updatedAt': i.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(),
+      'agentRuns': agentRuns
+          .map(
+            (r) => {
+              'id': r.id,
+              'syncId': r.syncId,
+              'todoSyncId': r.todoSyncId,
+              'todoId': r.todoId,
+              'claimToken': r.claimToken,
+              'agentName': r.agentName,
+              'modelId': r.modelId,
+              'spaceId': r.spaceId,
+              'tagsJson': r.tagsJson,
+              'effortMinutesSnapshot': r.effortMinutesSnapshot,
+              'actualMinutes': r.actualMinutes,
+              'status': r.status,
+              'outcomeNotes': r.outcomeNotes,
+              'startedAt': r.startedAt.toUtc().toIso8601String(),
+              'leaseExpiresAt': r.leaseExpiresAt.toUtc().toIso8601String(),
+              'endedAt': r.endedAt?.toUtc().toIso8601String(),
+              'updatedAt': r.updatedAt.toUtc().toIso8601String(),
             },
           )
           .toList(),
@@ -547,6 +584,7 @@ class BackupService {
       final localAttachments = await _db.select(_db.attachments).get();
       final localAllocations = await _db.select(_db.taskAllocations).get();
       final localInstances = await _db.select(_db.taskInstanceStates).get();
+      final localAgentRuns = await _db.select(_db.agentRuns).get();
       final localTemplates = await _db.select(_db.todoTemplates).get();
       final localEventTags = await _db.select(_db.eventTags).get();
       final localTodoTags = await _db.select(_db.todoTags).get();
@@ -569,6 +607,7 @@ class BackupService {
         attachments: localAttachments,
         allocations: localAllocations,
         instances: localInstances,
+        agentRuns: localAgentRuns,
         templates: localTemplates,
         syncOutbox: localSyncOutbox,
         systemCalendarLinks: localSystemCalendarLinks,
@@ -624,6 +663,11 @@ class BackupService {
         (row) => row.id,
         (row) => row.syncId,
       );
+      final agentRunBySync = bySync(
+        localAgentRuns,
+        (row) => row.id,
+        (row) => row.syncId,
+      );
       final instanceByKey = <String, int>{
         for (final row in localInstances)
           '${row.todoSyncId}\u0000${row.occurrenceId}': row.id,
@@ -647,6 +691,7 @@ class BackupService {
       final attachmentIds = {for (final row in localAttachments) row.id};
       final allocationIds = {for (final row in localAllocations) row.id};
       final instanceIds = {for (final row in localInstances) row.id};
+      final agentRunIds = {for (final row in localAgentRuns) row.id};
       final templateIds = {for (final row in localTemplates) row.id};
 
       final calendarMap = <int, int>{};
@@ -972,6 +1017,11 @@ class BackupService {
           ),
           aiAutonomy: Value(aiAutonomy),
           aiAutonomyReason: Value(aiAutonomyReason),
+          claimedByAgent: Value(normalizeAgentNameRead(t['claimedByAgent'])),
+          claimedByModel: Value(normalizeModelIdRead(t['claimedByModel'])),
+          claimToken: Value(normalizeClaimTokenRead(t['claimToken'])),
+          claimedAt: Value(_optDateTime(t, 'todos', 'claimedAt')),
+          claimExpiresAt: Value(_optDateTime(t, 'todos', 'claimExpiresAt')),
           // Parent links are remapped after every todo exists.
           parentId: const Value(null),
         );
@@ -1161,6 +1211,74 @@ class BackupService {
         }
       }
 
+      // --------------------------------------------------------- agent runs
+      for (final r in rows('agentRuns')) {
+        final backupId = _optInt(r, 'agentRuns', 'id');
+        final syncId = _optString(r, 'agentRuns', 'syncId');
+        final todoSyncId = _optString(r, 'agentRuns', 'todoSyncId');
+        final claimToken = normalizeClaimTokenRead(r['claimToken']);
+        final agentName = normalizeAgentNameRead(r['agentName']);
+        final status = agentRunStatusFromRead(r['status']);
+        final startedAt = _optDateTime(r, 'agentRuns', 'startedAt');
+        final leaseExpiresAt = _optDateTime(r, 'agentRuns', 'leaseExpiresAt');
+        final updatedAt = _optDateTime(r, 'agentRuns', 'updatedAt');
+        if (syncId == null ||
+            syncId.isEmpty ||
+            todoSyncId == null ||
+            todoSyncId.isEmpty ||
+            claimToken == null ||
+            agentName == null ||
+            status == null ||
+            startedAt == null ||
+            leaseExpiresAt == null ||
+            updatedAt == null) {
+          continue;
+        }
+        final oldTodoId = _optInt(r, 'agentRuns', 'todoId');
+        final mappedTodo =
+            (oldTodoId == null ? null : todoMap[oldTodoId]) ??
+            todoBySync[todoSyncId];
+        final rawSpace = _optString(r, 'agentRuns', 'spaceId')?.trim();
+        final spaceId = (rawSpace == null || rawSpace.isEmpty)
+            ? personalSpaceSlug
+            : rawSpace;
+        final companion = AgentRunsCompanion(
+          syncId: Value(syncId),
+          todoSyncId: Value(todoSyncId),
+          todoId: Value(mappedTodo),
+          claimToken: Value(claimToken),
+          agentName: Value(agentName),
+          modelId: Value(normalizeModelIdRead(r['modelId'])),
+          spaceId: Value(spaceId),
+          tagsJson: Value(_optString(r, 'agentRuns', 'tagsJson') ?? '[]'),
+          effortMinutesSnapshot: Value(
+            normalizeEffortMinutes(
+              _optInt(r, 'agentRuns', 'effortMinutesSnapshot'),
+            ),
+          ),
+          actualMinutes: Value(normalizeActualMinutesRead(r['actualMinutes'])),
+          status: Value(status.wireName),
+          outcomeNotes: Value(normalizeOutcomeNotesRead(r['outcomeNotes'])),
+          startedAt: Value(startedAt),
+          leaseExpiresAt: Value(leaseExpiresAt),
+          endedAt: Value(_optDateTime(r, 'agentRuns', 'endedAt')),
+          updatedAt: Value(updatedAt),
+        );
+        final match = agentRunBySync[syncId];
+        if (match != null) {
+          await (_db.update(
+            _db.agentRuns,
+          )..where((row) => row.id.equals(match))).write(companion);
+        } else if (backupId != null && agentRunIds.add(backupId)) {
+          await _db
+              .into(_db.agentRuns)
+              .insert(companion.copyWith(id: Value(backupId)));
+        } else {
+          final inserted = await _db.into(_db.agentRuns).insert(companion);
+          agentRunIds.add(inserted);
+        }
+      }
+
       // --------------------------------------------------------- templates
       // R12 #3: templates are local-only and have no syncId identity, so they
       // always restore as new rows, reusing the backup id only when it is free.
@@ -1324,6 +1442,7 @@ class BackupService {
     required List<Attachment> attachments,
     required List<TaskAllocation> allocations,
     required List<TaskInstanceState> instances,
+    required List<AgentRun> agentRuns,
     required List<TodoTemplate> templates,
     required List<SyncOutboxEntry> syncOutbox,
     required List<SystemCalendarLink> systemCalendarLinks,
@@ -1339,6 +1458,7 @@ class BackupService {
         attachments.isNotEmpty ||
         allocations.isNotEmpty ||
         instances.isNotEmpty ||
+        agentRuns.isNotEmpty ||
         templates.isNotEmpty ||
         syncOutbox.isNotEmpty ||
         systemCalendarLinks.isNotEmpty ||

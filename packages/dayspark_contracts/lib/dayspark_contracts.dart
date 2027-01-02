@@ -1,3 +1,4 @@
+export 'src/agent_dispatch.dart';
 export 'src/agent_tag.dart';
 export 'src/ai_autonomy.dart';
 export 'src/spaces.dart';

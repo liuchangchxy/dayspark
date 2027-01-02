@@ -286,7 +286,9 @@ class AccountAuthNotifier extends AsyncNotifier<AccountAuthState> {
     required bool requireStrongPassword,
   }) {
     if (normalizedUrl == null) return AccountAuthError.invalidUrl;
-    if (!_isEmail(email.trim())) return AccountAuthError.invalidEmail;
+    if (!_isAccountIdentifier(email.trim())) {
+      return AccountAuthError.invalidEmail;
+    }
     if (password.isEmpty) return AccountAuthError.passwordRequired;
     if (requireStrongPassword && password.length < 8) {
       return AccountAuthError.passwordTooShort;
@@ -332,7 +334,32 @@ String? _normalizeServerUrl(String raw) {
   return url;
 }
 
-bool _isEmail(String value) => value.isNotEmpty && value.contains('@');
+/// Accepts a plain username or a legacy email address, matching the server's
+/// normalizer. Kept private so the enum and call sites stay unchanged.
+bool _isAccountIdentifier(String value) {
+  if (value.length < 2 || value.length > 254) return false;
+  final lowered = value.toLowerCase();
+  if (RegExp(r'^[a-z0-9][a-z0-9._-]{1,63}$').hasMatch(lowered)) return true;
+  return _isEmail(lowered);
+}
+
+bool _isEmail(String value) {
+  if (value.isEmpty || value.length > 254 || value.contains(RegExp(r'\s'))) {
+    return false;
+  }
+  final at = value.indexOf('@');
+  if (at <= 0 || at != value.lastIndexOf('@') || at == value.length - 1) {
+    return false;
+  }
+  final local = value.substring(0, at);
+  final domain = value.substring(at + 1);
+  if (!RegExp(r'^[a-z0-9._%+-]+$').hasMatch(local)) return false;
+  if (!RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+      .hasMatch(domain)) {
+    return false;
+  }
+  return true;
+}
 
 final accountAuthProvider =
     AsyncNotifierProvider<AccountAuthNotifier, AccountAuthState>(

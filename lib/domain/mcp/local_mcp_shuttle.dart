@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -23,7 +24,7 @@ import 'package:shelf/shelf.dart' as shelf;
 ///
 /// 1. project the app rows into an in-memory server database (same payload
 ///    shapes the sync layer pushes to a cloud server),
-/// 2. call the real `McpEndpoint` with a local bearer token so all 25 tools
+/// 2. call the real `McpEndpoint` with a local bearer token so all 29 tools
 ///    and 3 resources behave exactly like the server,
 /// 3. diff the records the tool changed, apply them back to the app database
 ///    through `SyncApplier` inside `RecordScope`, and enqueue matching
@@ -46,6 +47,20 @@ class LocalMcpShuttle {
   static final Expando<Map<String, int>> _localRevs =
       Expando<Map<String, int>>('LocalMcpShuttle.localRevs');
 
+  /// Per-database async mutex so direct concurrent callers serialize within
+  /// the process (in addition to `local_mcp_service_io.dart`'s queue).
+  static final Expando<Future<void>> _mutex =
+      Expando<Future<void>>('LocalMcpShuttle.mutex');
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final previous = _mutex[appDb] ?? Future<void>.value();
+    final completer = Completer<void>();
+    _mutex[appDb] = completer.future;
+    return previous.then((_) => action()).whenComplete(() {
+      if (!completer.isCompleted) completer.complete();
+    });
+  }
+
   Map<String, int> _revs() => _localRevs[appDb] ??= <String, int>{};
 
   final String _jwtSecret = base64Url.encode(
@@ -53,6 +68,11 @@ class LocalMcpShuttle {
   );
 
   Future<LocalMcpHttpResponse> handleJsonRpc(
+    String body, {
+    String? space,
+  }) => _serialized(() => _handleJsonRpcUnlocked(body, space: space));
+
+  Future<LocalMcpHttpResponse> _handleJsonRpcUnlocked(
     String body, {
     String? space,
   }) async {
@@ -96,7 +116,11 @@ class LocalMcpShuttle {
       if (needsData && before != null) {
         final changed = await _changedRecords(serverDb, before);
         if (changed.isNotEmpty) {
-          await _applyChanges(changed, before);
+          try {
+            await _applyChanges(changed, before);
+          } on _ClaimCasConflictException catch (conflict) {
+            return _claimConflictResponse(body, conflict);
+          }
         }
       }
       return LocalMcpHttpResponse(response.statusCode, responseBody);
@@ -115,6 +139,38 @@ class LocalMcpShuttle {
       // Let McpEndpoint answer the protocol error.
     }
     return null;
+  }
+
+  Object? _requestId(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) return decoded['id'];
+    } on FormatException {
+      // Ignore malformed JSON.
+    }
+    return null;
+  }
+
+  LocalMcpHttpResponse _claimConflictResponse(
+    String requestBody,
+    _ClaimCasConflictException conflict,
+  ) {
+    final errorText = jsonEncode(<String, Object?>{
+      'code': mcpCodeClaimConflict,
+      'message': conflict.message,
+      'details': conflict.details,
+    });
+    final payload = jsonEncode(<String, Object?>{
+      'jsonrpc': '2.0',
+      'id': _requestId(requestBody),
+      'result': <String, Object?>{
+        'content': <Map<String, String>>[
+          <String, String>{'type': 'text', 'text': errorText},
+        ],
+        'isError': true,
+      },
+    });
+    return LocalMcpHttpResponse(200, payload);
   }
 
   // ---------------------------------------------------------------------------
@@ -341,6 +397,16 @@ class LocalMcpShuttle {
       );
     }
 
+    for (final run in await appDb.select(appDb.agentRuns).get()) {
+      add(
+        run.syncId,
+        RecordType.agentRun,
+        agentRunToPayload(run),
+        storedRev: run.serverRev,
+        serverTs: run.updatedAt,
+      );
+    }
+
     for (final allocation in await appDb.select(appDb.taskAllocations).get()) {
       final syncId = allocation.syncId;
       if (syncId == null || syncId.isEmpty) continue;
@@ -466,6 +532,10 @@ class LocalMcpShuttle {
   ) async {
     changed.sort((a, b) => _applyRank(a.type).compareTo(_applyRank(b.type)));
     await RecordScope.run(appDb, (tx) async {
+      // Optimistic CAS check: if another process (e.g. CLI) altered a todo's
+      // lease tuple after `_project`, abort before writing any row so two
+      // agents can never both win the same claim.
+      await _verifyTodoLeaseCas(changed, projection);
       final applier = SyncApplier(appDb);
       final applied = <srv.RecordRow>[];
       final obsoleteSyncIds = <String>{};
@@ -792,7 +862,100 @@ class LocalMcpShuttle {
               ..where((t) => t.id.equals(local.id)))
             .write(AttachmentsCompanion(serverRev: Value(prevRev)));
         await SyncOutbox.enqueueUpsert(appDb, RecordType.attachment, local.id);
+      case RecordType.agentRun:
+        final local =
+            await (appDb.select(appDb.agentRuns)
+                  ..where((t) => t.syncId.equals(row.id)))
+                .getSingleOrNull();
+        if (local == null) {
+          if (row.deleted) {
+            await SyncOutbox.enqueueDeletes(appDb, [
+              OutboxTarget(
+                type: RecordType.agentRun,
+                recordId: row.id,
+                baseRev: prevRev,
+              ),
+            ]);
+          }
+          return;
+        }
+        await (appDb.update(appDb.agentRuns)
+              ..where((t) => t.id.equals(local.id)))
+            .write(AgentRunsCompanion(serverRev: Value(prevRev)));
+        await SyncOutbox.enqueueUpsert(appDb, RecordType.agentRun, local.id);
     }
+  }
+
+  Future<void> _verifyTodoLeaseCas(
+    List<srv.RecordRow> changed,
+    _Projection projection,
+  ) async {
+    for (final row in changed) {
+      if (row.type != RecordType.todo.wireName || row.deleted) continue;
+      final previous = projection.before[row.id];
+      if (previous == null) continue;
+      final prevMap = jsonDecode(previous.payloadJson) as Map<String, dynamic>;
+      final nextMap = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      if (!_leaseStateDiffers(prevMap, nextMap)) continue;
+      final live = await (appDb.select(
+        appDb.todos,
+      )..where((t) => t.syncId.equals(row.id))).getSingleOrNull();
+      if (live == null) {
+        throw _ClaimCasConflictException(
+          'Task was removed before the claim update could be applied.',
+          <String, Object?>{'task_id': row.id},
+        );
+      }
+      final prevToken = normalizeClaimTokenRead(prevMap['claimToken']);
+      final prevAgent = normalizeAgentNameRead(prevMap['claimedByAgent']);
+      final prevExpiresAt = _epochSeconds(parseIso(prevMap['claimExpiresAt']));
+      final liveToken = normalizeClaimTokenRead(live.claimToken);
+      final liveAgent = normalizeAgentNameRead(live.claimedByAgent);
+      final liveExpiresAt = _epochSeconds(live.claimExpiresAt);
+      if (liveToken != prevToken ||
+          liveAgent != prevAgent ||
+          liveExpiresAt != prevExpiresAt) {
+        throw _ClaimCasConflictException(
+          'Task lease changed concurrently; retry claim_next_task.',
+          <String, Object?>{
+            'task_id': row.id,
+            'claimed_by_agent': liveAgent,
+            'claimed_by_model': normalizeModelIdRead(live.claimedByModel),
+            'claim_expires_at': isoOf(live.claimExpiresAt),
+          },
+        );
+      }
+    }
+  }
+
+  static int? _epochSeconds(DateTime? dt) =>
+      dt == null ? null : dt.toUtc().millisecondsSinceEpoch ~/ 1000;
+
+  static bool _leaseStateDiffers(
+    Map<String, dynamic> prev,
+    Map<String, dynamic> next,
+  ) {
+    if (normalizeClaimTokenRead(prev['claimToken']) !=
+        normalizeClaimTokenRead(next['claimToken'])) {
+      return true;
+    }
+    if (normalizeAgentNameRead(prev['claimedByAgent']) !=
+        normalizeAgentNameRead(next['claimedByAgent'])) {
+      return true;
+    }
+    if (normalizeModelIdRead(prev['claimedByModel']) !=
+        normalizeModelIdRead(next['claimedByModel'])) {
+      return true;
+    }
+    if (_epochSeconds(parseIso(prev['claimedAt'])) !=
+        _epochSeconds(parseIso(next['claimedAt']))) {
+      return true;
+    }
+    if (_epochSeconds(parseIso(prev['claimExpiresAt'])) !=
+        _epochSeconds(parseIso(next['claimExpiresAt']))) {
+      return true;
+    }
+    return false;
   }
 
   Future<void> _requeueTagAssociation(srv.RecordRow row, int prevRev) async {
@@ -891,6 +1054,7 @@ class LocalMcpShuttle {
     'tag' => 1,
     'event' => 2,
     'todo' => 3,
+    'agent_run' => 4,
     'task_instance_state' => 4,
     'task_allocation' => 5,
     'reminder' => 6,
@@ -904,6 +1068,7 @@ class LocalMcpShuttle {
     'todo' => RecordType.todo,
     'task_allocation' => RecordType.taskAllocation,
     'task_instance_state' => RecordType.taskInstanceState,
+    'agent_run' => RecordType.agentRun,
     'reminder' => RecordType.reminder,
     'tag' => RecordType.tag,
     'tag_association' => RecordType.tagAssociation,
@@ -943,4 +1108,11 @@ class _Snapshot {
   /// Rev stored on the local row (a remote server's last acknowledged rev).
   final int storedRev;
   final String payloadJson;
+}
+
+class _ClaimCasConflictException implements Exception {
+  const _ClaimCasConflictException(this.message, this.details);
+
+  final String message;
+  final Map<String, Object?> details;
 }

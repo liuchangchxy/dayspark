@@ -4388,4 +4388,551 @@ void main() {
       },
     );
   });
+
+  group('agent dispatch leases and efficiency evaluation', () {
+    Map<String, Object?> autoTask(
+      String title, {
+      int priority = 1,
+      int? effortMinutes,
+      String spaceId = 'personal',
+      String? due,
+      String createdAt = '2026-12-01T00:00:00.000000Z',
+    }) => {
+      'summary': title,
+      'status': 'NEEDS-ACTION',
+      'priority': priority,
+      'percentComplete': 0,
+      'effortMinutes': effortMinutes,
+      'spaceId': spaceId,
+      'dueDate': due,
+      'createdAt': createdAt,
+      'deletedAt': null,
+      'aiAutonomy': 'autonomous',
+    };
+
+    String scopedToken(String uid, String scope) =>
+        app.auth.issueAccessToken(uid, scope: scope);
+
+    Future<void> seedRun(
+      String id, {
+      required String todoSyncId,
+      required String agentName,
+      String? modelId = 'deepseek-slow',
+      String spaceId = 'personal',
+      List<String> tags = const [],
+      int? effortMinutes = 30,
+      double? actualMinutes = 15,
+      String status = 'completed',
+      DateTime? startedAt,
+      DateTime? endedAt,
+    }) {
+      final start = (startedAt ?? now().subtract(const Duration(hours: 2))).toUtc();
+      final end = status == 'running'
+          ? null
+          : (endedAt ?? now().subtract(const Duration(hours: 1))).toUtc();
+      return _seed(
+        app,
+        userId,
+        id,
+        type: RecordType.agentRun,
+        fields: {
+          'todoSyncId': todoSyncId,
+          'todoId': null,
+          'claimToken': 'tok-$id',
+          'agentName': agentName,
+          'modelId': modelId,
+          'spaceId': spaceId,
+          'tagsJson': jsonEncode(tags),
+          'effortMinutesSnapshot': effortMinutes,
+          'actualMinutes': actualMinutes,
+          'status': status,
+          'outcomeNotes': null,
+          'startedAt': iso(start),
+          'leaseExpiresAt': iso(start.add(const Duration(minutes: 15))),
+          'endedAt': end == null ? null : iso(end),
+          'updatedAt': iso(end ?? start),
+        },
+      );
+    }
+
+    test('dynamic scope gate keeps preview read-only and requires mcp:write to lock', () async {
+      await _seed(app, userId, 'td-scope-1', type: RecordType.todo, fields: autoTask('Scope task'));
+      final readOnlyTok = scopedToken(userId, mcpScopeRead);
+      final readWriteTok = scopedToken(userId, mcpScopeFull);
+
+      // Omitting agent_name stays read-only under mcp:read.
+      final peek = await _toolData(app, readOnlyTok, 'claim_next_task', {});
+      expect((peek['task'] as Map)['task_id'], 'td-scope-1');
+      expect(peek['claim'], isNull);
+
+      // dry_run: true stays read-only even when agent_name is passed.
+      final dry = await _toolData(app, readOnlyTok, 'claim_next_task', {
+        'agent_name': 'codex',
+        'model_id': 'deepseek-slow',
+        'dry_run': true,
+      });
+      expect((dry['task'] as Map)['task_id'], 'td-scope-1');
+      expect(dry['claim'], isNull);
+
+      // Locking claim requires mcp:write.
+      final denied = await _toolError(app, readOnlyTok, 'claim_next_task', {
+        'agent_name': 'codex',
+        'model_id': 'deepseek-slow',
+      });
+      expect(denied['code'], mcpCodeForbiddenScope);
+
+      // Succeeds with mcp:read mcp:write.
+      final claimed = await _toolData(app, readWriteTok, 'claim_next_task', {
+        'agent_name': 'codex',
+        'model_id': 'deepseek-slow',
+        'lease_seconds': 300,
+      });
+      final claim = claimed['claim'] as Map<String, dynamic>;
+      expect(claim['claim_token'], isA<String>());
+      expect(claim['lease_seconds'], 300);
+      expect(claim['run_id'], isA<String>());
+    });
+
+    test('taskJson, get_task, list_tasks, and leased never leak claim_token', () async {
+      await _seed(app, userId, 'td-secret-1', type: RecordType.todo, fields: autoTask('Secret token task', priority: 5));
+      await _seed(app, userId, 'td-secret-2', type: RecordType.todo, fields: autoTask('Next task', priority: 1));
+
+      final claimed = await _toolData(app, token, 'claim_next_task', {
+        'agent_name': 'codex',
+        'model_id': 'gemini-helium',
+      });
+      final claimToken = (claimed['claim'] as Map)['claim_token'] as String;
+      final claimedTask = claimed['task'] as Map<String, dynamic>;
+      expect(jsonEncode(claimedTask), isNot(contains(claimToken)));
+      expect(claimedTask.containsKey('claim_token'), isFalse);
+      final activeClaim = claimedTask['active_claim'] as Map<String, dynamic>;
+      expect(activeClaim['agent_name'], 'codex');
+      expect(activeClaim['model_id'], 'gemini-helium');
+      expect(activeClaim['is_expired'], isFalse);
+
+      final fetched = await _toolData(app, token, 'get_task', {'task_id': 'td-secret-1'});
+      expect(jsonEncode(fetched), isNot(contains(claimToken)));
+      expect((fetched['task'] as Map)['active_claim'], isNotNull);
+
+      final listed = await _toolData(app, token, 'list_tasks', {'space': 'personal'});
+      expect(jsonEncode(listed), isNot(contains(claimToken)));
+
+      final secondPeek = await _toolData(app, token, 'claim_next_task', {});
+      expect((secondPeek['task'] as Map)['task_id'], 'td-secret-2');
+      final leased = secondPeek['leased'] as List;
+      expect(leased, hasLength(1));
+      expect(jsonEncode(leased), isNot(contains(claimToken)));
+    });
+
+    test('concurrent double-claim prevents colliding on the same task', () async {
+      await _seed(app, userId, 'td-race-1', type: RecordType.todo, fields: autoTask('Single task'));
+
+      final results = await Future.wait([
+        _toolData(app, token, 'claim_next_task', {'agent_name': 'agent-a'}),
+        _toolData(app, token, 'claim_next_task', {'agent_name': 'agent-b'}),
+      ]);
+      final winners = results.where((r) => r['task'] != null).toList();
+      final losers = results.where((r) => r['task'] == null).toList();
+      expect(winners, hasLength(1));
+      expect(losers, hasLength(1));
+      expect((winners.single['task'] as Map)['task_id'], 'td-race-1');
+    });
+
+    test('auto-reclaims expired leases and marks previous agent_run expired', () async {
+      final pastStart = now().subtract(const Duration(minutes: 30));
+      final pastExpiry = now().subtract(const Duration(minutes: 5));
+      await _seed(
+        app,
+        userId,
+        'td-expired',
+        type: RecordType.todo,
+        fields: {
+          ...autoTask('Expired lease task'),
+          'claimedByAgent': 'old-agent',
+          'claimedByModel': 'old-model',
+          'claimToken': 'expired-tok-1',
+          'claimedAt': iso(pastStart),
+          'claimExpiresAt': iso(pastExpiry),
+        },
+      );
+      await _seed(
+        app,
+        userId,
+        'run-expired-1',
+        type: RecordType.agentRun,
+        fields: {
+          'todoSyncId': 'td-expired',
+          'todoId': null,
+          'claimToken': 'expired-tok-1',
+          'agentName': 'old-agent',
+          'modelId': 'old-model',
+          'spaceId': 'personal',
+          'tagsJson': '[]',
+          'effortMinutesSnapshot': null,
+          'actualMinutes': null,
+          'status': 'running',
+          'outcomeNotes': null,
+          'startedAt': iso(pastStart),
+          'leaseExpiresAt': iso(pastExpiry),
+          'endedAt': null,
+          'updatedAt': iso(pastStart),
+        },
+      );
+
+      final claimed = await _toolData(app, token, 'claim_next_task', {
+        'agent_name': 'new-agent',
+        'model_id': 'new-model',
+      });
+      expect(claimed['reclaimed_task_ids'], ['td-expired']);
+      expect((claimed['task'] as Map)['task_id'], 'td-expired');
+      expect((claimed['claim'] as Map)['agent_name'], 'new-agent');
+
+      final oldRunRow = await _row(app, userId, 'run-expired-1');
+      final oldRunPayload = jsonDecode(oldRunRow!.payloadJson) as Map<String, dynamic>;
+      expect(oldRunPayload['status'], 'expired');
+      expect(oldRunPayload['endedAt'], isNotNull);
+    });
+
+    test('heartbeat extends active lease and rejects invalid/expired tokens', () async {
+      await _seed(app, userId, 'td-hb', type: RecordType.todo, fields: autoTask('Heartbeat task'));
+      final claimed = await _toolData(app, token, 'claim_next_task', {
+        'agent_name': 'codex',
+        'lease_seconds': 120,
+      });
+      final claimToken = (claimed['claim'] as Map)['claim_token'] as String;
+      final runId = (claimed['claim'] as Map)['run_id'] as String;
+      final originalExpiry = DateTime.parse(
+        (claimed['claim'] as Map)['claim_expires_at'] as String,
+      );
+
+      final wrong = await _toolError(app, token, 'heartbeat_task_claim', {
+        'task_id': 'td-hb',
+        'claim_token': 'wrong-token',
+      });
+      expect(wrong['code'], mcpCodeClaimInvalidToken);
+
+      final hb = await _toolData(app, token, 'heartbeat_task_claim', {
+        'task_id': 'td-hb',
+        'claim_token': claimToken,
+        'lease_seconds': 1800,
+      });
+      final newExpiry = DateTime.parse(hb['claim_expires_at'] as String);
+      expect(newExpiry.isAfter(originalExpiry), isTrue);
+
+      final runRow = await _row(app, userId, runId);
+      final runPayload = jsonDecode(runRow!.payloadJson) as Map<String, dynamic>;
+      expect(DateTime.parse(runPayload['leaseExpiresAt'] as String), newExpiry);
+
+      // Force expiry in DB and confirm heartbeat refuses to resurrect it.
+      await _seed(
+        app,
+        userId,
+        'td-hb',
+        type: RecordType.todo,
+        baseRev: 2,
+        fields: {
+          'claimedAt': iso(now().subtract(const Duration(minutes: 20))),
+          'claimExpiresAt': iso(now().subtract(const Duration(seconds: 5))),
+        },
+      );
+      final expired = await _toolError(app, token, 'heartbeat_task_claim', {
+        'task_id': 'td-hb',
+        'claim_token': claimToken,
+      });
+      expect(expired['code'], mcpCodeClaimExpired);
+    });
+
+    test('release_task_claim supports voluntary release, failed/blocked, and force release', () async {
+      await _seed(app, userId, 'td-rel', type: RecordType.todo, fields: autoTask('Release task'));
+
+      // Voluntary failed release.
+      final first = await _toolData(app, token, 'claim_next_task', {'agent_name': 'codex'});
+      final tok1 = (first['claim'] as Map)['claim_token'] as String;
+      final run1 = (first['claim'] as Map)['run_id'] as String;
+
+      final released = await _toolData(app, token, 'release_task_claim', {
+        'task_id': 'td-rel',
+        'claim_token': tok1,
+        'status': 'failed',
+        'outcome_notes': 'compile error',
+        'actual_minutes': 4.5,
+      });
+      expect(released['status'], 'failed');
+      expect(released['run_id'], run1);
+      expect(released['actual_minutes'], 4.5);
+
+      // Re-using old token reports CLAIM_EXPIRED.
+      final reused = await _toolError(app, token, 'release_task_claim', {
+        'task_id': 'td-rel',
+        'claim_token': tok1,
+      });
+      expect(reused['code'], mcpCodeClaimExpired);
+
+      // Re-claim and test force release guard.
+      final second = await _toolData(app, token, 'claim_next_task', {'agent_name': 'claude'});
+      final run2 = (second['claim'] as Map)['run_id'] as String;
+
+      final needConfirm = await _toolError(app, token, 'release_task_claim', {
+        'task_id': 'td-rel',
+        'force': true,
+      });
+      expect(needConfirm['code'], mcpCodeConfirmationRequired);
+
+      final forced = await _toolData(app, token, 'release_task_claim', {
+        'task_id': 'td-rel',
+        'force': true,
+        'confirm': true,
+        'reason': 'stuck agent',
+      });
+      expect(forced['status'], 'force_released');
+      expect(forced['run_id'], run2);
+
+      final todoRow = await _row(app, userId, 'td-rel');
+      final todoPayload = jsonDecode(todoRow!.payloadJson) as Map<String, dynamic>;
+      expect(todoPayload['claimedByAgent'], isNull);
+      expect(todoPayload['claimToken'], isNull);
+      expect(todoPayload['status'], 'NEEDS-ACTION');
+    });
+
+    test('complete_task enforces claim_token, settles agent_run, and handles errors', () async {
+      await _seed(
+        app,
+        userId,
+        'td-comp',
+        type: RecordType.todo,
+        fields: autoTask('Complete with lease', effortMinutes: 60),
+      );
+      final claimed = await _toolData(app, token, 'claim_next_task', {
+        'agent_name': 'codex',
+        'model_id': 'deepseek-slow',
+      });
+      final claimToken = (claimed['claim'] as Map)['claim_token'] as String;
+
+      // Without token → CLAIM_CONFLICT (must not leak claim_token).
+      final noTok = await _toolError(app, token, 'complete_task', {'task_id': 'td-comp'});
+      expect(noTok['code'], mcpCodeClaimConflict);
+      expect(jsonEncode(noTok), isNot(contains(claimToken)));
+
+      // Wrong token → CLAIM_CONFLICT.
+      final wrongTok = await _toolError(app, token, 'complete_task', {
+        'task_id': 'td-comp',
+        'claim_token': 'bad-tok',
+      });
+      expect(wrongTok['code'], mcpCodeClaimConflict);
+
+      // Matching token with explicit actual_minutes settles run and clears lease.
+      final done = await _toolData(app, token, 'complete_task', {
+        'task_id': 'td-comp',
+        'claim_token': claimToken,
+        'actual_minutes': 20,
+        'outcome_notes': 'shipped cleanly',
+      });
+      final task = done['task'] as Map<String, dynamic>;
+      expect(task['status'], 'COMPLETED');
+      expect(task.containsKey('active_claim'), isFalse);
+      final run = done['run'] as Map<String, dynamic>;
+      expect(run['status'], 'completed');
+      expect(run['actual_minutes'], 20.0);
+      expect(run['effort_minutes'], 60);
+      expect(run['efficiency'], closeTo(3.0, 1e-9));
+
+      // Re-using completed token reports CLAIM_EXPIRED.
+      final replayErr = await _toolError(app, token, 'complete_task', {
+        'task_id': 'td-comp',
+        'claim_token': claimToken,
+      });
+      expect(replayErr['code'], mcpCodeClaimExpired);
+
+      // Unknown token on an unlocked task reports CLAIM_INVALID_TOKEN.
+      await _seed(app, userId, 'td-unlock', type: RecordType.todo, fields: autoTask('Unlocked'));
+      final badTokUnlock = await _toolError(app, token, 'complete_task', {
+        'task_id': 'td-unlock',
+        'claim_token': 'never-issued',
+      });
+      expect(badTokUnlock['code'], mcpCodeClaimInvalidToken);
+
+      // Force override completes an actively leased task.
+      final claimed2 = await _toolData(app, token, 'claim_next_task', {'agent_name': 'other'});
+      expect((claimed2['task'] as Map)['task_id'], 'td-unlock');
+      final forced = await _toolData(app, token, 'complete_task', {
+        'task_id': 'td-unlock',
+        'force': true,
+      });
+      expect((forced['task'] as Map)['status'], 'COMPLETED');
+      expect((forced['run'] as Map)['actual_minutes'], greaterThanOrEqualTo(0.1));
+    });
+
+    test('get_agent_efficiency aggregates weighted efficiency and tiered recommendations', () async {
+      await _seed(
+        app,
+        userId,
+        'space-backend-svc',
+        type: RecordType.space,
+        fields: {
+          'slug': 'backend',
+          'name': 'Backend',
+          'description': null,
+          'kind': 'project',
+          'color': '#5F7183',
+          'deletedAt': null,
+        },
+      );
+
+      // Empty account: never fabricates a score.
+      final emptyTask = await _toolData(app, token, 'create_task', {
+        'title': 'Probe empty',
+        'ai_autonomy': 'autonomous',
+      });
+      final emptyTaskId = (emptyTask['task'] as Map)['task_id'] as String;
+      final emptyEff = await _toolData(app, token, 'get_agent_efficiency', {
+        'space': 'all',
+        'task_id': emptyTaskId,
+      });
+      expect(emptyEff['groups'], isEmpty);
+      expect((emptyEff['recommendation'] as Map)['recommended'], isNull);
+      expect((emptyEff['recommendation'] as Map)['reason'], 'insufficient_samples');
+
+      // Seed global samples (3 samples for global-agent/m1 → efficiency = 90/60 = 1.5).
+      for (var i = 0; i < 3; i++) {
+        await seedRun(
+          'run-g-$i',
+          todoSyncId: 'td-g-$i',
+          agentName: 'global-agent',
+          modelId: 'm-global',
+          spaceId: 'personal',
+          tags: ['docs'],
+          effortMinutes: 30,
+          actualMinutes: 20,
+        );
+      }
+      // Seed space-level samples in 'backend' (3 samples for space-agent/m-space → eff = 2.0).
+      for (var i = 0; i < 3; i++) {
+        await seedRun(
+          'run-s-$i',
+          todoSyncId: 'td-s-$i',
+          agentName: 'space-agent',
+          modelId: 'm-space',
+          spaceId: 'backend',
+          tags: ['infra'],
+          effortMinutes: 40,
+          actualMinutes: 20,
+        );
+      }
+      // Seed space+tag samples in 'backend' with tag 'api' (3 samples → eff = 3.0).
+      for (var i = 0; i < 3; i++) {
+        await seedRun(
+          'run-st-$i',
+          todoSyncId: 'td-st-$i',
+          agentName: 'tag-agent',
+          modelId: 'm-tag',
+          spaceId: 'backend',
+          tags: ['api', 'Agent'],
+          effortMinutes: 60,
+          actualMinutes: 20,
+        );
+      }
+      // Running sample and null-effort completed sample.
+      await seedRun(
+        'run-running',
+        todoSyncId: 'td-run',
+        agentName: 'tag-agent',
+        modelId: 'm-tag',
+        spaceId: 'backend',
+        status: 'running',
+        actualMinutes: null,
+      );
+      await seedRun(
+        'run-no-effort',
+        todoSyncId: 'td-ne',
+        agentName: 'tag-agent',
+        modelId: 'm-tag',
+        spaceId: 'backend',
+        effortMinutes: null,
+        actualMinutes: 10,
+      );
+
+      // Tier 1: space_and_tag match.
+      final apiTask = await _toolDataInSpace(app, token, 'backend', 'create_task', {
+        'title': 'Add API endpoint',
+        'tags': ['api'],
+        'ai_autonomy': 'autonomous',
+      });
+      final apiTaskId = (apiTask['task'] as Map)['task_id'] as String;
+      final recTag = await _toolDataInSpace(app, token, 'backend', 'get_agent_efficiency', {
+        'space': 'all',
+        'task_id': apiTaskId,
+      });
+      final r1 = recTag['recommendation'] as Map<String, dynamic>;
+      expect(r1['match_level'], 'space_and_tag');
+      expect(r1['agent_name'], 'tag-agent');
+      expect(r1['model_id'], 'm-tag');
+      expect(r1['efficiency'], closeTo(3.0, 1e-9));
+
+      final tagGroup = (recTag['groups'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((g) => g['agent_name'] == 'tag-agent');
+      expect(tagGroup['completed'], 4);
+      expect(tagGroup['efficiency_samples'], 3);
+      expect(tagGroup['confidence'], 'medium');
+
+      // claim_next_task surfaces recommended_model without altering priority order.
+      final claimPreview = await _toolDataInSpace(app, token, 'backend', 'claim_next_task', {
+        'dry_run': true,
+      });
+      expect(claimPreview['recommended_model'], 'm-tag');
+      expect((claimPreview['task'] as Map)['task_id'], apiTaskId);
+
+      // Tier 2: space fallback (different tag, still in 'backend').
+      final otherTagTask = await _toolDataInSpace(app, token, 'backend', 'create_task', {
+        'title': 'Refactor worker',
+        'tags': ['unrelated'],
+        'ai_autonomy': 'autonomous',
+      });
+      final otherTagTaskId = (otherTagTask['task'] as Map)['task_id'] as String;
+      final recSpace = await _toolDataInSpace(app, token, 'backend', 'get_agent_efficiency', {
+        'space': 'all',
+        'task_id': otherTagTaskId,
+      });
+      final r2 = recSpace['recommendation'] as Map<String, dynamic>;
+      expect(r2['match_level'], 'space');
+      expect(r2['agent_name'], 'tag-agent');
+
+      // Tier 3: global fallback (empty project space with no local runs).
+      await _seed(
+        app,
+        userId,
+        'space-fresh',
+        type: RecordType.space,
+        fields: {
+          'slug': 'fresh',
+          'name': 'Fresh',
+          'description': null,
+          'kind': 'project',
+          'color': '#5F7183',
+          'deletedAt': null,
+        },
+      );
+      final freshTask = await _toolDataInSpace(app, token, 'fresh', 'create_task', {
+        'title': 'First fresh task',
+        'ai_autonomy': 'autonomous',
+      });
+      final freshTaskId = (freshTask['task'] as Map)['task_id'] as String;
+      final recGlobal = await _toolDataInSpace(app, token, 'fresh', 'get_agent_efficiency', {
+        'space': 'all',
+        'task_id': freshTaskId,
+      });
+      final r3 = recGlobal['recommendation'] as Map<String, dynamic>;
+      expect(r3['match_level'], 'global');
+      expect(r3['agent_name'], 'tag-agent');
+
+      // Verify min_samples filter removes groups below threshold from recommendation.
+      final recNone = await _toolDataInSpace(app, token, 'fresh', 'get_agent_efficiency', {
+        'space': 'all',
+        'task_id': freshTaskId,
+        'min_samples': 5,
+      });
+      expect((recNone['recommendation'] as Map)['recommended'], isNull);
+      expect((recNone['recommendation'] as Map)['reason'], 'insufficient_samples');
+    });
+  });
 }

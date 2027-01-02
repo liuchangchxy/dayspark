@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:rrule/rrule.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+
+export 'package:dayspark_contracts/dayspark_contracts.dart'
+    show mcpCodeClaimConflict, mcpCodeClaimExpired, mcpCodeClaimInvalidToken;
 
 // MCP layer constants, error codes, validation helpers and the small JSON
 // Schema validator that backs every tools/call argument check. Business
@@ -76,6 +80,12 @@ const String hintIdempotencyReuse =
     'idempotency_key was already used with a different request body — use a fresh key for a new write, or resend the identical body to replay.';
 const String hintConflict =
     'The target interval conflicts with existing busy intervals. Set allow_conflicts: true to schedule anyway, or choose a free slot from find_free_time.';
+const String hintClaimConflict =
+    'This task is currently held by another active agent lease. Wait for it to expire, pass the matching claim_token, or pass confirm: true to override.';
+const String hintClaimInvalidToken =
+    'The claim_token does not match the active lease on this task. Use the token returned once in claim.claim_token by claim_next_task.';
+const String hintClaimExpired =
+    'The lease has expired or was already released/reclaimed. Call claim_next_task to acquire a fresh lease.';
 
 class McpToolException implements Exception {
   McpToolException(
@@ -119,6 +129,9 @@ String defaultHint(String code) => switch (code) {
       mcpCodeSpaceNotFound => hintSpaceNotFound,
       mcpCodeConfirmationRequired => hintConfirmationRequired,
       mcpCodeConflict => hintConflict,
+      mcpCodeClaimConflict => hintClaimConflict,
+      mcpCodeClaimInvalidToken => hintClaimInvalidToken,
+      mcpCodeClaimExpired => hintClaimExpired,
       _ => hintValidation,
     };
 
@@ -399,6 +412,193 @@ String parseRruleStructured(Object? raw, String field) {
     );
   }
 }
+
+Map<String, Object?> _strictObjectSchema(
+  Map<String, Object?> properties, {
+  List<String> required = const [],
+}) => <String, Object?>{
+  'type': 'object',
+  'additionalProperties': false,
+  if (required.isNotEmpty) 'required': required,
+  'properties': properties,
+};
+
+Map<String, Object?> claimNextTaskInputSchema() => _strictObjectSchema({
+  'agent_name': {
+    'type': ['string', 'null'],
+    'maxLength': agentNameMaxLength,
+    'description':
+        'Agent name to acquire a lease. Omit (or pass dry_run: true) for read-only preview.',
+  },
+  'model_id': {
+    'type': ['string', 'null'],
+    'maxLength': modelIdMaxLength,
+    'description': 'Optional model identifier recorded on the run.',
+  },
+  'lease_seconds': {
+    'type': 'integer',
+    'minimum': kMinAgentLeaseSeconds,
+    'maximum': kMaxAgentLeaseSeconds,
+    'description':
+        'Lease duration in seconds (default $kDefaultAgentLeaseSeconds, range $kMinAgentLeaseSeconds..$kMaxAgentLeaseSeconds).',
+  },
+  'dry_run': {
+    'type': 'boolean',
+    'description': 'When true, preview the next task without acquiring a lease or reclaiming expired leases.',
+  },
+  'preferred_tags': {
+    'type': 'array',
+    'items': {'type': 'string', 'minLength': 1},
+    'description': 'Optional preferred tags hint for routing metadata.',
+  },
+});
+
+Map<String, Object?> heartbeatTaskClaimInputSchema() => _strictObjectSchema(
+  {
+    'task_id': {'type': 'string', 'minLength': 1},
+    'claim_token': {
+      'type': 'string',
+      'minLength': 1,
+      'maxLength': claimTokenMaxLength,
+    },
+    'lease_seconds': {
+      'type': 'integer',
+      'minimum': kMinAgentLeaseSeconds,
+      'maximum': kMaxAgentLeaseSeconds,
+      'description':
+          'New lease TTL in seconds from now (default $kDefaultAgentLeaseSeconds, range $kMinAgentLeaseSeconds..$kMaxAgentLeaseSeconds).',
+    },
+    'space': {
+      'type': 'string',
+      'description': 'Explicitly target a space slug if task is outside the default scope',
+    },
+  },
+  required: ['task_id', 'claim_token'],
+);
+
+Map<String, Object?> releaseTaskClaimInputSchema() => _strictObjectSchema(
+  {
+    'task_id': {'type': 'string', 'minLength': 1},
+    'claim_token': {
+      'type': ['string', 'null'],
+      'maxLength': claimTokenMaxLength,
+    },
+    'status': {
+      'type': 'string',
+      'enum': ['released', 'failed', 'blocked'],
+      'description': 'Terminal status for the run (alias of outcome; default released).',
+    },
+    'outcome': {
+      'type': 'string',
+      'enum': ['released', 'failed', 'blocked'],
+      'description': 'Terminal status for the run (default released).',
+    },
+    'reason': {
+      'type': ['string', 'null'],
+      'maxLength': outcomeNotesMaxLength,
+    },
+    'outcome_notes': {
+      'type': ['string', 'null'],
+      'maxLength': outcomeNotesMaxLength,
+    },
+    'actual_minutes': {
+      'type': ['number', 'null'],
+      'description': 'Optional positive finite elapsed minutes spent before releasing.',
+    },
+    'force': {
+      'type': 'boolean',
+      'description': 'Force release without matching claim_token (requires confirm: true).',
+    },
+    'confirm': {
+      'type': 'boolean',
+      'description': 'Required when force is true.',
+    },
+    'space': {
+      'type': 'string',
+      'description': 'Explicitly target a space slug if task is outside the default scope',
+    },
+  },
+  required: ['task_id'],
+);
+
+Map<String, Object?> completeTaskInputSchema() => _strictObjectSchema(
+  {
+    'task_id': {'type': 'string', 'minLength': 1},
+    'occurrence_id': {'type': 'string'},
+    'space': {
+      'type': 'string',
+      'description': 'Explicitly target a space slug if task is outside the default scope',
+    },
+    'expected_rev': {'type': 'integer', 'minimum': 0},
+    'claim_token': {
+      'type': ['string', 'null'],
+      'maxLength': claimTokenMaxLength,
+      'description': 'Lease token returned by claim_next_task.',
+    },
+    'actual_minutes': {
+      'type': ['number', 'null'],
+      'description': 'Explicit positive actual work duration in minutes for efficiency evaluation.',
+    },
+    'outcome_notes': {
+      'type': ['string', 'null'],
+      'maxLength': outcomeNotesMaxLength,
+    },
+    'agent_name': {
+      'type': ['string', 'null'],
+      'maxLength': agentNameMaxLength,
+    },
+    'model_id': {
+      'type': ['string', 'null'],
+      'maxLength': modelIdMaxLength,
+    },
+    'force': {
+      'type': 'boolean',
+      'description': 'Override an active lease held by another agent.',
+    },
+    'confirm': {
+      'type': 'boolean',
+      'description': 'Confirm overriding an active lease held by another agent.',
+    },
+  },
+  required: ['task_id'],
+);
+
+Map<String, Object?> getAgentEfficiencyInputSchema() => _strictObjectSchema({
+  'space': {
+    'type': 'string',
+    'description': 'Space slug or "all" (default: session space).',
+  },
+  'tag': {
+    'type': 'string',
+    'description': 'Optional tag name filter.',
+  },
+  'agent_name': {
+    'type': ['string', 'null'],
+    'maxLength': agentNameMaxLength,
+  },
+  'model_id': {
+    'type': ['string', 'null'],
+    'maxLength': modelIdMaxLength,
+  },
+  'since': {
+    'type': 'string',
+    'description': 'Window start ISO 8601 UTC datetime (default: 30 days before now).',
+  },
+  'until': {
+    'type': 'string',
+    'description': 'Window end ISO 8601 UTC datetime.',
+  },
+  'task_id': {
+    'type': 'string',
+    'minLength': 1,
+    'description': 'When supplied, returns a tiered Model × Agent recommendation for this task.',
+  },
+  'min_samples': {
+    'type': 'integer',
+    'minimum': 1,
+    'description': 'Minimum efficiency samples for non-low confidence and recommendation eligibility (default $kDefaultEfficiencyMinSamples).',
+  },
+});
 
 Map<String, Object?> recurrenceSchema() => <String, Object?>{
       // No top-level `type`: a bare RFC 5545 string must reach the handler

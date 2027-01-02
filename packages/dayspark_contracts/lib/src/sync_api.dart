@@ -31,6 +31,11 @@ class SyncCapability {
   /// Pushes that carry the fields must declare it; older clients keep syncing
   /// every other field unchanged.
   static const todoAiAutonomyV1 = 'todo_ai_autonomy_v1';
+
+  /// Agent polling lease fields on to-dos and `agent_run` execution history
+  /// records. Clients that do not declare it never receive `agent_run` rows;
+  /// pushes carrying lease fields or `agent_run` ops must declare it.
+  static const agentDispatchV1 = 'agent_dispatch_v1';
 }
 
 class SyncCapabilitiesResponse {

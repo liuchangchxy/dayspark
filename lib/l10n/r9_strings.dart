@@ -100,11 +100,10 @@ class R9Strings {
   String get due => zh ? '截止' : 'Due';
   String get filter => zh ? '筛选' : 'Filter';
   String get toSchedule => zh ? '安排未完成' : 'Plan unscheduled';
-  String unplannedCount(int count) =>
-      zh ? '未安排 $count' : 'Unscheduled $count';
+  String unplannedCount(int count) => zh ? '未安排 $count' : 'Unscheduled $count';
+
   /// Phone Todo entry into the 待安排 planning sheet.
-  String planningEntry(int count) =>
-      zh ? '待安排 $count 项' : '$count to schedule';
+  String planningEntry(int count) => zh ? '待安排 $count 项' : '$count to schedule';
   String get backToToday => zh ? '回今天' : 'Back to today';
   String get prevWeek => zh ? '上一周' : 'Previous week';
   String get nextWeek => zh ? '下一周' : 'Next week';
@@ -173,7 +172,8 @@ class R9Strings {
   String get batchPinTop => zh ? '置顶' : 'Pin to top';
   String get batchPinBottom => zh ? '置底' : 'Pin to bottom';
   String get batchUnpin => zh ? '取消置顶' : 'Unpin';
-  String batchPinnedTop(int count) => zh ? '已置顶 $count 项' : 'Pinned $count to top';
+  String batchPinnedTop(int count) =>
+      zh ? '已置顶 $count 项' : 'Pinned $count to top';
   String batchPinnedBottom(int count) =>
       zh ? '已置底 $count 项' : 'Pinned $count to bottom';
   String batchUnpinned(int count) => zh ? '已取消置顶 $count 项' : 'Unpinned $count';
@@ -276,9 +276,8 @@ class R9Strings {
       ? '没有可放进时间的未安排项。可以在日历里拖动或重排已有计划。'
       : 'Nothing is waiting to be placed. Drag or rearrange existing plans in the calendar.';
   String get noMatchingTodos => zh ? '还没有匹配的待办' : 'No matching to-dos';
-  String get noMatchingBody => zh
-      ? '清除筛选，查看其余待办。'
-      : 'Clear the filters to see your other to-dos.';
+  String get noMatchingBody =>
+      zh ? '清除筛选，查看其余待办。' : 'Clear the filters to see your other to-dos.';
   String noDueOn(String date) => zh ? '$date 没有截止' : 'Nothing due on $date';
   String get noDueOnBody => zh
       ? '截止是约束，不是每天必须有事。换一天，或创建一条带截止的待办。'
@@ -451,6 +450,19 @@ class R9Strings {
   String get arrangeFailed =>
       zh ? '安排失败，请重试。' : 'Could not schedule it. Try again.';
 
+  // ── Agent execution lease ────────────────────────────────────────────────
+  String get claimInProgress => zh ? '执行中' : 'In progress';
+  String get claimExpired => zh ? '租约已过期' : 'Lease expired';
+  String claimMinutesLeft(int minutes) =>
+      zh ? '剩 $minutes 分' : '$minutes min left';
+  String claimRemaining(String duration) =>
+      zh ? '剩余租约 $duration' : 'Lease left $duration';
+  String get activeClaim => zh ? '执行租约' : 'Active claim';
+  String get forceReleaseClaim => zh ? '强制释放' : 'Force release';
+  String get claimForceReleased => zh ? '已强制释放认领' : 'Claim released';
+  String get claimForceReleaseFailed =>
+      zh ? '强制释放失败，请重试' : 'Could not release the claim; try again';
+
   // ── Search ───────────────────────────────────────────────────────────────
   String todosCount(int count) => zh ? '待办 · $count' : 'To-dos · $count';
   String eventsCount(int count) => zh ? '日程 · $count' : 'Events · $count';
@@ -561,12 +573,10 @@ class R9Strings {
   String get spaces => zh ? '空间' : 'Spaces';
   String get spaceFilterPersonal => zh ? '个人' : 'Personal';
   String get spaceFilterShared => zh ? '共享' : 'Shared';
-  String get keepOneCalendarVisible => zh
-      ? '至少需要保留一个可见日历'
-      : 'At least one calendar must stay visible.';
-  String get allocationNoLongerActive => zh
-      ? '该计划已不再处于有效状态。'
-      : 'This planned block is no longer active.';
+  String get keepOneCalendarVisible =>
+      zh ? '至少需要保留一个可见日历' : 'At least one calendar must stay visible.';
+  String get allocationNoLongerActive =>
+      zh ? '该计划已不再处于有效状态。' : 'This planned block is no longer active.';
   String get allocationUnresolvedOccurrence => zh
       ? '该计划关联的重复实例无效，无法移动。'
       : 'This planned block refers to an unresolved occurrence.';
@@ -581,9 +591,8 @@ class R9Strings {
   String get calendarHiddenAgendaBody => zh
       ? '这天的部分安排可能位于已隐藏的日历中，可在顶部筛选中重新显示。'
       : 'Some items for this day may be in hidden calendars. Re-enable them in the calendar filter.';
-  String get todayHiddenTimelineNote => zh
-      ? '部分日程或计划位于已隐藏的日历中'
-      : 'Some items are in hidden calendars';
+  String get todayHiddenTimelineNote =>
+      zh ? '部分日程或计划位于已隐藏的日历中' : 'Some items are in hidden calendars';
   String get todayHiddenDueEmpty => zh
       ? '今天没有可见的截止待办（部分日历已隐藏）'
       : 'No visible due to-dos today (some calendars are hidden)';

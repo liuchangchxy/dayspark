@@ -125,6 +125,14 @@ class SyncOutbox {
       recordId = row.syncId;
       payloadJson = jsonEncode(taskInstanceStateToPayload(row));
       baseRev = row.serverRev;
+    } else if (type == RecordType.agentRun) {
+      final row = await (db.select(
+        db.agentRuns,
+      )..where((t) => t.id.equals(localId))).getSingleOrNull();
+      if (row == null) return;
+      recordId = row.syncId;
+      payloadJson = jsonEncode(agentRunToPayload(row));
+      baseRev = row.serverRev;
     } else if (type == RecordType.reminder) {
       final row = await (db.select(
         db.reminders,
@@ -483,6 +491,19 @@ class SyncOutbox {
           ),
       ];
     }
+    if (type == RecordType.agentRun) {
+      final rows = await (db.select(
+        db.agentRuns,
+      )..where((t) => t.id.isIn(localIds))).get();
+      return [
+        for (final row in rows)
+          OutboxTarget(
+            type: RecordType.agentRun,
+            recordId: row.syncId,
+            baseRev: row.serverRev,
+          ),
+      ];
+    }
     if (type == RecordType.reminder) {
       final rows = await (db.select(
         db.reminders,
@@ -688,6 +709,9 @@ class SyncOutbox {
         await (db.update(db.taskInstanceStates)).write(
           const TaskInstanceStatesCompanion(serverRev: Value(0)),
         );
+        await (db.update(db.agentRuns)).write(
+          const AgentRunsCompanion(serverRev: Value(0)),
+        );
         await (db.update(db.reminders)).write(
           const RemindersCompanion(serverRev: Value(0)),
         );
@@ -738,6 +762,10 @@ class SyncOutbox {
         final instances = await db.select(db.taskInstanceStates).get();
         for (final row in instances) {
           await enqueueUpsert(db, RecordType.taskInstanceState, row.id);
+        }
+        final agentRuns = await db.select(db.agentRuns).get();
+        for (final row in agentRuns) {
+          await enqueueUpsert(db, RecordType.agentRun, row.id);
         }
         final reminders = await db.select(db.reminders).get();
         for (final row in reminders) {
