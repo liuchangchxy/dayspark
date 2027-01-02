@@ -71,9 +71,15 @@ void main() {
     r9TestWidgets(
       'non-recurring todo row menu says Move to trash, recurring says Delete whole series',
       (tester) async {
-        final db = await pumpR9App(tester, desktop: true, locale: const Locale('en'));
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
+        final fixedNow = DateTime(today.year, today.month, today.day, 10, 0);
+        final db = await pumpR9App(
+          tester,
+          desktop: true,
+          locale: const Locale('en'),
+          overrides: [r9ClockProvider.overrideWith((ref) => fixedNow)],
+        );
         await seedTodo(db, summary: 'Plain task', dueDate: today);
         final calId = (await db.select(db.calendars).get()).first.id;
         ensureTodoRecurrenceTimeZonesInitialized();
@@ -169,9 +175,15 @@ void main() {
     r9TestWidgets(
       'recurring instance row has Skip this occurrence label',
       (tester) async {
-        final db = await pumpR9App(tester, desktop: true, locale: const Locale('en'));
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
+        final fixedNow = DateTime(today.year, today.month, today.day, 10, 0);
+        final db = await pumpR9App(
+          tester,
+          desktop: true,
+          locale: const Locale('en'),
+          overrides: [r9ClockProvider.overrideWith((ref) => fixedNow)],
+        );
         final calId = (await db.select(db.calendars).get()).first.id;
         ensureTodoRecurrenceTimeZonesInitialized();
         final spec = RecurrenceSpec.parse(
@@ -211,9 +223,15 @@ void main() {
     r9TestWidgets(
       'completed recurring instance allocation stays dimmed on timeline',
       (tester) async {
-        final db = await pumpR9App(tester, desktop: true, locale: const Locale('en'));
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
+        final fixedNow = DateTime(today.year, today.month, today.day, 10, 0);
+        final db = await pumpR9App(
+          tester,
+          desktop: true,
+          locale: const Locale('en'),
+          overrides: [r9ClockProvider.overrideWith((ref) => fixedNow)],
+        );
         final calId = (await db.select(db.calendars).get()).first.id;
         ensureTodoRecurrenceTimeZonesInitialized();
         final spec = RecurrenceSpec.parse(
@@ -282,9 +300,15 @@ void main() {
     r9TestWidgets(
       'hidden calendar empty timeline explains hidden calendars instead of Nothing planned yet',
       (tester) async {
-        final db = await pumpR9App(tester, desktop: true, locale: const Locale('en'));
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
+        final fixedNow = DateTime(today.year, today.month, today.day, 10, 0);
+        final db = await pumpR9App(
+          tester,
+          desktop: true,
+          locale: const Locale('en'),
+          overrides: [r9ClockProvider.overrideWith((ref) => fixedNow)],
+        );
         final calId = (await db.select(db.calendars).get()).first.id;
         await db.into(db.events).insert(
           EventsCompanion.insert(
