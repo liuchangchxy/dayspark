@@ -277,9 +277,9 @@ void main() {
               todoId: Value(todoId),
               todoSyncId: Value(todo.syncId),
               occurrenceId: Value(occ.occurrenceId),
-              startAt: DateTime(today.year, today.month, today.day, 0, 30)
+              startAt: DateTime(today.year, today.month, today.day, 0, 0)
                   .toUtc(),
-              endAt: DateTime(today.year, today.month, today.day, 1, 30)
+              endAt: DateTime(today.year, today.month, today.day, 0, 30)
                   .toUtc(),
               state: const Value('active'),
             ),
