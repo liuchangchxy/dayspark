@@ -377,15 +377,19 @@ class R9TodoRow extends ConsumerWidget {
                         final priorityWidth = todo.priority > 0 ? 67.0 : 0.0;
                         const badgeReserve = 70.0;
                         const autonomyReserve = 86.0;
+                        const claimReserve = 156.0;
                         final descendantWidth =
                             (descendantStats?.hasChildren ?? false)
-                                ? (compact ? 88.0 : 120.0)
-                                : 0.0;
+                            ? (compact ? 88.0 : 120.0)
+                            : 0.0;
                         final metaWidth =
                             (box.maxWidth -
                                     priorityWidth -
                                     (isAgent ? badgeReserve : 0.0) -
                                     (hasAutonomy ? autonomyReserve : 0.0) -
+                                    (todo.claimedByAgent != null
+                                        ? claimReserve
+                                        : 0.0) -
                                     descendantWidth -
                                     16)
                                 .clamp(0.0, double.infinity)
@@ -410,7 +414,10 @@ class R9TodoRow extends ConsumerWidget {
                                     Text(
                                       r9PriorityLabel(todo.priority),
                                       style: R9Type.micro.copyWith(
-                                        color: r9PriorityTone(ds, todo.priority),
+                                        color: r9PriorityTone(
+                                          ds,
+                                          todo.priority,
+                                        ),
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -439,7 +446,13 @@ class R9TodoRow extends ConsumerWidget {
                                 ],
                               ),
                             if (isAgent) const R9AgentBadge(),
-                            if (hasAutonomy) R9AutonomyBadge(autonomy: autonomy),
+                            if (hasAutonomy)
+                              R9AutonomyBadge(autonomy: autonomy),
+                            if (todo.claimedByAgent != null)
+                              R9ClaimBadge(
+                                todo: todo,
+                                now: ref.watch(r9ClockProvider),
+                              ),
                             if (descendantStats != null &&
                                 descendantStats!.hasChildren)
                               R9DescendantBadge(
@@ -526,7 +539,9 @@ class R9TodoRow extends ConsumerWidget {
             _showContextMenu(context, details.globalPosition),
         child: Container(
           constraints: BoxConstraints(
-            minHeight: compact ? R9Size.rowMinHeightMobile : R9Size.rowMinHeight,
+            minHeight: compact
+                ? R9Size.rowMinHeightMobile
+                : R9Size.rowMinHeight,
           ),
           margin: EdgeInsets.zero,
           decoration: BoxDecoration(
@@ -600,9 +615,7 @@ class _R9ParentPath extends StatelessWidget {
       ),
     );
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: compact ? 220 : 520,
-      ),
+      constraints: BoxConstraints(maxWidth: compact ? 220 : 520),
       child: enabled
           ? InkWell(
               onTap: onTap,

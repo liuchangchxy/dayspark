@@ -2,8 +2,10 @@ import 'package:dayspark_contracts/dayspark_contracts.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../data/local/database/app_database.dart';
 import '../../domain/records/todo_hierarchy.dart';
 import '../../l10n/r9_strings.dart';
+import 'format.dart';
 import 'tokens.dart';
 
 /// The Agent tag colour, lifted for dark paper like calendar colours.
@@ -89,6 +91,75 @@ class R9AutonomyBadge extends StatelessWidget {
               fontSize: 10,
               fontWeight: FontWeight.w600,
               color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Formats a remaining lease as `mm:ss` (never negative).
+String r9ClaimRemainingClock(DateTime expiresAt, DateTime now) {
+  final seconds = (expiresAt.difference(now).inSeconds).clamp(0, 1 << 30);
+  final minutes = seconds ~/ 60;
+  return '${r9Two(minutes)}:${r9Two(seconds % 60)}';
+}
+
+/// Compact 10px micro badge for an externally claimed to-do's execution lease,
+/// following [R9AgentBadge] / [R9AutonomyBadge]. Null/expired data stays safe:
+/// an unclaimed to-do renders nothing, and an expired lease switches to the
+/// warning tone. Both variants ellipsise on narrow screens.
+class R9ClaimBadge extends StatelessWidget {
+  const R9ClaimBadge({super.key, required this.todo, required this.now});
+
+  final Todo todo;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final agent = todo.claimedByAgent;
+    if (agent == null) return const SizedBox.shrink();
+    final ds = context.r9;
+    final expiresAt = todo.claimExpiresAt;
+    final expired = expiresAt == null || !expiresAt.isAfter(now);
+    final model = todo.claimedByModel;
+    final label = expired
+        ? r9s.claimExpired
+        : r9s.claimMinutesLeft(
+            (expiresAt.difference(now).inSeconds / 60).ceil(),
+          );
+    final parts = <String>[
+      agent,
+      if (model != null && model.isNotEmpty) model,
+      label,
+    ];
+    final color = expired ? ds.warn : ds.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            expired ? Icons.timer_off_outlined : Icons.sync_rounded,
+            size: 10,
+            color: color,
+          ),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(
+              parts.join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: R9Type.micro.copyWith(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -810,10 +881,7 @@ class R9Field extends StatelessWidget {
     }
     final row = Container(
       constraints: BoxConstraints(minHeight: rowHeight),
-      padding: EdgeInsets.symmetric(
-        horizontal: 2,
-        vertical: wrapValue ? 8 : 0,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: 2, vertical: wrapValue ? 8 : 0),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ds.lineSoft)),
       ),
@@ -1009,11 +1077,7 @@ class R9DescendantBadge extends StatelessWidget {
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Icons.account_tree_outlined,
-          size: 11,
-          color: ds.muted,
-        ),
+        Icon(Icons.account_tree_outlined, size: 11, color: ds.muted),
         const SizedBox(width: 3),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: compact ? 110 : 150),
@@ -1189,63 +1253,63 @@ class R9GroupHeader extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-        constraints: BoxConstraints(
-          minHeight: compact ? (countAtEnd ? 44 : 38) : 36,
-        ),
-        padding: EdgeInsets.symmetric(vertical: compact ? 0 : 6),
-        decoration: compact && divider
-            ? BoxDecoration(
-                border: Border(bottom: BorderSide(color: ds.lineSoft)),
-              )
-            : null,
-        child: Row(
-          children: [
-            if (chevron) ...[
-              AnimatedRotation(
-                duration: R9Motion.of(context, R9Motion.fast),
-                turns: open ? 0.25 : 0,
-                child: Icon(Icons.chevron_right, size: 12, color: ds.faint),
-              ),
-              const SizedBox(width: 5),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: compact
-                    ? R9Type.groupLabel.copyWith(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: ds.ink2,
-                      )
-                    : R9Type.groupLabel.copyWith(color: ds.ink2),
-              ),
-            ),
-            if (!countAtEnd) ...[
-              const SizedBox(width: 6),
-              Text('$count', style: countStyle),
-            ],
-            const Spacer(),
-            if (countAtEnd) Text('$count', style: countStyle),
-            if (!open && hiddenCount > 0)
-              Padding(
-                padding: EdgeInsets.only(left: countAtEnd ? 8 : 0),
+          constraints: BoxConstraints(
+            minHeight: compact ? (countAtEnd ? 44 : 38) : 36,
+          ),
+          padding: EdgeInsets.symmetric(vertical: compact ? 0 : 6),
+          decoration: compact && divider
+              ? BoxDecoration(
+                  border: Border(bottom: BorderSide(color: ds.lineSoft)),
+                )
+              : null,
+          child: Row(
+            children: [
+              if (chevron) ...[
+                AnimatedRotation(
+                  duration: R9Motion.of(context, R9Motion.fast),
+                  turns: open ? 0.25 : 0,
+                  child: Icon(Icons.chevron_right, size: 12, color: ds.faint),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
                 child: Text(
-                  r9s.moreItems(hiddenCount),
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: compact
-                      ? R9Type.meta.copyWith(
-                          fontSize: 11.5,
+                      ? R9Type.groupLabel.copyWith(
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: ds.primary,
+                          color: ds.ink2,
                         )
-                      : R9Type.micro.copyWith(color: ds.muted),
+                      : R9Type.groupLabel.copyWith(color: ds.ink2),
                 ),
               ),
-            if (trailing != null) trailing!,
-          ],
+              if (!countAtEnd) ...[
+                const SizedBox(width: 6),
+                Text('$count', style: countStyle),
+              ],
+              const Spacer(),
+              if (countAtEnd) Text('$count', style: countStyle),
+              if (!open && hiddenCount > 0)
+                Padding(
+                  padding: EdgeInsets.only(left: countAtEnd ? 8 : 0),
+                  child: Text(
+                    r9s.moreItems(hiddenCount),
+                    style: compact
+                        ? R9Type.meta.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: ds.primary,
+                          )
+                        : R9Type.micro.copyWith(color: ds.muted),
+                  ),
+                ),
+              if (trailing != null) trailing!,
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1489,7 +1553,11 @@ class _R9BrandMarkPainter extends CustomPainter {
     canvas.drawPath(_petal(198, -198, 130, -150, 80, -100, 28, -28), dim);
     canvas.drawPath(_petal(-198, 198, -130, 150, -80, 100, -28, 28), dim);
     canvas.drawPath(_petal(198, 198, 130, 150, 80, 100, 28, 28), dim);
-    canvas.drawCircle(Offset.zero, 32, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawCircle(
+      Offset.zero,
+      32,
+      Paint()..color = const Color(0xFFFFFFFF),
+    );
   }
 
   Path _petal(
