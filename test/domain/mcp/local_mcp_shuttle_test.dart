@@ -94,7 +94,7 @@ void main() {
     final tools = (list['result']['tools'] as List)
         .map((tool) => (tool as Map<String, dynamic>)['name'])
         .toSet();
-    expect(tools, hasLength(26));
+    expect(tools, hasLength(29));
     expect(
       tools,
       containsAll(<String>[

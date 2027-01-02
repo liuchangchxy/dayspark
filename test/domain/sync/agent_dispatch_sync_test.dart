@@ -650,6 +650,99 @@ void main() {
       expect(await TodoWriter.forceReleaseClaim(db, todo.id, now: t15), isFalse);
     });
 
+    test('setCompletion and CANCELLED clear orphan lease and settle running run',
+        () async {
+      final completedTodo = await insertTodo(
+        syncId: 'todo-complete-lease-1',
+        claimedByAgent: 'codex',
+        claimedByModel: 'deepseek-slow',
+        claimToken: 'tok-complete',
+        claimedAt: t0,
+        claimExpiresAt: t15,
+      );
+      final cancelledTodo = await insertTodo(
+        syncId: 'todo-cancel-lease-1',
+        claimedByAgent: 'codex',
+        claimedByModel: 'deepseek-slow',
+        claimToken: 'tok-cancel',
+        claimedAt: t0,
+        claimExpiresAt: t15,
+      );
+      await RecordScope.run(db, (tx) async {
+        await AgentRunWriter.create(
+          db,
+          tx,
+          syncId: 'run-complete-lease-1',
+          todoSyncId: 'todo-complete-lease-1',
+          todoId: completedTodo.id,
+          claimToken: 'tok-complete',
+          agentName: 'codex',
+          modelId: 'deepseek-slow',
+          startedAt: t0,
+          leaseExpiresAt: t15,
+        );
+        await AgentRunWriter.create(
+          db,
+          tx,
+          syncId: 'run-cancel-lease-1',
+          todoSyncId: 'todo-cancel-lease-1',
+          todoId: cancelledTodo.id,
+          claimToken: 'tok-cancel',
+          agentName: 'codex',
+          modelId: 'deepseek-slow',
+          startedAt: t0,
+          leaseExpiresAt: t15,
+        );
+      });
+      await SyncOutbox.clearAll(db);
+
+      await RecordScope.run(
+        db,
+        (tx) => TodoWriter.setCompletion(
+          db,
+          tx,
+          completedTodo.id,
+          isCompleted: true,
+        ),
+      );
+      await RecordScope.run(
+        db,
+        (tx) => TodoWriter.updateTodo(
+          db,
+          tx,
+          cancelledTodo.id,
+          const TodosCompanion(status: Value('CANCELLED')),
+        ),
+      );
+
+      for (final id in [completedTodo.id, cancelledTodo.id]) {
+        final refreshed = await (db.select(
+          db.todos,
+        )..where((t) => t.id.equals(id))).getSingle();
+        expect(refreshed.claimedByAgent, isNull);
+        expect(refreshed.claimedByModel, isNull);
+        expect(refreshed.claimToken, isNull);
+        expect(refreshed.claimedAt, isNull);
+        expect(refreshed.claimExpiresAt, isNull);
+      }
+
+      for (final runSyncId in ['run-complete-lease-1', 'run-cancel-lease-1']) {
+        final run = await (db.select(
+          db.agentRuns,
+        )..where((r) => r.syncId.equals(runSyncId))).getSingle();
+        expect(run.status, AgentRunStatus.forceReleased.wireName);
+        expect(run.endedAt, isNotNull);
+      }
+
+      final outbox = await db.select(db.syncOutbox).get();
+      expect(outbox.map((e) => (e.type, e.recordId, e.op)).toSet(), {
+        ('todo', 'todo-complete-lease-1', 'upsert'),
+        ('agent_run', 'run-complete-lease-1', 'upsert'),
+        ('todo', 'todo-cancel-lease-1', 'upsert'),
+        ('agent_run', 'run-cancel-lease-1', 'upsert'),
+      });
+    });
+
     test('softDelete keeps agent_runs while permanentDelete cascades with outbox',
         () async {
       final todo = await insertTodo(syncId: 'todo-del-1');

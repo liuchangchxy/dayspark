@@ -24,7 +24,7 @@ import 'package:shelf/shelf.dart' as shelf;
 ///
 /// 1. project the app rows into an in-memory server database (same payload
 ///    shapes the sync layer pushes to a cloud server),
-/// 2. call the real `McpEndpoint` with a local bearer token so all 25 tools
+/// 2. call the real `McpEndpoint` with a local bearer token so all 29 tools
 ///    and 3 resources behave exactly like the server,
 /// 3. diff the records the tool changed, apply them back to the app database
 ///    through `SyncApplier` inside `RecordScope`, and enqueue matching

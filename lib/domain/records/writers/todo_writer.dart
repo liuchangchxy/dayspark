@@ -124,6 +124,11 @@ final class TodoWriter {
     // changed the todo since, so "undo the completion" would no longer be an
     // undo of the last thing they did.
     final closesUndoWindow = !data.completionReversibleUntil.present;
+    final statusBecomesTerminal =
+        data.status.present &&
+        (data.status.value == 'COMPLETED' || data.status.value == 'CANCELLED');
+    final clearsOrphanLease = statusBecomesTerminal && _hasLease(existing);
+    final effectiveNow = DateTime.now().toUtc();
     final effectiveWithWindow =
         (closesUndoWindow && existing.completionReversibleUntil != null
                 ? effective.copyWith(
@@ -138,6 +143,17 @@ final class TodoWriter {
     await (db.update(
       db.todos,
     )..where((t) => t.id.equals(id))).write(effectiveWithWindow);
+    if (clearsOrphanLease) {
+      await _clearOrphanLeaseAndSettleRuns(
+        db,
+        tx,
+        existing,
+        now: effectiveNow,
+        outcomeNotes: data.status.value == 'CANCELLED'
+            ? 'force released on task cancellation'
+            : 'force released on task completion',
+      );
+    }
     await ReminderWriter.shiftForReferenceChange(
       db,
       parentType: 'todo',
@@ -330,10 +346,20 @@ final class TodoWriter {
       return;
     }
     final releasing = isCompleted && existing.status != 'COMPLETED';
+    final clearsOrphanLease = isCompleted && _hasLease(existing);
     if (isCompleted) {
       await db.todosDao.markComplete(id);
     } else {
       await db.todosDao.markIncomplete(id);
+    }
+    if (clearsOrphanLease) {
+      await _clearOrphanLeaseAndSettleRuns(
+        db,
+        tx,
+        existing,
+        now: DateTime.now().toUtc(),
+        outcomeNotes: 'force released on task completion',
+      );
     }
     if (releasing) {
       final released = await _invalidateAllocationsAfterCompletion(db, tx, id);
@@ -773,6 +799,42 @@ final class TodoWriter {
     return ids.length;
   }
 
+  static bool _hasLease(Todo todo) =>
+      todo.claimedByAgent != null ||
+      todo.claimedByModel != null ||
+      todo.claimToken != null ||
+      todo.claimedAt != null ||
+      todo.claimExpiresAt != null;
+
+  static Future<void> _clearOrphanLeaseAndSettleRuns(
+    AppDatabase db,
+    RecordScope tx,
+    Todo existing, {
+    required DateTime now,
+    required String outcomeNotes,
+  }) async {
+    await (db.update(db.todos)..where((t) => t.id.equals(existing.id))).write(
+      TodosCompanion(
+        claimedByAgent: const Value(null),
+        claimedByModel: const Value(null),
+        claimToken: const Value(null),
+        claimedAt: const Value(null),
+        claimExpiresAt: const Value(null),
+        updatedAt: Value(now),
+        lastModifiedBy: const Value('human'),
+      ),
+    );
+    await AgentRunWriter.forceReleaseRunningForTodo(
+      db,
+      tx,
+      todoId: existing.id,
+      todoSyncId: existing.syncId,
+      claimToken: existing.claimToken,
+      now: now,
+      outcomeNotes: outcomeNotes,
+    );
+  }
+
   /// Clears all 5 agent-lease columns on [todoId] and marks any matching
   /// `running` `agent_runs` row as `force_released` inside a single
   /// [RecordScope.run] transaction, enqueueing both records into the outbox.
@@ -784,35 +846,16 @@ final class TodoWriter {
   }) => RecordScope.run(db, (tx) async {
     final existing = await _row(db, todoId);
     if (existing == null) throw StateError('Todo $todoId does not exist.');
-    final hasLease =
-        existing.claimedByAgent != null ||
-        existing.claimedByModel != null ||
-        existing.claimToken != null ||
-        existing.claimedAt != null ||
-        existing.claimExpiresAt != null;
-    if (!hasLease) return false;
+    if (!_hasLease(existing)) return false;
     final effectiveNow = (now ?? DateTime.now()).toUtc();
-    await (db.update(db.todos)..where((t) => t.id.equals(todoId))).write(
-      TodosCompanion(
-        claimedByAgent: const Value(null),
-        claimedByModel: const Value(null),
-        claimToken: const Value(null),
-        claimedAt: const Value(null),
-        claimExpiresAt: const Value(null),
-        updatedAt: Value(effectiveNow),
-        lastModifiedBy: const Value('human'),
-      ),
-    );
-    await SyncOutbox.enqueueUpsert(db, RecordType.todo, todoId);
-    await AgentRunWriter.forceReleaseRunningForTodo(
+    await _clearOrphanLeaseAndSettleRuns(
       db,
       tx,
-      todoId: todoId,
-      todoSyncId: existing.syncId,
-      claimToken: existing.claimToken,
+      existing,
       now: effectiveNow,
       outcomeNotes: outcomeNotes,
     );
+    await SyncOutbox.enqueueUpsert(db, RecordType.todo, todoId);
     tx.applied(RecordType.todo, todoId, previousReference: existing.dueDate);
     return true;
   });
